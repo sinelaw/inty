@@ -7,12 +7,12 @@ function a(i, j) {
 }
 /** function multiplyAv<a, b> where Indexable a Number Number, Indexable b Number Number, IndexWrite b => (Number, a, b) => Undefined */
 function multiplyAv(n, v, av) {
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     /** let sum: Number */
     let sum = 0;
-    /** var j: Number */
-    for (var j = 0; j < n; j++) {
+    /** let j: Number */
+    for (let j = 0; j < n; j++) {
       sum += a(i, j) * v[j];
     }
     av[i] = sum;
@@ -20,12 +20,12 @@ function multiplyAv(n, v, av) {
 }
 /** function multiplyAtv<a, b> where Indexable a Number Number, Indexable b Number Number, IndexWrite b => (Number, a, b) => Undefined */
 function multiplyAtv(n, v, atv) {
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     /** let sum: Number */
     let sum = 0;
-    /** var j: Number */
-    for (var j = 0; j < n; j++) {
+    /** let j: Number */
+    for (let j = 0; j < n; j++) {
       sum += a(j, i) * v[j];
     }
     atv[i] = sum;
@@ -40,8 +40,8 @@ function multiplyAtAv(n, v, out, tmp) {
 function zeros(n) {
   /** const xs: Number[] */
   const xs = [];
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     xs.push(0);
   }
   return xs;
@@ -50,16 +50,16 @@ function zeros(n) {
 function spectralNorm(n) {
   /** const u: Number[] */
   const u = zeros(n);
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     u[i] = 1;
   }
   /** const v: Number[] */
   const v = zeros(n);
   /** const tmp: Number[] */
   const tmp = zeros(n);
-  /** var i: Number */
-  for (var i = 0; i < 10; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 10; i++) {
     multiplyAtAv(n, u, v, tmp);
     multiplyAtAv(n, v, u, tmp);
   }
@@ -67,8 +67,8 @@ function spectralNorm(n) {
   let vBv = 0;
   /** let vv: Number */
   let vv = 0;
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     vBv += u[i] * v[i];
     vv += v[i] * v[i];
   }
@@ -80,8 +80,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

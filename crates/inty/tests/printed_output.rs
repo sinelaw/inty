@@ -247,3 +247,17 @@ fn a_loop_declaration_keeps_its_keyword() {
     }
     assert!(checks(&out), "the printed program checks:\n{out}");
 }
+
+/// A C-style `for` loop's declaration keeps its keyword too: a `let`
+/// there binds a fresh variable per iteration.
+#[test]
+fn a_for_loop_declaration_keeps_its_keyword() {
+    let src = "const fs = [];\n\
+               for (let i = 0; i < 2; i++) { fs.push(() => i); }\n\
+               for (var j = 0; j < 2; j++) { }\n";
+    let out = print(src);
+    for written in ["for (let i = 0;", "for (var j = 0;"] {
+        assert!(out.contains(written), "{written:?} not in:\n{out}");
+    }
+    assert!(checks(&out), "the printed program checks:\n{out}");
+}

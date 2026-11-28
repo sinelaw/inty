@@ -5,8 +5,8 @@ exit: 0
 function range(n) {
   /** const xs: Number[] */
   const xs = [];
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     xs.push(i);
   }
   return xs;
@@ -19,8 +19,8 @@ function main() {
   const xs = range(100000);
   /** let total: Number */
   let total = 0;
-  /** var round: Number */
-  for (var round = 0; round < 150; round++) {
+  /** let round: Number */
+  for (let round = 0; round < 150; round++) {
     /** const squares: Number[] */
     const squares = xs.map((x) => {
   return (x * x) + round;
@@ -38,8 +38,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

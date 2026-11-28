@@ -36,8 +36,8 @@ function skipPast(s, i, ch) {
 function percentile(buckets, total, q) {
   /** let seen: Number */
   let seen = 0;
-  /** var i: Number */
-  for (var i = 0; i < buckets.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < buckets.length; i++) {
     seen += buckets[i];
     if (seen >= (total * q)) {
       return i;
@@ -52,8 +52,8 @@ function main() {
   const lines = [];
   /** const parts: String[] */
   const parts = [];
-  /** var i: Number */
-  for (var i = 0; i < 400000; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 400000; i++) {
     /** const ip: String */
     const ip = `10.${Math.floor(rand() * 256)}.${Math.floor(rand() * 256)}.${Math.floor(rand() * 256)}`;
     /** const path: String */
@@ -73,20 +73,20 @@ function main() {
   const statusCounts = [];
   /** const latencyBuckets: Number[] */
   const latencyBuckets = [];
-  /** var i: Number */
-  for (var i = 0; i < 600; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 600; i++) {
     statusCounts.push(0);
   }
-  /** var i: Number */
-  for (var i = 0; i < 2001; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 2001; i++) {
     latencyBuckets.push(0);
   }
   /** const pathHits: Number[] */
   const pathHits = [];
   /** const pathBytes: Number[] */
   const pathBytes = [];
-  /** var i: Number */
-  for (var i = 0; i < PATHS.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < PATHS.length; i++) {
     pathHits.push(0);
     pathBytes.push(0);
   }
@@ -134,16 +134,16 @@ function main() {
   lines.push(`bytes served: ${totalBytes}`);
   lines.push(`2xx ${statusCounts[200]}  3xx ${statusCounts[301] + statusCounts[304]}  4xx ${statusCounts[404]}  5xx ${statusCounts[500]}`);
   lines.push(`latency p50 ${percentile(latencyBuckets, lineCount, 0.5)}ms  p90 ${percentile(latencyBuckets, lineCount, 0.9)}ms  p99 ${percentile(latencyBuckets, lineCount, 0.99)}ms`);
-  /** var i: Number */
-  for (var i = 0; i < PATHS.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < PATHS.length; i++) {
     lines.push(`${PATHS[i]}: ${pathHits[i]} hits, ${pathBytes[i]} bytes`);
   }
   return lines.join("\n");
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

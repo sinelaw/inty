@@ -46,8 +46,8 @@ function nearestSphere(orig, dir) {
   /** let best: Number */
   let best = INF;
   hitIndex = -1;
-  /** var i: Number */
-  for (var i = 0; i < spheres.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < spheres.length; i++) {
     /** const s: {center: {x: Number, y: Number, z: Number}, color: {x: Number, y: Number, z: Number}, radius: Number, reflect: Number} */
     const s = spheres[i];
     /** const oc: {x: Number, y: Number, z: Number} */
@@ -172,10 +172,10 @@ function main() {
   let checksum = 0;
   /** const samples: String[] */
   const samples = [];
-  /** var y: Number */
-  for (var y = 0; y < HEIGHT; y++) {
-    /** var x: Number */
-    for (var x = 0; x < WIDTH; x++) {
+  /** let y: Number */
+  for (let y = 0; y < HEIGHT; y++) {
+    /** let x: Number */
+    for (let x = 0; x < WIDTH; x++) {
       /** const dx: Number */
       const dx = (((x + 0.5) / WIDTH) - 0.5) * 1.6;
       /** const dy: Number */
@@ -200,8 +200,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

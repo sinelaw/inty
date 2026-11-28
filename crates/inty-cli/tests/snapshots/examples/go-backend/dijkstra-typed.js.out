@@ -18,8 +18,8 @@ const offsetList = [];
 const targetList = [];
 /** const weightList: Number[] */
 const weightList = [];
-/** var v: Number */
-for (var v = 0; v < V; v++) {
+/** let v: Number */
+for (let v = 0; v < V; v++) {
   offsetList.push(targetList.length);
   /** const x: Number */
   const x = v % N;
@@ -127,8 +127,8 @@ function shortestPaths(source, dist) {
   const heapKey = [];
   /** const heapVal: Number[] */
   const heapVal = [];
-  /** var v: Number */
-  for (var v = 0; v < V; v++) {
+  /** let v: Number */
+  for (let v = 0; v < V; v++) {
     dist[v] = Infinity;
   }
   dist[source] = 0;
@@ -144,8 +144,8 @@ function shortestPaths(source, dist) {
       continue;
     }
     settled++;
-    /** var e: Number */
-    for (var e = offsets[u]; e < offsets[u + 1]; e++) {
+    /** let e: Number */
+    for (let e = offsets[u]; e < offsets[u + 1]; e++) {
       /** const v: Number */
       const v = targets[e];
       /** const nd: Number */
@@ -164,8 +164,8 @@ function main() {
   const lines = [];
   /** const dist: Number[] */
   const dist = [];
-  /** var v: Number */
-  for (var v = 0; v < V; v++) {
+  /** let v: Number */
+  for (let v = 0; v < V; v++) {
     dist.push(0);
   }
   /** const sources: Number[] */
@@ -178,8 +178,8 @@ function main() {
     let far = 0;
     /** let sum: Number */
     let sum = 0;
-    /** var v: Number */
-    for (var v = 0; v < V; v++) {
+    /** let v: Number */
+    for (let v = 0; v < V; v++) {
       far = Math.max(far, dist[v]);
       sum += dist[v];
     }
@@ -189,8 +189,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

@@ -5,16 +5,16 @@ exit: 0
 function histogram(xs, buckets) {
   /** const h: Int32Array */
   const h = new Int32Array(buckets);
-  /** var i: Number */
-  for (var i = 0; i < xs.length; i++) h[xs[i] % buckets] += 1;
+  /** let i: Number */
+  for (let i = 0; i < xs.length; i++) h[xs[i] % buckets] += 1;
   return h;
 }
 /** const h: Int32Array */
 const h = histogram([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 4);
 /** let line: String */
 let line = "";
-/** var i: Number */
-for (var i = 0; i < h.length; i++) line = (line + String(h[i])) + " ";
+/** let i: Number */
+for (let i = 0; i < h.length; i++) line = (line + String(h[i])) + " ";
 console.log(line);
 /** const w: Int32Array */
 const w = new Int32Array(3);

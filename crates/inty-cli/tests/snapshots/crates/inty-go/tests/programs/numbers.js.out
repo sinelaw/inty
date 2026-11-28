@@ -46,8 +46,8 @@ console.log((((prod * 2) + (3 * prod)) + (prod * factor)) + (prod * (-1)));
 function halveEvens(xs) {
   /** let total: Number */
   let total = 0;
-  /** var i: Number */
-  for (var i = 0; i < xs.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < xs.length; i++) {
     /** const x: Number */
     const x = xs[i];
     if ((x % 2) === 0) {

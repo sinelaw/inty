@@ -27,8 +27,8 @@ alias.push(point(0, 0));
 console.log(pts.length);
 /** const grid: Number[][] */
 const grid = [];
-/** var i: Number */
-for (var i = 0; i < 3; i++) {
+/** let i: Number */
+for (let i = 0; i < 3; i++) {
   grid.push([i, i * 2, i * 3]);
 }
 console.log(grid[2][1]);

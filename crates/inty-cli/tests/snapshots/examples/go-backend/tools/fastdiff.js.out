@@ -123,10 +123,10 @@ function diff_bisect_(text1, text2) {
   let k2start = 0;
   /** let k2end: Number */
   let k2end = 0;
-  /** var d: Number */
-  for (var d = 0; d < max_d; d++) {
-    /** var k1: Number */
-    for (var k1 = (-d) + k1start; k1 <= (d - k1end); k1 += 2) {
+  /** let d: Number */
+  for (let d = 0; d < max_d; d++) {
+    /** let k1: Number */
+    for (let k1 = (-d) + k1start; k1 <= (d - k1end); k1 += 2) {
       /** const k1_offset: Number */
       const k1_offset = v_offset + k1;
       /** let x1: Number */
@@ -159,8 +159,8 @@ function diff_bisect_(text1, text2) {
         }
       }
     }
-    /** var k2: Number */
-    for (var k2 = (-d) + k2start; k2 <= (d - k2end); k2 += 2) {
+    /** let k2: Number */
+    for (let k2 = (-d) + k2start; k2 <= (d - k2end); k2 += 2) {
       /** const k2_offset: Number */
       const k2_offset = v_offset + k2;
       /** let x2: Number */
@@ -792,8 +792,8 @@ function jsonString(s) {
   const out = ["\""];
   /** let start: Number */
   let start = 0;
-  /** var i: Number */
-  for (var i = 0; i < s.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < s.length; i++) {
     /** const c: Number */
     const c = s.charCodeAt(i);
     if (((c >= 32) && (c !== 34)) && (c !== 92)) continue;
@@ -819,8 +819,8 @@ function main() {
   const files = [];
   /** let cleanup: Boolean */
   let cleanup = false;
-  /** var i: Number */
-  for (var i = 0; i < args.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < args.length; i++) {
     /** const a: String */
     const a = args[i];
     if (a === "--cleanup") cleanup = true; else if (a.startsWith("-") && (a !== "-")) usage("unknown option " + a); else files.push(a);
@@ -840,8 +840,8 @@ function main() {
   let inserted = 0;
   /** let edits: Number */
   let edits = 0;
-  /** var i: Number */
-  for (var i = 0; i < diffs.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < diffs.length; i++) {
     /** const d: {op: Number, text: String} */
     const d = diffs[i];
     if (d.op === DIFF_EQUAL) equal += d.text.length; else {
@@ -851,8 +851,8 @@ function main() {
   }
   /** const out: String[] */
   const out = [((((((((("ops " + String(diffs.length)) + ", edits ") + String(edits)) + ", equal ") + String(equal)) + ", deleted ") + String(deleted)) + ", inserted ") + String(inserted)) + "\n"];
-  /** var i: Number */
-  for (var i = 0; i < diffs.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < diffs.length; i++) {
     /** const d: {op: Number, text: String} */
     const d = diffs[i];
     /** const sign: String */

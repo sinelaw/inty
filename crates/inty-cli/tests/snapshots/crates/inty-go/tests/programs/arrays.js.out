@@ -35,12 +35,12 @@ s.unshift("z");
 console.log(s.join(""));
 /** const big: Number[] */
 const big = [];
-/** var i: Number */
-for (var i = 0; i < 100000; i++) big.push(i % 7);
+/** let i: Number */
+for (let i = 0; i < 100000; i++) big.push(i % 7);
 /** let sum: Number */
 let sum = 0;
-/** var i: Number */
-for (var i = 0; i < big.length; i++) sum += big[i];
+/** let i: Number */
+for (let i = 0; i < big.length; i++) sum += big[i];
 console.log((String(big.length) + " ") + String(sum));
 /** const n: Number[] */
 const n = [];

@@ -19,22 +19,22 @@ function simulate(n, steps) {
   const pos = [];
   /** const vel: {x: Number, y: Number}[] */
   const vel = [];
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     pos.push(vec(i, -i));
     vel.push(vec(1 + (i / n), 0.5 - (i / n)));
   }
-  /** var s: Number */
-  for (var s = 0; s < steps; s++) {
-    /** var i: Number */
-    for (var i = 0; i < n; i++) {
+  /** let s: Number */
+  for (let s = 0; s < steps; s++) {
+    /** let i: Number */
+    for (let i = 0; i < n; i++) {
       pos[i] = add(pos[i], scale(vel[i], 0.01));
     }
   }
   /** let sum: Number */
   let sum = 0;
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     sum += pos[i].x + pos[i].y;
   }
   return sum;
@@ -45,8 +45,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

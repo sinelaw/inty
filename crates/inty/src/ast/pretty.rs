@@ -937,7 +937,8 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             if let Some(ForInit::VarDecl(decls)) = init {
                 for decl in decls.iter() {
                     if let Some(ann) = &decl.type_annotation {
-                        writeln!(w, "/** var {}: {} */", decl.name, ann.content)?;
+                        let kind = loop_kind(decl.kind);
+                        writeln!(w, "/** {} {}: {} */", kind, decl.name, ann.content)?;
                         write!(w, "{}", ind)?;
                     }
                 }
@@ -950,8 +951,10 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
                             if j > 0 {
                                 write!(w, ", ")?;
                             }
+                            // As written: a `let` binds a fresh variable
+                            // per iteration, a `var` one for the function.
                             if j == 0 {
-                                write!(w, "var ")?;
+                                write!(w, "{} ", loop_kind(decl.kind))?;
                             }
                             write!(w, "{}", decl.name)?;
                             if let Some(init) = &decl.init {
@@ -1249,7 +1252,7 @@ fn generator_body(body: &Stmt) -> (bool, &Stmt) {
     (false, body)
 }
 
-/// A `for … in` / `for … of` declaration's keyword.
+/// A loop's declaration's keyword (`for (let …;;)`, `for (const … of …)`).
 fn loop_kind(kind: VarKind) -> &'static str {
     match kind {
         VarKind::Var => "var",

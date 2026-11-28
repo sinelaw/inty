@@ -23,8 +23,8 @@ function offsetMomentum(bodies) {
   let py = 0;
   /** let pz: Number */
   let pz = 0;
-  /** var i: Number */
-  for (var i = 0; i < bodies.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < bodies.length; i++) {
     const b = bodies[i];
     px += b.vx * b.mass;
     py += b.vy * b.mass;
@@ -39,11 +39,11 @@ function offsetMomentum(bodies) {
 function advance(bodies, dt) {
   /** const n: Number */
   const n = bodies.length;
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     const bi = bodies[i];
-    /** var j: Number */
-    for (var j = i + 1; j < n; j++) {
+    /** let j: Number */
+    for (let j = i + 1; j < n; j++) {
       const bj = bodies[j];
       /** const dx: Number */
       const dx = bi.x - bj.x;
@@ -63,8 +63,8 @@ function advance(bodies, dt) {
       bj.vz += (dz * bi.mass) * mag;
     }
   }
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     const b = bodies[i];
     b.x += dt * b.vx;
     b.y += dt * b.vy;
@@ -77,12 +77,12 @@ function energy(bodies) {
   let e = 0;
   /** const n: Number */
   const n = bodies.length;
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     const bi = bodies[i];
     e += (0.5 * bi.mass) * (((bi.vx * bi.vx) + (bi.vy * bi.vy)) + (bi.vz * bi.vz));
-    /** var j: Number */
-    for (var j = i + 1; j < n; j++) {
+    /** let j: Number */
+    for (let j = i + 1; j < n; j++) {
       const bj = bodies[j];
       /** const dx: Number */
       const dx = bi.x - bj.x;
@@ -103,8 +103,8 @@ function main() {
   const bodies = makeBodies();
   offsetMomentum(bodies);
   lines.push(energy(bodies));
-  /** var step: Number */
-  for (var step = 0; step < 5000000; step++) {
+  /** let step: Number */
+  for (let step = 0; step < 5000000; step++) {
     advance(bodies, 0.01);
   }
   lines.push(energy(bodies));
@@ -112,8 +112,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

@@ -40,8 +40,8 @@ function mapAll(xs, f) {
 }
 function foldl(xs, f, acc) {
   let result = acc;
-  /** var i: Number */
-  for (var i = 0; i < xs.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < xs.length; i++) {
     result = f(result, xs[i]);
   }
   return result;

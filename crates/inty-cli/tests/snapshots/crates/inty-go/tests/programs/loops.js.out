@@ -5,8 +5,8 @@ exit: 0
 const xs = [1];
 /** let s: Number */
 let s = 0;
-/** var i: Number */
-for (var i = 0; i < 5; i++) {
+/** let i: Number */
+for (let i = 0; i < 5; i++) {
   xs[xs.length] = i * 10;
   s += xs[xs.length - 1];
 }
@@ -15,8 +15,8 @@ console.log(`${xs.length} ${s}`);
 const a = [1, 2];
 /** const b: Number[] */
 const b = a;
-/** var i: Number */
-for (var i = 0; i < 4; i++) {
+/** let i: Number */
+for (let i = 0; i < 4; i++) {
   a[a.length] = i;
   b[0] = b[0] + a.length;
 }
@@ -27,8 +27,8 @@ const holder = {items: [7]};
 const items = holder.items;
 /** let t: Number */
 let t = 0;
-/** var i: Number */
-for (var i = 0; i < 3; i++) {
+/** let i: Number */
+for (let i = 0; i < 3; i++) {
   holder.items[holder.items.length] = i;
   t += items[items.length - 1] + items.length;
 }
@@ -41,8 +41,8 @@ function regrow() {
 }
 /** let lens: Number */
 let lens = 0;
-/** var i: Number */
-for (var i = 0; i < 3; i++) {
+/** let i: Number */
+for (let i = 0; i < 3; i++) {
   regrow();
   grid[0] = i;
   lens += grid.length + grid[0];
@@ -54,8 +54,8 @@ const counts = new Int32Array(4);
 function bucket(v) {
   return v % 4;
 }
-/** var i: Number */
-for (var i = 0; i < 10; i++) {
+/** let i: Number */
+for (let i = 0; i < 10; i++) {
   counts[bucket(i)] += 1;
 }
 console.log(`${counts[0]} ${counts[1]} ${counts[2]} ${counts[3]}`);
@@ -63,10 +63,10 @@ console.log(`${counts[0]} ${counts[1]} ${counts[2]} ${counts[3]}`);
 const m = [3, 1, 4, 1, 5, 9, 2, 6];
 /** let found: Number */
 let found = -1;
-outer: /** var i: Number */
-for (var i = 0; i < m.length; i++) {
-  /** var j: Number */
-  for (var j = i + 1; j < m.length; j++) {
+outer: /** let i: Number */
+for (let i = 0; i < m.length; i++) {
+  /** let j: Number */
+  for (let j = i + 1; j < m.length; j++) {
     if ((m[i] + m[j]) === 11) {
       found = (i * 10) + j;
       break outer;
@@ -91,8 +91,8 @@ do {
 console.log(`${w[0]} ${w[1]} ${w[2]} ${w[3]} ${w[4]}`);
 /** const g: Number[] */
 const g = [1, 2, 3];
-/** var r: Number */
-for (var r = 0; r < 2; r++) {
+/** let r: Number */
+for (let r = 0; r < 2; r++) {
   /** let j: Number */
   let j = 1;
   /** const x: Number */

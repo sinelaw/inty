@@ -175,15 +175,15 @@ function main() {
   const stack = [];
   /** const vars: Number[] */
   const vars = [];
-  /** var i: Number */
-  for (var i = 0; i < 16; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 16; i++) {
     stack.push(0);
     vars.push(0);
   }
   /** let steps: Number */
   let steps = 0;
-  /** var round: Number */
-  for (var round = 0; round < 1; round++) {
+  /** let round: Number */
+  for (let round = 0; round < 1; round++) {
     steps += run(code, stack, vars);
   }
   lines.push(`primes below ${LIMIT}: ${vars[1]} (${steps} instructions executed)`);
@@ -191,8 +191,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

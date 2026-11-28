@@ -5,12 +5,12 @@ exit: 0
 function mandelbrot(size, maxIter) {
   /** let inside: Number */
   let inside = 0;
-  /** var py: Number */
-  for (var py = 0; py < size; py++) {
+  /** let py: Number */
+  for (let py = 0; py < size; py++) {
     /** const ci: Number */
     const ci = ((2 * py) / size) - 1;
-    /** var px: Number */
-    for (var px = 0; px < size; px++) {
+    /** let px: Number */
+    for (let px = 0; px < size; px++) {
       /** const cr: Number */
       const cr = ((2 * px) / size) - 1.5;
       /** let zr: Number */
@@ -39,8 +39,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

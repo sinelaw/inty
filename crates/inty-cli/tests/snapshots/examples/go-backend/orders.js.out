@@ -36,8 +36,8 @@ function lineTotal(o) {
 function zeros(n) {
   /** const xs: Number[] */
   const xs = [];
-  /** var i: Number */
-  for (var i = 0; i < n; i++) {
+  /** let i: Number */
+  for (let i = 0; i < n; i++) {
     xs.push(0);
   }
   return xs;
@@ -49,8 +49,8 @@ function main() {
   const lines = [];
   /** const orders: {category: Number, customer: Number, discount: Number, id: Number, qty: Number, refunded: Boolean, region: Number, unitPrice: Number}[] */
   const orders = [];
-  /** var i: Number */
-  for (var i = 0; i < 1000000; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 1000000; i++) {
     orders.push(makeOrder(i));
   }
   /** const valid: {category: Number, customer: Number, discount: Number, id: Number, qty: Number, refunded: Boolean, region: Number, unitPrice: Number}[] */
@@ -67,8 +67,8 @@ function main() {
   const perCustomer = zeros(CUSTOMERS);
   /** let revenue: Number */
   let revenue = 0;
-  /** var i: Number */
-  for (var i = 0; i < valid.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < valid.length; i++) {
     /** const o: {category: Number, customer: Number, discount: Number, id: Number, qty: Number, refunded: Boolean, region: Number, unitPrice: Number} */
     const o = valid[i];
     /** const t: Number */
@@ -79,12 +79,12 @@ function main() {
   }
   /** const top: Number[] */
   const top = [];
-  /** var k: Number */
-  for (var k = 0; k < 5; k++) {
+  /** let k: Number */
+  for (let k = 0; k < 5; k++) {
     /** let best: Number */
     let best = -1;
-    /** var c: Number */
-    for (var c = 0; c < CUSTOMERS; c++) {
+    /** let c: Number */
+    for (let c = 0; c < CUSTOMERS; c++) {
       if ((top.indexOf(c) === (-1)) && ((best === (-1)) || (perCustomer[c] > perCustomer[best]))) {
         best = c;
       }
@@ -93,12 +93,12 @@ function main() {
   }
   lines.push(`orders: ${orders.length}, valid: ${valid.length}`);
   lines.push(`revenue: ${Math.round(revenue)}`);
-  /** var r: Number */
-  for (var r = 0; r < REGIONS.length; r++) {
+  /** let r: Number */
+  for (let r = 0; r < REGIONS.length; r++) {
     /** let best: Number */
     let best = 0;
-    /** var c: Number */
-    for (var c = 1; c < CATEGORIES.length; c++) {
+    /** let c: Number */
+    for (let c = 1; c < CATEGORIES.length; c++) {
       if (cube[(r * CATEGORIES.length) + c] > cube[(r * CATEGORIES.length) + best]) {
         best = c;
       }
@@ -110,8 +110,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

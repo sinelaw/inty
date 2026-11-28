@@ -16,8 +16,8 @@ function randomWord() {
   const len = 4 + Math.floor(rand() * 8);
   /** let w: String */
   let w = "";
-  /** var i: Number */
-  for (var i = 0; i < len; i++) {
+  /** let i: Number */
+  for (let i = 0; i < len; i++) {
     /** const r: Number */
     const r = rand();
     w += LETTERS[Math.floor((r * r) * LETTERS.length)];
@@ -30,17 +30,17 @@ function levenshtein(a, b, prev, cur) {
   const n = a.length;
   /** const m: Number */
   const m = b.length;
-  /** var j: Number */
-  for (var j = 0; j <= m; j++) {
+  /** let j: Number */
+  for (let j = 0; j <= m; j++) {
     prev[j] = j;
   }
-  /** var i: Number */
-  for (var i = 1; i <= n; i++) {
+  /** let i: Number */
+  for (let i = 1; i <= n; i++) {
     cur[0] = i;
     /** const ca: Number */
     const ca = a.charCodeAt(i - 1);
-    /** var j: Number */
-    for (var j = 1; j <= m; j++) {
+    /** let j: Number */
+    for (let j = 1; j <= m; j++) {
       /** const cost: Number */
       const cost = (ca === b.charCodeAt(j - 1)) ? 0 : 1;
       /** const del: Number */
@@ -51,8 +51,8 @@ function levenshtein(a, b, prev, cur) {
       const sub = prev[j - 1] + cost;
       cur[j] = Math.min(Math.min(del, ins), sub);
     }
-    /** var j: Number */
-    for (var j = 0; j <= m; j++) {
+    /** let j: Number */
+    for (let j = 0; j <= m; j++) {
       prev[j] = cur[j];
     }
   }
@@ -65,22 +65,22 @@ function main() {
   const lines = [];
   /** const dictionary: String[] */
   const dictionary = [];
-  /** var i: Number */
-  for (var i = 0; i < 20000; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 20000; i++) {
     dictionary.push(randomWord());
   }
   /** const queries: String[] */
   const queries = [];
-  /** var i: Number */
-  for (var i = 0; i < 60; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 60; i++) {
     queries.push(randomWord());
   }
   /** const prev: Number[] */
   const prev = [];
   /** const cur: Number[] */
   const cur = [];
-  /** var i: Number */
-  for (var i = 0; i < 64; i++) {
+  /** let i: Number */
+  for (let i = 0; i < 64; i++) {
     prev.push(0);
     cur.push(0);
   }
@@ -116,8 +116,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

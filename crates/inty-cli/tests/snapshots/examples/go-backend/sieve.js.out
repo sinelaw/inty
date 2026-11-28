@@ -5,18 +5,18 @@ exit: 0
 function sieve(n) {
   /** const composite: Boolean[] */
   const composite = [];
-  /** var i: Number */
-  for (var i = 0; i <= n; i++) {
+  /** let i: Number */
+  for (let i = 0; i <= n; i++) {
     composite.push(false);
   }
   /** let count: Number */
   let count = 0;
-  /** var i: Number */
-  for (var i = 2; i <= n; i++) {
+  /** let i: Number */
+  for (let i = 2; i <= n; i++) {
     if (!composite[i]) {
       count++;
-      /** var j: Number */
-      for (var j = i * i; j <= n; j += i) {
+      /** let j: Number */
+      for (let j = i * i; j <= n; j += i) {
         composite[j] = true;
       }
     }
@@ -29,8 +29,8 @@ function main() {
   const lines = [];
   /** let total: Number */
   let total = 0;
-  /** var round: Number */
-  for (var round = 0; round < 10; round++) {
+  /** let round: Number */
+  for (let round = 0; round < 10; round++) {
     total += sieve(2000000);
   }
   lines.push(total);
@@ -38,8 +38,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();

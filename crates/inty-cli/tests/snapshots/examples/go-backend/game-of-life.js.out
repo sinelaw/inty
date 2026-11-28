@@ -16,22 +16,22 @@ function random() {
 function makeGrid() {
   /** const g: Boolean[] */
   const g = [];
-  /** var i: Number */
-  for (var i = 0; i < (W * H); i++) {
+  /** let i: Number */
+  for (let i = 0; i < (W * H); i++) {
     g.push(false);
   }
   return g;
 }
 /** function step<a, b, c, d, e, f, g, h, i, j> where Indexable a Number b, Testable b, Indexable a Number c, Testable c, Indexable a Number d, Testable d, Indexable a Number e, Testable e, Indexable a Number f, Testable f, Indexable a Number g, Testable g, Indexable a Number h, Testable h, Indexable a Number i, Testable i, Indexable a Number Boolean, Indexable j Number Boolean, IndexWrite j => (a, j) => Undefined */
 function step(cur, next) {
-  /** var y: Number */
-  for (var y = 0; y < H; y++) {
+  /** let y: Number */
+  for (let y = 0; y < H; y++) {
     /** const up: Number */
     const up = (y === 0) ? H - 1 : y - 1;
     /** const down: Number */
     const down = (y === (H - 1)) ? 0 : y + 1;
-    /** var x: Number */
-    for (var x = 0; x < W; x++) {
+    /** let x: Number */
+    for (let x = 0; x < W; x++) {
       /** const left: Number */
       const left = (x === 0) ? W - 1 : x - 1;
       /** const right: Number */
@@ -56,8 +56,8 @@ function step(cur, next) {
 function population(g) {
   /** let count: Number */
   let count = 0;
-  /** var i: Number */
-  for (var i = 0; i < g.length; i++) {
+  /** let i: Number */
+  for (let i = 0; i < g.length; i++) {
     if (g[i]) count++;
   }
   return count;
@@ -71,12 +71,12 @@ function main() {
   let a = makeGrid();
   /** let b: Boolean[] */
   let b = makeGrid();
-  /** var i: Number */
-  for (var i = 0; i < (W * H); i++) {
+  /** let i: Number */
+  for (let i = 0; i < (W * H); i++) {
     a[i] = random() < 0.3;
   }
-  /** var gen: Number */
-  for (var gen = 1; gen <= 50; gen++) {
+  /** let gen: Number */
+  for (let gen = 1; gen <= 50; gen++) {
     step(a, b);
     /** const t: Boolean[] */
     const t = a;
@@ -90,8 +90,8 @@ function main() {
 }
 /** let report: String */
 let report = "";
-/** var iteration: Number */
-for (var iteration = 0; iteration < 4; iteration++) {
+/** let iteration: Number */
+for (let iteration = 0; iteration < 4; iteration++) {
   /** const t0: Number */
   const t0 = performance.now();
   report = main();
