@@ -7157,3 +7157,20 @@ fn trying_the_identity_rule_reads_the_callee_once() {
     let shown = format!("{:?}", state.flatten_scheme(&scheme));
     assert_eq!(shown.matches("charCodeAt").count(), 1, "{shown}");
 }
+
+/// A function in a generator's parameter default is a function of its
+/// own, not the generator's body: `yield` in the generator is still its.
+#[test]
+fn a_function_in_a_generator_s_default_is_not_its_body() {
+    assert!(check_with_stdlib(
+        "function* g(cb = function () { return 1; }) { yield cb(); } const xs = [...g(() => 2)];",
+        &[]
+    )
+    .is_ok());
+    // (`yield` in the default's function is a name there, unbound.)
+    assert!(check_with_stdlib(
+        "function* g(cb = function () { return yield; }) { yield cb(); }",
+        &[]
+    )
+    .is_err());
+}

@@ -1997,6 +1997,7 @@ impl Parser {
             // async context so `await` inside this body is legal.
             self.next_fn_is_async = true;
         }
+        self.next_fn_is_generator = generator;
         let body_block = self.parse_function_body_block()?;
         let body = Box::new(Self::prepend_param_destructuring(body_block, prefix));
         let body = if is_async {
@@ -2189,6 +2190,7 @@ impl Parser {
         let (params, prefix) = self.parse_parameters_with_prefix()?;
         self.expect(&Token::RParen)?;
 
+        self.next_fn_is_generator = generator;
         let body = Box::new(Self::prepend_param_destructuring(
             self.parse_function_body_block()?,
             prefix,
@@ -2353,9 +2355,10 @@ impl Parser {
         result
     }
 
-    /// After `function`: a `*` makes it a generator, whose body is parsed
-    /// next (see [`Self::wrap_generator_body`]). An `async` one isn't
-    /// taken.
+    /// After `function`: a `*` makes it a generator (see
+    /// [`Self::wrap_generator_body`]). An `async` one isn't taken. The
+    /// caller says so (`next_fn_is_generator`) right before the body, not
+    /// here: a function in a parameter's default is parsed in between.
     fn parse_generator_star(&mut self) -> Result<bool> {
         if !self.check(&Token::Star) {
             return Ok(false);
@@ -2369,7 +2372,6 @@ impl Parser {
             }
             .into());
         }
-        self.next_fn_is_generator = true;
         Ok(true)
     }
 
@@ -4244,6 +4246,7 @@ impl Parser {
         let (params, prefix) = self.parse_parameters_with_prefix()?;
         self.expect(&Token::RParen)?;
 
+        self.next_fn_is_generator = generator;
         let body = Box::new(Self::prepend_param_destructuring(
             self.parse_function_body_block()?,
             prefix,
