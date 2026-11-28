@@ -355,7 +355,10 @@ fn decode_takes_any_buffer_source() {
     ok("function f(b) { const s = new TextDecoder().decode(b); return b.subarray(0, 1); }");
     ok("async function f(res) { return new TextDecoder().decode(await res.arrayBuffer()); }");
     bad("const s = new TextDecoder().decode(\"x\");", "BufferSource");
-    bad("const s = new TextDecoder().decode([1, 2]);", "BufferSource");
+    bad(
+        "const s = new TextDecoder().decode([1, 2]);",
+        "BufferSource",
+    );
 }
 
 /// `new T(x)` of a typed array takes a union of buffer kinds, and a value
@@ -363,16 +366,20 @@ fn decode_takes_any_buffer_source() {
 /// length).
 #[test]
 fn a_typed_array_of_a_union_or_a_byte_length_reader() {
-    ok("/** function f(b: ArrayBuffer | Uint8Array) => Uint8Array */\n\
-        function f(b) { return new Uint8Array(b); }");
+    ok(
+        "/** function f(b: ArrayBuffer | Uint8Array) => Uint8Array */\n\
+        function f(b) { return new Uint8Array(b); }",
+    );
     bad(
         "/** function f(b: ArrayBuffer | String) => Uint8Array */\n\
          function f(b) { return new Uint8Array(b); }",
         "String",
     );
-    ok("function f(b) { const n = b.byteLength; return new Uint8Array(b); }\n\
+    ok(
+        "function f(b) { const n = b.byteLength; return new Uint8Array(b); }\n\
         const u = f(new ArrayBuffer(4));\n\
-        const v = f(new Uint8Array(2));");
+        const v = f(new Uint8Array(2));",
+    );
     bad(
         "function f(b) { const n = b.byteLength; return new Uint8Array(b); }\n\
          const u = f(\"s\");",
