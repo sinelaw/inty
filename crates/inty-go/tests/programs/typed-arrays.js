@@ -72,3 +72,13 @@ c8[3] = 2.5;
 c8[4] = 0.4;
 console.log(String(c8[0]) + " " + String(c8[1]) + " " + String(c8[2]) + " " + String(c8[3]) + " " + String(c8[4]));
 console.log(new Float32Array(3).length + Uint32Array.from([1, 2]).length);
+// `T.from` stores each number as a store does: clamped, or its low bits
+// (ToInt32 first: a float out of an integer's range included).
+const clampedFrom = Uint8ClampedArray.from([300, -5, 2, 2.5, 3.5]);
+console.log(String(clampedFrom[0]) + " " + String(clampedFrom[1]) + " " + String(clampedFrom[2]) + " " + String(clampedFrom[3]) + " " + String(clampedFrom[4]));
+const wrappedFrom = Int8Array.from([200, -129, 3]);
+console.log(String(wrappedFrom[0]) + " " + String(wrappedFrom[1]) + " " + String(wrappedFrom[2]));
+const lowBits = Uint8Array.from([256.7, -1.5, 1e10]);
+console.log(String(lowBits[0]) + " " + String(lowBits[1]) + " " + String(lowBits[2]));
+const u32From = Uint32Array.from([-1, 4294967297.5]);
+console.log(String(u32From[0]) + " " + String(u32From[1]));

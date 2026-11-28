@@ -339,10 +339,26 @@ func intyTypedNew[E intyTypedElem](n int) *[]E {
 	return &s
 }
 
-func intyTypedFrom[E intyTypedElem, S int | float64](xs *[]S) *[]E {
+// intyTypedFrom is `T.from(xs)`: each number stored as a store into the
+// array does (a float kind takes it as it is; an integer kind its low
+// bits, ToInt32 first, since Go's float-to-integer conversion of a value
+// out of range is implementation-defined; a Uint8ClampedArray, `clamp`,
+// clamps it).
+func intyTypedFrom[E intyTypedElem, S int | float64](xs *[]S, clamp bool) *[]E {
 	s := make([]E, len(*xs))
+	var zero E
+	_, f64 := any(zero).(float64)
+	_, f32 := any(zero).(float32)
 	for i, v := range *xs {
-		s[i] = E(v)
+		f := float64(v)
+		switch {
+		case f64 || f32:
+			s[i] = E(f)
+		case clamp:
+			s[i] = E(intyClampU8(f))
+		default:
+			s[i] = E(intyToInt32(f))
+		}
 	}
 	return &s
 }

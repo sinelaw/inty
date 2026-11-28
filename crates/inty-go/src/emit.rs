@@ -3427,7 +3427,13 @@ impl<'a> Emitter<'a> {
                     (self.typed_constructor(name), property.as_str(), args)
                 {
                     let xs = self.expr(xs)?;
-                    return Ok(format!("intyTypedFrom[{}]({})", typed_elem(k), xs));
+                    let clamp = k == TypedArrayKind::Uint8Clamped;
+                    return Ok(format!(
+                        "intyTypedFrom[{}]({}, {})",
+                        typed_elem(k),
+                        xs,
+                        clamp
+                    ));
                 }
                 if let Some(s) = self.builtin_static(name, property, args, span, stmt)? {
                     return Ok(s);
