@@ -90,6 +90,13 @@ fn exports_something(source: &str) -> bool {
         .any(|l| l.trim_start().starts_with("export "))
 }
 
+/// `text` with each `\r\n` read as `\n`: what a snapshot holds doesn't
+/// depend on how its file (or its program's) was checked out (see
+/// `.gitattributes`).
+fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
 /// What the snapshot of `program` holds.
 fn render(program: &str) -> String {
     let source = std::fs::read_to_string(corpus::root().join(program)).unwrap();
@@ -99,7 +106,7 @@ fn render(program: &str) -> String {
         out.push('\n');
         section(&mut out, &["declarations", program]);
     }
-    out
+    lf(&out)
 }
 
 fn snapshot_path(program: &str) -> PathBuf {
@@ -169,12 +176,12 @@ fn output_matches_snapshots() {
         let path = snapshot_path(program);
         if bless {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            if std::fs::read_to_string(&path).ok().as_ref() != Some(actual) {
+            if std::fs::read_to_string(&path).ok().map(|s| lf(&s)).as_ref() != Some(actual) {
                 std::fs::write(&path, actual).unwrap();
             }
             continue;
         }
-        match std::fs::read_to_string(&path) {
+        match std::fs::read_to_string(&path).map(|s| lf(&s)) {
             Err(_) => problems.push(format!("== {program}: no snapshot ({})", path.display())),
             Ok(expected) if &expected != actual => problems.push(format!(
                 "== {program}: differs from its snapshot\n{}",
