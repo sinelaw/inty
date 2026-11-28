@@ -261,6 +261,20 @@ unterminated-comment error.
 
 ### Fixes
 
+- A `for` loop's test narrows, in its body and update, a binding written
+  only by the update (`for (let o = first(); o !== null; o = next(o))`).
+- `a ?? b` of two types that don't join is their union, as `||`'s result
+  is: `xs.at(0) ?? null` is `T | Null`.
+- An object literal that leaves out an optional field of the record it is
+  checked against is checked field by field (`props: {}` fits a
+  `Dict<String>` field beside an absent `keep?`).
+- A literal passed to a member of `this` in a method, before the object
+  has its members, is checked against the member's parameter as at a
+  call of a known method.
+- Inside a class, its own type (named in an annotation in it) is its
+  instance: `this` is one. A declaration whose annotations name a class
+  is inferred after it.
+- The printed program keeps a C-style `for` loop's `let`.
 - `/** method m(…) => R */` above a method is its annotation, as the
   `function` form is: it was read as a prose comment, so the method's
   parameters were left generic and its class took type arguments for
