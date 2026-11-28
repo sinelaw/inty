@@ -357,3 +357,27 @@ fn decode_takes_any_buffer_source() {
     bad("const s = new TextDecoder().decode(\"x\");", "BufferSource");
     bad("const s = new TextDecoder().decode([1, 2]);", "BufferSource");
 }
+
+/// `new T(x)` of a typed array takes a union of buffer kinds, and a value
+/// of a type not known yet whose `byteLength` is read is a buffer (not a
+/// length).
+#[test]
+fn a_typed_array_of_a_union_or_a_byte_length_reader() {
+    ok("/** function f(b: ArrayBuffer | Uint8Array) => Uint8Array */\n\
+        function f(b) { return new Uint8Array(b); }");
+    bad(
+        "/** function f(b: ArrayBuffer | String) => Uint8Array */\n\
+         function f(b) { return new Uint8Array(b); }",
+        "String",
+    );
+    ok("function f(b) { const n = b.byteLength; return new Uint8Array(b); }\n\
+        const u = f(new ArrayBuffer(4));\n\
+        const v = f(new Uint8Array(2));");
+    bad(
+        "function f(b) { const n = b.byteLength; return new Uint8Array(b); }\n\
+         const u = f(\"s\");",
+        "byteLength",
+    );
+    // Still a length when nothing says otherwise.
+    ok("function f(n) { return new Uint8Array(n); } const u = f(3);");
+}

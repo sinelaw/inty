@@ -1453,6 +1453,24 @@ impl InferState {
                     }
                     _ => false,
                 };
+            // A value of several buffer kinds (`ArrayBuffer | Uint8Array`,
+            // a typed array or a `Number[]` each): a copy or a view of
+            // each, so any of them.
+            if let Type::Union(members) = &head {
+                if self.all_typed_array_sources(span, members, &buffer)? {
+                    let ctor = Type::simple_func(vec![head.clone()], made);
+                    return self.apply_with_first_typed(env, &ctor, first, &source, rest, span);
+                }
+            }
+            // A value of a type not known yet whose `byteLength` is read
+            // is a buffer or a typed array, not a length: its own reads
+            // say what it must have, and it is taken as it is.
+            if let Type::Var(var @ TVarName::Flex(_)) = &head {
+                if rest.is_empty() && self.reads_field_of(var, "byteLength") {
+                    let ctor = Type::simple_func(vec![head.clone()], made);
+                    return self.apply_with_first_typed(env, &ctor, first, &source, rest, span);
+                }
+            }
             let ctor = if is_buffer {
                 let (p1, p2) = (self.fresh_pvar(), self.fresh_pvar());
                 Type::simple_func_with_params(
@@ -1473,6 +1491,42 @@ impl InferState {
             };
             self.apply_with_first_typed(env, &ctor, first, &source, rest, span)
         })())
+    }
+
+    /// Whether each of `members` (a union's) is what `new T(x)` takes as
+    /// one argument besides a length: an `ArrayBuffer` (`buffer`), a typed
+    /// array, or an array of numbers (whose elements are made `Number`).
+    fn all_typed_array_sources(
+        &mut self,
+        span: Span,
+        members: &[Type],
+        buffer: &Type,
+    ) -> InferResult<bool> {
+        for m in members {
+            match (self.zonk_head(m), buffer) {
+                (Type::TypedArray(_), _) => {}
+                (Type::Named(id, _), Type::Named(b, _)) if id == *b => {}
+                (Type::Array(elem), _) => self.unify(span, &elem, &Type::Number)?,
+                _ => return Ok(false),
+            }
+        }
+        Ok(!members.is_empty())
+    }
+
+    /// Whether a pending constraint reads the field `name` of `var`
+    /// (`HasProp var name _`).
+    fn reads_field_of(&mut self, var: &TVarName, name: &str) -> bool {
+        let reads: Vec<Type> = self
+            .pending_constraints
+            .iter()
+            .filter_map(|c| match c.pred.as_has_prop() {
+                Some((recv, field, _)) if field == name => Some(recv.clone()),
+                _ => None,
+            })
+            .collect();
+        reads
+            .iter()
+            .any(|recv| matches!(self.zonk_head(recv), Type::Var(v) if &v == var))
     }
 
     /// What a method called on `receiver` sees as `this`. A nominal brand
