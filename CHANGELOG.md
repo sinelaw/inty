@@ -261,6 +261,18 @@ unterminated-comment error.
 
 ### Fixes
 
+- `/** method m(…) => R */` above a method is its annotation, as the
+  `function` form is: it was read as a prose comment, so the method's
+  parameters were left generic and its class took type arguments for
+  them.
+- A callback passed to a member of `this` in a method (`this.walk(…,
+  () => done)`) may take fewer parameters than the member passes, as at
+  any call: it fixed the member's type to the callback's, and the class
+  failed to check.
+- A class that fails to check (an error in a method) is unknown where it
+  is named, rather than a class generic in everything; the message for a
+  class named without its type arguments names the field or method each
+  is in.
 - A call of an identity function (`Object.freeze(x)`) is checked at what
   is expected only when its variable is made by the call and nothing else
   constrains it: `check(o)` reading `o.n`, a function iterating its
