@@ -1227,20 +1227,29 @@ impl InferState {
                 if let Some(expected) = expected {
                     self.unify(span, &iterator, expected)?;
                 }
-                self.generator_elements.push(element);
+                self.generator_elements.push((element.clone(), false));
                 let body = arguments
                     .first()
                     .map(|f| self.infer_expr(env, f))
                     .transpose();
-                self.generator_elements.pop();
+                let yielded = self.generator_elements.pop().is_some_and(|(_, y)| y);
                 body?;
+                // One that never yields gives nothing: its elements are of
+                // no type (`never`), not of any type a use picks.
+                // (An annotation that says what it would yield stands.)
+                let undecided = matches!(self.zonk_head(&element), Type::Var(TVarName::Flex(_)));
+                if !yielded && undecided {
+                    self.unify(span, &element, &Type::Union(Vec::new()))?;
+                }
                 return Ok(self.zonk_head_into(iterator));
             }
-            let element = self
-                .generator_elements
-                .last()
-                .cloned()
-                .unwrap_or_else(|| self.fresh_type_var());
+            let element = match self.generator_elements.last_mut() {
+                Some((element, yielded)) => {
+                    *yielded = true;
+                    element.clone()
+                }
+                None => self.fresh_type_var(),
+            };
             let element = self.zonk_head(&element);
             match (name, arguments) {
                 (_, []) => self.subsume(span, &Type::Undefined, &element)?,

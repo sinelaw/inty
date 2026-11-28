@@ -7049,8 +7049,8 @@ fn generators_give_an_iterator_of_what_they_yield() {
                for (const r of rows(3)) { if (r.n > 1) break; total += r.text.length; }\n\
                const all = [...nums()];\n\
                const ns = Array.from(rows(2), (r) => r.n);\n\
-               const step = nums().next();\n\
-               const v = step.done ? 0 : step.value;\n\
+               const step = nums().next().value;\n\
+               const v = step === undefined ? 0 : step;\n\
                class Tree {\n\
                  constructor() { this.kids = [\"a\"]; }\n\
                  *each() { for (const k of this.kids) yield k; }\n\
@@ -7156,6 +7156,33 @@ fn trying_the_identity_rule_reads_the_callee_once() {
     let scheme = env.lookup("code").unwrap().clone();
     let shown = format!("{:?}", state.flatten_scheme(&scheme));
     assert_eq!(shown.matches("charCodeAt").count(), 1, "{shown}");
+}
+
+/// A generator's iterator is sound about where it ends: `next().value` is
+/// `undefined` once it is done (and a generator returns no value: a
+/// `return e` in one is refused), and one that never yields gives nothing
+/// (`never`), not any type.
+#[test]
+fn a_generator_s_end_is_typed() {
+    for src in [
+        "function* g() { yield 1; } const v = g().next().value; const n = v === undefined ? 0 : v + 1;",
+        "function* g(n) { if (n > 1) return; yield n; } const xs = [...g(2)];",
+        "function* g() {} const xs = [...g()]; const k = xs.length;",
+        "/** function g() => Iterator<Number> */ function* g() {} const n = [...g()].length;",
+    ] {
+        assert!(check_with_stdlib(src, &[]).is_ok(), "{src}");
+    }
+    for src in [
+        // Past the end, `value` is `undefined`.
+        "function* g() { yield 1; } const it = g(); it.next(); it.next().value.toFixed(1);",
+        // What `return e` gives isn't in the type.
+        "function* g() { yield 1; return \"s\"; }",
+        // An empty generator's elements aren't of any type a use picks.
+        "function* g() {} g().next().value.foo.bar();",
+        "function* g() {} for (const x of g()) x.foo();",
+    ] {
+        assert!(check_with_stdlib(src, &[]).is_err(), "{src}");
+    }
 }
 
 /// A line break after a bare `yield` ends it (ASI), as after `return`:

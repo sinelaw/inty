@@ -2826,6 +2826,17 @@ impl Parser {
         } else {
             Some(self.parse_expression()?)
         };
+        // What a generator returns is the last `next()`'s `value`, which
+        // its type doesn't say: only a bare `return` ends one.
+        if self.in_generator && argument.is_some() {
+            return Err(ParseError::Unsupported {
+                feature: "a value returned from a generator (`return e;`; end it with \
+                          `return;`, or yield the value first)"
+                    .to_string(),
+                span: Span::new(start, self.prev_span().end),
+            }
+            .into());
+        }
 
         self.consume_semicolon();
 

@@ -496,7 +496,8 @@ pub struct InferState {
     /// The element type of each generator whose body is being inferred,
     /// innermost last: what a `yield` in it gives (see
     /// [`crate::types::GENERATOR`]).
-    pub(in crate::infer) generator_elements: Vec<Type>,
+    /// (And whether its body has yielded yet.)
+    pub(in crate::infer) generator_elements: Vec<(Type, bool)>,
     pub(in crate::infer) forward_locals:
         HashMap<crate::ast::resolve::BindingId, (Type, String, Span)>,
     /// Bindings some read found only in `local_types`. The environment
