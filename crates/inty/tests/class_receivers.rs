@@ -331,3 +331,29 @@ fn a_class_s_own_type_inside_it_is_its_instance() {
         assert!(check(src).is_err(), "{src}");
     }
 }
+
+/// A method that uses no `this`, called through `this` more than once
+/// before it is known (`this.g(this.g(v))`, Fresh's
+/// `this.textRowAt(…, this.rowOf(…), …)`), stays one that uses none: the
+/// second call found the first's call shape and decided its `this`, which
+/// the first had left waiting, was the receiver.
+#[test]
+fn a_method_using_no_this_called_twice_through_this() {
+    for go in [
+        "go(v) { const k = this.g(v, 1); return this.g(k, 2); }",
+        "go(v) { this.g(v, 1); return this.g(v, 2); }",
+        "go(v) { return this.g(this.g(v, 1), 2); }",
+    ] {
+        let src = format!(
+            "class P {{\n  constructor() {{ this.n = 0; }}\n  {go}\n  g(v, p) {{ return v + p; }}\n}}\n\
+             const p = new P();\nconst f = p.g;\nconst r = f(1, 2);\n"
+        );
+        assert!(check(&src).is_ok(), "{:?}\n{src}", check(&src));
+    }
+    // One that reads `this` still does: called detached, it is refused.
+    let src = "class P {\n  constructor() { this.n = 0; }\n  \
+               go(v) { return this.g(this.g(v, 1), 2); }\n  \
+               g(v, p) { return v + p + this.n; }\n}\n\
+               const p = new P();\nconst f = p.g;\nf(1, 2);\n";
+    assert!(check(src).is_err(), "{src}");
+}

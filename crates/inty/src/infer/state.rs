@@ -456,6 +456,11 @@ pub struct InferState {
     /// inferred, the class's reserved type is that instance (see
     /// `infer_object_members`).
     pub(in crate::infer) class_instances: HashMap<(usize, usize), String>,
+    /// The `this` of each method call being inferred whose callee isn't
+    /// known yet, innermost last: left waiting, as the call will leave it
+    /// (`pending_receivers`), by a call of the same callee in its
+    /// arguments.
+    pub(in crate::infer) calls_waiting_this: Vec<Type>,
     /// The classes whose type is still their instance being inferred (not
     /// branded yet; see `infer_object_members`).
     pub(in crate::infer) provisional_classes: std::collections::HashSet<TypeId>,
@@ -767,6 +772,7 @@ impl InferState {
             class_decls: std::collections::HashSet::new(),
             reserved_class_ids: HashMap::new(),
             class_instances: HashMap::new(),
+            calls_waiting_this: Vec::new(),
             provisional_classes: std::collections::HashSet::new(),
             promise_results: Vec::new(),
             pending_detached: Vec::new(),

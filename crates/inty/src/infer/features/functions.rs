@@ -957,6 +957,13 @@ impl InferState {
         // polymorphic callee — those resolve as we check the args).
         let callee_type = self.fill_optional_params(&callee_type, arguments.len(), span);
         self.unify(span, &callee_type, &expected_func)?;
+        // A method call of a callee not known yet leaves its `this`
+        // waiting (below); a call of the same callee in its arguments
+        // (`this.g(this.g(v))`) sees it waiting already.
+        let waiting_mark = self.calls_waiting_this.len();
+        if callee_unknown && deferred_this.is_none() && obj_type_for_this.is_some() {
+            self.calls_waiting_this.push(this_type.clone());
+        }
 
         // Check each argument against its resolved parameter type.
         // `check_expr` is the bidirectional entry point: for object
@@ -1045,6 +1052,7 @@ impl InferState {
             }
             .into());
         }
+        self.calls_waiting_this.truncate(waiting_mark);
         if let Some(this) = deferred_this {
             // Bound to the receiver when its `HasProp` resolves.
             self.unify_this(span, &this_type, &this)?;
@@ -1055,8 +1063,11 @@ impl InferState {
             // which, or a callback stored in a class's field would become
             // a method of that class. Its `this` waits, as a detached
             // call's does (`settle_receivers`).
+            // (A callee whose `this` an earlier such call left waiting,
+            // `this.g(…)` called twice before `g` is known, leaves it
+            // waiting too, rather than deciding it.)
             match self.zonk_head(&this_type) {
-                Type::Var(v) if v.is_flex() && callee_unknown => {
+                Type::Var(v) if v.is_flex() && (callee_unknown || self.receiver_pending(&v)) => {
                     self.pending_receivers
                         .push(crate::infer::state::PendingReceiver {
                             this: Type::Var(v),
@@ -1566,6 +1577,20 @@ impl InferState {
         reads
             .iter()
             .any(|recv| matches!(self.zonk_head(recv), Type::Var(v) if &v == var))
+    }
+
+    /// Whether a call left the `this` variable `var` waiting for its
+    /// callee to be known (`pending_receivers`).
+    fn receiver_pending(&mut self, var: &TVarName) -> bool {
+        let pending: Vec<Type> = self
+            .pending_receivers
+            .iter()
+            .map(|p| p.this.clone())
+            .chain(self.calls_waiting_this.iter().cloned())
+            .collect();
+        pending
+            .iter()
+            .any(|t| matches!(self.zonk_head(t), Type::Var(w) if &w == var))
     }
 
     /// What a method called on `receiver` sees as `this`. A nominal brand
