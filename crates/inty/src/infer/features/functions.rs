@@ -1213,12 +1213,27 @@ impl InferState {
 
     /// Whether `ty` is the standard library's `BufferSource` (any typed
     /// array or an `ArrayBuffer`).
+    ///
+    /// Only heads are resolved: its members (`ArrayBuffer`, the typed
+    /// arrays) are shallow types, and a parameter's type written out whole
+    /// can be exponentially large (a record whose methods' receivers are
+    /// itself): resolving each argument's whole exhausted memory.
     pub(in crate::infer) fn is_buffer_source(&mut self, ty: &Type) -> bool {
-        let Some(def) = self.stdlib_aliases.get("BufferSource") else {
+        let Some(Type::Union(want)) = self
+            .stdlib_aliases
+            .get("BufferSource")
+            .map(|d| d.body.clone())
+        else {
             return false;
         };
-        let body = def.body.clone();
-        self.zonk(ty) == body
+        let Type::Union(members) = self.zonk_head(ty) else {
+            return false;
+        };
+        members.len() == want.len()
+            && members
+                .iter()
+                .zip(&want)
+                .all(|(m, w)| self.zonk_head(m) == *w)
     }
 
     /// What a generator's iterator is, `Iterator<T>` (the stdlib's), for
