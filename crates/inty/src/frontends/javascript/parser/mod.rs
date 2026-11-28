@@ -2413,16 +2413,19 @@ impl Parser {
         let start = self.current_span().start;
         self.advance(); // `yield`
         let delegate = self.consume_if(&Token::Star);
-        let ends = matches!(
-            self.current(),
-            Token::RParen
-                | Token::RBracket
-                | Token::RBrace
-                | Token::Comma
-                | Token::Semicolon
-                | Token::Colon
-                | Token::Eof
-        );
+        // A line break after a bare `yield` ends it (ASI), as after
+        // `return`: `yield\n1` yields `undefined`, then evaluates `1`.
+        let ends = (!delegate && self.line_terminator_before_current())
+            || matches!(
+                self.current(),
+                Token::RParen
+                    | Token::RBracket
+                    | Token::RBrace
+                    | Token::Comma
+                    | Token::Semicolon
+                    | Token::Colon
+                    | Token::Eof
+            );
         let arguments = if ends && !delegate {
             vec![]
         } else {

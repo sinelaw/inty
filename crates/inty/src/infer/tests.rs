@@ -7158,6 +7158,22 @@ fn trying_the_identity_rule_reads_the_callee_once() {
     assert_eq!(shown.matches("charCodeAt").count(), 1, "{shown}");
 }
 
+/// A line break after a bare `yield` ends it (ASI), as after `return`:
+/// `yield\n1` yields `undefined`.
+#[test]
+fn a_line_break_after_yield_ends_it() {
+    assert!(check_with_stdlib(
+        "function* g() { yield 1;\n  yield 2; } const xs = [...g()]; const n = xs[0] + 1;",
+        &[]
+    )
+    .is_ok());
+    assert!(check_with_stdlib(
+        "function* g() { yield\n1; } for (const x of g()) x.toFixed(1);",
+        &[]
+    )
+    .is_err());
+}
+
 /// A function in a generator's parameter default is a function of its
 /// own, not the generator's body: `yield` in the generator is still its.
 #[test]
