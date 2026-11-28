@@ -7237,3 +7237,33 @@ fn a_static_member_is_refused() {
     )
     .is_ok());
 }
+
+/// A `for` loop's test narrows, in the body and the update, a binding
+/// written only by the update (`for (let o = first(); o !== null; o =
+/// next(o))`): nothing writes it between the test and the end of the
+/// body, and the update reads it before writing it.
+#[test]
+fn a_for_loop_s_test_narrows_a_binding_its_update_writes() {
+    let next = "/** function next(p: Number) => Number | Null */\n\
+                function next(p) { return p > 9 ? null : p + 1; }\n";
+    for body in [
+        "for (let o = next(0); o !== null; o = next(o)) { const k = o + 1; }",
+        "let o = next(0); for (; o !== null; o = next(o)) { const k = o + 1; }",
+    ] {
+        let src = format!("{next}function f() {{ {body} }}");
+        assert!(check_with_stdlib(&src, &[]).is_ok(), "{src}");
+    }
+    for body in [
+        // Written in the body too.
+        "for (let o = next(0); o !== null; o = next(o)) { o = null; const k = o + 1; }",
+        // A closure made in the body could run after the update.
+        "const fs = []; for (let o = next(0); o !== null; o = next(o)) { fs.push(() => o + 1); }",
+        // Written elsewhere.
+        "let o = next(0); o = null; for (; o !== null; o = next(o)) { const k = o + 1; }",
+        // The update reads it after writing it.
+        "for (let o = next(0); o !== null; o = next(o), o + 1) { const k = o + 1; }",
+    ] {
+        let src = format!("{next}function f() {{ {body} }}");
+        assert!(check_with_stdlib(&src, &[]).is_err(), "{src}");
+    }
+}

@@ -357,6 +357,29 @@ impl InferState {
         value_narrowing(self, &value, self.language)
     }
 
+    /// Whether `expr` is the one write of the binding `name` at `span`:
+    /// `name = e`, written nowhere else.
+    fn is_sole_write(&self, expr: &Expr, name: &str, span: Span) -> bool {
+        let Expr::Assign {
+            op: crate::ast::AssignOp::Assign,
+            left,
+            ..
+        } = expr
+        else {
+            return false;
+        };
+        let Expr::Ident {
+            name: written,
+            span: at,
+        } = left.as_ref()
+        else {
+            return false;
+        };
+        self.language == SourceLanguage::JavaScript
+            && written == name
+            && self.resolution.sole_write_at(span, name) == Some((at.start, at.end))
+    }
+
     /// The one write (see [`Self::sole_write_stmt`]) of the binding `name`
     /// at `span` when it is one of `body`'s own statements (not nested in
     /// another), and its index there.
@@ -702,10 +725,32 @@ impl InferState {
         // The body, and the update after it, run while the test holds,
         // as in the loop's `while` form.
         let (body_env, exit_env) = match test {
-            Some(test) => self.infer_branching_test(&loop_env, test)?,
+            Some(test) => {
+                let (body_env, exit_env, facts) =
+                    self.infer_branching_test_facts(&loop_env, test)?;
+                // A binding written only by the update, `x = e` (`for (let
+                // o = first(); o !== null; o = next(o))`): nothing writes it
+                // between the test and the end of the body, and `e` is read
+                // before the update writes it, so both see what the test
+                // said. Not for a binding a closure mentions (one made in
+                // the body could run after the write).
+                let mut body_env = body_env;
+                if let Some(update) = update {
+                    for (path, fact) in &facts.when_true {
+                        let Path::Ident(name, at) = path else {
+                            continue;
+                        };
+                        if !self.resolution.captured_at(*at, name)
+                            && self.is_sole_write(update, name, *at)
+                        {
+                            body_env = narrow_from_declared(self, &body_env, name, *at, fact);
+                        }
+                    }
+                }
+                (body_env, exit_env)
+            }
             None => (loop_env.clone(), loop_env.clone()),
         };
-
         if let Some(update) = update {
             self.infer_expr(&body_env, update)?;
         }
