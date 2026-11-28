@@ -7117,3 +7117,43 @@ fn aliases_optional_parameters_have_presence_variables_of_their_own() {
         assert!(id < state.next_pvar_id(), "{id} is below the next free id");
     }
 }
+
+/// The identity rule (`check_identity_call`) is the call's type at what
+/// is expected only where nothing else is said of its variable: one the
+/// callee's body constrains (`check(o)` reads `o.n`; `f(xs)` iterates
+/// `xs`), or a method of a local object whose variable its other members
+/// share, is synthesised and subsumed, as any call is.
+#[test]
+fn the_identity_rule_leaves_a_constrained_or_shared_variable_alone() {
+    for src in [
+        "function check(o) { if (o.n < 0) { throw new Error(\"x\"); } return o; }\n\
+         /** const c: {n: Number} | Null */ const c = check({n: 1});",
+        "function check(o) { if (o.n < 0) { throw new Error(\"x\"); } return o; }\n\
+         /** function g() => {n: Number} | Null */ function g() { return check({n: 1}); }",
+        "function f(xs) { for (const x of xs) x.toFixed(1); return xs; }\n\
+         /** const r: Number[] | Set<String> */ const r = f([1]);",
+        "function makeBox() { const v = []; return { put: (x) => { v.push(x); return x; }, all: () => v }; }\n\
+         function main() { const b = makeBox(); /** const r: Number | Null */ const r = b.put(1); \
+         return b.all()[0].toFixed(1); }",
+    ] {
+        assert!(check_with_stdlib(src, &[]).is_ok(), "{src}");
+    }
+    // What the callee asks of its argument is still asked.
+    assert!(check_with_stdlib(
+        "function check(o) { return o.n < 0 ? null : o; }\n\
+         /** const c: {m: Number} | Null */ const c = check({m: 1});",
+        &[],
+    )
+    .is_err());
+}
+
+/// Trying the identity rule doesn't leave what reading the callee
+/// posed: a method read once has one `has` constraint, not two.
+#[test]
+fn trying_the_identity_rule_reads_the_callee_once() {
+    let src = "function code(s) { /** const c: Number */ const c = s.charCodeAt(0); return c; }";
+    let (_, env, state) = infer_program_via_program_with_stdlib(src).unwrap();
+    let scheme = env.lookup("code").unwrap().clone();
+    let shown = format!("{:?}", state.flatten_scheme(&scheme));
+    assert_eq!(shown.matches("charCodeAt").count(), 1, "{shown}");
+}

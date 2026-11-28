@@ -89,7 +89,7 @@ function codeSpanClose(s, i, run) {
   }
   return close;
 }
-/** function closingDelim<a, b, d, e, g, h, j, l, m, o, q, r, t, u, v, x, y, a1, b1, d1, e1, g1, h1, i1, k1, l1, n1> where Testable v, a has {length: Number, charCodeAt: {(Number) => b | d}, charCodeAt: {(Number) => e | g}, slice: {(Number, Number) => h | j}, indexOf: {(h, Number) => Number | l}, charCodeAt: {(Number) => m | o}, indexOf: {(h, Number) => Number | q}, charCodeAt: {(Number) => r | t}, startsWith: {(u, Number) => v | x}, charCodeAt: {(Number) => y | a1}, charCodeAt: e1, charCodeAt: {(Number) => Number | g1}, charCodeAt: {(Number) => i1 | k1}}, u has {length: Number, charCodeAt: {(Number) => b1 | d1}, length: h1, charCodeAt: {(Number) => l1 | n1}} => (a, u, Number) => Number */
+/** function closingDelim<a, b, d, e, g, h, j, l, m, o, q, r, t, u, v, x, y, a1, b1, d1, f1, g1, h1, j1, k1, m1> where Testable v, a has {length: Number, charCodeAt: {(Number) => b | d}, charCodeAt: {(Number) => e | g}, slice: {(Number, Number) => h | j}, indexOf: {(h, Number) => Number | l}, charCodeAt: {(Number) => m | o}, indexOf: {(h, Number) => Number | q}, charCodeAt: {(Number) => r | t}, startsWith: {(u, Number) => v | x}, charCodeAt: {(Number) => y | a1}, charCodeAt: {(Number) => Number | f1}, charCodeAt: {(Number) => h1 | j1}}, u has {length: Number, charCodeAt: {(Number) => b1 | d1}, length: g1, charCodeAt: {(Number) => k1 | m1}} => (a, u, Number) => Number */
 function closingDelim(s, d, start) {
   /** let j: Number */
   let j = start;
@@ -330,7 +330,7 @@ function fenceLength(t) {
   if ((c === 96) && (t.indexOf("`", n) >= 0)) return 0;
   return n;
 }
-/** function listMarker<a, c, d, e, g, h, j, l, n, o, q> where a has {charCodeAt: {(Number) => Number | c}, length: d, charCodeAt: {(Number) => e | g}, length: Number, charCodeAt: h, charCodeAt: {(Number) => Number | j}, charCodeAt: {(Number) => Number | l}, charCodeAt: {(Number) => Number | n}, charCodeAt: {(Number) => o | q}} => (a) => {delim: Number, ok: Boolean, ordered: Boolean, start: Number, width: Number} */
+/** function listMarker<a, c, d, e, g, i, k, m, n, p> where a has {charCodeAt: {(Number) => Number | c}, length: d, charCodeAt: {(Number) => e | g}, length: Number, charCodeAt: {(Number) => Number | i}, charCodeAt: {(Number) => Number | k}, charCodeAt: {(Number) => Number | m}, charCodeAt: {(Number) => n | p}} => (a) => {delim: Number, ok: Boolean, ordered: Boolean, start: Number, width: Number} */
 function listMarker(t) {
   /** const none: {delim: Number, ok: Boolean, ordered: Boolean, start: Number, width: Number} */
   const none = {ok: false, ordered: false, start: 0, width: 0, delim: 0};
@@ -409,7 +409,7 @@ function tableRow(cells, aligns, tag, out) {
   }
   out.push("</tr>\n");
 }
-/** function interrupts<a, b, d, e, g, i, j, l, m, o, q, s, u, v, w, y, z, b1, d1, f1, g1, i1> where a has {length: Number, charCodeAt: {(Number) => b | d}, charCodeAt: {(Number) => e | g}, charCodeAt: {(Number) => Number | i}, charCodeAt: {(Number) => j | l}, charCodeAt: {(Number) => m | o}, indexOf: {(String, Number) => Number | q}, startsWith: {(String) => Boolean | s}, charCodeAt: {(Number) => Number | u}, length: v, charCodeAt: {(Number) => w | y}, charCodeAt: z, charCodeAt: {(Number) => Number | b1}, charCodeAt: {(Number) => Number | d1}, charCodeAt: {(Number) => Number | f1}, charCodeAt: {(Number) => g1 | i1}} => (a) => Boolean */
+/** function interrupts<a, b, d, e, g, i, j, l, m, o, q, s, u, v, w, y, a1, c1, e1, f1, h1> where a has {length: Number, charCodeAt: {(Number) => b | d}, charCodeAt: {(Number) => e | g}, charCodeAt: {(Number) => Number | i}, charCodeAt: {(Number) => j | l}, charCodeAt: {(Number) => m | o}, indexOf: {(String, Number) => Number | q}, startsWith: {(String) => Boolean | s}, charCodeAt: {(Number) => Number | u}, length: v, charCodeAt: {(Number) => w | y}, charCodeAt: {(Number) => Number | a1}, charCodeAt: {(Number) => Number | c1}, charCodeAt: {(Number) => Number | e1}, charCodeAt: {(Number) => f1 | h1}} => (a) => Boolean */
 function interrupts(t) {
   if ((((headingLevel(t) > 0) || isRule(t)) || (fenceLength(t) > 0)) || t.startsWith(">")) return true;
   /** const m: {delim: Number, ok: Boolean, ordered: Boolean, start: Number, width: Number} */

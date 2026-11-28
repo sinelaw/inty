@@ -1,21 +1,12 @@
 $ inty crates/inty-cli/tests/soundness/iterable-param-union-annotation.js
-exit: 1
+exit: 0
 --- stdout
+/** function f<a, b, c, e> where Iterable a b, b has {toFixed: {(Number) => c | e}} => (a) => a */
+function f(xs) {
+  for (var x of xs) x.toFixed(1);
+  return xs;
+}
+/** const r: Number[] | Set<String> */
+const r = f([1]);
+All checks passed: crates/inty-cli/tests/soundness/iterable-param-union-annotation.js (2 symbols) in <time>
 --- stderr
-
-Error: Type mismatch: expected 'Number', found 'String'
-   ╭─[ crates/inty-cli/tests/soundness/iterable-param-union-annotation.js:7:11 ]
-   │
- 7 │ const r = f([1]);
-   │           ┬  
-   │           ╰── Type mismatch: expected 'Number', found 'String'
-   │
-   ├─[ crates/inty-cli/tests/soundness/iterable-param-union-annotation.js:7:11 ]
-   │
- 5 │ function f(xs) { for (const x of xs) x.toFixed(1); return xs; }
-   │                                  ─┬  
-   │                                   ╰── required here, in the body of the function this uses
-   │ 
-   │ Note: Cannot unify expected 'Number' with found 'String'
-───╯
-
