@@ -733,6 +733,22 @@ impl InferState {
         if program.language != crate::ast::SourceLanguage::JavaScript {
             return;
         }
+        // Each top-level class's instance literal, by its span (the
+        // class's, which its factory and the literal it returns share).
+        for stmt in &program.statements {
+            let (name, span) = match stmt {
+                Stmt::FunctionDecl { name, span, .. } => (name, span),
+                Stmt::Export {
+                    declaration: ExportDecl::Function { name, span, .. },
+                    ..
+                } => (name, span),
+                _ => continue,
+            };
+            if program.class_brands.contains(name) && program.class_decls.contains(span) {
+                self.class_instances
+                    .insert((span.start, span.end), name.clone());
+            }
+        }
         for name in &program.class_brands {
             if self.type_aliases.contains_key(name)
                 || program.type_aliases.iter().any(|a| &a.name == name)

@@ -451,6 +451,14 @@ pub struct InferState {
     /// are parsed (see `infer_program_with_env`), taken by the class's
     /// factory when it is branded.
     pub reserved_class_ids: HashMap<String, TypeId>,
+    /// The object literal each top-level class lowers to (its instance),
+    /// by its span, with the class's name: while its members are
+    /// inferred, the class's reserved type is that instance (see
+    /// `infer_object_members`).
+    pub(in crate::infer) class_instances: HashMap<(usize, usize), String>,
+    /// The classes whose type is still their instance being inferred (not
+    /// branded yet; see `infer_object_members`).
+    pub(in crate::infer) provisional_classes: std::collections::HashSet<TypeId>,
     /// `then` / `catch` callback results waiting for their call to
     /// settle them: `(callback result, promised value)`. See
     /// `builtins::promise_method_type`.
@@ -755,6 +763,8 @@ impl InferState {
             annotated_method: false,
             class_decls: std::collections::HashSet::new(),
             reserved_class_ids: HashMap::new(),
+            class_instances: HashMap::new(),
+            provisional_classes: std::collections::HashSet::new(),
             promise_results: Vec::new(),
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),

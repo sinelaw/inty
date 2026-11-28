@@ -165,6 +165,24 @@ impl InferState {
         // through a non-parametric recursive type, freezing a factory's
         // type variables.
         let shared_this = Type::Row(RowType::empty_open(self.fresh_flex()));
+        // A class's instance (the literal its factory returns): while its
+        // members are inferred, the class's own type, named in an
+        // annotation in it (`/** this.pane: Pane */`, `=> Pane`), is this
+        // instance, so `this` is a `Pane` there. Branding the class
+        // replaces it with the class's type.
+        if let Some(name) = self.class_instances.get(&(span.start, span.end)).cloned() {
+            if let Some(&id) = self.reserved_class_ids.get(&name) {
+                if !self.named_types.contains_key(&id) {
+                    self.provisional_classes.insert(id);
+                    self.register_named_type(crate::types::TypeDef::nominal(
+                        id,
+                        name,
+                        Vec::new(),
+                        shared_this.clone(),
+                    ));
+                }
+            }
+        }
 
         // The methods and getters are checked after the fields, as a
         // recursive record is typed: `this` is the object, with every

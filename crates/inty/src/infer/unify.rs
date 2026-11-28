@@ -622,8 +622,13 @@ impl InferState {
                     // (object literal, fully-specified annotation), so
                     // it still fails — preserving nominal safety against
                     // structural duck-typing.
+                    // A class not branded yet, its type the instance being
+                    // inferred (`infer_object_members`), is that instance:
+                    // any row meets it through it (the class's factory
+                    // gives its instance's row until it is branded).
+                    let provisional = self.provisional_classes.contains(id);
                     if let Type::Row(row) = other {
-                        if matches!(row.tail, RowTail::Open(_)) {
+                        if provisional || matches!(row.tail, RowTail::Open(_)) {
                             self.unify_inexact = true;
                             let assumption =
                                 UnfoldAssumption::NamedRow(*id, args.clone(), other.clone());

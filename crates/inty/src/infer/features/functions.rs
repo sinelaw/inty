@@ -2427,6 +2427,7 @@ impl InferState {
             .reserved_class_ids
             .remove(name)
             .unwrap_or_else(|| self.fresh_type_id());
+        self.provisional_classes.remove(&id);
         self.register_named_type(TypeDef::nominal(
             id,
             name.to_string(),
@@ -2748,8 +2749,79 @@ struct HoistableNode {
     stmt_index: usize,
     /// Names referenced inside this function's body, scoped to the
     /// outer environment (i.e., not bound locally by params, vars,
-    /// inner functions, etc.).
+    /// inner functions, etc.), and the names its annotations mention.
     free: std::collections::HashSet<String>,
+    /// Whether it is a class's factory.
+    class: bool,
+}
+
+/// The object literal a class's factory returns (its instance), when
+/// `body` (of a function spanning `span`) is one: the parser gives it the
+/// class's span, which the factory shares.
+fn class_instance(body: &Stmt, span: Span) -> Option<&[crate::ast::PropDef]> {
+    let Stmt::Block { body, .. } = body else {
+        return None;
+    };
+    match body.last() {
+        Some(Stmt::Return {
+            argument:
+                Some(Expr::Object {
+                    properties,
+                    span: at,
+                }),
+            ..
+        }) if *at == span => Some(properties),
+        _ => None,
+    }
+}
+
+/// The names an annotation of a function mentions (its own, and a
+/// class's: its fields', methods' and constructor lines'), as words.
+fn annotation_names(
+    annotation: &Option<TypeAnnotation>,
+    body: &Stmt,
+    span: Span,
+) -> std::collections::HashSet<String> {
+    let mut texts: Vec<&str> = annotation.iter().map(|a| a.content.as_str()).collect();
+    if let Some(properties) = class_instance(body, span) {
+        for p in properties {
+            match p {
+                crate::ast::PropDef::Property {
+                    type_annotation: Some(a),
+                    ..
+                }
+                | crate::ast::PropDef::Method {
+                    type_annotation: Some(a),
+                    ..
+                } => texts.push(&a.content),
+                _ => {}
+            }
+        }
+        if let Stmt::Block { body, .. } = body {
+            for st in body {
+                if let Stmt::Var { declarations, .. } = st {
+                    texts.extend(
+                        declarations
+                            .iter()
+                            .filter_map(|d| d.type_annotation.as_ref())
+                            .map(|a| a.content.as_str()),
+                    );
+                }
+            }
+        }
+    }
+    let mut names = std::collections::HashSet::new();
+    for text in texts {
+        let mut word = String::new();
+        for c in text.chars().chain(std::iter::once(' ')) {
+            if c.is_alphanumeric() || c == '_' || c == '$' {
+                word.push(c);
+            } else if !word.is_empty() {
+                names.insert(std::mem::take(&mut word));
+            }
+        }
+    }
+    names
 }
 
 /// The expression of a concise arrow body (`(x) => expr`), which the
@@ -2785,7 +2857,8 @@ pub(in crate::infer) fn group_free_names(
 
 /// Compute strongly-connected components of the hoistable-function
 /// call graph in `stmts`, returned in topological order. Each inner
-/// `Vec<usize>` lists statement indices in source order.
+/// `Vec<usize>` lists statement indices, classes first, then in source
+/// order.
 ///
 /// Statements that aren't hoistable function declarations do not
 /// appear in the output. The caller is responsible for interleaving
@@ -2803,12 +2876,18 @@ pub(in crate::infer) fn compute_scc_groups(
         if const_function_decl(stmt).is_some() && !const_functions.contains(&i) {
             continue;
         }
-        if let Some((name, params, body, _, _, _)) = function_decl_parts(stmt) {
-            let free = free_identifiers_in_function_body(Some(name), params, body);
+        if let Some((name, params, body, annotation, _, span)) = function_decl_parts(stmt) {
+            let mut free = free_identifiers_in_function_body(Some(name), params, body);
+            // A class an annotation names (`/** function f(p: Pane) */`,
+            // a field's `/** this.pane: Pane */`) is inferred first: its
+            // type is then defined where the annotation is read, and a
+            // member of a value of it can be read.
+            free.extend(annotation_names(annotation, body, span));
             let node_idx = nodes.len();
             nodes.push(HoistableNode {
                 stmt_index: i,
                 free,
+                class: class_instance(body, span).is_some(),
             });
             // Duplicate function names in the same scope are
             // illegal but the parser accepts them; the last one
@@ -2854,12 +2933,15 @@ pub(in crate::infer) fn compute_scc_groups(
     // callers see them).
     sccs.into_iter()
         .map(|scc| {
-            let mut indices: Vec<usize> = scc
+            // Classes first, then in source order: a function of the group
+            // reading a member of a class's value finds the class's type
+            // (its instance, while it is being inferred) defined.
+            let mut members: Vec<(bool, usize)> = scc
                 .into_iter()
-                .map(|node_id| nodes[node_id].stmt_index)
+                .map(|node_id| (!nodes[node_id].class, nodes[node_id].stmt_index))
                 .collect();
-            indices.sort_unstable();
-            indices
+            members.sort_unstable();
+            members.into_iter().map(|(_, i)| i).collect::<Vec<usize>>()
         })
         .collect()
 }

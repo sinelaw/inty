@@ -291,3 +291,43 @@ fn a_literal_passed_to_a_member_of_this_is_checked_against_its_parameter() {
     );
     assert!(check(&bad).is_err(), "{bad}");
 }
+
+/// Inside a class, while it is inferred, its own type (named in an
+/// annotation) is the instance being inferred: `this` is one. A function
+/// whose annotations name a class is inferred after it (and a class
+/// before the functions of its group), so its type is defined there.
+#[test]
+fn a_class_s_own_type_inside_it_is_its_instance() {
+    for src in [
+        "class V {\n  constructor(pane) {\n    /** this.pane: P */\n    this.pane = pane;\n  }\n}\n\
+         class P {\n  constructor() {\n    /** this.views: V[] */\n    this.views = [];\n  }\n  \
+         /** method rowAt(n: Number) => Number */\n  rowAt(n) { return this.base(n); }\n  \
+         /** method base(n: Number) => Number */\n  base(n) { return n + this.views.length; }\n  \
+         /** method add() => V */\n  add() { const v = new V(this); this.views.push(v); return v; }\n}\n\
+         const p = new P();\np.add();\n",
+        "class P {\n  constructor() { this.n = 0; }\n  /** method self() => P */\n  self() { return this; }\n}\n",
+        "/** function keep(p: P) => Number */ function keep(p) { return p.n; }\n\
+         class P {\n  constructor() { this.n = 0; }\n  go() { return keep(this); }\n}\n",
+        "class V {\n  constructor(pane) {\n    /** this.pane: P */\n    this.pane = pane;\n  }\n}\n\
+         function copy(to) { const nv = new V(to); to.track(nv); }\n\
+         class P {\n  constructor() { /** this.views: V[] */ this.views = []; }\n  \
+         track(v) { this.views.push(v); }\n}\n",
+    ] {
+        assert!(check(src).is_ok(), "{:?}\n{src}", check(src));
+    }
+    for src in [
+        // Still a member it has.
+        "class V {\n  constructor(pane) {\n    /** this.pane: P */\n    this.pane = pane;\n  }\n}\n\
+         function copy(to) { const nv = new V(to); to.trak(nv); }\n\
+         class P {\n  constructor() { /** this.views: V[] */ this.views = []; }\n  \
+         track(v) { this.views.push(v); }\n}\n",
+        // Another record isn't one.
+        "class Q {\n  constructor() { this.n = 0; }\n  /** method self() => Q */\n  \
+         self() { return { n: 1 }; }\n}\n",
+        // And once branded, a record isn't one anywhere.
+        "class A { constructor() { this.n = 0; } }\n\
+         /** function f(a: A) => Number */ function f(a) { return a.n; }\nconst k = f({ n: 1 });\n",
+    ] {
+        assert!(check(src).is_err(), "{src}");
+    }
+}
