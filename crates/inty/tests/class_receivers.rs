@@ -357,3 +357,45 @@ fn a_method_using_no_this_called_twice_through_this() {
                const p = new P();\nconst f = p.g;\nf(1, 2);\n";
     assert!(check(src).is_err(), "{src}");
 }
+
+/// An annotated method is its annotation's type from the start: a call of
+/// it through `this` in another method, before its own body is checked,
+/// is checked against it. (The first call gave its parameters the
+/// arguments' types: `this.run("a", undefined)` made `arg` an `Undefined`,
+/// and a later `this.run("t", k)` with `k: String` was refused.)
+#[test]
+fn an_annotated_method_s_type_is_known_to_calls_through_this() {
+    let arg = "/** type Arg = String | Undefined */\n";
+    for src in [
+        "class App {\n  constructor() { /** this.n: Number */ this.n = 0; }\n  \
+         /** method go() => Undefined */\n  go() { this.run(\"a\", undefined); }\n  \
+         /** method run(id: String, arg: Arg) => Promise<Undefined> */\n  \
+         run(id, arg) { return Promise.resolve(undefined); }\n  \
+         /** method theme(k: String) => Promise<Undefined> */\n  \
+         async theme(k) { await this.run(\"t\", k); }\n}\n",
+        // A result narrower than the annotation's still fits it.
+        "class App {\n  constructor() { this.n = 0; }\n  go() { return this.run(\"a\").length; }\n  \
+         /** method run(id: String) => String */\n  run(id) { return \"x\"; }\n}\n",
+        "const o = { n: 1, go() { return this.twice(2); },\n  \
+         /** method twice(x: Number) => Number */ twice(x) { return x * 2; } };\n\
+         const k = o.go() + 1;\n",
+    ] {
+        let src = format!("{arg}{src}");
+        assert!(check(&src).is_ok(), "{:?}\n{src}", check(&src));
+    }
+    for src in [
+        // A call through `this` is held to the annotation.
+        "class App {\n  constructor() { this.n = 0; }\n  go() { this.run(\"a\", 1); }\n  \
+         /** method run(id: String, arg: Arg) => Number */\n  run(id, arg) { return 1; }\n}\n",
+        // And so is the body.
+        "class App {\n  constructor() { this.n = 0; }\n  go() { return this.run(\"a\") + 1; }\n  \
+         /** method run(id: String) => Number */\n  run(id) { return id; }\n}\n",
+        // One that reads `this` is still a method of it.
+        "class App {\n  constructor() { this.n = 0; }\n  go() { return this.run(\"a\") + 1; }\n  \
+         /** method run(id: String) => Number */\n  run(id) { return this.n + id.length; }\n}\n\
+         const f = new App().run;\nconst k = f(\"x\");\n",
+    ] {
+        let src = format!("{arg}{src}");
+        assert!(check(&src).is_err(), "{src}");
+    }
+}

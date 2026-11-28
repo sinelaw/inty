@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/annotated-method-wrong-call-through-this.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'String', found '5'
+   ╭─[ crates/inty-cli/tests/soundness/annotated-method-wrong-call-through-this.js:7:26 ]
+   │
+ 7 │   go() { return this.run(5); }
+   │                          ┬  
+   │                          ╰── Type mismatch: expected 'String', found '5'
+   │ 
+   │ Note: Cannot unify expected 'String' with found '5'
+───╯
+

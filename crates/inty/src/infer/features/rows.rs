@@ -460,11 +460,30 @@ impl InferState {
                     _ => unreachable!("only methods and getters are deferred"),
                 })
                 .collect();
-            let fields: BTreeMap<PropName, FieldEntry> = props
+            let mut fields: BTreeMap<PropName, FieldEntry> = props
                 .iter()
                 .filter(|(k, _)| !members.contains(*k))
                 .map(|(k, e)| (k.clone(), e.clone()))
                 .collect();
+            // An annotated method (`/** method run(id: String) => R */`)
+            // is its annotation's type from the start: a call of it
+            // through `this` in any member is checked against it, before
+            // its own body is (which then has to fit it). Taken from its
+            // first call, its parameters were the arguments' types.
+            let mut annotated: BTreeMap<PropName, Type> = BTreeMap::new();
+            for &i in &deferred {
+                let replaced = properties[i + 1..].iter().any(|p| {
+                    matches!(p, PropDef::Property { key, .. }
+                        if Some(self.prop_key_to_name(key)) == Self::member_name(self, &properties[i]))
+                });
+                if replaced {
+                    continue;
+                }
+                if let Some((name, entry)) = self.annotated_member(&properties[i], &shared_this) {
+                    annotated.insert(name.clone(), entry.ty.clone());
+                    fields.insert(name, entry);
+                }
+            }
             // (With none, `this` is already the empty open row it starts
             // as: binding its tail to another empty one would only chain
             // the two.)
@@ -473,7 +492,17 @@ impl InferState {
                 self.unify(span, &shared_this, &fields)?;
             }
             for &i in &deferred {
-                let (name, entry) = self.infer_object_member(env, &properties[i], &shared_this)?;
+                let (name, mut entry) =
+                    self.infer_object_member(env, &properties[i], &shared_this)?;
+                // An annotated method's body fits its annotation (as a
+                // function's does: a narrower result is fine), and the
+                // member is the annotation's type.
+                if let (Some(declared), PropDef::Method { span: at, .. }) =
+                    (annotated.get(&name), &properties[i])
+                {
+                    self.subsume(*at, &entry.ty, declared)?;
+                    entry = entry.with_ty(declared.clone());
+                }
                 // A field written after it replaces it.
                 let replaced = properties[i + 1..].iter().any(|p| {
                     matches!(p, PropDef::Property { key, .. } if self.prop_key_to_name(key) == name)
@@ -508,6 +537,64 @@ impl InferState {
 
         let _ = had_spread;
         Ok(self.zonk_head_into(obj_type))
+    }
+
+    /// The name of a method or getter member.
+    fn member_name(&self, prop: &PropDef) -> Option<PropName> {
+        match prop {
+            PropDef::Method { key, .. } | PropDef::Getter { key, .. } => {
+                Some(self.prop_key_to_name(key))
+            }
+            _ => None,
+        }
+    }
+
+    /// An annotated method's name and entry, its type its annotation's
+    /// with the `this` it will be checked with (the object `this_ty`, or
+    /// none for one whose body doesn't mention `this`; see
+    /// `infer_object_member`). `None` for anything else, or an annotation
+    /// that doesn't parse (reported when the method is checked).
+    fn annotated_member(
+        &mut self,
+        prop: &PropDef,
+        this_ty: &Type,
+    ) -> Option<(PropName, FieldEntry)> {
+        let PropDef::Method {
+            key,
+            body,
+            type_annotation: Some(annotation),
+            proto,
+            ..
+        } = prop
+        else {
+            return None;
+        };
+        let span = Span::new(annotation.span.start, annotation.span.end);
+        let (ty, var_map, next_pvar) = super::super::type_parser::parse_type_annotation_with_pvars(
+            &annotation.content,
+            span,
+            annotation.content_start,
+            self.next_var_id(),
+            self.next_pvar_id(),
+            &self.type_aliases,
+        )
+        .ok()?;
+        if let Some(&max) = var_map.values().max() {
+            self.bump_var_id_to(max + 1);
+        }
+        self.bump_pvar_id_to(next_pvar);
+        let this = if crate::ast::free_idents::mentions_this_in_stmt(body) {
+            this_ty.clone()
+        } else {
+            Type::ArrowThis
+        };
+        let ty = crate::infer::lower::annotation_this(&ty, &this);
+        let entry = if *proto {
+            FieldEntry::proto(ty)
+        } else {
+            FieldEntry::pre(ty)
+        };
+        Some((self.prop_key_to_name(key), entry))
     }
 
     /// Check a method or getter of an object literal whose `this` is
