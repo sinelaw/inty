@@ -614,12 +614,11 @@ const URLSearchParams;
 
 // Text encoding/decoding (UTF-8). `encodeInto` writes into a caller's
 // buffer (a WebAssembly module's memory, say) and says how much of the
-// string it read and how many bytes it wrote. `decode` takes bytes, a
-// `Uint8Array` (`{stream: true}` keeps a partial character for the next
-// call); decode an `ArrayBuffer` through a view of it,
-// `decode(new Uint8Array(buffer))`. (Its parameter isn't the union of
-// every typed array and `ArrayBuffer`: an argument whose type isn't known
-// yet, a method's result, say, would then be taken to be that union.)
+// string it read and how many bytes it wrote. `decode` takes bytes, any
+// `BufferSource` (`{stream: true}` keeps a partial character for the next
+// call): `decode(await res.arrayBuffer())`. (An argument whose type isn't
+// known yet is taken to be a `Uint8Array`, as for every `BufferSource`
+// parameter, rather than the union.)
 /** type TextEncoderEncodeIntoResult = {read: Number, written: Number} */
 /** const TextEncoder: () => {
         encoding: String,
@@ -630,7 +629,7 @@ const TextEncoder;
 
 /** const TextDecoder: (label?: String, options?: {fatal?: Boolean, ignoreBOM?: Boolean}) => {
         encoding: String, fatal: Boolean, ignoreBOM: Boolean,
-        decode: (input?: Uint8Array, options?: {stream?: Boolean}) => String
+        decode: (input?: BufferSource, options?: {stream?: Boolean}) => String
     } */
 const TextDecoder;
 

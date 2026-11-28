@@ -342,3 +342,18 @@ fn a_program_s_alias_does_not_stand_in_for_the_library_s_type() {
         "BufferSource",
     );
 }
+
+/// `TextDecoder.decode` takes any `BufferSource`; an argument whose type
+/// isn't known yet is taken to be a `Uint8Array` (as for each
+/// `BufferSource` parameter), not the whole union.
+#[test]
+fn decode_takes_any_buffer_source() {
+    ok("const a = new TextDecoder().decode(new ArrayBuffer(4));\n\
+        const b = new TextDecoder().decode(new Uint8Array(4));\n\
+        const c = new TextDecoder().decode(new Int16Array(2));\n\
+        const d = new TextDecoder().decode();");
+    ok("function f(b) { const s = new TextDecoder().decode(b); return b.subarray(0, 1); }");
+    ok("async function f(res) { return new TextDecoder().decode(await res.arrayBuffer()); }");
+    bad("const s = new TextDecoder().decode(\"x\");", "BufferSource");
+    bad("const s = new TextDecoder().decode([1, 2]);", "BufferSource");
+}

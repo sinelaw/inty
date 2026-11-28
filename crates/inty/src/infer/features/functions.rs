@@ -1001,6 +1001,20 @@ impl InferState {
                     self.check_expr(env, arg, &param)
                         .map_err(|e| self.locate_in_value(arg, e))?;
                 }
+                _ if self.is_buffer_source(param) => {
+                    // Bytes (`decode(input)`, `WebAssembly.compile`): an
+                    // argument whose type isn't known yet is taken to be a
+                    // `Uint8Array`, rather than made the whole union, which
+                    // nothing else it is used as would fit.
+                    let given = self.infer_expr(env, arg)?;
+                    if matches!(self.zonk_head(&given), Type::Var(TVarName::Flex(_))) {
+                        let bytes = Type::TypedArray(crate::types::TypedArrayKind::Uint8);
+                        self.unify(arg.span(), &given, &bytes)?;
+                    }
+                    let param = self.zonk_head(param);
+                    self.subsume(arg.span(), &given, &param)
+                        .map_err(|e| self.locate_in_value(arg, e))?;
+                }
                 _ => {
                     // `check_expr` resolves what it is checked against.
                     self.check_expr(env, arg, param)
@@ -1171,6 +1185,16 @@ impl InferState {
             self.check_expr(env, map_fn, &callback)?;
             Ok(Type::array(self.zonk_head(&result)))
         })())
+    }
+
+    /// Whether `ty` is the standard library's `BufferSource` (any typed
+    /// array or an `ArrayBuffer`).
+    pub(in crate::infer) fn is_buffer_source(&mut self, ty: &Type) -> bool {
+        let Some(def) = self.stdlib_aliases.get("BufferSource") else {
+            return false;
+        };
+        let body = def.body.clone();
+        self.zonk(ty) == body
     }
 
     /// What a generator's iterator is, `Iterator<T>` (the stdlib's), for
