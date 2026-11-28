@@ -261,6 +261,27 @@ unterminated-comment error.
 
 ### Fixes
 
+- A call of an identity function (`Object.freeze(x)`) is checked at what
+  is expected only when its variable is made by the call and nothing else
+  constrains it: `check(o)` reading `o.n`, a function iterating its
+  argument, and a method sharing its variable with its object's other
+  members are synthesised as any call is (each was wrongly refused or
+  leaked the expected type). Trying it no longer adds a second `has`
+  constraint to inferred schemes.
+- Generators: `next().value` is `T | Undefined` (`undefined` once done);
+  `return e` with a value in a generator is refused; one that never yields
+  gives nothing (`never`); a line break after `yield` ends it; a function
+  in a generator's parameter default isn't its body.
+- `static` before any member (`static *g()`, `static async f()`) is
+  refused, as before a name: it was read as an instance member.
+- `TextDecoder.decode` takes any `BufferSource`; an argument of a type not
+  known yet is taken as a `Uint8Array`.
+- `new Uint8Array(x)` takes a union of buffer kinds, and a value whose
+  `byteLength` is read, as a source rather than a length.
+- The printed program keeps a loop declaration's keyword
+  (`for (const x of xs)` was printed `for (var x of xs)`).
+- Go: `T.from(xs)` stores each number as a store does (clamped, or its low
+  bits); a generator is reported as unsupported.
 - A type alias's optional parameters (`b?: T`) shared presence variables
   with other aliases' and with ones inference made, so deciding one
   decided another: after a `Worker`'s `postMessage(msg)`, a
