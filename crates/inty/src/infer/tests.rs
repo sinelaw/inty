@@ -7267,3 +7267,31 @@ fn a_for_loop_s_test_narrows_a_binding_its_update_writes() {
         assert!(check_with_stdlib(&src, &[]).is_err(), "{src}");
     }
 }
+
+/// `a ?? b` with both types known and not joining is what can come out:
+/// `a`'s value or `b` (as `||` is), so `xs.at(0) ?? null` is `T | Null`.
+/// Types that join still join (`at(0) ?? none()` is `String | Null`).
+#[test]
+fn nullish_coalescing_gives_what_can_come_out() {
+    let src = "/** type O = {n: Number} */\n\
+               /** const xs: O[] */ const xs = [];\n\
+               const a = xs.at(0) ?? null;\n\
+               /** function none<T>() => T | Null */ function none() { return null; }\n\
+               /** const ss: String[] */ const ss = [];\n\
+               const b = ss.at(0) ?? none();\n\
+               const c = ss.at(0) ?? 0;\n\
+               /** function color(n: Number) => String | Null */ function color(n) { return n > 1 ? \"x\" : null; }\n\
+               const f = (li) => li < 0 ? null : color(li);\n\
+               const g = (li) => li < 0 ? null : (ss.find((s) => s !== \"\") ?? null);";
+    let t = check_with_stdlib(src, &["a", "b", "c"]).unwrap();
+    assert_eq!(
+        t,
+        ["Null | {n: Number}", "String | Null", "Number | String"]
+    );
+    for bad in [
+        "/** const xs: Number[] */ const xs = []; const a = (xs.at(0) ?? null) + 1;",
+        "/** const xs: Number[] */ const xs = []; const a = (xs.at(0) ?? \"s\").toFixed(1);",
+    ] {
+        assert!(check_with_stdlib(bad, &[]).is_err(), "{bad}");
+    }
+}
