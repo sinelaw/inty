@@ -2288,7 +2288,20 @@ fn arity_message(name: &str, def: &AliasDef, given: usize) -> String {
     // name), else a method's (its receiver or result).
     let mut fields: Vec<&str> = Vec::new();
     let mut methods: Vec<(&str, usize)> = Vec::new();
-    if let Type::Row(row) = &def.body {
+    // Recorded when the class was branded, where its type is written out
+    // whole: a parameter there only through a binding (a method's
+    // receiver) is found too.
+    if def.param_places.len() == want {
+        for (prop, method) in def.param_places.iter().flatten() {
+            if !method {
+                fields.push(prop);
+            } else if let Some(m) = methods.iter_mut().find(|m| m.0 == prop) {
+                m.1 += 1;
+            } else {
+                methods.push((prop, 1));
+            }
+        }
+    } else if let Type::Row(row) = &def.body {
         let mut props: Vec<(bool, &str, &Type)> = row
             .props
             .iter()

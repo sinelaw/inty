@@ -509,6 +509,7 @@ impl InferState {
                     rec_id,
                     open_arity: false,
                     class: false,
+                    param_places: Vec::new(),
                 },
             );
         }
@@ -611,6 +612,7 @@ impl InferState {
                     rec_id,
                     open_arity: false,
                     class: false,
+                    param_places: Vec::new(),
                 },
             );
         }
@@ -748,6 +750,7 @@ impl InferState {
                     rec_id: None,
                     open_arity: true,
                     class: true,
+                    param_places: Vec::new(),
                 },
             );
         }

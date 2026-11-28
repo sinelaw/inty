@@ -281,3 +281,26 @@ scope.onmessage = (e) => {
     let all = format!("{stdout}{stderr}");
     assert!(!all.contains("Arity mismatch"), "{all}");
 }
+
+/// A class that failed to check (an error in a method) is unknown where
+/// it is named, not a class generic in everything ("takes 1 type
+/// argument (types its constructor and methods leave generic)").
+#[test]
+fn a_class_whose_method_fails_is_unknown_where_named() {
+    let dir = tmp_dir();
+    write(
+        &dir,
+        "h.js",
+        "export class H {\n  constructor() { this.g = [1]; }\n  bad() { return this.g + 1; }\n}\n",
+    );
+    write(
+        &dir,
+        "g.js",
+        "/** function f(h: H) => Number */\nexport function f(h) { return h.g.length; }\n",
+    );
+    let (ok, stdout, stderr) = run_inty_args(&dir, &["h.js", "g.js"]);
+    assert!(!ok, "{stdout}{stderr}");
+    let all = format!("{stdout}{stderr}");
+    assert!(all.contains("h.js:3:"), "{all}");
+    assert!(!all.contains("g.js:"), "no error in g.js:\n{all}");
+}

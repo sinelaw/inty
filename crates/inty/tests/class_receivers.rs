@@ -250,3 +250,18 @@ fn a_callback_to_a_member_of_this_may_take_fewer_parameters() {
         assert!(check(src).is_err(), "{src}");
     }
 }
+
+/// A class's arity message names the member each of its type parameters
+/// is in, one reached only through a method's receiver too.
+#[test]
+fn the_class_arity_message_names_each_parameter_s_member() {
+    let r = check(
+        "class B { constructor(v) { this.v = v; } get() { return this.v; } }\n\
+         /** function f(b: B) => Number */ function f(b) { return 1; }\n",
+    );
+    let err = r.unwrap_err();
+    assert!(
+        err.contains("the type of field 'v', a type in method 'get'"),
+        "{err}"
+    );
+}

@@ -2292,6 +2292,53 @@ impl InferState {
         Ok(hoisted)
     }
 
+    /// For each of a class's parameters `vars`, the member of its instance
+    /// row `body` whose type it is in (fields before methods): as written,
+    /// else written out whole (a parameter may be in a member's type only
+    /// through a binding: a method's receiver, bound to the instance).
+    fn class_param_places(
+        &mut self,
+        body: &Type,
+        vars: &[TVarName],
+    ) -> Vec<Option<(String, bool)>> {
+        use crate::types::is_callable_key;
+        let Type::Row(row) = body else {
+            return vars.iter().map(|_| None).collect();
+        };
+        let mut members: Vec<(bool, String, Type)> = row
+            .props
+            .iter()
+            .map(|(k, e)| {
+                let method = match &e.ty {
+                    Type::Func { .. } => true,
+                    Type::Row(r) => r.props.keys().any(is_callable_key),
+                    _ => false,
+                };
+                (method, k.0.clone(), e.ty.clone())
+            })
+            .collect();
+        members.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        // As each member's type is written (its own variables), else
+        // written out (one reached only through a binding; a method's
+        // receiver written out holds the whole instance, so this is the
+        // fallback).
+        let place = |(method, name, _): &(bool, String, Type)| (name.clone(), *method);
+        vars.iter()
+            .map(|v| {
+                members
+                    .iter()
+                    .find(|(_, _, ty)| ty.free_vars().contains(v))
+                    .map(place)
+                    .or_else(|| {
+                        members
+                            .iter()
+                            .find(|(_, _, ty)| self.flatten_type(ty).free_vars().contains(v))
+                            .map(place)
+                    })
+            })
+            .collect()
+    }
+
     /// Wrap a class factory's inferred return row in a fresh nominal
     /// brand. `ty` is the factory's callable-row type
     /// (`{ <CALL>: (params) => Row }`); the result is the same callable
@@ -2336,6 +2383,17 @@ impl InferState {
             .filter(|v| v.is_flex() && !env_free.contains(v))
             .collect();
         brand_vars.sort_by_key(|v| v.id());
+        // A class that failed to check (an error in a method was
+        // reported) has no instance type: a variable where its object
+        // would be. It is unknown (`Error`) where it is named, with no
+        // parameters, rather than a class generic in everything.
+        let failed = matches!(self.zonk_head(ret), Type::Var(_));
+        let body = if failed {
+            brand_vars.clear();
+            Type::Error
+        } else {
+            (**ret).clone()
+        };
         // A method reading `this` has the instance as its receiver, a
         // row tail bound to the instance's row, which holds the method:
         // that tail is no type the class leaves open. When the instance,
@@ -2362,7 +2420,7 @@ impl InferState {
             id,
             name.to_string(),
             brand_vars.clone(),
-            (**ret).clone(),
+            body.clone(),
         ));
         self.class_brand_ids.insert(name.to_string(), id);
         // A JavaScript class's name is a type in annotations
@@ -2375,15 +2433,17 @@ impl InferState {
                 .get(name)
                 .is_none_or(|d| d.open_arity && d.nominal_id == Some(id));
             if reserved {
+                let param_places = self.class_param_places(&body, &brand_vars);
                 self.type_aliases.insert(
                     name.to_string(),
                     crate::infer::state::AliasDef {
                         params: brand_vars.iter().map(|v| v.id()).collect(),
-                        body: (**ret).clone(),
+                        body,
                         nominal_id: Some(id),
                         rec_id: None,
                         open_arity: false,
                         class: true,
+                        param_places,
                     },
                 );
             }

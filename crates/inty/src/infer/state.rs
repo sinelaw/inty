@@ -673,6 +673,10 @@ pub struct AliasDef {
     /// its parameters are the types its constructor and methods leave
     /// generic.
     pub class: bool,
+    /// A class's: for each parameter, the member whose type it is in (its
+    /// name, and whether it is a method), found where the class's type is
+    /// written out whole, for a message naming it. Empty otherwise.
+    pub param_places: Vec<Option<(String, bool)>>,
 }
 
 impl Default for InferState {
