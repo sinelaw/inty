@@ -265,3 +265,29 @@ fn the_class_arity_message_names_each_parameter_s_member() {
         "{err}"
     );
 }
+
+/// A literal (an object, an array) passed to a member of `this` in a
+/// method, before the object has its members, is checked against the
+/// member's parameter as at a call of a known method: `props: {}` fits
+/// the annotation's `Dict<String>`. (It fixed the parameter to the
+/// literal's own type, which the annotation then didn't fit.)
+#[test]
+fn a_literal_passed_to_a_member_of_this_is_checked_against_its_parameter() {
+    let opts = "/** type Opts = {name: String, props: Dict<String>, keep?: Boolean} */\n";
+    for src in [
+        "class A {\n  constructor() { this.n = 0; }\n  \
+         go() { return this.make({ name: \"x\", props: {} }); }\n  \
+         /** method make(o: Opts) => Number */\n  make(o) { return o.name.length; }\n}\n",
+        "class A {\n  constructor() { this.n = 0; }\n  go() { return this.sum([]); }\n  \
+         /** method sum(xs: Number[]) => Number */\n  sum(xs) { return xs.length; }\n}\n",
+    ] {
+        let src = format!("{opts}{src}");
+        assert!(check(&src).is_ok(), "{:?}\n{src}", check(&src));
+    }
+    let bad = format!(
+        "{opts}class A {{\n  constructor() {{ this.n = 0; }}\n  \
+         go() {{ return this.make({{ name: 1, props: {{}} }}); }}\n  \
+         /** method make(o: Opts) => Number */\n  make(o) {{ return o.name.length; }}\n}}\n"
+    );
+    assert!(check(&bad).is_err(), "{bad}");
+}

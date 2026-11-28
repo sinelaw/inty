@@ -127,16 +127,22 @@ impl InferState {
         span: Span,
         expected: Option<&RowType>,
     ) -> InferResult<Type> {
-        // A function passed to a member of `this` in a method
+        // A literal passed to a member of `this` in a method
         // (`this.walk(…, () => done)`) is checked against that member's
         // parameter once `this` has its members, below (see
         // `this_member_args`).
         self.this_member_args.push(Vec::new());
         let made = self.infer_object_members(env, properties, span, expected);
-        let waiting = self.this_member_args.pop().unwrap_or_default();
+        let mut waiting = self.this_member_args.pop().unwrap_or_default();
         let made = made?;
-        for (given, param, at) in waiting {
-            self.subsume(at, &given, &param)?;
+        // (Checking one may wait for another: until none waits.)
+        while !waiting.is_empty() {
+            self.this_member_args.push(Vec::new());
+            let checked = waiting
+                .iter()
+                .try_for_each(|(at, arg, param)| self.check_argument(at, arg, param));
+            waiting = self.this_member_args.pop().unwrap_or_default();
+            checked?;
         }
         Ok(made)
     }

@@ -986,17 +986,15 @@ impl InferState {
                     let expected = self.zonk_head(param);
                     self.subsume(*spread_span, &elem_resolved, &expected)?;
                 }
-                Expr::Object { properties, .. } => {
-                    // An object literal fills or leaves out the expected
-                    // record's optional fields for this call only, as a
-                    // call does a function's optional parameters.
-                    let param = match Self::written_keys(properties) {
-                        Some(keys) => self.fill_optional_fields(param, &keys, arg.span()),
-                        None => param.clone(),
-                    };
-                    self.check_expr(env, arg, &param)
-                        .map_err(|e| self.locate_in_value(arg, e))?;
+                Expr::Function { .. } | Expr::Object { .. } | Expr::Array { .. }
+                    if on_unfinished_this
+                        && matches!(self.zonk_head(param), Type::Var(TVarName::Flex(_))) =>
+                {
+                    if let Some(waiting) = self.this_member_args.last_mut() {
+                        waiting.push((env.clone(), arg.clone(), param.clone()));
+                    }
                 }
+                Expr::Object { .. } => self.check_argument(env, arg, param)?,
                 _ if self.closed_row_keys(env, arg).is_some() => {
                     // So does a value of a known record type (an options
                     // object bound to a `const`).
@@ -1004,15 +1002,6 @@ impl InferState {
                     let param = self.fill_optional_fields(param, &keys, arg.span());
                     self.check_expr(env, arg, &param)
                         .map_err(|e| self.locate_in_value(arg, e))?;
-                }
-                Expr::Function { .. }
-                    if on_unfinished_this
-                        && matches!(self.zonk_head(param), Type::Var(TVarName::Flex(_))) =>
-                {
-                    let given = self.infer_expr(env, arg)?;
-                    if let Some(waiting) = self.this_member_args.last_mut() {
-                        waiting.push((given, param.clone(), arg.span()));
-                    }
                 }
                 _ if self.is_buffer_source(param) => {
                     // Bytes (`decode(input)`, `WebAssembly.compile`): an
@@ -1198,6 +1187,28 @@ impl InferState {
             self.check_expr(env, map_fn, &callback)?;
             Ok(Type::array(self.zonk_head(&result)))
         })())
+    }
+
+    /// Check a call's argument `arg` against its parameter `param`. An
+    /// object literal fills or leaves out the expected record's optional
+    /// fields for this call only, as a call does a function's optional
+    /// parameters.
+    pub(in crate::infer) fn check_argument(
+        &mut self,
+        env: &TypeEnv,
+        arg: &Expr,
+        param: &Type,
+    ) -> InferResult<()> {
+        let param = match arg {
+            Expr::Object { properties, .. } => match Self::written_keys(properties) {
+                Some(keys) => self.fill_optional_fields(param, &keys, arg.span()),
+                None => param.clone(),
+            },
+            _ => param.clone(),
+        };
+        self.check_expr(env, arg, &param)
+            .map_err(|e| self.locate_in_value(arg, e))?;
+        Ok(())
     }
 
     /// Whether `ty` is the standard library's `BufferSource` (any typed
