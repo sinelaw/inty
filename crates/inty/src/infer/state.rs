@@ -496,6 +496,15 @@ pub struct InferState {
     /// The element type of each generator whose body is being inferred,
     /// innermost last: what a `yield` in it gives (see
     /// [`crate::types::GENERATOR`]).
+    /// For each object literal (or class) whose members are being
+    /// inferred, innermost last: the functions passed to a member of its
+    /// `this` from one of its methods, while `this` doesn't have its
+    /// members yet, with the parameter each is passed for and where. Each
+    /// is subsumed into its parameter once it does (a callback taking
+    /// fewer parameters than the member passes then fits, as it would at
+    /// a call of a known method); bound to the parameter right away, it
+    /// fixed the member's type to the callback's.
+    pub(in crate::infer) this_member_args: Vec<Vec<(Type, Type, Span)>>,
     /// (And whether its body has yielded yet.)
     pub(in crate::infer) generator_elements: Vec<(Type, bool)>,
     pub(in crate::infer) forward_locals:
@@ -751,6 +760,7 @@ impl InferState {
             forward_locals: HashMap::new(),
             ambient: std::collections::HashSet::new(),
             generator_elements: Vec::new(),
+            this_member_args: Vec::new(),
             escaped_locals: Default::default(),
             local_decl_spans: HashMap::new(),
             annotation_env: None,

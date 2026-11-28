@@ -932,6 +932,10 @@ impl InferState {
         let param_vars: Vec<Type> = (0..arguments.len())
             .map(|_| self.fresh_type_var())
             .collect();
+        // A member of `this` called in a method of an object whose members
+        // aren't known yet (see `this_member_args`).
+        let on_unfinished_this = !self.this_member_args.is_empty()
+            && matches!(callee, Expr::Member { object, .. } if matches!(object.as_ref(), Expr::This { .. }));
 
         // Fresh types for this and return
         let this_type = self.fresh_type_var();
@@ -1000,6 +1004,15 @@ impl InferState {
                     let param = self.fill_optional_fields(param, &keys, arg.span());
                     self.check_expr(env, arg, &param)
                         .map_err(|e| self.locate_in_value(arg, e))?;
+                }
+                Expr::Function { .. }
+                    if on_unfinished_this
+                        && matches!(self.zonk_head(param), Type::Var(TVarName::Flex(_))) =>
+                {
+                    let given = self.infer_expr(env, arg)?;
+                    if let Some(waiting) = self.this_member_args.last_mut() {
+                        waiting.push((given, param.clone(), arg.span()));
+                    }
                 }
                 _ if self.is_buffer_source(param) => {
                     // Bytes (`decode(input)`, `WebAssembly.compile`): an

@@ -127,6 +127,28 @@ impl InferState {
         span: Span,
         expected: Option<&RowType>,
     ) -> InferResult<Type> {
+        // A function passed to a member of `this` in a method
+        // (`this.walk(…, () => done)`) is checked against that member's
+        // parameter once `this` has its members, below (see
+        // `this_member_args`).
+        self.this_member_args.push(Vec::new());
+        let made = self.infer_object_members(env, properties, span, expected);
+        let waiting = self.this_member_args.pop().unwrap_or_default();
+        let made = made?;
+        for (given, param, at) in waiting {
+            self.subsume(at, &given, &param)?;
+        }
+        Ok(made)
+    }
+
+    /// [`Self::infer_object_expecting`]'s object, its members inferred.
+    fn infer_object_members(
+        &mut self,
+        env: &TypeEnv,
+        properties: &[PropDef],
+        span: Span,
+        expected: Option<&RowType>,
+    ) -> InferResult<Type> {
         // Create a shared 'this' type for all methods in this object
         // This ensures that when one method's 'this' is unified with the object type,
         // all methods are connected, avoiding infinite types during method chaining.

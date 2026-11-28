@@ -217,3 +217,36 @@ fn a_method_annotation_types_the_method() {
         assert!(check(src).is_err(), "{src}");
     }
 }
+
+/// A function passed to a member of `this` in a method, before the
+/// object has its members, fits the member's parameter as at any call: a
+/// callback may take fewer parameters than the member passes. (It fixed
+/// the member's type to the callback's, and the method failed to fit it:
+/// "expected '{(this: …, () => Boolean) => …}'", making the class
+/// unusable.)
+#[test]
+fn a_callback_to_a_member_of_this_may_take_fewer_parameters() {
+    for src in [
+        "class C {\n  constructor() { this.n = 0; }\n  go() { this.m(() => true); }\n  \
+         /** method m(f: (Number) => Boolean) => Undefined */\n  m(f) { f(this.n); }\n}\n\
+         /** function g(c: C) => Undefined */ function g(c) { c.go(); }\n",
+        "class C {\n  constructor() { this.n = 0; }\n  go() { this.m((x) => x > 1); }\n  \
+         m(f) { return f(this.n); }\n}\n",
+        "const o = { n: 0, go() { this.m(() => true); }, m(f) { f(this.n); } };\n",
+    ] {
+        assert!(check(src).is_ok(), "{:?}\n{src}", check(src));
+    }
+    for src in [
+        // More parameters than the member passes.
+        "class C {\n  constructor() { this.n = 0; }\n  go() { this.m((x, y) => x > y); }\n  \
+         /** method m(f: (Number) => Boolean) => Undefined */\n  m(f) { f(this.n); }\n}\n",
+        // What it is passed, it must take.
+        "class C {\n  constructor() { this.n = 0; }\n  go() { this.m((x) => x.length > 1); }\n  \
+         /** method m(f: (Number) => Boolean) => Undefined */\n  m(f) { f(this.n); }\n}\n",
+        // What it gives back, the member must take.
+        "class C {\n  constructor() { this.n = 0; }\n  go() { this.m(() => \"s\"); }\n  \
+         /** method m(f: (Number) => Boolean) => Undefined */\n  m(f) { f(this.n); }\n}\n",
+    ] {
+        assert!(check(src).is_err(), "{src}");
+    }
+}
