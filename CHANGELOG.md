@@ -261,6 +261,10 @@ unterminated-comment error.
 
 ### Fixes
 
+- An annotated method's type is its annotation's before any member is
+  checked: a call of it through `this` in an earlier method is checked
+  against the annotation, rather than giving its parameters the
+  arguments' types.
 - Checking Fresh's web client exhausted memory, two ways: a call
   argument's parameter was resolved whole to tell a `BufferSource`
   (exponential for a record whose methods' receivers are itself), and a
