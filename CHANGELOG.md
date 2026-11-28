@@ -261,6 +261,16 @@ unterminated-comment error.
 
 ### Fixes
 
+- Checking Fresh's web client exhausted memory, two ways: a call
+  argument's parameter was resolved whole to tell a `BufferSource`
+  (exponential for a record whose methods' receivers are itself), and a
+  long row chain (an object's fields added a few at a time) was unified a
+  row at a time, without end when it ended in a recursive type. The
+  first compares heads; the second compares the chain as one row once
+  the unification is deep, and a unification nesting past 2000 levels is
+  reported rather than recursed into.
+- A method that uses no `this`, called through `this` twice before it is
+  known (`this.g(this.g(v))`), no longer becomes one that reads `this`.
 - A `for` loop's test narrows, in its body and update, a binding written
   only by the update (`for (let o = first(); o !== null; o = next(o))`).
 - `a ?? b` of two types that don't join is their union, as `||`'s result
