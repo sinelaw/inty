@@ -1427,7 +1427,15 @@ impl Parser {
             // Explicitly unsupported prefixes. `static` would need function-
             // with-properties to model `Foo.bar()`; we have no inheritance
             // or prototype chain either, so reject at parse time.
-            if key_name == "static" && matches!(self.current(), Token::Ident(_)) {
+            // (A member named `static` is followed by `(`, `=`, `:`, `;`
+            // or the end of the body; anything else, a name, `async`, `*`
+            // or `get`, makes it a modifier.)
+            if key_name == "static"
+                && !matches!(
+                    self.current(),
+                    Token::LParen | Token::Eq | Token::Colon | Token::Semicolon | Token::RBrace
+                )
+            {
                 return Err(ParseError::UnexpectedToken {
                     found: "static".to_string(),
                     expected: "instance method (static class members are not supported; see examples/spa/gaps.md)".to_string(),

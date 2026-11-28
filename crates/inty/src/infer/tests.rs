@@ -7190,3 +7190,23 @@ fn a_function_in_a_generator_s_default_is_not_its_body() {
     )
     .is_err());
 }
+
+/// `static` followed by a member (a name, `async`, `*`) makes it static,
+/// which isn't taken: it was read as a field named `static` and an
+/// instance member, so `new C().g` was accepted.
+#[test]
+fn a_static_member_is_refused() {
+    for src in [
+        "class C { static *g() { yield 1; } } const xs = [...new C().g()];",
+        "class C { static async load() { return 1; } }",
+        "class C { static make() { return 1; } }",
+    ] {
+        assert!(check_with_stdlib(src, &[]).is_err(), "{src}");
+    }
+    // A member named `static` is one.
+    assert!(check_with_stdlib(
+        "class C { static() { return 2; } } const n = new C().static() + 1;",
+        &[]
+    )
+    .is_ok());
+}

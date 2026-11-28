@@ -1,8 +1,11 @@
 $ inty crates/inty-cli/tests/soundness/generator-static-method-on-instance.js
-exit: 0
+exit: 1
 --- stdout
-class C { static /** function g() => {[Symbol.iterator]: Number, next: () => {done: Boolean, value: Number}} */ *g() { yield 1; } }
-/** const xs: Number[] */
-const xs = [...new C().g()];
-All checks passed: crates/inty-cli/tests/soundness/generator-static-method-on-instance.js (2 symbols) in <time>
 --- stderr
+Error: Unexpected token: found 'static', expected instance method (static class members are not supported; see examples/spa/gaps.md)
+   ╭─[ crates/inty-cli/tests/soundness/generator-static-method-on-instance.js:4:11 ]
+   │
+ 4 │ class C { static *g() { yield 1; } }
+   │           ───┬──  
+   │              ╰──── Unexpected token: found 'static', expected instance method (static class members are not supported; see examples/spa/gaps.md)
+───╯
