@@ -587,6 +587,9 @@ pub struct InferState {
     pub(in crate::infer) unfold_assumptions: Vec<UnfoldAssumption>,
     /// Current nesting of [`Self::unify`] (0: no unification under way).
     pub(in crate::infer) unify_depth: usize,
+    /// The deepest `unify_depth` reached (for tests of how deep a
+    /// unification goes).
+    pub(in crate::infer) max_unify_depth: usize,
     /// The properties [`Self::unify`] is inside, outermost first: the
     /// field of a record it is comparing, and the field of that, … A
     /// mismatch deep in two large types (a class's instance against what
@@ -788,6 +791,7 @@ impl InferState {
             language: crate::ast::SourceLanguage::JavaScript,
             unfold_assumptions: Vec::new(),
             unify_depth: 0,
+            max_unify_depth: 0,
             unify_path: Vec::new(),
             unify_bound_pairs: std::collections::HashSet::new(),
             unified_bound_pairs: Vec::new(),

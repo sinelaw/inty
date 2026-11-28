@@ -7321,3 +7321,55 @@ fn a_literal_leaving_out_an_optional_field_is_checked_field_by_field() {
         assert!(check_with_stdlib(&src, &[]).is_err(), "{src}");
     }
 }
+
+/// An object whose fields are added a few at a time (a class whose
+/// methods read `this.m1()`, `this.m2()`, …) has a chain of rows for
+/// its type, each tail bound to the next. Unified with another row
+/// that lists a field it doesn't, the chain was taken a row at a time,
+/// a level deeper for each row (with a chain ending in a recursive
+/// type, without end: Fresh's `App` exhausted memory). Compared as the
+/// one row it is once the unification is deep, it stays shallow.
+#[test]
+fn a_long_row_chain_is_unified_without_going_deep() {
+    let n = 200;
+    let methods: String = (0..n)
+        .map(|i| format!("  m{i}() {{ return this.m{}() + 1; }}\n", i + 1))
+        .collect();
+    let src = format!(
+        "function useIt(o) {{ return o.renderTitle(); }}\n\
+         class A {{\n  constructor() {{ this.x = 0; }}\n{methods}  \
+         m{n}() {{ return this.x; }}\n  go() {{ return useIt(this); }}\n  \
+         renderTitle() {{ return String(this.x); }}\n}}\n"
+    );
+    let program = crate::frontends::javascript::parse_source(&src).unwrap();
+    let (env, mut state) = crate::stdlib::initial_env_with_stdlib().unwrap();
+    state.infer_program_with_env(&env, &program).unwrap();
+    assert!(
+        state.max_unify_depth < n / 2,
+        "unification went {} deep for a chain of {n}",
+        state.max_unify_depth
+    );
+}
+
+/// A unification nesting deeper than inty brings to an end is reported,
+/// not recursed into until memory or the stack runs out.
+#[test]
+fn a_unification_too_deep_is_reported() {
+    let handle = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(|| {
+            let mut state = InferState::new();
+            let a = state.fresh_type_var();
+            let mut t1 = a.clone();
+            let mut t2 = Type::Number;
+            for _ in 0..2_500 {
+                t1 = Type::Array(Box::new(t1));
+                t2 = Type::Array(Box::new(t2));
+            }
+            let r = state.unify(crate::span::Span::new(0, 0), &t1, &t2);
+            format!("{:?}", r.err())
+        })
+        .unwrap();
+    let err = handle.join().unwrap();
+    assert!(err.contains("nest too deeply"), "{err}");
+}
