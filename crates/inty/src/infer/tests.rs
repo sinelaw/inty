@@ -7295,3 +7295,29 @@ fn nullish_coalescing_gives_what_can_come_out() {
         assert!(check_with_stdlib(bad, &[]).is_err(), "{bad}");
     }
 }
+
+/// An object literal checked against a record with an optional field it
+/// leaves out has the field absent, for this literal only: its other
+/// fields are still checked against theirs (`props: {}` fits a
+/// `Dict<String>`). It bailed to synthesis, where `{}` is an empty record.
+#[test]
+fn a_literal_leaving_out_an_optional_field_is_checked_field_by_field() {
+    let opts = "/** type Opts = {props: Dict<String>, keep?: Boolean} */\n";
+    for src in [
+        "/** function make(o: Opts) => Number */ function make(o) { return 1; }\n\
+         const n = make({ props: {} });",
+        "/** const o: Opts */ const o = { props: {} };\n\
+         /** const o2: Opts */ const o2 = { props: {}, keep: true };",
+    ] {
+        let src = format!("{opts}{src}");
+        assert!(check_with_stdlib(&src, &[]).is_ok(), "{src}");
+    }
+    for src in [
+        "/** const o: Opts */ const o = { props: {a: 1} };",
+        "/** const o: Opts */ const o = { keep: true };",
+        "/** const o: Opts */ const o = { props: {}, other: 1 };",
+    ] {
+        let src = format!("{opts}{src}");
+        assert!(check_with_stdlib(&src, &[]).is_err(), "{src}");
+    }
+}

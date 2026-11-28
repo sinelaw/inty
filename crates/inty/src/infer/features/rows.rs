@@ -981,6 +981,16 @@ impl InferState {
         // Single row case: push expected per-field types into each
         // property value. Bail to synthesis on any complexity we
         // don't model (methods, spreads, missing/extra keys).
+        // An optional field (`keep?: T`) is there or not as the literal
+        // writes it, for this literal only (as a call fills a function's
+        // optional parameters): one it leaves out is absent, not missing.
+        let filled = match (expected, Self::written_keys(properties)) {
+            (Type::Row(r), Some(keys)) if r.is_closed() => {
+                Some(self.fill_optional_fields(expected, &keys, span))
+            }
+            _ => None,
+        };
+        let expected = filled.as_ref().unwrap_or(expected);
         let expected_row = match expected {
             Type::Row(r) if r.is_closed() => r,
             _ => return Ok(None),
@@ -1129,7 +1139,12 @@ impl InferState {
         // Make sure every expected key is present (closed row
         // matching). Missing keys are a hard error here — we've
         // already committed to checking-mode for the visible props.
-        if expected_row.props.keys().any(|k| !props.contains_key(k)) {
+        let absent = |e: &FieldEntry| matches!(e.presence, crate::types::Presence::Abs);
+        if expected_row
+            .props
+            .iter()
+            .any(|(k, e)| !props.contains_key(k) && !absent(e))
+        {
             return Ok(None); // synthesis will produce the right error
         }
 

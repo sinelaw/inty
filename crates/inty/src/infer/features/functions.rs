@@ -1748,7 +1748,7 @@ impl InferState {
     /// recorded as [`Self::fill_optional_params`] records a parameter.
     /// The fields an object literal writes, when it writes only named
     /// ones (a spread or a computed key may write any).
-    fn written_keys(
+    pub(in crate::infer) fn written_keys(
         properties: &[crate::ast::PropDef],
     ) -> Option<std::collections::BTreeSet<String>> {
         let written: std::collections::BTreeSet<String> = properties
@@ -1790,7 +1790,7 @@ impl InferState {
         (row.is_closed() && all_present).then(|| row.props.keys().map(|k| k.0.clone()).collect())
     }
 
-    fn fill_optional_fields(
+    pub(in crate::infer) fn fill_optional_fields(
         &mut self,
         expected: &Type,
         written: &std::collections::BTreeSet<String>,
