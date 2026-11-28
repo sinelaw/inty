@@ -3,7 +3,7 @@ exit: 0
 --- stdout
 /** function f<a, b, c, e> where Iterable a b, b has {toFixed: {(Number) => c | e}} => (a) => a */
 function f(xs) {
-  for (var x of xs) x.toFixed(1);
+  for (const x of xs) x.toFixed(1);
   return xs;
 }
 /** const r: Number[] | Set<String> */

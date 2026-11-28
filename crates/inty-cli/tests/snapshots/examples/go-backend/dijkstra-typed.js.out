@@ -170,8 +170,8 @@ function main() {
   }
   /** const sources: Number[] */
   const sources = [0, V - 1, Math.floor(V / 2) + Math.floor(N / 3)];
-  /** var s: Number */
-  for (var s of sources) {
+  /** const s: Number */
+  for (const s of sources) {
     /** const settled: Number */
     const settled = shortestPaths(s, dist);
     /** let far: Number */

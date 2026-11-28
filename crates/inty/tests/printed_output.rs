@@ -226,3 +226,24 @@ fn a_generator_is_printed_as_written() {
     }
     assert!(checks(&out), "the printed program checks:\n{out}");
 }
+
+/// A `for … of` / `for … in` declaration is printed with its own keyword:
+/// a `const` or `let` binds a fresh variable per iteration (what a closure
+/// made in the body keeps), a `var` one for the whole function, so
+/// printing `var` for `const` changes what the program does.
+#[test]
+fn a_loop_declaration_keeps_its_keyword() {
+    let src = "const fs = [];\n\
+               for (const x of [1, 2]) { fs.push(() => x); }\n\
+               for (let k in { a: 1 }) { k = k + \"!\"; }\n\
+               for (var y of [3]) { y = y + 1; }\n";
+    let out = print(src);
+    for written in [
+        "for (const x of [1, 2])",
+        "for (let k in {a: 1})",
+        "for (var y of [3])",
+    ] {
+        assert!(out.contains(written), "{written:?} not in:\n{out}");
+    }
+    assert!(checks(&out), "the printed program checks:\n{out}");
+}

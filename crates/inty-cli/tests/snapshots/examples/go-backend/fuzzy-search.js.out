@@ -86,16 +86,16 @@ function main() {
   }
   /** let checksum: Number */
   let checksum = 0;
-  /** var q: String */
-  for (var q of queries) {
+  /** const q: String */
+  for (const q of queries) {
     /** let best: Number */
     let best = 1000;
     /** let bestWord: String */
     let bestWord = "";
     /** let within2: Number */
     let within2 = 0;
-    /** var w: String */
-    for (var w of dictionary) {
+    /** const w: String */
+    for (const w of dictionary) {
       /** const d: Number */
       const d = levenshtein(q, w, prev, cur);
       if (d < best) {

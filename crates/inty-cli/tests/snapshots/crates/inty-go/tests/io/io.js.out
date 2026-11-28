@@ -15,8 +15,8 @@ const text = readFileSync(args[0], "utf8");
 const lines = text.trimEnd().split("\n");
 process.stdout.write(`${lines.length} lines
 `);
-/** var line: String */
-for (var line of lines) {
+/** const line: String */
+for (const line of lines) {
   /** const $destr$0: String[] */
   /** const key: String */
   /** const value: String */

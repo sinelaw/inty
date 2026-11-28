@@ -381,7 +381,7 @@ function tableAligns(t) {
   const cells = tableCells(t);
   /** const aligns: String[] */
   const aligns = [];
-  for (var cell of cells) {
+  for (const cell of cells) {
     /** let dashes: Number */
     let dashes = 0;
     /** var i: Number */
@@ -576,8 +576,8 @@ function renderBlocks(lines, tight, out) {
       /** const startAttr: String */
       const startAttr = (m.ordered && (m.start !== 1)) ? (" start=\"" + String(m.start)) + "\"" : "";
       out.push((("<" + tag) + startAttr) + ">\n");
-      /** var item: String[] */
-      for (var item of items) {
+      /** const item: String[] */
+      for (const item of items) {
         /** const inner: String[] */
         const inner = [];
         renderBlocks(item, !loose, inner);

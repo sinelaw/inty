@@ -33,7 +33,7 @@ const labelled = {x: 7, name: "seven", tags: ["odd", "prime"]};
 console.log(getX(point(1, 2)) + getX(labelled));
 function mapAll(xs, f) {
   const out = [];
-  for (var x of xs) {
+  for (const x of xs) {
     out.push(f(x));
   }
   return out;

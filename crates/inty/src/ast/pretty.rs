@@ -979,12 +979,16 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             left, right, body, ..
         } => {
             match left {
-                ForInLhs::VarDecl(name, annotation, _, _) => {
+                ForInLhs::VarDecl(name, annotation, _, kind) => {
+                    // As written: a `const`/`let` binds a fresh variable
+                    // per iteration (what a closure in the body keeps),
+                    // a `var` one for the whole function.
+                    let kind = loop_kind(*kind);
                     if let Some(ann) = annotation {
-                        writeln!(w, "/** var {}: {} */", name, ann.content)?;
+                        writeln!(w, "/** {} {}: {} */", kind, name, ann.content)?;
                         write!(w, "{}", ind)?;
                     }
-                    write!(w, "for (var {}", name)?;
+                    write!(w, "for ({} {}", kind, name)?;
                 }
                 ForInLhs::Expr(e) => {
                     write!(w, "for (")?;
@@ -1001,12 +1005,16 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             left, right, body, ..
         } => {
             match left {
-                ForInLhs::VarDecl(name, annotation, _, _) => {
+                ForInLhs::VarDecl(name, annotation, _, kind) => {
+                    // As written: a `const`/`let` binds a fresh variable
+                    // per iteration (what a closure in the body keeps),
+                    // a `var` one for the whole function.
+                    let kind = loop_kind(*kind);
                     if let Some(ann) = annotation {
-                        writeln!(w, "/** var {}: {} */", name, ann.content)?;
+                        writeln!(w, "/** {} {}: {} */", kind, name, ann.content)?;
                         write!(w, "{}", ind)?;
                     }
-                    write!(w, "for (var {}", name)?;
+                    write!(w, "for ({} {}", kind, name)?;
                 }
                 ForInLhs::Expr(e) => {
                     write!(w, "for (")?;
@@ -1239,6 +1247,15 @@ fn generator_body(body: &Stmt) -> (bool, &Stmt) {
         }
     }
     (false, body)
+}
+
+/// A `for … in` / `for … of` declaration's keyword.
+fn loop_kind(kind: VarKind) -> &'static str {
+    match kind {
+        VarKind::Var => "var",
+        VarKind::Let => "let",
+        VarKind::Const => "const",
+    }
 }
 
 fn unary_op_str(op: UnaryOp) -> (bool, &'static str) {

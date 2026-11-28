@@ -5,7 +5,7 @@ exit: 0
 function* g() {
   yield 1;
 }
-/** var x: Number */
-for (var x of g()) x.toFixed(1);
+/** const x: Number */
+for (const x of g()) x.toFixed(1);
 All checks passed: crates/inty-cli/tests/soundness/generator-yield-newline.js (1 symbol) in <time>
 --- stderr

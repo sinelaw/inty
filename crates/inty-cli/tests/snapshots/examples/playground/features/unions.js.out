@@ -21,7 +21,7 @@ var pt = pick(true);
 var x = pt.x;
 /** function find<a>(xs: a[], v: a) => a | Null */
 function find(xs, v) {
-  for (var x of xs) {
+  for (const x of xs) {
     if (x === v) return x;
   }
   return null;

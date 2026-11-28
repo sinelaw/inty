@@ -14,8 +14,8 @@ const pts = [point(1, 2), point(3, 4)];
 pts.push(point(5, 6));
 /** let s: Number */
 let s = 0;
-/** var p: {x: Number, y: Number} */
-for (var p of pts) {
+/** const p: {x: Number, y: Number} */
+for (const p of pts) {
   s += norm2(p);
 }
 console.log(s);

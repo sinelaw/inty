@@ -28,8 +28,8 @@ console.log(Math.PI);
 console.log(Math.PI / 180);
 /** const quotients: Number[][] */
 const quotients = [[7, 2], [-7, 2], [7, -2], [-7, -2], [6, 3], [-6, 3], [0, -5], [9007199254740991, 3], [-9007199254740991, 2], [9007199254740990, 4503599627370495]];
-/** var $destr$0: Number[] */
-for (var $destr$0 of quotients) {
+/** const $destr$0: Number[] */
+for (const $destr$0 of quotients) {
   /** const $destr$1: Number[] */
   /** const a: Number */
   /** const b: Number */
