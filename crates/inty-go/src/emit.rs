@@ -60,6 +60,19 @@ const RUNTIME: &str = include_str!("runtime.go");
 /// (a million 8-field orders: 3x the peak memory and 7x the time of
 /// pointers).
 pub fn emit_program(program: &Program, state: &mut InferState) -> Result<String> {
+    // A generator (lowered to calls of `inty::types::GENERATOR`, which
+    // stay free names) isn't translated: said so, at the statement that
+    // has one, before its type (an iterator record) is.
+    if let Some(stmt) = program
+        .statements
+        .iter()
+        .find(|s| free_identifiers_in_stmt(s).contains(inty::types::GENERATOR))
+    {
+        return Err(unsupported(
+            "a generator (`function*`, `yield`)",
+            stmt.span(),
+        ));
+    }
     let types = state
         .expr_types
         .take()
