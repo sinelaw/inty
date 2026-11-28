@@ -188,3 +188,32 @@ fn a_generic_class_s_methods_read_their_own_instance() {
     );
     assert!(r.is_ok(), "{:?}", r);
 }
+
+/// `/** method m(…) => R */` is a method's annotation, as the `function`
+/// form is: it was read as a prose comment, so the method's parameters
+/// were left generic (a parameter only compared, `code !== 0`, made the
+/// class take a type argument).
+#[test]
+fn a_method_annotation_types_the_method() {
+    let r = check(
+        "class W {\n  /** method constructor(n: Number) => Undefined */\n  constructor(n) {\n    \
+         /** this.n: Number */\n    this.n = n;\n  }\n  \
+         /** method failed() => Error */\n  failed() { return new Error(\"x\"); }\n  \
+         /** method check(code: Number) => Undefined */\n  \
+         check(code) { if (code !== 0) throw this.failed(); }\n}\n\
+         /** function f(w: W) => Undefined */\nfunction f(w) { w.check(1); }\n",
+    );
+    assert!(r.is_ok(), "{:?}", r);
+    // What it says is held to.
+    for src in [
+        "class W {\n  constructor() { this.n = 1; }\n  \
+         /** method check(code: Number) => Undefined */\n  check(code) { if (code !== 0) return; }\n}\n\
+         new W().check(\"s\");\n",
+        "class W {\n  constructor() { this.n = 1; }\n  \
+         /** method get() => String */\n  get() { return this.n; }\n}\n",
+        "const o = {\n  /** method twice(x: Number) => Number */\n  twice(x) { return x * 2; }\n};\n\
+         o.twice(\"s\");\n",
+    ] {
+        assert!(check(src).is_err(), "{src}");
+    }
+}

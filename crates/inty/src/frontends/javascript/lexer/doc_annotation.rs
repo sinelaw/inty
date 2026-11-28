@@ -156,7 +156,9 @@ pub(crate) fn read_doc_annotation(
                 return None;
             }
         }
-        "function" => {
+        // `method` is `function` for a class's or object literal's
+        // method (`/** method open(x: String) => Number */`).
+        "function" | "method" if !(exported && keyword == "method") => {
             c.advance(keyword.len());
             c.skip_whitespace();
             let name = c.read_identifier();
