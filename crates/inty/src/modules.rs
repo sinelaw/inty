@@ -1077,6 +1077,43 @@ mod tests {
         }
     }
 
+    /// What a module leaves monomorphic (the element type of an array it
+    /// exports) is its importers' to decide, together: an importer's
+    /// function returning it isn't generalised over it (a module's top
+    /// level and its importer's are the same level, the outermost), so
+    /// it can't put a number and a string in it. Nor can two importers.
+    #[test]
+    fn an_importer_does_not_generalise_what_a_module_leaves_open() {
+        let dir = tempdir();
+        write_file(dir.path(), "cell.js", "export const items = [];");
+        write_file(
+            dir.path(),
+            "other.js",
+            "import { items } from \"./cell.js\"; export const put = (x) => { items.push(x); };",
+        );
+        for (main, ok) in [
+            (
+                "import { items } from \"./cell.js\"; const get = () => items; \
+                 get().push(1); get().push(2); items[0].toFixed(0);",
+                true,
+            ),
+            (
+                "import { items } from \"./cell.js\"; const get = () => items; \
+                 get().push(1); get().push(\"s\"); items[0].toFixed(0);",
+                false,
+            ),
+            (
+                "import { items } from \"./cell.js\"; import { put } from \"./other.js\"; \
+                 put(\"s\"); items.push(1);",
+                false,
+            ),
+        ] {
+            write_file(dir.path(), "main.js", main);
+            let r = check(dir.path(), "main.js");
+            assert_eq!(r.is_ok(), ok, "{main}: {r:?}");
+        }
+    }
+
     /// Two reads of a field of a value an importer gives are reads of the
     /// one field, whichever comes first: what the second does with it
     /// (`.toUpperCase()`) is still asked of the importer's value. Only the

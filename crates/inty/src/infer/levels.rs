@@ -36,7 +36,9 @@ use std::sync::Arc;
 /// not free).
 #[derive(Default)]
 struct Bound {
-    vars: HashSet<TVarName>,
+    /// The roots of their classes: a type may hold one through a variable
+    /// linked to it.
+    vars: HashSet<crate::types::TVarId>,
     pvars: HashSet<PVarName>,
     /// Whether they are left alone where reached through a binding too:
     /// a named type's parameters are (what its body reaches is counted
@@ -46,6 +48,13 @@ struct Bound {
     /// variable it holds bound (where writing it out cut a cycle) is
     /// shared by every instance.
     through_bindings: bool,
+}
+
+/// The roots of `vars`' classes.
+fn roots(table: &mut VarTable, vars: &[TVarName]) -> HashSet<crate::types::TVarId> {
+    vars.iter()
+        .filter_map(|v| table.find_if_present(v.id()))
+        .collect()
 }
 
 /// One lowering walk: every free variable reached is lowered to `level`.
@@ -84,7 +93,7 @@ impl<'s> Lowering<'s> {
         let Some(root) = self.table.find_if_present(v.id()) else {
             return;
         };
-        if bound.vars.contains(v) {
+        if bound.vars.contains(&root) {
             // Left alone; but a parameter can be bound (a class's
             // receiver tail), and what its binding reaches is the body's
             // (as `env_fixed_vars` finds it: the parameters are taken out
@@ -152,7 +161,7 @@ impl<'s> Lowering<'s> {
         };
         if self.table.lower_named(id, self.level) {
             let params = Bound {
-                vars: def.params.iter().cloned().collect(),
+                vars: roots(self.table, &def.params),
                 pvars: HashSet::new(),
                 through_bindings: true,
             };
@@ -223,6 +232,93 @@ impl<'s> Lowering<'s> {
     }
 }
 
+/// What a generalisation at `level` holds fixed: a variable at its
+/// level or shallower (after `lower_fixed_at_generalisation`).
+///
+/// During the migration to levels, debug builds also carry what today's
+/// rule (`env_fixed_vars`, and the pending settlements) holds fixed, and
+/// check every answer against it: what the rule holds fixed, levels must
+/// (fixing less would quantify what the environment reaches: unsound).
+/// Levels may fix more: a variable lowered once stays lowered, where the
+/// rule asks afresh at each generalisation (a named body reached once).
+/// That is sound; whether it changes what inty infers, the output tests
+/// say. With `INTY_LEVELS_REPORT` set, each such answer is reported.
+pub(crate) struct GenFixed {
+    level: Level,
+    #[cfg(debug_assertions)]
+    rule: (HashSet<TVarName>, HashSet<PVarName>),
+}
+
+impl GenFixed {
+    pub(crate) fn new(
+        level: Level,
+        #[cfg(debug_assertions)] rule: (HashSet<TVarName>, HashSet<PVarName>),
+    ) -> Self {
+        GenFixed {
+            level,
+            #[cfg(debug_assertions)]
+            rule,
+        }
+    }
+
+    /// What the rule holds fixed besides the environment (the pending
+    /// settlements): levels have them lowered.
+    pub(crate) fn by_rule(&mut self, vars: &HashSet<TVarName>, pvars: &[PVarName]) {
+        #[cfg(debug_assertions)]
+        {
+            self.rule.0.extend(vars.iter().cloned());
+            self.rule.1.extend(pvars.iter().cloned());
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = (vars, pvars);
+    }
+
+    /// Whether type variable `v` (free) is fixed.
+    pub(crate) fn var(&self, state: &InferState, v: &TVarName) -> bool {
+        let fixed = state.fixed_at(v, self.level);
+        #[cfg(debug_assertions)]
+        self.check(fixed, self.rule.0.contains(v), || {
+            format!("{v:?} (level {:?})", state.var_level(v))
+        });
+        fixed
+    }
+
+    /// Whether presence variable `p` (free) is fixed.
+    pub(crate) fn pvar(&self, state: &InferState, p: &PVarName) -> bool {
+        let fixed = state.presence_var_level(p).is_none_or(|l| l <= self.level);
+        #[cfg(debug_assertions)]
+        self.check(fixed, self.rule.1.contains(p), || {
+            format!("presence {p:?} (level {:?})", state.presence_var_level(p))
+        });
+        fixed
+    }
+
+    /// Every variable the rule holds fixed is at the level or shallower
+    /// (`debug_check_fixed_levels`).
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_check(&self, state: &InferState, what: &str) {
+        state.debug_check_fixed_levels(&self.rule.0, &self.rule.1, what);
+    }
+
+    /// Levels' answer (`by_level`) against the rule's (see above).
+    #[cfg(debug_assertions)]
+    fn check(&self, by_level: bool, by_rule: bool, what: impl Fn() -> String) {
+        assert!(
+            by_level || !by_rule,
+            "{} is fixed by the environment, but deeper than the generalisation's level {}",
+            what(),
+            self.level
+        );
+        if by_level && !by_rule && std::env::var_os("INTY_LEVELS_REPORT").is_some() {
+            eprintln!(
+                "levels fix {}, which the environment rule doesn't, at level {}",
+                what(),
+                self.level
+            );
+        }
+    }
+}
+
 impl InferState {
     /// The current level: how many generalisation points enclose what is
     /// being inferred.
@@ -240,6 +336,42 @@ impl InferState {
         result
     }
 
+    /// Run `f` at the level of templates (`TEMPLATE_LEVEL`): what it
+    /// makes is shared by every use and held by nothing live yet.
+    pub(crate) fn as_template<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.var_table.set_level(super::var_table::TEMPLATE_LEVEL);
+        let result = f(self);
+        self.var_table.pop_level(outer);
+        result
+    }
+
+    /// `env` with `name` (under `key`) bound to `binding`, whose free part
+    /// is lowered to the current level first: whatever an environment
+    /// holds is at its level or shallower. (`rebind`, which declarations
+    /// go through, does the same.)
+    pub(crate) fn extend_env(
+        &mut self,
+        env: &crate::infer::TypeEnv,
+        key: crate::infer::env::Key,
+        name: &str,
+        binding: crate::infer::env::Binding,
+    ) -> crate::infer::TypeEnv {
+        self.lower_scheme_levels(&binding.scheme, self.level());
+        env.extend_key(key, name, binding)
+    }
+
+    /// `env` with the binding under `key` narrowed to `scheme`, lowered to
+    /// the current level as [`Self::extend_env`] lowers a binding.
+    pub(crate) fn narrow_env(
+        &mut self,
+        env: &crate::infer::TypeEnv,
+        key: &crate::infer::env::Key,
+        scheme: TypeScheme,
+    ) -> crate::infer::TypeEnv {
+        self.lower_scheme_levels(&scheme, self.level());
+        env.narrow(key, scheme)
+    }
+
     /// Lower every free variable `ty` reaches (through bindings, and the
     /// bodies of the named types it mentions) to `level`, if deeper.
     pub(crate) fn lower_levels(&mut self, ty: &Type, level: Level) {
@@ -253,7 +385,7 @@ impl InferState {
             return self.lower_levels(&scheme.body.ty, level);
         }
         let bound = Bound {
-            vars: scheme.vars.iter().cloned().collect(),
+            vars: roots(&mut self.var_table, &scheme.vars),
             pvars: scheme.pvars.iter().cloned().collect(),
             through_bindings: false,
         };
@@ -295,10 +427,16 @@ impl InferState {
                 level
             }
             None => {
+                // A type an alias declares is named wherever the alias is
+                // written, as a global binding is read: its body is at the
+                // outermost level.
                 let level = self
                     .var_table
                     .named_level(id)
-                    .unwrap_or_else(|| self.level());
+                    .unwrap_or_else(|| match self.level() {
+                        super::var_table::TEMPLATE_LEVEL => 0,
+                        level => level,
+                    });
                 self.var_table.lower_named(id, level);
                 level
             }
@@ -307,7 +445,7 @@ impl InferState {
             return;
         };
         let bound = Bound {
-            vars: def.params.iter().cloned().collect(),
+            vars: roots(&mut self.var_table, &def.params),
             pvars: HashSet::new(),
             through_bindings: true,
         };
@@ -332,7 +470,7 @@ impl InferState {
 
     /// Whether a variable is fixed at a generalisation at `level`: at it
     /// or shallower. (One never allocated, a builtin's, is fixed.)
-    fn fixed_at(&self, v: &TVarName, level: Level) -> bool {
+    pub(crate) fn fixed_at(&self, v: &TVarName, level: Level) -> bool {
         self.var_level(v).is_none_or(|l| l <= level)
     }
 

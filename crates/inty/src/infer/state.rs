@@ -2890,10 +2890,7 @@ impl InferState {
     /// generalised, in the type or in a constraint), and always when
     /// `fixed` is `None` (the program is done). Whether anything was
     /// pinned.
-    pub(crate) fn settle_detached(
-        &mut self,
-        fixed: Option<&std::collections::HashSet<TVarName>>,
-    ) -> bool {
+    pub(crate) fn settle_detached(&mut self, fixed: Option<&super::levels::GenFixed>) -> bool {
         let mut pinned = false;
         let mut keep = Vec::new();
         let methods: std::collections::HashSet<crate::types::TVarId> = self
@@ -2906,7 +2903,7 @@ impl InferState {
             match self.zonk_head(&this) {
                 Type::ArrowThis | Type::Undefined | Type::Error | Type::NewTarget => {}
                 Type::Var(v) => {
-                    if fixed.is_none_or(|fixed| !fixed.contains(&v)) {
+                    if fixed.is_none_or(|fixed| !fixed.var(self, &v)) {
                         // A function whose body mentions `this` reads it, as
                         // `undefined` here; any other uses none (a function
                         // type whose body isn't seen says so), which a
@@ -3002,16 +2999,13 @@ impl InferState {
     /// fixes it (`fixed`), and otherwise (always when `fixed` is `None`)
     /// is taken to be a value, as before `return`s of promises were
     /// told apart. Whether anything was decided.
-    pub(crate) fn settle_async_returns(
-        &mut self,
-        fixed: Option<&std::collections::HashSet<TVarName>>,
-    ) -> bool {
+    pub(crate) fn settle_async_returns(&mut self, fixed: Option<&super::levels::GenFixed>) -> bool {
         let mut decided = false;
         let mut keep = Vec::new();
         for (ty, value, span) in std::mem::take(&mut self.pending_async_returns) {
             let result = match self.zonk_head(&ty) {
                 Type::Promise(inner) => self.unify(span, &value, &inner),
-                Type::Var(v) if v.is_flex() && fixed.is_some_and(|f| f.contains(&v)) => {
+                Type::Var(v) if v.is_flex() && fixed.is_some_and(|f| f.var(self, &v)) => {
                     keep.push((ty, value, span));
                     continue;
                 }
@@ -3111,12 +3105,22 @@ impl InferState {
             self.push_error(e);
         }
         let mut ty = self.main_subst.flatten(ty);
-        let (fixed_vars, fixed_pvars) = self.env_fixed_vars(env_free, &ty);
-        // Levels (not yet read here): what the environment fixes besides
-        // what it reaches is lowered to this generalisation's level.
+        // What may be quantified is what is deeper than this level, once
+        // what the environment fixes besides what it reaches is lowered
+        // to it.
+        let level = self.level();
+        #[cfg(debug_assertions)]
+        let rule = self.env_fixed_vars(env_free, &ty);
+        #[cfg(not(debug_assertions))]
+        let _ = env_free;
         self.lower_fixed_at_generalisation(&ty);
         #[cfg(debug_assertions)]
-        self.debug_check_fixed_levels(&fixed_vars, &fixed_pvars, "the environment");
+        self.debug_check_fixed_levels(&rule.0, &rule.1, "the environment");
+        let mut fixed = super::levels::GenFixed::new(
+            level,
+            #[cfg(debug_assertions)]
+            rule,
+        );
         // A method call's `this` first: a callee called both on a receiver
         // and detached that doesn't read `this` uses none, which both
         // calls accept; settling the detached call first would pin it to
@@ -3132,7 +3136,7 @@ impl InferState {
             {
                 reached.extend(r.vars.iter().cloned());
             }
-            reached.retain(|v| !fixed_vars.contains(v));
+            reached.retain(|v| !fixed.var(self, v));
             if self.settle_receivers(Some(&reached)) {
                 ty = self.main_subst.flatten(&ty);
             }
@@ -3141,10 +3145,10 @@ impl InferState {
         // then: as `Undefined`, what the call passes. (Which variables
         // the environment fixes doesn't change: one is bound to a type
         // without variables.)
-        if !self.pending_detached.is_empty() && self.settle_detached(Some(&fixed_vars)) {
+        if !self.pending_detached.is_empty() && self.settle_detached(Some(&fixed)) {
             ty = self.main_subst.flatten(&ty);
         }
-        if !self.pending_async_returns.is_empty() && self.settle_async_returns(Some(&fixed_vars)) {
+        if !self.pending_async_returns.is_empty() && self.settle_async_returns(Some(&fixed)) {
             ty = self.main_subst.flatten(&ty);
         }
         // A generic class its group made (written without arguments) at
@@ -3153,10 +3157,8 @@ impl InferState {
         // What a `return` still waiting gives its promise is decided when
         // the returned type is: it isn't generalised meanwhile (an
         // instance would keep a variable the settling never reaches).
-        let mut fixed_vars = fixed_vars;
-        let level = self.level();
         for (_, value, _) in self.pending_async_returns.clone() {
-            fixed_vars.extend(self.main_subst.flatten(&value).free_vars());
+            fixed.by_rule(&self.main_subst.flatten(&value).free_vars(), &[]);
             self.lower_levels(&value, level);
         }
         // A parameter or field a call filled or skipped without deciding
@@ -3165,16 +3167,15 @@ impl InferState {
         // passing a callback that needs the argument the call left out).
         // Kept monomorphic, a later decision is still checked against the
         // call (`settle_optional_params`).
-        let mut fixed_pvars = fixed_pvars;
         if !self.pending_optional_params.is_empty() {
             let open = self.settle_optional_params(false);
             for p in &open {
                 self.lower_presence_level(p, level);
             }
-            fixed_pvars.extend(open);
+            fixed.by_rule(&Default::default(), &open.into_iter().collect::<Vec<_>>());
         }
         #[cfg(debug_assertions)]
-        self.debug_check_fixed_levels(&fixed_vars, &fixed_pvars, "a pending settlement");
+        fixed.debug_check(self, "a pending settlement");
         let mut ty_vars = ty.free_vars();
         ty_vars.extend(extra.iter().cloned());
         let pvars = ty.free_pvars();
@@ -3190,10 +3191,9 @@ impl InferState {
         // variable once, so a bound variable can survive in its output.
         let mut gen_vars: Vec<TVarName> = ty_vars
             .into_iter()
-            .filter(|v| v.is_flex() && !fixed_vars.contains(v))
             .filter(|v| {
                 let var = Type::Var(v.clone());
-                self.zonk_head(&var) == var
+                v.is_flex() && self.zonk_head(&var) == var && !fixed.var(self, v)
             })
             .collect();
         gen_vars.sort_by_key(|v| v.id());
@@ -3203,7 +3203,7 @@ impl InferState {
         // a row a parameter's type is bound to) must stay monomorphic.
         let mut gen_pvars: Vec<crate::types::PVarName> = pvars
             .into_iter()
-            .filter(|p| p.is_flex() && !fixed_pvars.contains(p))
+            .filter(|p| p.is_flex() && !fixed.pvar(self, p))
             .collect();
         gen_pvars.sort_by_key(|p| p.id());
 
@@ -3258,8 +3258,8 @@ impl InferState {
                         pred.origin.get_or_insert(constraint.span);
                         for v in reach.vars {
                             if v.is_flex()
-                                && !fixed_vars.contains(&v)
                                 && self.zonk_head(&Type::Var(v.clone())) == Type::Var(v.clone())
+                                && !fixed.var(self, &v)
                                 && gen_var_set.insert(v.clone())
                             {
                                 gen_vars.push(v);
@@ -3267,7 +3267,7 @@ impl InferState {
                         }
                         for p in reach.pvars {
                             if p.is_flex()
-                                && !fixed_pvars.contains(&p)
+                                && !fixed.pvar(self, &p)
                                 && gen_pvar_set.insert(p.clone())
                             {
                                 gen_pvars.push(p);
@@ -3334,7 +3334,7 @@ impl InferState {
             // checked when it is.
             let mut reached: std::collections::HashSet<TVarName> = ty.free_vars();
             reached.extend(extra.iter().cloned());
-            reached.extend(fixed_vars.iter().cloned());
+            // (And what the environment fixes, which it reaches.)
             let mut kept = vec![false; scheme_preds.len()];
             loop {
                 let mut changed = false;
@@ -3347,7 +3347,9 @@ impl InferState {
                             // A bound one (where `flatten` cut a cycle of
                             // bindings) is known too.
                             Type::Var(v) if v.is_flex() => {
-                                reached.contains(v) || self.main_subst.contains(v)
+                                reached.contains(v)
+                                    || self.main_subst.contains(v)
+                                    || fixed.var(self, v)
                             }
                             // A known subject decides the constraint (or
                             // fails it at an instance): it isn't vacuous.

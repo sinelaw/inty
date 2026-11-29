@@ -401,6 +401,12 @@ impl InferState {
     /// each other, become equi-recursive named types
     /// (`type Tree = { kids: Tree[] }`).
     pub fn load_type_aliases(&mut self, aliases: &[crate::ast::TypeAlias]) {
+        // Their variables are a template's: shared by every use (see
+        // `TEMPLATE_LEVEL`).
+        self.as_template(|state| state.load_type_aliases_here(aliases));
+    }
+
+    fn load_type_aliases_here(&mut self, aliases: &[crate::ast::TypeAlias]) {
         use crate::infer::state::AliasDef;
         use crate::types::{TVarName, TypeDef};
 
@@ -984,7 +990,8 @@ impl InferState {
         // time.
         let mut current_env = env.clone();
         for (key, (name, ty)) in &hoisted_data {
-            current_env = current_env.extend_key(
+            current_env = self.extend_env(
+                &current_env,
                 key.clone(),
                 name,
                 env::Binding::mutable(TypeScheme::mono(ty.clone())),
@@ -1219,8 +1226,12 @@ impl InferState {
             // one, its completion value.
             let program_value = self.stmt_list_depth == 1 && i + 1 == stmts.len();
             let checked = match stmt {
+                // An expression statement binds nothing: what it makes is
+                // one level deeper, as OCaml checks a top-level phrase, so
+                // what it leaves unreached (a detached call's `this`) is
+                // the next generalisation's to settle.
                 Stmt::Expr { expression, .. } if !program_value => self
-                    .infer_discarded(&current_env, expression)
+                    .deeper(|this| this.infer_discarded(&current_env, expression))
                     .map(|ty| (ty, current_env.clone())),
                 _ => self.infer_stmt(&current_env, stmt),
             };

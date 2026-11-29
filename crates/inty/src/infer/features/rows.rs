@@ -663,7 +663,12 @@ impl InferState {
                 // wrapper). Inferred through a `return`-collection
                 // frame so the getter's `return`s don't leak into an
                 // enclosing function's return type.
-                let getter_env = env.extend("this".to_string(), TypeScheme::mono(this_ty.clone()));
+                let getter_env = self.extend_env(
+                    env,
+                    crate::infer::env::Key::Name("this".to_string()),
+                    "this",
+                    crate::infer::env::Binding::mutable(TypeScheme::mono(this_ty.clone())),
+                );
                 self.member_function = true;
                 let ret_type = self.infer_body_return_type(&getter_env, body, true, *span);
                 self.member_function = false;
