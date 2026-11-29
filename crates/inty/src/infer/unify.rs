@@ -978,8 +978,9 @@ impl InferState {
         // fields only one side lists go to the other's tail once. (Not
         // always: written out, a large row costs a copy that linking two
         // tails doesn't.)
-        let same_fields =
-            r1.props.len() == r2.props.len() && r1.props.keys().all(|k| r2.props.contains_key(k));
+        // (Both maps sorted: the same names exactly when, as many, they
+        // are the same in order.)
+        let same_fields = r1.props.len() == r2.props.len() && r1.props.keys().eq(r2.props.keys());
         if !same_fields
             && (self.tail_is_bound(r1) || self.tail_is_bound(r2))
             && !self.same_tail(r1, r2)
@@ -1027,11 +1028,34 @@ impl InferState {
     /// [`Self::unify_rows`] for rows whose tails are free, closed, bound to
     /// a type that isn't a row, or the same.
     fn unify_flat_rows(&mut self, span: Span, r1: &RowType, r2: &RowType) -> UnifyResult<()> {
-        // Collect all property names from both rows
-        let mut all_props: Vec<PropName> =
-            r1.props.keys().chain(r2.props.keys()).cloned().collect();
-        all_props.sort();
-        all_props.dedup();
+        // Both rows' fields, in name order: a merge of the two (sorted)
+        // maps, which visits each name once, as a sorted list of both
+        // rows' names did, without copying the names or looking each up.
+        let mut fields1 = r1.props.iter().peekable();
+        let mut fields2 = r2.props.iter().peekable();
+        let mut next_field = || {
+            let order = match (fields1.peek(), fields2.peek()) {
+                (None, None) => return None,
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some((k1, _)), Some((k2, _))) => k1.cmp(k2),
+            };
+            Some(match order {
+                std::cmp::Ordering::Less => {
+                    let (prop, e1) = fields1.next().expect("peeked");
+                    (prop, Some(e1), None)
+                }
+                std::cmp::Ordering::Greater => {
+                    let (prop, e2) = fields2.next().expect("peeked");
+                    (prop, None, Some(e2))
+                }
+                std::cmp::Ordering::Equal => {
+                    let (prop, e1) = fields1.next().expect("peeked");
+                    let (_, e2) = fields2.next().expect("peeked");
+                    (prop, Some(e1), Some(e2))
+                }
+            })
+        };
 
         // Walk every prop that appears on either side. The Remy '94
         // judgment unifies fields pointwise on both presence and type:
@@ -1043,8 +1067,8 @@ impl InferState {
         //                     if r2 is open  -> the field flows into r2's
         //                     tail with its current presence.
         //   only on r2:       symmetric.
-        for prop in &all_props {
-            match (r1.props.get(prop), r2.props.get(prop)) {
+        while let Some((prop, e1, e2)) = next_field() {
+            match (e1, e2) {
                 (Some(e1), Some(e2)) => {
                     if self
                         .unify_presence(span, &e1.presence, &e2.presence)
