@@ -2179,17 +2179,21 @@ impl InferState {
         // `f` with nothing to decide it. So a second round generalises
         // every member over all of them, when the first didn't.
         let mut group_vars: Vec<TVarName> = Vec::new();
-        // A member whose type is too large to write out (see
-        // `MAX_GENERALISED`) isn't generalised, and so neither is any
-        // member of its group: one generalised over a variable another
-        // keeps would come apart from it. Each keeps its monomorphic type,
-        // which is sound, if less general.
-        // (A class's as its brand writes it: with its instance's record.)
+        // A class too large to brand (`scheme_too_large`) isn't
+        // generalised, and so neither is any member of its group: one
+        // generalised over a variable another keeps would come apart from
+        // it. Each keeps its monomorphic type, which is sound, if less
+        // general. (Branding a class writes its instance's record out,
+        // `brand_class_factory`; a scheme's type isn't written out, so a
+        // member that isn't a class has no limit.)
         let mut too_large = None;
         for stmt in group {
             let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) else {
                 continue;
             };
+            if !self.class_brand_names.contains(name) {
+                continue;
+            }
             let Some(key) = hoisted_key_span(stmt).map(|s| self.key_of(s, name)) else {
                 continue;
             };
@@ -2320,10 +2324,12 @@ impl InferState {
                         );
                         continue;
                     }
-                    // A class's constructor, branded above.
+                    // A class's constructor, branded above; any other
+                    // member's type as the substitution has it (its head
+                    // resolved: a scheme's type isn't written out).
                     let ty = match branded.get(name) {
                         Some(ty) => ty.clone(),
-                        None => self.zonk(hoisted_scheme.ty()),
+                        None => self.zonk_head(hoisted_scheme.ty()),
                     };
                     let scheme = self.generalize_seeded(&base_free, &ty, &group_vars);
                     schemes_vars.push(scheme.vars.clone());

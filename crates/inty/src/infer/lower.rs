@@ -98,7 +98,7 @@ impl InferState {
         for seg in &segments[1..] {
             cur = self.namespace_member(&cur, seg)?;
         }
-        class_instance_of(&cur, args)
+        class_instance_of(self, &cur, args)
     }
 
     /// Look up `name` as a member of a namespace value — a structural row
@@ -108,6 +108,10 @@ impl InferState {
         match container {
             Type::Row(row) => Some(row.props.get(&PropName(name.to_string()))?.ty.clone()),
             Type::Module(m) => Some(self.instantiate(&m.exports.get(name)?.clone())),
+            Type::Var(_) => match self.zonk_head(container) {
+                Type::Var(_) => None,
+                resolved => self.namespace_member(&resolved, name),
+            },
             _ => None,
         }
     }
@@ -236,27 +240,34 @@ impl InferState {
 /// non-empty, replace a branded instance's parameters (an annotation like
 /// `Box[int]`). Returns `None` when `ctor` isn't a constructor shape, so
 /// non-class bindings don't get mistaken for types.
-fn class_instance_of(ctor: &Type, args: &[Type]) -> Option<Type> {
+fn class_instance_of(
+    state: &mut super::state::InferState,
+    ctor: &Type,
+    args: &[Type],
+) -> Option<Type> {
     use crate::types::PropName;
-    let func = match ctor {
-        Type::Row(row) => &row.props.get(&PropName(CALLABLE_KEY.to_string()))?.ty,
-        Type::Func { .. } => ctor,
+    // (Each part with its head resolved: an instance of the class's
+    // scheme is a copy of its type as the substitution has it.)
+    let ctor = state.zonk_head(ctor);
+    let func = match &ctor {
+        Type::Row(row) => state.zonk_head(&row.props.get(&PropName(CALLABLE_KEY.to_string()))?.ty),
+        Type::Func { .. } => ctor.clone(),
         _ => return None,
     };
     let Type::Func { ret, .. } = func else {
         return None;
     };
-    match ret.as_ref() {
+    match state.zonk_head(&ret) {
         Type::Named(id, brand_args) => Some(Type::Named(
-            *id,
+            id,
             if args.is_empty() {
-                brand_args.clone()
+                brand_args
             } else {
                 args.to_vec()
             },
         )),
         // Unbranded class: the instance row itself is the type.
-        row @ Type::Row(_) => Some(row.clone()),
+        row @ Type::Row(_) => Some(row),
         _ => None,
     }
 }

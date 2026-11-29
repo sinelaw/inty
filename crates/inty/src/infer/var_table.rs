@@ -464,6 +464,19 @@ impl VarTable {
         self.lower_root(parent, child_level)
     }
 
+    /// `id`'s class's root, found without path compression (so through
+    /// `&self`). `None` for an id never allocated.
+    pub fn root_of(&self, id: TVarId) -> Option<TVarId> {
+        let mut cur = id;
+        for _ in 0..=self.cells.len() {
+            match self.cells.get(cur as usize)? {
+                Resolution::Link(next) => cur = *next,
+                _ => return Some(cur),
+            }
+        }
+        None
+    }
+
     /// The level of `id`'s class (see [`Self::root_level`]), found
     /// without path compression (so through `&self`). `None` for an id
     /// never allocated.

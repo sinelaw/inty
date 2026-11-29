@@ -1213,12 +1213,15 @@ fn test_map_function_complete_type_signature() {
     // The element flows from `arr` into `fn`: a string's elements are
     // strings, so `c * 2` is wrong.
     assert!(check_program(&format!("{map}\nmap(\"ab\", (c) => c.toFixed(1));"), &[]).is_err());
-    // Every quantified variable is used by the type or its predicates.
-    let (_, env, _) = infer_program_with_state(map).unwrap();
+    // Every quantified variable is used by the type or its predicates
+    // (through the substitution: a scheme's type is a graph).
+    let (_, env, state) = infer_program_with_state(map).unwrap();
     let scheme = env.lookup("map").unwrap();
-    let mut used = scheme.body.ty.free_vars();
+    let mut used = state.flatten_type(&scheme.body.ty).free_vars();
     for p in &scheme.body.preds {
-        used.extend(p.free_vars());
+        for t in &p.types {
+            used.extend(state.flatten_type(t).free_vars());
+        }
     }
     for v in &scheme.vars {
         assert!(
@@ -6483,7 +6486,10 @@ fn a_scheme_has_no_constraint_on_an_unreachable_variable() {
             .body
             .preds
             .iter()
-            .map(|p| state.apply_subst_pred(p))
+            .map(|p| crate::types::TypePred {
+                types: p.types.iter().map(|t| state.flatten_type(t)).collect(),
+                ..p.clone()
+            })
             .collect();
         let mut reached = state.apply_subst(&scheme.body.ty).free_vars();
         let mut kept = vec![false; preds.len()];
