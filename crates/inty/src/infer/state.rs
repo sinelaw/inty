@@ -3414,12 +3414,20 @@ impl InferState {
         &mut self,
         env: &crate::infer::TypeEnv,
     ) -> crate::fxhash::HashSet<TVarName> {
+        self.note_imported_roots(env);
+        let roots = self.imported_roots.clone();
+        self.vars_reached_from(&roots)
+    }
+
+    /// Count `env`'s bindings among those of the modules imported so far
+    /// (see [`Self::importer_reachable_vars`]), without walking what they
+    /// reach: for a module that ends with nothing pending, which no
+    /// importer's set is then asked of.
+    pub fn note_imported_roots(&mut self, env: &crate::infer::TypeEnv) {
         let free = env.free();
         self.imported_roots.vars.extend(free.vars);
         self.imported_roots.pvars.extend(free.pvars);
         self.imported_roots.named.extend(free.named);
-        let roots = self.imported_roots.clone();
-        self.vars_reached_from(&roots)
     }
 
     /// The type variables `roots` (an environment's free part) reach:
@@ -3862,7 +3870,13 @@ impl InferState {
     ) -> Option<std::collections::BTreeMap<crate::types::PropName, crate::types::FieldEntry>> {
         // Found before the fields are copied: most rows don't end in
         // `var`, and a row's fields (an object's methods) can be large.
-        if !self.row_chain_ends_in(var, ty, &mut |_| {}) {
+        let reaches = self.row_chain_reaches(var, ty);
+        debug_assert_eq!(
+            reaches,
+            self.row_chain_ends_in(var, ty, &mut |_| {}),
+            "row_chain_reaches disagrees with the unrolled chain for {ty:?}"
+        );
+        if !reaches {
             return None;
         }
         let mut fields = std::collections::BTreeMap::new();
@@ -3872,6 +3886,86 @@ impl InferState {
             }
         });
         Some(fields)
+    }
+
+    /// [`Self::row_chain_ends_in`] without its rows: whether `ty` is a
+    /// chain of rows ending in `var`. A recursive type's body is read in
+    /// place, its parameters looked up where the chain meets one, rather
+    /// than copied at its arguments (`unroll_named_literal`) to follow one
+    /// tail: this runs at every binding of a variable (`var_bind`), and
+    /// the copies were a twentieth of checking a large program. It reads
+    /// what that copy would hold: a parameter is its argument where it is
+    /// a type, and in a row's tail where its argument is a variable (as
+    /// `RowType::apply_subst` leaves any other); a named type's arguments
+    /// are copied (small), with the parameters replaced.
+    fn row_chain_reaches(&self, var: TVarId, ty: &Type) -> bool {
+        let mut seen_vars = crate::fxhash::HashSet::default();
+        let mut seen_named = crate::fxhash::HashSet::default();
+        let mut cur: Type = ty.clone();
+        // The named type whose body `cur` is in, and its arguments.
+        let mut scope: Option<(TypeId, Vec<Type>)> = None;
+        let argument = |scope: &Option<(TypeId, Vec<Type>)>, v: &TVarName| -> Option<Type> {
+            let (id, args) = scope.as_ref()?;
+            let def = self.named_types.get(id)?;
+            let i = def.params.iter().position(|p| p == v)?;
+            args.get(i).cloned()
+        };
+        loop {
+            let next_var = match &cur {
+                Type::Row(row) => match &row.tail {
+                    RowTail::Open(v) => match argument(&scope, v) {
+                        Some(Type::Var(arg)) => arg,
+                        _ => v.clone(),
+                    },
+                    _ => return false,
+                },
+                Type::Var(v) => match argument(&scope, v) {
+                    Some(arg) => {
+                        cur = arg;
+                        scope = None;
+                        continue;
+                    }
+                    None => v.clone(),
+                },
+                Type::Named(id, args) if !self.is_nominal_type(*id) => {
+                    if !seen_named.insert(*id) {
+                        return false;
+                    }
+                    let Some(def) = self.named_types.get(id) else {
+                        return false;
+                    };
+                    let args: Vec<Type> = match &scope {
+                        Some((outer, outer_args)) => {
+                            let outer_def = self.named_types.get(outer);
+                            let mut subst = Subst::simultaneous();
+                            if let Some(outer_def) = outer_def {
+                                for (param, arg) in outer_def.params.iter().zip(outer_args) {
+                                    subst.insert(param.clone(), arg.clone());
+                                }
+                            }
+                            args.iter().map(|a| subst.apply(a)).collect()
+                        }
+                        None => args.clone(),
+                    };
+                    let body = def.body.clone();
+                    scope = Some((*id, args));
+                    cur = body;
+                    continue;
+                }
+                _ => return false,
+            };
+            match next_var {
+                TVarName::Flex(id) if id == var => return true,
+                TVarName::Flex(id) => match self.bound_unseen(id, &mut seen_vars) {
+                    Some(t) => {
+                        cur = t.clone();
+                        scope = None;
+                    }
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
     }
 
     /// Whether `ty` is a chain of rows (through their tails) ending in

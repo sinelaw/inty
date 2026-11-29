@@ -692,9 +692,14 @@ fn load_module(
     // still decide: what this module's bindings reach, and those of every
     // module imported before it (a later module may import that one, and
     // what this module made of it must not decide it first).
-    let keep = if imported {
+    // (Asked only of constraints left pending: with none, the walk is
+    // skipped, the module's bindings still counted for later ones.)
+    let keep = if imported && !state.pending_constraints.is_empty() {
         state.importer_reachable_vars(&module_env)
     } else {
+        if imported {
+            state.note_imported_roots(&module_env);
+        }
         Default::default()
     };
     if let Err(e) = state.resolve_constraints_keeping(&keep) {

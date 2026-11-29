@@ -942,15 +942,31 @@ impl InferState {
                     .flat_map(|c| c.pred.types.clone())
                     .collect();
                 let operands: Vec<Type> = operands.iter().map(|t| self.zonk_head(t)).collect();
+                // (Receivers are variables, but for a constraint resolving
+                // posed: a variable is equal only to itself, so they are
+                // looked up by it, the rest compared one by one.)
+                let operand_vars: crate::fxhash::HashSet<&TVarName> = operands
+                    .iter()
+                    .filter_map(|t| match t {
+                        Type::Var(v) => Some(v),
+                        _ => None,
+                    })
+                    .collect();
+                let is_operand = |t: &Type| match t {
+                    Type::Var(v) => operand_vars.contains(v),
+                    t => operands.contains(t),
+                };
                 let mut defaulted = false;
                 let mut rest = Vec::new();
+                let mut seen_vars: crate::fxhash::HashSet<(TVarName, String)> =
+                    crate::fxhash::HashSet::default();
                 let mut seen: Vec<(Type, String)> = Vec::new();
                 for (c, key) in deferred.into_iter().zip(keys) {
                     match key {
                         // (Not one an importing module still sees, whose
                         // uses decide it: left here it would be dropped.)
                         Some(key)
-                            if operands.contains(&key.0)
+                            if is_operand(&key.0)
                                 && !matches!(&key.0, Type::Var(v) if keep.contains(v)) =>
                         {
                             rest.push(c)
@@ -967,8 +983,15 @@ impl InferState {
                             rest.push(c)
                         }
                         Some(key) => {
-                            if !seen.contains(&key) {
-                                seen.push(key);
+                            let first = match key {
+                                (Type::Var(v), name) => seen_vars.insert((v, name)),
+                                key if seen.contains(&key) => false,
+                                key => {
+                                    seen.push(key);
+                                    true
+                                }
+                            };
+                            if first {
                                 self.default_has_prop(&c)?;
                             }
                             defaulted = true;
