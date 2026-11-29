@@ -539,6 +539,19 @@ impl InferState {
                 }
             };
 
+            // A monomorphic binding's type is held through a variable: every
+            // use shares it, as the substitution holds it, rather than each
+            // copying it as a tree (`{x: a0, y: a0}` nested is twice as
+            // large a tree at each level; through a variable, a few cells).
+            // (A declaration's type is its annotation's, as large as its
+            // text, and read without the state by what loads a library.)
+            let scheme = if decl.init.is_some() && scheme.is_mono() && scheme.body.preds.is_empty()
+            {
+                TypeScheme::mono(self.held_through_variable(decl.span, scheme.body.ty)?)
+            } else {
+                scheme
+            };
+
             // Determine mutability:
             // 1. const declarations are always immutable
             // 2. Declarations (no init, with type annotation) are immutable
@@ -568,6 +581,26 @@ impl InferState {
         }
 
         Ok((Type::Undefined, new_env))
+    }
+
+    /// `ty` held through a fresh variable bound to it, when it is compound
+    /// (what a use would otherwise copy as a tree); else `ty`.
+    fn held_through_variable(&mut self, span: Span, ty: Type) -> InferResult<Type> {
+        match ty {
+            Type::Row(_)
+            | Type::Func { .. }
+            | Type::Array(_)
+            | Type::Tuple(_)
+            | Type::Union(_)
+            | Type::Maybe(_, _)
+            | Type::Promise(_)
+            | Type::Map(_) => {
+                let var = self.fresh_flex();
+                self.extend_subst(span, var.clone(), ty)?;
+                Ok(Type::Var(var))
+            }
+            other => Ok(other),
+        }
     }
 
     /// A declarator's annotation, parsed (`None` without one), and whether

@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/nested-records-deep-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'toFixed' not found in type String
+    ╭─[ crates/inty-cli/tests/soundness/nested-records-deep-wrong.js:33:13 ]
+    │
+ 33 │ console.log(mk("s").x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.v.toFixed(0));
+    │             ────────────────────────────────┬────────────────────────────────  
+    │                                             ╰────────────────────────────────── Property 'toFixed' not found in type String
+────╯
