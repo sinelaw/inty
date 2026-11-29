@@ -174,7 +174,7 @@ fn lay_out_annotation(text: &str, fit: &Fit) -> Option<Laid> {
             }
             Some(colon)
         }
-        "function" => None,
+        "function" | "method" => None,
         _ => return None,
     };
     if let Some(at) = head_end {

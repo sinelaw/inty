@@ -6,9 +6,11 @@
 //! As in the model (`unwrap`, `lean/Inty/Typing.lean`): with `a : τ`,
 //! `Strip τ σ` gives what `a` holds besides nothing — the value `σ` of a
 //! sum `σ | Null` or `σ | Undefined`, or `τ` itself when it isn't a sum
-//! — and `σ` and the type of `b` are joined like the branches of a
-//! conditional. A `τ` still unknown poses the `Strip` and waits; an `a`
-//! that is always nothing (`Null`, `Undefined`) is an error.
+//! — and the result is `σ` and the type `B` of `b` joined like the
+//! branches of a conditional, or, if they don't join and both are known,
+//! `σ | B` (what can come out, as `||`'s result is). A `τ` still unknown poses
+//! the `Strip` and waits; an `a` that is always nothing (`Null`,
+//! `Undefined`) is an error.
 //!
 //! ## `a?.b`, `a?.()`, `a?.[k]`
 //!
@@ -36,6 +38,29 @@ impl InferState {
         let left_ty = self.infer_expr(env, left)?;
         let value = self.strip_sum(left.span(), &left_ty)?;
         let right_ty = self.infer_expr(env, right)?;
+        // The two joined, as the branches of a conditional are; if they
+        // don't join and both are known, what can come out: `a`'s value
+        // or `b` (as `||` gives its left's truthy part or its right), so
+        // `xs.at(0) ?? null` is `T | Null`. (With an unknown side they
+        // must agree, as before: nothing is guessed.)
+        let snap = self.snapshot_inference();
+        let errors = self.errors.len();
+        match self.quietly(|s| s.join(span, &value, &right_ty)) {
+            Ok(joined) if self.errors.len() == errors => return Ok(joined),
+            _ => {
+                self.restore_snapshot(snap);
+                self.errors.truncate(errors);
+            }
+        }
+        // (A literal `b` widened, as `||`'s operands are: `?? 0` gives a
+        // `Number`.)
+        let (v, r) = (
+            self.zonk_head(&value),
+            self.zonk_head(&right_ty.widen_fresh_literals()),
+        );
+        if !matches!(v, Type::Var(_)) && !matches!(r, Type::Var(_)) {
+            return Ok(self.union_of(span, &v, &r));
+        }
         self.join(span, &value, &right_ty)
     }
 

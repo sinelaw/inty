@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/for-update-narrowing.js
+exit: 0
+--- stdout
+/** function next(p: Number) => Number | Null */
+function next(p) {
+  return (p > 3) ? null : p + 1;
+}
+/** let o: Number | Null */
+for (let o = next(0); o !== null; o = next(o)) o.toFixed(1);
+All checks passed: crates/inty-cli/tests/soundness/for-update-narrowing.js (1 symbol) in <time>
+--- stderr

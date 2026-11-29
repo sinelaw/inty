@@ -157,6 +157,7 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
             if is_async {
                 write!(w, "async ")?;
             }
+            let (is_generator, body) = generator_body(body);
             // An arrow, as written: it has no `this` of its own.
             if *arrow {
                 write!(w, "(")?;
@@ -173,7 +174,7 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
                 }
                 return Ok(());
             }
-            write!(w, "function")?;
+            write!(w, "function{}", if is_generator { "*" } else { "" })?;
             if let Some(n) = name {
                 write!(w, " {}", n)?;
             }
@@ -237,6 +238,28 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
             write!(w, "[")?;
             write_expr(w, property, false)?;
             write!(w, "]")
+        }
+
+        // `yield e`, `yield* e` and `yield`, as the parser lowers them
+        // (see `crate::types::YIELD`).
+        Expr::Call {
+            callee, arguments, ..
+        } if matches!(callee.as_ref(), Expr::Ident { name, .. }
+            if name == crate::types::YIELD || name == crate::types::YIELD_STAR) =>
+        {
+            let star = matches!(callee.as_ref(), Expr::Ident { name, .. } if name == crate::types::YIELD_STAR);
+            if needs_parens {
+                write!(w, "(")?;
+            }
+            write!(w, "yield{}", if star { "*" } else { "" })?;
+            for a in arguments {
+                write!(w, " ")?;
+                write_expr(w, a, false)?;
+            }
+            if needs_parens {
+                write!(w, ")")?;
+            }
+            Ok(())
         }
 
         // An `async` body's `return e`, marked (see
@@ -612,6 +635,10 @@ fn write_prop_def(w: &mut impl Write, prop: &PropDef) -> fmt::Result {
             if is_async {
                 write!(w, "async ")?;
             }
+            let (is_generator, body) = generator_body(body);
+            if is_generator {
+                write!(w, "*")?;
+            }
             write_prop_key(w, key)?;
             write!(w, "(")?;
             for (i, p) in params.iter().enumerate() {
@@ -805,7 +832,9 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
                     }
                     let (is_async, body) = async_body(body);
                     let prefix = if is_async { "async " } else { "" };
-                    write!(w, "export {}function {}(", prefix, name)?;
+                    let (is_generator, body) = generator_body(body);
+                    let star = if is_generator { "*" } else { "" };
+                    write!(w, "export {}function{} {}(", prefix, star, name)?;
                     for (i, p) in params.iter().enumerate() {
                         if i > 0 {
                             write!(w, ", ")?;
@@ -908,7 +937,8 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             if let Some(ForInit::VarDecl(decls)) = init {
                 for decl in decls.iter() {
                     if let Some(ann) = &decl.type_annotation {
-                        writeln!(w, "/** var {}: {} */", decl.name, ann.content)?;
+                        let kind = loop_kind(decl.kind);
+                        writeln!(w, "/** {} {}: {} */", kind, decl.name, ann.content)?;
                         write!(w, "{}", ind)?;
                     }
                 }
@@ -921,8 +951,10 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
                             if j > 0 {
                                 write!(w, ", ")?;
                             }
+                            // As written: a `let` binds a fresh variable
+                            // per iteration, a `var` one for the function.
                             if j == 0 {
-                                write!(w, "var ")?;
+                                write!(w, "{} ", loop_kind(decl.kind))?;
                             }
                             write!(w, "{}", decl.name)?;
                             if let Some(init) = &decl.init {
@@ -950,12 +982,16 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             left, right, body, ..
         } => {
             match left {
-                ForInLhs::VarDecl(name, annotation, _, _) => {
+                ForInLhs::VarDecl(name, annotation, _, kind) => {
+                    // As written: a `const`/`let` binds a fresh variable
+                    // per iteration (what a closure in the body keeps),
+                    // a `var` one for the whole function.
+                    let kind = loop_kind(*kind);
                     if let Some(ann) = annotation {
-                        writeln!(w, "/** var {}: {} */", name, ann.content)?;
+                        writeln!(w, "/** {} {}: {} */", kind, name, ann.content)?;
                         write!(w, "{}", ind)?;
                     }
-                    write!(w, "for (var {}", name)?;
+                    write!(w, "for ({} {}", kind, name)?;
                 }
                 ForInLhs::Expr(e) => {
                     write!(w, "for (")?;
@@ -972,12 +1008,16 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             left, right, body, ..
         } => {
             match left {
-                ForInLhs::VarDecl(name, annotation, _, _) => {
+                ForInLhs::VarDecl(name, annotation, _, kind) => {
+                    // As written: a `const`/`let` binds a fresh variable
+                    // per iteration (what a closure in the body keeps),
+                    // a `var` one for the whole function.
+                    let kind = loop_kind(*kind);
                     if let Some(ann) = annotation {
-                        writeln!(w, "/** var {}: {} */", name, ann.content)?;
+                        writeln!(w, "/** {} {}: {} */", kind, name, ann.content)?;
                         write!(w, "{}", ind)?;
                     }
-                    write!(w, "for (var {}", name)?;
+                    write!(w, "for ({} {}", kind, name)?;
                 }
                 ForInLhs::Expr(e) => {
                     write!(w, "for (")?;
@@ -1095,7 +1135,9 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             }
             let (is_async, body) = async_body(body);
             let prefix = if is_async { "async " } else { "" };
-            write!(w, "{}function {}(", prefix, name)?;
+            let (is_generator, body) = generator_body(body);
+            let star = if is_generator { "*" } else { "" };
+            write!(w, "{}function{} {}(", prefix, star, name)?;
             for (i, p) in params.iter().enumerate() {
                 if i > 0 {
                     write!(w, ", ")?;
@@ -1177,6 +1219,46 @@ fn async_body(body: &Stmt) -> (bool, &Stmt) {
         }
     }
     (false, body)
+}
+
+/// A generator's body, as written, when `body` is the one the parser
+/// lowers it to (`{ return GENERATOR(() => { … }); }`, see
+/// `crate::types::GENERATOR`), with `true`; else `body`, with `false`.
+fn generator_body(body: &Stmt) -> (bool, &Stmt) {
+    if let Stmt::Block { body: stmts, .. } = body {
+        if let [Stmt::Return {
+            argument: Some(Expr::Call {
+                callee, arguments, ..
+            }),
+            ..
+        }] = stmts.as_slice()
+        {
+            if let (
+                Expr::Ident { name, .. },
+                [Expr::Function {
+                    params,
+                    body: inner,
+                    arrow: true,
+                    ..
+                }],
+            ) = (&**callee, arguments.as_slice())
+            {
+                if name == crate::types::GENERATOR && params.is_empty() {
+                    return (true, inner);
+                }
+            }
+        }
+    }
+    (false, body)
+}
+
+/// A loop's declaration's keyword (`for (let …;;)`, `for (const … of …)`).
+fn loop_kind(kind: VarKind) -> &'static str {
+    match kind {
+        VarKind::Var => "var",
+        VarKind::Let => "let",
+        VarKind::Const => "const",
+    }
 }
 
 fn unary_op_str(op: UnaryOp) -> (bool, &'static str) {

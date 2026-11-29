@@ -1,0 +1,22 @@
+$ inty crates/inty-cli/tests/soundness/class-this-as-own-type.js
+exit: 0
+--- stdout
+class V {
+  constructor(pane) {
+    /** this.pane: P */
+    this.pane = pane;
+  }
+}
+class P {
+  constructor() {
+    /** this.views: V[] */
+    this.views = [];
+  }
+  /** method add() => V */
+  add() { const v = new V(this); this.views.push(v); return v; }
+}
+/** const p: P */
+const p = new P();
+p.add().pane.views.length.toFixed(0);
+All checks passed: crates/inty-cli/tests/soundness/class-this-as-own-type.js (3 symbols) in <time>
+--- stderr

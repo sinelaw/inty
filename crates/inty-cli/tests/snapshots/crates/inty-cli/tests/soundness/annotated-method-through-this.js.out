@@ -1,0 +1,19 @@
+$ inty crates/inty-cli/tests/soundness/annotated-method-through-this.js
+exit: 0
+--- stdout
+/** type Arg = String | Undefined */
+class App {
+  constructor() { /** this.n: Number */ this.n = 0; }
+  /** method go() => Undefined */
+  go() { this.run("a", undefined); }
+  /** method run(id: String, arg: Arg) => Number */
+  run(id, arg) { return arg === undefined ? id.length : arg.length; }
+  /** method theme(k: String) => Number */
+  theme(k) { return this.run("t", k); }
+}
+/** const app: App */
+const app = new App();
+app.go();
+app.theme("x").toFixed(0);
+All checks passed: crates/inty-cli/tests/soundness/annotated-method-through-this.js (2 symbols) in <time>
+--- stderr

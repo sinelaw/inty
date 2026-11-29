@@ -127,6 +127,34 @@ impl InferState {
         span: Span,
         expected: Option<&RowType>,
     ) -> InferResult<Type> {
+        // A literal passed to a member of `this` in a method
+        // (`this.walk(…, () => done)`) is checked against that member's
+        // parameter once `this` has its members, below (see
+        // `this_member_args`).
+        self.this_member_args.push(Vec::new());
+        let made = self.infer_object_members(env, properties, span, expected);
+        let mut waiting = self.this_member_args.pop().unwrap_or_default();
+        let made = made?;
+        // (Checking one may wait for another: until none waits.)
+        while !waiting.is_empty() {
+            self.this_member_args.push(Vec::new());
+            let checked = waiting
+                .iter()
+                .try_for_each(|(at, arg, param)| self.check_argument(at, arg, param));
+            waiting = self.this_member_args.pop().unwrap_or_default();
+            checked?;
+        }
+        Ok(made)
+    }
+
+    /// [`Self::infer_object_expecting`]'s object, its members inferred.
+    fn infer_object_members(
+        &mut self,
+        env: &TypeEnv,
+        properties: &[PropDef],
+        span: Span,
+        expected: Option<&RowType>,
+    ) -> InferResult<Type> {
         // Create a shared 'this' type for all methods in this object
         // This ensures that when one method's 'this' is unified with the object type,
         // all methods are connected, avoiding infinite types during method chaining.
@@ -136,7 +164,16 @@ impl InferState {
         // on a bare variable — which the finished literal could only bind
         // through a non-parametric recursive type, freezing a factory's
         // type variables.
-        let shared_this = Type::Row(RowType::empty_open(self.fresh_flex()));
+        // A class's instance (the literal its factory returns): while its
+        // group is inferred, the class's own type, named in an annotation
+        // (`/** this.pane: Pane */`, `=> Pane`) or made by `new`, is this
+        // instance, so `this` is a `Pane` there. Branding the class
+        // replaces it with the class's type.
+        let class = self.provisional_class_type((span.start, span.end));
+        let shared_this = match class {
+            Some(id) => self.named_types[&id].body.clone(),
+            None => Type::Row(RowType::empty_open(self.fresh_flex())),
+        };
 
         // The methods and getters are checked after the fields, as a
         // recursive record is typed: `this` is the object, with every
@@ -271,7 +308,16 @@ impl InferState {
                                 props.insert(prop_name, FieldEntry::pre(inferred));
                                 continue;
                             }
-                            Err(e) => return Err(e.into()),
+                            // An annotation that doesn't parse is reported,
+                            // and the field's type is unknown (`Error`): the
+                            // rest of the object (a class's instance) is
+                            // still checked, and what reads the field isn't
+                            // reported again.
+                            Err(e) => {
+                                self.push_error(e.into());
+                                props.insert(prop_name, FieldEntry::pre(Type::Error));
+                                continue;
+                            }
                         };
                         self.bump_pvar_id_to(next_pvar);
                         if let Some(&max) = var_map.values().max() {
@@ -405,11 +451,30 @@ impl InferState {
                     _ => unreachable!("only methods and getters are deferred"),
                 })
                 .collect();
-            let fields: BTreeMap<PropName, FieldEntry> = props
+            let mut fields: BTreeMap<PropName, FieldEntry> = props
                 .iter()
                 .filter(|(k, _)| !members.contains(*k))
                 .map(|(k, e)| (k.clone(), e.clone()))
                 .collect();
+            // An annotated method (`/** method run(id: String) => R */`)
+            // is its annotation's type from the start: a call of it
+            // through `this` in any member is checked against it, before
+            // its own body is (which then has to fit it). Taken from its
+            // first call, its parameters were the arguments' types.
+            let mut annotated: BTreeMap<PropName, Type> = BTreeMap::new();
+            for &i in &deferred {
+                let replaced = properties[i + 1..].iter().any(|p| {
+                    matches!(p, PropDef::Property { key, .. }
+                        if Some(self.prop_key_to_name(key)) == Self::member_name(self, &properties[i]))
+                });
+                if replaced {
+                    continue;
+                }
+                if let Some((name, entry)) = self.annotated_member(&properties[i], &shared_this) {
+                    annotated.insert(name.clone(), entry.ty.clone());
+                    fields.insert(name, entry);
+                }
+            }
             // (With none, `this` is already the empty open row it starts
             // as: binding its tail to another empty one would only chain
             // the two.)
@@ -418,7 +483,17 @@ impl InferState {
                 self.unify(span, &shared_this, &fields)?;
             }
             for &i in &deferred {
-                let (name, entry) = self.infer_object_member(env, &properties[i], &shared_this)?;
+                let (name, mut entry) =
+                    self.infer_object_member(env, &properties[i], &shared_this)?;
+                // An annotated method's body fits its annotation (as a
+                // function's does: a narrower result is fine), and the
+                // member is the annotation's type.
+                if let (Some(declared), PropDef::Method { span: at, .. }) =
+                    (annotated.get(&name), &properties[i])
+                {
+                    self.subsume(*at, &entry.ty, declared)?;
+                    entry = entry.with_ty(declared.clone());
+                }
                 // A field written after it replaces it.
                 let replaced = properties[i + 1..].iter().any(|p| {
                     matches!(p, PropDef::Property { key, .. } if self.prop_key_to_name(key) == name)
@@ -452,7 +527,72 @@ impl InferState {
         self.unify(span, &shared_this, &obj_type)?;
 
         let _ = had_spread;
+        // A class's instance is its class's type (provisional until the
+        // class is branded): what its constructor returns, so what a peer
+        // makes with `new` is the class, the same type it is after.
+        if let Some(id) = class {
+            self.class_records.insert(id, obj_type);
+            return Ok(Type::Named(id, Vec::new()));
+        }
         Ok(self.zonk_head_into(obj_type))
+    }
+
+    /// The name of a method or getter member.
+    fn member_name(&self, prop: &PropDef) -> Option<PropName> {
+        match prop {
+            PropDef::Method { key, .. } | PropDef::Getter { key, .. } => {
+                Some(self.prop_key_to_name(key))
+            }
+            _ => None,
+        }
+    }
+
+    /// An annotated method's name and entry, its type its annotation's
+    /// with the `this` it will be checked with (the object `this_ty`, or
+    /// none for one whose body doesn't mention `this`; see
+    /// `infer_object_member`). `None` for anything else, or an annotation
+    /// that doesn't parse (reported when the method is checked).
+    fn annotated_member(
+        &mut self,
+        prop: &PropDef,
+        this_ty: &Type,
+    ) -> Option<(PropName, FieldEntry)> {
+        let PropDef::Method {
+            key,
+            body,
+            type_annotation: Some(annotation),
+            proto,
+            ..
+        } = prop
+        else {
+            return None;
+        };
+        let span = Span::new(annotation.span.start, annotation.span.end);
+        let (ty, var_map, next_pvar) = super::super::type_parser::parse_type_annotation_with_pvars(
+            &annotation.content,
+            span,
+            annotation.content_start,
+            self.next_var_id(),
+            self.next_pvar_id(),
+            &self.type_aliases,
+        )
+        .ok()?;
+        if let Some(&max) = var_map.values().max() {
+            self.bump_var_id_to(max + 1);
+        }
+        self.bump_pvar_id_to(next_pvar);
+        let this = if crate::ast::free_idents::mentions_this_in_stmt(body) {
+            this_ty.clone()
+        } else {
+            Type::ArrowThis
+        };
+        let ty = crate::infer::lower::annotation_this(&ty, &this);
+        let entry = if *proto {
+            FieldEntry::proto(ty)
+        } else {
+            FieldEntry::pre(ty)
+        };
+        Some((self.prop_key_to_name(key), entry))
     }
 
     /// Check a method or getter of an object literal whose `this` is
@@ -950,6 +1090,16 @@ impl InferState {
         // Single row case: push expected per-field types into each
         // property value. Bail to synthesis on any complexity we
         // don't model (methods, spreads, missing/extra keys).
+        // An optional field (`keep?: T`) is there or not as the literal
+        // writes it, for this literal only (as a call fills a function's
+        // optional parameters): one it leaves out is absent, not missing.
+        let filled = match (expected, Self::written_keys(properties)) {
+            (Type::Row(r), Some(keys)) if r.is_closed() => {
+                Some(self.fill_optional_fields(expected, &keys, span))
+            }
+            _ => None,
+        };
+        let expected = filled.as_ref().unwrap_or(expected);
         let expected_row = match expected {
             Type::Row(r) if r.is_closed() => r,
             _ => return Ok(None),
@@ -1012,7 +1162,13 @@ impl InferState {
                                 props.insert(prop_name, value_type);
                                 continue;
                             }
-                            Err(e) => return Err(e.into()),
+                            // (Reported, the field unknown, as in synthesis.)
+                            Err(e) => {
+                                self.push_error(e.into());
+                                self.check_expr(env, value, &expected_prop_ty)?;
+                                props.insert(prop_name, Type::Error);
+                                continue;
+                            }
                         };
                         self.bump_pvar_id_to(next_pvar);
                         if let Some(&max) = var_map.values().max() {
@@ -1092,7 +1248,12 @@ impl InferState {
         // Make sure every expected key is present (closed row
         // matching). Missing keys are a hard error here — we've
         // already committed to checking-mode for the visible props.
-        if expected_row.props.keys().any(|k| !props.contains_key(k)) {
+        let absent = |e: &FieldEntry| matches!(e.presence, crate::types::Presence::Abs);
+        if expected_row
+            .props
+            .iter()
+            .any(|(k, e)| !props.contains_key(k) && !absent(e))
+        {
             return Ok(None); // synthesis will produce the right error
         }
 
@@ -1243,6 +1404,56 @@ impl InferState {
         Some(self.declared_callbacks_detached(&method))
     }
 
+    /// A member of the standard library's `FinalizationRegistry<T>`
+    /// (`obj_type`), each read with a fresh type for what it takes that
+    /// the registry doesn't fix: `register(target, held: T, token?)` and
+    /// `unregister(token) => Boolean`, a method of the registry. `None`
+    /// for anything else.
+    fn finalization_member(&mut self, obj_type: &Type, property: &str) -> Option<Type> {
+        use crate::types::FuncParam;
+        let Type::Named(id, args) = obj_type else {
+            return None;
+        };
+        let registry = self
+            .stdlib_aliases
+            .get("FinalizationRegistry")?
+            .nominal_id?;
+        let ([held], true) = (args.as_slice(), *id == registry) else {
+            return None;
+        };
+        let held = held.clone();
+        let (params, ret) = match property {
+            "register" => {
+                let target = self.fresh_type_var();
+                let token = self.fresh_type_var();
+                let optional = self.fresh_pvar();
+                (
+                    vec![
+                        FuncParam::required(target),
+                        FuncParam::required(held),
+                        FuncParam::optional(optional, token),
+                    ],
+                    Type::Undefined,
+                )
+            }
+            "unregister" => (
+                vec![FuncParam::required(self.fresh_type_var())],
+                Type::Boolean,
+            ),
+            _ => return None,
+        };
+        // A method of the registry: its `this` is the receiver as a call
+        // binds it, the brand seen through (`method_receiver`).
+        let this = self
+            .unroll_named(*id, args)
+            .unwrap_or_else(|| obj_type.clone());
+        Some(Type::wrap_callable(Type::raw_func_with_params(
+            Some(this),
+            params,
+            ret,
+        )))
+    }
+
     pub(crate) fn infer_member_on_type(
         &mut self,
         obj_type: &Type,
@@ -1266,6 +1477,9 @@ impl InferState {
         // synthesising singletons.
         if let Type::Literal(lit) = obj_type {
             return self.infer_member_on_type(&lit.base_type(), property, span);
+        }
+        if let Some(member) = self.finalization_member(obj_type, property) {
+            return Ok(member);
         }
 
         // Union elimination: read the property from every member and

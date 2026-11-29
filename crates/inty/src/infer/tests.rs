@@ -4955,6 +4955,32 @@ fn test_while_true_with_break_falls_through() {
 }
 
 #[test]
+fn an_endless_for_or_do_loop_does_not_fall_through() {
+    // `for (;;)`, `for (…; true; …)` and `do … while (true)` without a
+    // `break` leave only by `return` (or a throw): the function's end
+    // isn't reached, so its result isn't `undefined` too.
+    for loop_ in [
+        "for (;;) { if (i > 3) return i; i++; }",
+        "for (; true; i++) { if (i > 3) return i; }",
+        "do { if (i > 3) return i; i++; } while (true);",
+        "for (;;) { lbl: { if (i > 3) return i; } i++; }",
+    ] {
+        let src = format!("function f() {{ let i = 0; {loop_} }}\nconst r = f() - 1;\n");
+        assert!(infer_program_with_state(&src).is_ok(), "{src}");
+    }
+    // One a `break` leaves, or with a test that isn't `true`, falls through.
+    for loop_ in [
+        "for (;;) { if (i > 3) break; i++; }",
+        "for (;;) { lbl: { if (i > 3) break; } i++; }",
+        "for (; i < 9; i++) { if (i > 3) return i; }",
+        "do { if (i > 3) return i; i++; } while (i < 9);",
+    ] {
+        let src = format!("function f() {{ let i = 0; {loop_} }}\nconst r = f() - 1;\n");
+        assert!(infer_program_with_state(&src).is_err(), "{src}");
+    }
+}
+
+#[test]
 fn test_spread_of_an_open_row_keeps_earlier_fields_sound() {
     // A spread operand of unknown shape may hold any field written before
     // it, and then wins: the two must agree on its type. (Taking the
@@ -6977,4 +7003,373 @@ fn a_deferred_method_call_checks_the_methods_this() {
         check_program(ok, &["a", "b"]),
         Ok(vec!["Number".into(), "Number".into()])
     );
+}
+
+/// A call of a function that gives back its argument (`Object.freeze`,
+/// `structuredClone`, an identity of the program's) where a type is
+/// expected checks the argument against it, as the argument written
+/// there would be: an object literal's `null` fits a `String | Null`
+/// field.
+#[test]
+fn an_identity_call_checks_its_argument_against_what_is_expected() {
+    let src = "/** type D = {fg: String | Null, wavy: String | Null} */\n\
+               /** function d(fg: String | Null) => D */\n\
+               function d(fg) { return Object.freeze({ fg, wavy: null }); }\n\
+               /** const c: D */\n\
+               const c = structuredClone({ fg: null, wavy: \"x\" });\n\
+               function id(x) { return x; }\n\
+               /** const k: D */\n\
+               const k = id({ fg: \"a\", wavy: null });\n\
+               const n = Object.freeze([1, 2]).length;";
+    check_with_stdlib(src, &[]).unwrap();
+    // The argument must still fit.
+    for bad in [
+        "/** type D = {fg: String | Null} */ /** const e: D */ const e = Object.freeze({ fg: 1 });",
+        "/** type D = {fg: String | Null} */ /** const e: D */ const e = Object.freeze({ fg: null, x: 1 });",
+    ] {
+        assert!(check_with_stdlib(bad, &[]).is_err(), "{}", bad);
+    }
+}
+
+/// Generators: `function*`, generator methods, `yield`, `yield*` and
+/// `return` in one give an `Iterator<T>` of what they yield, which
+/// `for … of`, a spread and `Array.from` iterate and `next()` steps.
+#[test]
+fn generators_give_an_iterator_of_what_they_yield() {
+    let src = "/** type Row = {n: Number, text: String} */\n\
+               /** function rows(n: Number) => Iterator<Row> */\n\
+               function* rows(n) {\n\
+                 for (let i = 0; i < n; i++) {\n\
+                   if (i > 5) return;\n\
+                   yield { n: i, text: String(i) };\n\
+                 }\n\
+               }\n\
+               function* nums() { yield 1; yield* [2, 3]; yield* new Set([4]); }\n\
+               let total = 0;\n\
+               for (const r of rows(3)) { if (r.n > 1) break; total += r.text.length; }\n\
+               const all = [...nums()];\n\
+               const ns = Array.from(rows(2), (r) => r.n);\n\
+               const step = nums().next().value;\n\
+               const v = step === undefined ? 0 : step;\n\
+               class Tree {\n\
+                 constructor() { this.kids = [\"a\"]; }\n\
+                 *each() { for (const k of this.kids) yield k; }\n\
+               }\n\
+               const ks = [...new Tree().each()];\n\
+               const o = { *flags() { yield true; } };\n\
+               const fs = [...o.flags()];\n\
+               /** type Kind = {kind: \"a\"} | {kind: \"b\", n: Number} */\n\
+               /** function kinds() => Iterator<Kind> */\n\
+               function* kinds() { yield { kind: \"a\" }; yield { kind: \"b\", n: 1 }; }";
+    let t = check_with_stdlib(src, &["all", "ns", "v", "ks", "fs"]).unwrap();
+    assert_eq!(
+        t,
+        ["Number[]", "Number[]", "Number", "String[]", "Boolean[]"]
+    );
+    for bad in [
+        // What it yields must be what the annotation says.
+        "/** function f() => Iterator<Number> */ function* f() { yield \"s\"; }",
+        // One generator yields one type.
+        "function* f() { yield 1; yield \"s\"; }",
+        // `yield*` takes an iterable.
+        "function* f() { yield* 3; }",
+        // Its elements are what it yields.
+        "function* f() { yield 1; } for (const x of f()) { x.length; }",
+        // `yield` is an operator only in a generator's own body.
+        "function f() { yield 1; }",
+        "function* f() { [1].forEach((x) => { yield x; }); }",
+    ] {
+        assert!(check_with_stdlib(bad, &[]).is_err(), "{}", bad);
+    }
+}
+
+/// The presence variables of type aliases' optional parameters
+/// (`b?: T`) are numbered from the state's, as an annotation's are:
+/// numbered from zero, two aliases' were the same variable, and the same
+/// as ones inference made later, so one decided elsewhere (a `Worker`'s
+/// `postMessage(x)`) decided another (a `WorkerScope`'s, which then
+/// refused its transfer list: "takes 2 arguments, but 2 are passed").
+#[test]
+fn aliases_optional_parameters_have_presence_variables_of_their_own() {
+    let src = "/** type A = {f: (x: Number, y?: Number) => Undefined} */\n\
+               /** type B = {g: (x: Number, y?: Number) => Undefined} */\n\
+               /** function useA(a: A) => Undefined */ function useA(a) { a.f(1); }\n\
+               /** function useB(b: B) => Undefined */ function useB(b) { b.g(1, 2); }\n";
+    let (_, _, state) = infer_program_via_program_with_stdlib(src).unwrap();
+    let optional = |name: &str| -> crate::types::PVarName {
+        let def = &state.type_aliases[name];
+        let Type::Row(row) = &def.body else {
+            panic!("{name}: {:?}", def.body)
+        };
+        let field = row.props.values().next().unwrap();
+        let (_, params, _) = crate::infer::extract_callable(&field.ty).unwrap();
+        match &params[1].presence {
+            crate::types::Presence::Var(v) => v.clone(),
+            p => panic!("{name}'s `y?`: {p:?}"),
+        }
+    };
+    let (a, b) = (optional("A"), optional("B"));
+    assert_ne!(a, b);
+    for v in [a, b] {
+        let crate::types::PVarName::Flex(id) = v else {
+            panic!("a flexible presence variable")
+        };
+        assert!(id < state.next_pvar_id(), "{id} is below the next free id");
+    }
+}
+
+/// The identity rule (`check_identity_call`) is the call's type at what
+/// is expected only where nothing else is said of its variable: one the
+/// callee's body constrains (`check(o)` reads `o.n`; `f(xs)` iterates
+/// `xs`), or a method of a local object whose variable its other members
+/// share, is synthesised and subsumed, as any call is.
+#[test]
+fn the_identity_rule_leaves_a_constrained_or_shared_variable_alone() {
+    for src in [
+        "function check(o) { if (o.n < 0) { throw new Error(\"x\"); } return o; }\n\
+         /** const c: {n: Number} | Null */ const c = check({n: 1});",
+        "function check(o) { if (o.n < 0) { throw new Error(\"x\"); } return o; }\n\
+         /** function g() => {n: Number} | Null */ function g() { return check({n: 1}); }",
+        "function f(xs) { for (const x of xs) x.toFixed(1); return xs; }\n\
+         /** const r: Number[] | Set<String> */ const r = f([1]);",
+        "function makeBox() { const v = []; return { put: (x) => { v.push(x); return x; }, all: () => v }; }\n\
+         function main() { const b = makeBox(); /** const r: Number | Null */ const r = b.put(1); \
+         return b.all()[0].toFixed(1); }",
+    ] {
+        assert!(check_with_stdlib(src, &[]).is_ok(), "{src}");
+    }
+    // What the callee asks of its argument is still asked.
+    assert!(check_with_stdlib(
+        "function check(o) { return o.n < 0 ? null : o; }\n\
+         /** const c: {m: Number} | Null */ const c = check({m: 1});",
+        &[],
+    )
+    .is_err());
+}
+
+/// Trying the identity rule doesn't leave what reading the callee
+/// posed: a method read once has one `has` constraint, not two.
+#[test]
+fn trying_the_identity_rule_reads_the_callee_once() {
+    let src = "function code(s) { /** const c: Number */ const c = s.charCodeAt(0); return c; }";
+    let (_, env, state) = infer_program_via_program_with_stdlib(src).unwrap();
+    let scheme = env.lookup("code").unwrap().clone();
+    let shown = format!("{:?}", state.flatten_scheme(&scheme));
+    assert_eq!(shown.matches("charCodeAt").count(), 1, "{shown}");
+}
+
+/// A generator's iterator is sound about where it ends: `next().value` is
+/// `undefined` once it is done (and a generator returns no value: a
+/// `return e` in one is refused), and one that never yields gives nothing
+/// (`never`), not any type.
+#[test]
+fn a_generator_s_end_is_typed() {
+    for src in [
+        "function* g() { yield 1; } const v = g().next().value; const n = v === undefined ? 0 : v + 1;",
+        "function* g(n) { if (n > 1) return; yield n; } const xs = [...g(2)];",
+        "function* g() {} const xs = [...g()]; const k = xs.length;",
+        "/** function g() => Iterator<Number> */ function* g() {} const n = [...g()].length;",
+    ] {
+        assert!(check_with_stdlib(src, &[]).is_ok(), "{src}");
+    }
+    for src in [
+        // Past the end, `value` is `undefined`.
+        "function* g() { yield 1; } const it = g(); it.next(); it.next().value.toFixed(1);",
+        // What `return e` gives isn't in the type.
+        "function* g() { yield 1; return \"s\"; }",
+        // An empty generator's elements aren't of any type a use picks.
+        "function* g() {} g().next().value.foo.bar();",
+        "function* g() {} for (const x of g()) x.foo();",
+    ] {
+        assert!(check_with_stdlib(src, &[]).is_err(), "{src}");
+    }
+}
+
+/// A line break after a bare `yield` ends it (ASI), as after `return`:
+/// `yield\n1` yields `undefined`.
+#[test]
+fn a_line_break_after_yield_ends_it() {
+    assert!(check_with_stdlib(
+        "function* g() { yield 1;\n  yield 2; } const xs = [...g()]; const n = xs[0] + 1;",
+        &[]
+    )
+    .is_ok());
+    assert!(check_with_stdlib(
+        "function* g() { yield\n1; } for (const x of g()) x.toFixed(1);",
+        &[]
+    )
+    .is_err());
+}
+
+/// A function in a generator's parameter default is a function of its
+/// own, not the generator's body: `yield` in the generator is still its.
+#[test]
+fn a_function_in_a_generator_s_default_is_not_its_body() {
+    assert!(check_with_stdlib(
+        "function* g(cb = function () { return 1; }) { yield cb(); } const xs = [...g(() => 2)];",
+        &[]
+    )
+    .is_ok());
+    // (`yield` in the default's function is a name there, unbound.)
+    assert!(check_with_stdlib(
+        "function* g(cb = function () { return yield; }) { yield cb(); }",
+        &[]
+    )
+    .is_err());
+}
+
+/// `static` followed by a member (a name, `async`, `*`) makes it static,
+/// which isn't taken: it was read as a field named `static` and an
+/// instance member, so `new C().g` was accepted.
+#[test]
+fn a_static_member_is_refused() {
+    for src in [
+        "class C { static *g() { yield 1; } } const xs = [...new C().g()];",
+        "class C { static async load() { return 1; } }",
+        "class C { static make() { return 1; } }",
+    ] {
+        assert!(check_with_stdlib(src, &[]).is_err(), "{src}");
+    }
+    // A member named `static` is one.
+    assert!(check_with_stdlib(
+        "class C { static() { return 2; } } const n = new C().static() + 1;",
+        &[]
+    )
+    .is_ok());
+}
+
+/// A `for` loop's test narrows, in the body and the update, a binding
+/// written only by the update (`for (let o = first(); o !== null; o =
+/// next(o))`): nothing writes it between the test and the end of the
+/// body, and the update reads it before writing it.
+#[test]
+fn a_for_loop_s_test_narrows_a_binding_its_update_writes() {
+    let next = "/** function next(p: Number) => Number | Null */\n\
+                function next(p) { return p > 9 ? null : p + 1; }\n";
+    for body in [
+        "for (let o = next(0); o !== null; o = next(o)) { const k = o + 1; }",
+        "let o = next(0); for (; o !== null; o = next(o)) { const k = o + 1; }",
+    ] {
+        let src = format!("{next}function f() {{ {body} }}");
+        assert!(check_with_stdlib(&src, &[]).is_ok(), "{src}");
+    }
+    for body in [
+        // Written in the body too.
+        "for (let o = next(0); o !== null; o = next(o)) { o = null; const k = o + 1; }",
+        // A closure made in the body could run after the update.
+        "const fs = []; for (let o = next(0); o !== null; o = next(o)) { fs.push(() => o + 1); }",
+        // Written elsewhere.
+        "let o = next(0); o = null; for (; o !== null; o = next(o)) { const k = o + 1; }",
+        // The update reads it after writing it.
+        "for (let o = next(0); o !== null; o = next(o), o + 1) { const k = o + 1; }",
+    ] {
+        let src = format!("{next}function f() {{ {body} }}");
+        assert!(check_with_stdlib(&src, &[]).is_err(), "{src}");
+    }
+}
+
+/// `a ?? b` with both types known and not joining is what can come out:
+/// `a`'s value or `b` (as `||` is), so `xs.at(0) ?? null` is `T | Null`.
+/// Types that join still join (`at(0) ?? none()` is `String | Null`).
+#[test]
+fn nullish_coalescing_gives_what_can_come_out() {
+    let src = "/** type O = {n: Number} */\n\
+               /** const xs: O[] */ const xs = [];\n\
+               const a = xs.at(0) ?? null;\n\
+               /** function none<T>() => T | Null */ function none() { return null; }\n\
+               /** const ss: String[] */ const ss = [];\n\
+               const b = ss.at(0) ?? none();\n\
+               const c = ss.at(0) ?? 0;\n\
+               /** function color(n: Number) => String | Null */ function color(n) { return n > 1 ? \"x\" : null; }\n\
+               const f = (li) => li < 0 ? null : color(li);\n\
+               const g = (li) => li < 0 ? null : (ss.find((s) => s !== \"\") ?? null);";
+    let t = check_with_stdlib(src, &["a", "b", "c"]).unwrap();
+    assert_eq!(
+        t,
+        ["Null | {n: Number}", "String | Null", "Number | String"]
+    );
+    for bad in [
+        "/** const xs: Number[] */ const xs = []; const a = (xs.at(0) ?? null) + 1;",
+        "/** const xs: Number[] */ const xs = []; const a = (xs.at(0) ?? \"s\").toFixed(1);",
+    ] {
+        assert!(check_with_stdlib(bad, &[]).is_err(), "{bad}");
+    }
+}
+
+/// An object literal checked against a record with an optional field it
+/// leaves out has the field absent, for this literal only: its other
+/// fields are still checked against theirs (`props: {}` fits a
+/// `Dict<String>`). It bailed to synthesis, where `{}` is an empty record.
+#[test]
+fn a_literal_leaving_out_an_optional_field_is_checked_field_by_field() {
+    let opts = "/** type Opts = {props: Dict<String>, keep?: Boolean} */\n";
+    for src in [
+        "/** function make(o: Opts) => Number */ function make(o) { return 1; }\n\
+         const n = make({ props: {} });",
+        "/** const o: Opts */ const o = { props: {} };\n\
+         /** const o2: Opts */ const o2 = { props: {}, keep: true };",
+    ] {
+        let src = format!("{opts}{src}");
+        assert!(check_with_stdlib(&src, &[]).is_ok(), "{src}");
+    }
+    for src in [
+        "/** const o: Opts */ const o = { props: {a: 1} };",
+        "/** const o: Opts */ const o = { keep: true };",
+        "/** const o: Opts */ const o = { props: {}, other: 1 };",
+    ] {
+        let src = format!("{opts}{src}");
+        assert!(check_with_stdlib(&src, &[]).is_err(), "{src}");
+    }
+}
+
+/// An object whose fields are added a few at a time (a class whose
+/// methods read `this.m1()`, `this.m2()`, …) has a chain of rows for
+/// its type, each tail bound to the next. Unified with another row
+/// that lists a field it doesn't, the chain was taken a row at a time,
+/// a level deeper for each row (with a chain ending in a recursive
+/// type, without end: Fresh's `App` exhausted memory). Compared as the
+/// one row it is once the unification is deep, it stays shallow.
+#[test]
+fn a_long_row_chain_is_unified_without_going_deep() {
+    let n = 200;
+    let methods: String = (0..n)
+        .map(|i| format!("  m{i}() {{ return this.m{}() + 1; }}\n", i + 1))
+        .collect();
+    let src = format!(
+        "function useIt(o) {{ return o.renderTitle(); }}\n\
+         class A {{\n  constructor() {{ this.x = 0; }}\n{methods}  \
+         m{n}() {{ return this.x; }}\n  go() {{ return useIt(this); }}\n  \
+         renderTitle() {{ return String(this.x); }}\n}}\n"
+    );
+    let program = crate::frontends::javascript::parse_source(&src).unwrap();
+    let (env, mut state) = crate::stdlib::initial_env_with_stdlib().unwrap();
+    state.infer_program_with_env(&env, &program).unwrap();
+    assert!(
+        state.max_unify_depth < n / 2,
+        "unification went {} deep for a chain of {n}",
+        state.max_unify_depth
+    );
+}
+
+/// A unification nesting deeper than inty brings to an end is reported,
+/// not recursed into until memory or the stack runs out.
+#[test]
+fn a_unification_too_deep_is_reported() {
+    let handle = std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(|| {
+            let mut state = InferState::new();
+            let a = state.fresh_type_var();
+            let mut t1 = a.clone();
+            let mut t2 = Type::Number;
+            for _ in 0..2_500 {
+                t1 = Type::Array(Box::new(t1));
+                t2 = Type::Array(Box::new(t2));
+            }
+            let r = state.unify(crate::span::Span::new(0, 0), &t1, &t2);
+            format!("{:?}", r.err())
+        })
+        .unwrap();
+    let err = handle.join().unwrap();
+    assert!(err.contains("nest too deeply"), "{err}");
 }

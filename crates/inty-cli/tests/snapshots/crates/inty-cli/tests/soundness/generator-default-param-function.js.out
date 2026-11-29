@@ -1,0 +1,18 @@
+$ inty crates/inty-cli/tests/soundness/generator-default-param-function.js
+exit: 0
+--- stdout
+/** function g(() => Number) => {[Symbol.iterator]: Number, next: () => {done: Boolean, value: Number | Undefined}} */
+function* g(cb) {
+  if (false) {
+    cb = function() {
+  return 1;
+};
+  }
+  yield cb();
+}
+/** const x: Number */
+for (const x of g(() => {
+  return 2;
+})) x.toFixed(1);
+All checks passed: crates/inty-cli/tests/soundness/generator-default-param-function.js (1 symbol) in <time>
+--- stderr

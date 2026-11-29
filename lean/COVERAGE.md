@@ -17,7 +17,7 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.var` | `infer_expr`, `instantiate` |
 | `HasTypeS.func` | `infer_function`, `infer_function_with_this`, `infer_body_return_type` |
 | `HasTypeS.funcCheck` | `check_function_literal`, `infer_function_expecting`, `infer_body_return_type_expecting` |
-| `HasTypeS.app` | `infer_call` |
+| `HasTypeS.app` | `infer_call`, `check_argument` |
 | `HasTypeS.let_` | `infer_stmt_var`, `infer_stmt_function_decl`, `generalize`, `infer_function_group`, `infer_group_with_deps`, `infer_ready_groups` (a group of mutually recursive functions is const G = function () { return {f: …, g: …}; } and each name a function calling G().f, as the front end writes it; a module's import is the exporting module's binding) |
 | `HasTypeS.letPoly` | `check_polymorphic_annotation`, `check_function_annotation` (a `function` declaration's), `skolemize` |
 | `HasTypeS.assign` | `infer_assign`, `infer_store_target`, `infer_unary` (x += e is x = x + e, and x++ whose value is dropped is x = x - -1, as the front end writes them) |
@@ -33,7 +33,7 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.continue_` | `infer_stmt` |
 | `HasTypeS.tryCatch` | `infer_stmt_try` |
 | `HasTypeS.tryFinally` | `infer_stmt_try` |
-| `HasTypeS.obj` | `infer_object`, `infer_object_member` |
+| `HasTypeS.obj` | `infer_object`, `infer_object_members`, `infer_object_member` |
 | `HasTypeS.objCheck` | `try_check_object`, `infer_object_expecting` |
 | `HasTypeS.cls` | `infer_function` (a class lowers to a factory function) |
 | `HasTypeS.ctor` | `infer_function` |
@@ -64,6 +64,10 @@ Beside the rules: `Expr.assignsMutable` is `check_assignment_target`;
 | inty | Why |
 |---|---|
 | `infer_array_from` | `Array.from` with a map function (the standard library and iteration: remaining) |
+| `infer_typed_array_new` | `new` of a typed array, whose parameters its first argument's type picks (typed arrays and the standard library: not in the model) |
+| `check_identity_call` | a call of a function giving back its argument, `<a>(a) => a`, checked against what is expected through its argument (calls are synthesised in the model) |
+| `infer_generator_marker` | a generator (`function*`, `yield`, `yield*`), lowered to calls the model doesn't have (generators: not in the model) |
+| `infer_wasm_instantiate` | `WebAssembly.instantiate`, whose result its first argument's type picks (the standard library: remaining) |
 | `check_alias_refs` | an unknown name in a Python / Starlark type alias's body, reported (aliases: not in the model) |
 | `infer_keyword_call` | Python's keyword arguments |
 | `infer_optional_chain` | `?.` (phase 5) |

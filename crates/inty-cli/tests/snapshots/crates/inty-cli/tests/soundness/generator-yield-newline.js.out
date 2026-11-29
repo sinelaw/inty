@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/generator-yield-newline.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'toFixed' not found in type Undefined
+   ╭─[ crates/inty-cli/tests/soundness/generator-yield-newline.js:6:22 ]
+   │
+ 6 │ for (const x of g()) x.toFixed(1);
+   │                      ────┬────  
+   │                          ╰────── Property 'toFixed' not found in type Undefined
+───╯

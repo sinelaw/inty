@@ -1,0 +1,6 @@
+$ inty crates/inty-cli/tests/soundness/text-decoder-array-buffer.js
+exit: 0
+--- stdout
+new TextDecoder().decode(new ArrayBuffer(4));
+All checks passed: crates/inty-cli/tests/soundness/text-decoder-array-buffer.js (0 symbols) in <time>
+--- stderr

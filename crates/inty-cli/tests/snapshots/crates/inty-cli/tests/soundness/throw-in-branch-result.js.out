@@ -1,0 +1,14 @@
+$ inty crates/inty-cli/tests/soundness/throw-in-branch-result.js
+exit: 0
+--- stdout
+/** function check<a> where a has {n: Number} => (a) => a */
+function check(o) {
+  if (o.n < 0) {
+    throw new Error("x");
+  }
+  return o;
+}
+/** const c: {n: Number} | Null */
+const c = check({n: 1});
+All checks passed: crates/inty-cli/tests/soundness/throw-in-branch-result.js (2 symbols) in <time>
+--- stderr

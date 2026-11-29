@@ -99,6 +99,50 @@
   makes a recursive type: the type remembers the calls, so they are
   found after the class is generalised and used from another module.
 
+### Browser APIs
+
+- Typed arrays: `Int8Array`, `Uint8ClampedArray`, `Int16Array`,
+  `Uint16Array` and `Uint32Array` join `Int32Array`, `Uint8Array`,
+  `Float32Array` and `Float64Array` (each with `BYTES_PER_ELEMENT`; the Go
+  backend stores into them as JavaScript does, a `Uint8ClampedArray`
+  clamping). `new T(…)` is typed by its first argument's type: a length
+  (or nothing), a view of an `ArrayBuffer`, `new Uint32Array(buffer,
+  byteOffset?, length?)`, or a copy of a `Number[]` or another typed
+  array. A buffer view no longer needs a declaration of its own.
+- `TextEncoder.encode` gives a `Uint8Array`, and `encodeInto(string,
+  bytes)` gives `{read, written}`; `TextDecoder(label?, options?)`'s
+  `decode` takes a `Uint8Array` and `{stream}`.
+- WebAssembly: a compiled module is its own type, `WebAssemblyModule`,
+  and an instance `WebAssemblyInstance<E>` (`{exports: E}`).
+  `WebAssembly.instantiate(bytes, imports?)` resolves to `{instance,
+  module}`, `instantiate(module, imports?)` to the instance; `compile`,
+  `new WebAssembly.Module(bytes)` and `new WebAssembly.Instance(module,
+  imports?)`. What reads bytes takes a `BufferSource` (an `ArrayBuffer`
+  or any typed array).
+- `Error` is a type name (`(Error) => Undefined`); the error
+  constructors take an optional message.
+- `Worker<I, O>` (`new Worker(url, {type: "module"})`) and
+  `MessageChannel<M>`; a worker's own scope, `self` (a
+  `WorkerScope<I, O>`) and `postMessage`, with `--lib builtin:worker`.
+
+### Weak references
+
+- `FinalizationRegistry<T>` (`new FinalizationRegistry(cleanup)`,
+  `register(target, held: T, token?)` with a target of any type,
+  `unregister(token)`) and `WeakRef<T>` (`deref()` gives `T` or
+  `undefined`).
+
+### Generators
+
+- `function*` declarations, expressions and `export`s, and `*m() { … }`
+  methods of classes and object literals; `yield e`, `yield* it`, a bare
+  `yield`, and `return` in them. A generator gives an `Iterator<T>` of
+  what it yields (`{next: () => {done: Boolean, value: T},
+  [Symbol.iterator]: T}`, in the stdlib), which `for … of`, a spread and
+  `Array.from` iterate; an annotation `=> Iterator<T>` checks each
+  `yield` against `T`. The printed program writes them as written.
+  `async function*` isn't taken.
+
 ### DOM declarations
 
 - `el.focus({preventScroll, focusVisible})`; an event's `detail` (a
@@ -217,6 +261,108 @@ unterminated-comment error.
 
 ### Fixes
 
+- Classes that refer to each other (one names the other in an annotation,
+  the other makes an instance of the first) are each their class's type
+  wherever they meet: an instance made in a peer was the class's record,
+  which a later use of the class refused ("expected '{buf, pane}', found
+  'View'").
+- An annotated method's type is its annotation's before any member is
+  checked: a call of it through `this` in an earlier method is checked
+  against the annotation, rather than giving its parameters the
+  arguments' types.
+- Checking Fresh's web client exhausted memory, two ways: a call
+  argument's parameter was resolved whole to tell a `BufferSource`
+  (exponential for a record whose methods' receivers are itself), and a
+  long row chain (an object's fields added a few at a time) was unified a
+  row at a time, without end when it ended in a recursive type. The
+  first compares heads; the second compares the chain as one row once
+  the unification is deep, and a unification nesting past 2000 levels is
+  reported rather than recursed into.
+- A method that uses no `this`, called through `this` twice before it is
+  known (`this.g(this.g(v))`), no longer becomes one that reads `this`.
+- A `for` loop's test narrows, in its body and update, a binding written
+  only by the update (`for (let o = first(); o !== null; o = next(o))`).
+- `a ?? b` of two types that don't join is their union, as `||`'s result
+  is: `xs.at(0) ?? null` is `T | Null`.
+- An object literal that leaves out an optional field of the record it is
+  checked against is checked field by field (`props: {}` fits a
+  `Dict<String>` field beside an absent `keep?`).
+- A literal passed to a member of `this` in a method, before the object
+  has its members, is checked against the member's parameter as at a
+  call of a known method.
+- Inside a class, its own type (named in an annotation in it) is its
+  instance: `this` is one. A declaration whose annotations name a class
+  is inferred after it.
+- The printed program keeps a C-style `for` loop's `let`.
+- `/** method m(…) => R */` above a method is its annotation, as the
+  `function` form is: it was read as a prose comment, so the method's
+  parameters were left generic and its class took type arguments for
+  them.
+- A callback passed to a member of `this` in a method (`this.walk(…,
+  () => done)`) may take fewer parameters than the member passes, as at
+  any call: it fixed the member's type to the callback's, and the class
+  failed to check.
+- A class that fails to check (an error in a method) is unknown where it
+  is named, rather than a class generic in everything; the message for a
+  class named without its type arguments names the field or method each
+  is in.
+- A call of an identity function (`Object.freeze(x)`) is checked at what
+  is expected only when its variable is made by the call and nothing else
+  constrains it: `check(o)` reading `o.n`, a function iterating its
+  argument, and a method sharing its variable with its object's other
+  members are synthesised as any call is (each was wrongly refused or
+  leaked the expected type). Trying it no longer adds a second `has`
+  constraint to inferred schemes.
+- Generators: `next().value` is `T | Undefined` (`undefined` once done);
+  `return e` with a value in a generator is refused; one that never yields
+  gives nothing (`never`); a line break after `yield` ends it; a function
+  in a generator's parameter default isn't its body.
+- `static` before any member (`static *g()`, `static async f()`) is
+  refused, as before a name: it was read as an instance member.
+- `TextDecoder.decode` takes any `BufferSource`; an argument of a type not
+  known yet is taken as a `Uint8Array`.
+- `new Uint8Array(x)` takes a union of buffer kinds, and a value whose
+  `byteLength` is read, as a source rather than a length.
+- The printed program keeps a loop declaration's keyword
+  (`for (const x of xs)` was printed `for (var x of xs)`).
+- Go: `T.from(xs)` stores each number as a store does (clamped, or its low
+  bits); a generator is reported as unsupported.
+- A type alias's optional parameters (`b?: T`) shared presence variables
+  with other aliases' and with ones inference made, so deciding one
+  decided another: after a `Worker`'s `postMessage(msg)`, a
+  `WorkerScope`'s `postMessage(msg, [buf])` was refused ("the function
+  takes 2 arguments, but 2 are passed").
+- `for (;;)`, `for (…; true; …)` and `do … while (true)` with no `break`
+  don't fall through: a function ending in one doesn't also return
+  `undefined`.
+- A program's own `Iterator`, `ArrayBuffer` or `WebAssemblyModule` alias
+  no longer stands in for the library's in a generator's type, a typed
+  array's `buffer` or `WebAssembly.instantiate`.
+- `/** this.x: T */` above a constructor's `this.x = …` line was ignored
+  (read as a prose doc comment), so a field set from an unannotated
+  constructor parameter stayed generic and the class took a type
+  parameter for it. It now types the field: the value set there is
+  checked against `T`, and so is the constructor parameter that flows
+  into it. One anywhere else is an error rather than ignored.
+- A class field's annotation that doesn't parse (`/** this.w: Wasm */`
+  with `Wasm` generic) stopped the whole class from being checked: it is
+  reported, the field's type is unknown, and the class is checked.
+- A class that failed to check left its name pointing at a type with no
+  definition: in modules checked after it, every use of an annotation
+  naming it was an error (`expected '{grammars: …}', found 'μ134'`). It
+  is now unknown there instead.
+- `Object.freeze({fg, wavy: null})` returned where a `{fg: String | Null,
+  wavy: String | Null}` is expected was rejected (`wavy`'s `Null` isn't
+  `String | Null`), though the literal itself was accepted there: a call
+  of a function giving back its argument, `<a>(a) => a` (`Object.freeze`,
+  `structuredClone`, a program's own identity), where a type is expected
+  now checks its argument against that type.
+- A class whose method reads `this` (`get(i) { return this.n + i; }`)
+  took a type parameter (`class 'A' takes 1 type argument (a type in
+  method 'get')`), so `/** function f(a: A) */` was rejected: the
+  method's `this` is the instance, a cycle the class's type is written
+  out through, and the variable where that cut it was taken for one the
+  class leaves open.
 - A module's reads of a field of a value an importing module gives
   (`y.k` in a method an importer calls) wait for the importer's value,
   each resolved against its type. The first read of each name became the

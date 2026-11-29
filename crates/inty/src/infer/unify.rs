@@ -22,6 +22,16 @@ pub type UnifyResult<T> = Result<T, IntyError>;
 /// the rest out (`…`).
 const DIAGNOSTIC_TYPE_BUDGET: usize = 4_000;
 
+/// How deep in a unification two rows with bound tails are compared as
+/// the rows they are, written out (see `unify_rows`).
+const FLATTEN_DEPTH: usize = 32;
+
+/// How deep a unification may nest. Types are regular trees, so a
+/// unification that goes deeper than this is one inty's rules don't bring
+/// to an end: it is reported, rather than recursing until memory or the
+/// stack runs out.
+const MAX_UNIFY_DEPTH: usize = 2_000;
+
 /// In `unify_path`: where the path stops being a property path (a
 /// function's parameters, an array's elements, a type's arguments).
 const PATH_STOP: &str = "\0";
@@ -185,7 +195,19 @@ impl InferState {
                 return Ok(());
             }
         }
+        if self.unify_depth >= MAX_UNIFY_DEPTH {
+            return Err(TypeError::Module {
+                message: format!(
+                    "these types nest too deeply to compare (over {MAX_UNIFY_DEPTH} levels): \
+                     inty stopped rather than exhaust memory; annotating the values \
+                     involved may help"
+                ),
+                span,
+            }
+            .into());
+        }
         self.unify_depth += 1;
+        self.max_unify_depth = self.max_unify_depth.max(self.unify_depth);
         let result = self.unify_impl(span, &t1, &t2);
         self.unify_depth -= 1;
         match (&result, pair) {
@@ -536,6 +558,10 @@ impl InferState {
             // invariantly. For nominal types this is the *only* way they
             // unify — identical brand id, matching args.
             (Type::Named(id1, args1), Type::Named(id2, args2)) if id1 == id2 => {
+                // A generic class its group made, written without
+                // arguments, is at its parameters (`complete_class_args`).
+                let args1 = self.class_args(*id1, args1.clone());
+                let args2 = self.class_args(*id2, args2.clone());
                 if args1.len() != args2.len() {
                     return Err(self.unification_error(span, t1, t2));
                 }
@@ -622,8 +648,13 @@ impl InferState {
                     // (object literal, fully-specified annotation), so
                     // it still fails — preserving nominal safety against
                     // structural duck-typing.
+                    // A class not branded yet, its type the instance being
+                    // inferred (`infer_object_members`), is that instance:
+                    // any row meets it through it (the class's factory
+                    // gives its instance's row until it is branded).
+                    let provisional = self.provisional_classes.contains(id);
                     if let Type::Row(row) = other {
-                        if matches!(row.tail, RowTail::Open(_)) {
+                        if provisional || matches!(row.tail, RowTail::Open(_)) {
                             self.unify_inexact = true;
                             let assumption =
                                 UnfoldAssumption::NamedRow(*id, args.clone(), other.clone());
@@ -906,10 +937,25 @@ impl InferState {
         // compared as the one row each is (`flat_row`), so the shared tail
         // takes the fields only one lists. Taken a row at a time, each
         // extended the other's bound tail with a fresh one, without end.
-        if (self.tail_is_bound(r1) || self.tail_is_bound(r2))
+        // So is a pair met deep in a unification: a row chain (a large
+        // object's fields, added one at a time) taken a row at a time
+        // binds a tail already bound at each step, unifying the rest of
+        // the chain with the other row extended by a fresh tail, a level
+        // deeper each time; where the chain ends in a recursive type, the
+        // unrolling meets a new row each time and the walk didn't end
+        // (Fresh's `App`: memory exhausted). Written as one row, the
+        // fields only one side lists go to the other's tail once. (Not
+        // always: written out, a large row costs a copy that linking two
+        // tails doesn't.)
+        let same_fields =
+            r1.props.len() == r2.props.len() && r1.props.keys().all(|k| r2.props.contains_key(k));
+        if !same_fields
+            && (self.tail_is_bound(r1) || self.tail_is_bound(r2))
             && !self.same_tail(r1, r2)
-            && self.row_end_root(r1).is_some()
-            && self.row_end_root(r1) == self.row_end_root(r2)
+            && (self.unify_depth > FLATTEN_DEPTH || {
+                let end = self.row_end_root(r1);
+                end.is_some() && end == self.row_end_root(r2)
+            })
         {
             let flat1 = self.flat_row(r1.clone());
             let flat2 = self.flat_row(r2.clone());

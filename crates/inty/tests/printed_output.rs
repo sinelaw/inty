@@ -198,3 +198,66 @@ fn annotations_keep_the_sources_line_endings() {
         "{out:?}"
     );
 }
+
+/// A generator is printed as one (`function*`, `*m()`, `yield`, `yield*`),
+/// not as what the parser lowers it to, and the printed program checks.
+#[test]
+fn a_generator_is_printed_as_written() {
+    let src = "/** function nums(n: Number) => Iterator<Number> */\n\
+               function* nums(n) { for (let i = 0; i < n; i++) yield i; }\n\
+               function* both() { yield 0; yield* nums(2); }\n\
+               function* ticks() { const x = yield; }\n\
+               export function* names() { yield \"a\"; }\n\
+               const o = { *gen() { yield true; } };\n\
+               const f = function* () { yield 1; };\n\
+               const all = [...both(), ...f()];\n";
+    let out = print(src);
+    for written in [
+        "function* nums(n)",
+        "yield i;",
+        "function* both()",
+        "yield* nums(2);",
+        "const x = yield;",
+        "export function* names()",
+        "*gen() {",
+        "function*() {",
+    ] {
+        assert!(out.contains(written), "{written:?} not in:\n{out}");
+    }
+    assert!(checks(&out), "the printed program checks:\n{out}");
+}
+
+/// A `for … of` / `for … in` declaration is printed with its own keyword:
+/// a `const` or `let` binds a fresh variable per iteration (what a closure
+/// made in the body keeps), a `var` one for the whole function, so
+/// printing `var` for `const` changes what the program does.
+#[test]
+fn a_loop_declaration_keeps_its_keyword() {
+    let src = "const fs = [];\n\
+               for (const x of [1, 2]) { fs.push(() => x); }\n\
+               for (let k in { a: 1 }) { k = k + \"!\"; }\n\
+               for (var y of [3]) { y = y + 1; }\n";
+    let out = print(src);
+    for written in [
+        "for (const x of [1, 2])",
+        "for (let k in {a: 1})",
+        "for (var y of [3])",
+    ] {
+        assert!(out.contains(written), "{written:?} not in:\n{out}");
+    }
+    assert!(checks(&out), "the printed program checks:\n{out}");
+}
+
+/// A C-style `for` loop's declaration keeps its keyword too: a `let`
+/// there binds a fresh variable per iteration.
+#[test]
+fn a_for_loop_declaration_keeps_its_keyword() {
+    let src = "const fs = [];\n\
+               for (let i = 0; i < 2; i++) { fs.push(() => i); }\n\
+               for (var j = 0; j < 2; j++) { }\n";
+    let out = print(src);
+    for written in ["for (let i = 0;", "for (var j = 0;"] {
+        assert!(out.contains(written), "{written:?} not in:\n{out}");
+    }
+    assert!(checks(&out), "the printed program checks:\n{out}");
+}

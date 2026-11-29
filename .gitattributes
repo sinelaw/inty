@@ -1,0 +1,13 @@
+# The output snapshots and the programs they are made from are compared
+# byte for byte (crates/inty-cli/tests/output_snapshots.rs; the test also
+# reads `\r\n` as `\n`): checked out with LF line endings everywhere, so a
+# Windows checkout (core.autocrlf) gives the same output. inty prints
+# parts of a program as written, so a source's line endings reach its
+# snapshot.
+crates/inty-cli/tests/snapshots/** text eol=lf
+examples/**/*.js text eol=lf
+crates/inty/tests/*.js text eol=lf
+crates/inty/tests/fixtures/*.js text eol=lf
+crates/inty-go/tests/programs/*.js text eol=lf
+crates/inty-go/tests/io/*.js text eol=lf
+crates/inty-cli/tests/soundness/*.js text eol=lf

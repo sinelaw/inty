@@ -726,3 +726,17 @@ fn a_fractional_index_is_a_fault_and_a_typed_store_wraps() {
     assert!(program.contains("intyIndex(k)"), "{}", program);
     assert!(program.contains("intyToInt32(1.5)"), "{}", program);
 }
+
+/// A generator isn't translated, and that is what the error says (it
+/// said "call with omitted optional arguments", or named the iterator's
+/// union type).
+#[test]
+fn a_generator_is_reported_as_unsupported() {
+    for src in [
+        "function* g() { yield 1; }\nfor (const x of g()) console.log(String(x));",
+        "class C { constructor() { this.n = 1; } *each() { yield this.n; } }\nconsole.log(\"x\");",
+    ] {
+        let err = compile_err(src);
+        assert!(err.contains("a generator (`function*`, `yield`)"), "{err}");
+    }
+}

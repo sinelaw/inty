@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/nullish-union-used-unchecked.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'toFixed' not found in type Number | Null: the value may be null
+   ╭─[ crates/inty-cli/tests/soundness/nullish-union-used-unchecked.js:6:1 ]
+   │
+ 6 │ v.toFixed(1);
+   │ ────┬────  
+   │     ╰────── Property 'toFixed' not found in type Number | Null: the value may be null
+   │ 
+   │ Help: test it first (`if (x !== null) x.toFixed`) or give a default (`(x ?? fallback).toFixed`); to test a property, copy it into a `const` and test that
+───╯

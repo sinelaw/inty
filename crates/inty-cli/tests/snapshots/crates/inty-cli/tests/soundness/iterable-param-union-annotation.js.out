@@ -1,0 +1,12 @@
+$ inty crates/inty-cli/tests/soundness/iterable-param-union-annotation.js
+exit: 0
+--- stdout
+/** function f<a, b, c, e> where Iterable a b, b has {toFixed: {(Number) => c | e}} => (a) => a */
+function f(xs) {
+  for (const x of xs) x.toFixed(1);
+  return xs;
+}
+/** const r: Number[] | Set<String> */
+const r = f([1]);
+All checks passed: crates/inty-cli/tests/soundness/iterable-param-union-annotation.js (2 symbols) in <time>
+--- stderr

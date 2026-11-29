@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/generator-next-past-end.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'toFixed' not found in type Number | Undefined: the value may be undefined
+   ╭─[ crates/inty-cli/tests/soundness/generator-next-past-end.js:7:1 ]
+   │
+ 7 │ it.next().value.toFixed(1);
+   │ ───────────┬───────────  
+   │            ╰───────────── Property 'toFixed' not found in type Number | Undefined: the value may be undefined
+   │ 
+   │ Help: test it first (`if (x !== undefined) x.toFixed`) or give a default (`(x ?? fallback).toFixed`); to test a property, copy it into a `const` and test that
+───╯

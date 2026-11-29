@@ -1,0 +1,24 @@
+$ inty crates/inty-cli/tests/soundness/mutually-recursive-classes-wrong-call.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'View', found 'Pane'
+    ╭─[ crates/inty-cli/tests/soundness/mutually-recursive-classes-wrong-call.js:29:9 ]
+    │
+ 29 │ p.track(new Pane());
+    │         ─────┬────  
+    │              ╰────── Type mismatch: expected 'View', found 'Pane'
+    │ 
+    │ Note: Cannot unify expected 'View' with found 'Pane'
+────╯
+
+
+$ inty declarations crates/inty-cli/tests/soundness/mutually-recursive-classes-wrong-call.js
+exit: 0
+--- stdout
+/** const View: new (μ20, String) => μ19 */
+const View;
+/** const Pane: new () => μ20 */
+const Pane;
+--- stderr

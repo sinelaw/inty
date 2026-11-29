@@ -410,6 +410,11 @@ pub struct InferState {
     /// the body cloning structure, and substitute argument types in
     /// for the parameters.
     pub type_aliases: HashMap<String, AliasDef>,
+    /// The aliases the standard library declares (`ArrayBuffer`,
+    /// `Iterator`, …), as loaded: the rules that make one of its types
+    /// (a generator's iterator, a typed array's buffer) take it from here,
+    /// so a program's own alias of the same name doesn't stand in for it.
+    pub stdlib_aliases: HashMap<String, AliasDef>,
 
     /// Names of factory functions a frontend lowered a `class` to and
     /// which should be branded nominally (from `Program::class_brands`).
@@ -446,6 +451,26 @@ pub struct InferState {
     /// are parsed (see `infer_program_with_env`), taken by the class's
     /// factory when it is branded.
     pub reserved_class_ids: HashMap<String, TypeId>,
+    /// The object literal each top-level class lowers to (its instance),
+    /// by its span, with the class's name: while its members are
+    /// inferred, the class's reserved type is that instance (see
+    /// `infer_object_members`).
+    pub(in crate::infer) class_instances: HashMap<(usize, usize), String>,
+    /// The `this` of each method call being inferred whose callee isn't
+    /// known yet, innermost last: left waiting, as the call will leave it
+    /// (`pending_receivers`), by a call of the same callee in its
+    /// arguments.
+    pub(in crate::infer) calls_waiting_this: Vec<Type>,
+    /// The classes whose type is still their instance being inferred (not
+    /// branded yet; see `provisional_class_type`).
+    pub(in crate::infer) provisional_classes: std::collections::HashSet<TypeId>,
+    /// Each generic class's parameters: what its type without arguments
+    /// is, as its group made it before it was branded (the group's one
+    /// instance of it; see `complete_class_args`).
+    pub(in crate::infer) class_params: HashMap<TypeId, Vec<TVarName>>,
+    /// Each provisional class's instance record, as its literal made it,
+    /// for branding the class (`brand_class_factory`).
+    pub(in crate::infer) class_records: HashMap<TypeId, Type>,
     /// `then` / `catch` callback results waiting for their call to
     /// settle them: `(callback result, promised value)`. See
     /// `builtins::promise_method_type`.
@@ -488,6 +513,22 @@ pub struct InferState {
     /// under an annotation, an external `class X;`): the only bases an
     /// external class may extend.
     pub(in crate::infer) ambient: std::collections::HashSet<crate::infer::env::Key>,
+    /// The element type of each generator whose body is being inferred,
+    /// innermost last: what a `yield` in it gives (see
+    /// [`crate::types::GENERATOR`]).
+    /// For each object literal (or class) whose members are being
+    /// inferred, innermost last: the literals (a function, an object, an
+    /// array) passed to a member of its `this` from one of its methods,
+    /// while `this` doesn't have its members yet, each with where it is
+    /// and the parameter it is passed for. Each is checked against its
+    /// parameter once `this` has them, as at a call of a known method (a
+    /// callback may take fewer parameters, `{}` fits a `Dict<String>`
+    /// field); synthesised and bound to the parameter right away, it fixed
+    /// the member's type to the literal's own.
+    pub(in crate::infer) this_member_args:
+        Vec<Vec<(crate::infer::TypeEnv, crate::ast::Expr, Type)>>,
+    /// (And whether its body has yielded yet.)
+    pub(in crate::infer) generator_elements: Vec<(Type, bool)>,
     pub(in crate::infer) forward_locals:
         HashMap<crate::ast::resolve::BindingId, (Type, String, Span)>,
     /// Bindings some read found only in `local_types`. The environment
@@ -558,6 +599,9 @@ pub struct InferState {
     pub(in crate::infer) unfold_assumptions: Vec<UnfoldAssumption>,
     /// Current nesting of [`Self::unify`] (0: no unification under way).
     pub(in crate::infer) unify_depth: usize,
+    /// The deepest `unify_depth` reached (for tests of how deep a
+    /// unification goes).
+    pub(in crate::infer) max_unify_depth: usize,
     /// The properties [`Self::unify`] is inside, outermost first: the
     /// field of a record it is comparing, and the field of that, … A
     /// mismatch deep in two large types (a class's instance against what
@@ -654,6 +698,10 @@ pub struct AliasDef {
     /// its parameters are the types its constructor and methods leave
     /// generic.
     pub class: bool,
+    /// A class's: for each parameter, the member whose type it is in (its
+    /// name, and whether it is a method), found where the class's type is
+    /// written out whole, for a message naming it. Empty otherwise.
+    pub param_places: Vec<Option<(String, bool)>>,
 }
 
 impl Default for InferState {
@@ -722,6 +770,7 @@ impl InferState {
             timing_nested: std::time::Duration::ZERO,
             config,
             type_aliases: HashMap::new(),
+            stdlib_aliases: HashMap::new(),
             class_brand_names: std::collections::HashSet::new(),
             class_brand_ids: HashMap::new(),
             exhaustive_switches: std::collections::HashSet::new(),
@@ -729,6 +778,11 @@ impl InferState {
             annotated_method: false,
             class_decls: std::collections::HashSet::new(),
             reserved_class_ids: HashMap::new(),
+            class_instances: HashMap::new(),
+            calls_waiting_this: Vec::new(),
+            provisional_classes: std::collections::HashSet::new(),
+            class_params: HashMap::new(),
+            class_records: HashMap::new(),
             promise_results: Vec::new(),
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),
@@ -739,6 +793,8 @@ impl InferState {
             local_types: HashMap::new(),
             forward_locals: HashMap::new(),
             ambient: std::collections::HashSet::new(),
+            generator_elements: Vec::new(),
+            this_member_args: Vec::new(),
             escaped_locals: Default::default(),
             local_decl_spans: HashMap::new(),
             annotation_env: None,
@@ -750,6 +806,7 @@ impl InferState {
             language: crate::ast::SourceLanguage::JavaScript,
             unfold_assumptions: Vec::new(),
             unify_depth: 0,
+            max_unify_depth: 0,
             unify_path: Vec::new(),
             unify_bound_pairs: std::collections::HashSet::new(),
             unified_bound_pairs: Vec::new(),
@@ -2490,6 +2547,49 @@ impl InferState {
         self.closed_named.clear();
     }
 
+    /// The class whose instance is the object literal at `span` (its
+    /// factory's, which the class shares), its type registered as
+    /// provisional if it isn't yet: a nominal type whose body is the
+    /// instance being inferred (an open row its literal's members fill),
+    /// which meets any row through that body until the class is branded.
+    /// `None` for any other literal, or a class branded already.
+    pub(in crate::infer) fn provisional_class_type(
+        &mut self,
+        span: (usize, usize),
+    ) -> Option<TypeId> {
+        let name = self.class_instances.get(&span)?.clone();
+        let id = *self.reserved_class_ids.get(&name)?;
+        if !self.named_types.contains_key(&id) {
+            let instance = Type::Row(crate::types::RowType::empty_open(self.fresh_flex()));
+            self.provisional_classes.insert(id);
+            self.register_named_type(TypeDef::nominal(id, name, Vec::new(), instance));
+        }
+        self.provisional_classes.contains(&id).then_some(id)
+    }
+
+    /// `ty` with each generic class's type written without arguments (as
+    /// its group made it before the class was branded, `new View(…)` in a
+    /// peer) given its parameters: in the group, the class's one instance
+    /// is the one being inferred, so its arguments are its parameters
+    /// themselves, which generalising the group then quantifies.
+    pub(crate) fn complete_class_args(&self, ty: &Type) -> Type {
+        if self.class_params.is_empty() {
+            return ty.clone();
+        }
+        ty.map_named(&mut |id, args| self.class_args(id, args))
+    }
+
+    /// `args` of named type `id`, a generic class's written without them
+    /// given its parameters (see [`Self::complete_class_args`]).
+    pub(crate) fn class_args(&self, id: TypeId, mut args: Vec<Type>) -> Vec<Type> {
+        if let Some(params) = self.class_params.get(&id) {
+            if args.len() < params.len() {
+                args.extend(params[args.len()..].iter().cloned().map(Type::Var));
+            }
+        }
+        args
+    }
+
     /// Look up a named type definition.
     pub fn get_named_type(&self, id: TypeId) -> Option<&TypeDef> {
         self.named_types.get(&id)
@@ -2998,6 +3098,9 @@ impl InferState {
         if !self.pending_async_returns.is_empty() && self.settle_async_returns(Some(&fixed_vars)) {
             ty = self.main_subst.flatten(&ty);
         }
+        // A generic class its group made (written without arguments) at
+        // its parameters, which this then quantifies with the rest.
+        let ty = self.complete_class_args(&ty);
         // What a `return` still waiting gives its promise is decided when
         // the returned type is: it isn't generalised meanwhile (an
         // instance would keep a variable the settling never reaches).
@@ -3091,7 +3194,7 @@ impl InferState {
                         // `Spread`'s rows) would otherwise be left out of the
                         // quantified variables and shared by every instance.
                         for t in pred.types.iter_mut() {
-                            *t = self.main_subst.flatten(t);
+                            *t = self.complete_class_args(&self.main_subst.flatten(t));
                         }
                         // Where the requirement is written, for a failure of
                         // one of its instances at a call.
@@ -3509,6 +3612,11 @@ impl InferState {
                 named.extend(r.named);
             }
         }
+        for id in &want.named {
+            if let Some(params) = self.class_params.get(id) {
+                want.vars.extend(params.iter().cloned());
+            }
+        }
         named.extend(want.named.iter().copied());
         let mut seen = HashSet::new();
         while let Some(id) = named.pop() {
@@ -3743,6 +3851,15 @@ impl InferState {
         }
         vars.extend(reach.vars);
         pvars.extend(reach.pvars);
+        // A generic class the environment reaches may be one its group
+        // made, written without arguments (`complete_class_args`): there
+        // it is at its parameters, which the environment then fixes.
+        // (Elsewhere the parameters are only the class's own.)
+        for id in &reach.named {
+            if let Some(params) = self.class_params.get(id) {
+                vars.extend(params.iter().cloned());
+            }
+        }
         named.extend(reach.named);
         let mut seen: HashSet<TypeId> = HashSet::new();
         // The bodies are gone through as one walk: they share much of what

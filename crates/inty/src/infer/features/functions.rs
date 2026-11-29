@@ -775,6 +775,12 @@ impl InferState {
         if let Some(result) = self.infer_array_from(env, callee, arguments, keywords) {
             return result;
         }
+        if let Some(result) = self.infer_wasm_instantiate(env, callee, arguments, keywords, span) {
+            return result;
+        }
+        if let Some(result) = self.infer_generator_marker(env, callee, arguments, None, span) {
+            return result;
+        }
         if let (Expr::Ident { name, .. }, [value]) = (callee, arguments) {
             if name == crate::types::ASYNC_RETURN {
                 let ty = self.infer_expr(env, value)?;
@@ -926,6 +932,10 @@ impl InferState {
         let param_vars: Vec<Type> = (0..arguments.len())
             .map(|_| self.fresh_type_var())
             .collect();
+        // A member of `this` called in a method of an object whose members
+        // aren't known yet (see `this_member_args`).
+        let on_unfinished_this = !self.this_member_args.is_empty()
+            && matches!(callee, Expr::Member { object, .. } if matches!(object.as_ref(), Expr::This { .. }));
 
         // Fresh types for this and return
         let this_type = self.fresh_type_var();
@@ -947,6 +957,13 @@ impl InferState {
         // polymorphic callee — those resolve as we check the args).
         let callee_type = self.fill_optional_params(&callee_type, arguments.len(), span);
         self.unify(span, &callee_type, &expected_func)?;
+        // A method call of a callee not known yet leaves its `this`
+        // waiting (below); a call of the same callee in its arguments
+        // (`this.g(this.g(v))`) sees it waiting already.
+        let waiting_mark = self.calls_waiting_this.len();
+        if callee_unknown && deferred_this.is_none() && obj_type_for_this.is_some() {
+            self.calls_waiting_this.push(this_type.clone());
+        }
 
         // Check each argument against its resolved parameter type.
         // `check_expr` is the bidirectional entry point: for object
@@ -976,23 +993,35 @@ impl InferState {
                     let expected = self.zonk_head(param);
                     self.subsume(*spread_span, &elem_resolved, &expected)?;
                 }
-                Expr::Object { properties, .. } => {
-                    // An object literal fills or leaves out the expected
-                    // record's optional fields for this call only, as a
-                    // call does a function's optional parameters.
-                    let param = match Self::written_keys(properties) {
-                        Some(keys) => self.fill_optional_fields(param, &keys, arg.span()),
-                        None => param.clone(),
-                    };
-                    self.check_expr(env, arg, &param)
-                        .map_err(|e| self.locate_in_value(arg, e))?;
+                Expr::Function { .. } | Expr::Object { .. } | Expr::Array { .. }
+                    if on_unfinished_this
+                        && matches!(self.zonk_head(param), Type::Var(TVarName::Flex(_))) =>
+                {
+                    if let Some(waiting) = self.this_member_args.last_mut() {
+                        waiting.push((env.clone(), arg.clone(), param.clone()));
+                    }
                 }
+                Expr::Object { .. } => self.check_argument(env, arg, param)?,
                 _ if self.closed_row_keys(env, arg).is_some() => {
                     // So does a value of a known record type (an options
                     // object bound to a `const`).
                     let keys = self.closed_row_keys(env, arg).unwrap_or_default();
                     let param = self.fill_optional_fields(param, &keys, arg.span());
                     self.check_expr(env, arg, &param)
+                        .map_err(|e| self.locate_in_value(arg, e))?;
+                }
+                _ if self.is_buffer_source(param) => {
+                    // Bytes (`decode(input)`, `WebAssembly.compile`): an
+                    // argument whose type isn't known yet is taken to be a
+                    // `Uint8Array`, rather than made the whole union, which
+                    // nothing else it is used as would fit.
+                    let given = self.infer_expr(env, arg)?;
+                    if matches!(self.zonk_head(&given), Type::Var(TVarName::Flex(_))) {
+                        let bytes = Type::TypedArray(crate::types::TypedArrayKind::Uint8);
+                        self.unify(arg.span(), &given, &bytes)?;
+                    }
+                    let param = self.zonk_head(param);
+                    self.subsume(arg.span(), &given, &param)
                         .map_err(|e| self.locate_in_value(arg, e))?;
                 }
                 _ => {
@@ -1023,6 +1052,7 @@ impl InferState {
             }
             .into());
         }
+        self.calls_waiting_this.truncate(waiting_mark);
         if let Some(this) = deferred_this {
             // Bound to the receiver when its `HasProp` resolves.
             self.unify_this(span, &this_type, &this)?;
@@ -1033,8 +1063,11 @@ impl InferState {
             // which, or a callback stored in a class's field would become
             // a method of that class. Its `this` waits, as a detached
             // call's does (`settle_receivers`).
+            // (A callee whose `this` an earlier such call left waiting,
+            // `this.g(…)` called twice before `g` is known, leaves it
+            // waiting too, rather than deciding it.)
             match self.zonk_head(&this_type) {
-                Type::Var(v) if v.is_flex() && callee_unknown => {
+                Type::Var(v) if v.is_flex() && (callee_unknown || self.receiver_pending(&v)) => {
                     self.pending_receivers
                         .push(crate::infer::state::PendingReceiver {
                             this: Type::Var(v),
@@ -1165,6 +1198,399 @@ impl InferState {
             self.check_expr(env, map_fn, &callback)?;
             Ok(Type::array(self.zonk_head(&result)))
         })())
+    }
+
+    /// Check a call's argument `arg` against its parameter `param`. An
+    /// object literal fills or leaves out the expected record's optional
+    /// fields for this call only, as a call does a function's optional
+    /// parameters.
+    pub(in crate::infer) fn check_argument(
+        &mut self,
+        env: &TypeEnv,
+        arg: &Expr,
+        param: &Type,
+    ) -> InferResult<()> {
+        let param = match arg {
+            Expr::Object { properties, .. } => match Self::written_keys(properties) {
+                Some(keys) => self.fill_optional_fields(param, &keys, arg.span()),
+                None => param.clone(),
+            },
+            _ => param.clone(),
+        };
+        self.check_expr(env, arg, &param)
+            .map_err(|e| self.locate_in_value(arg, e))?;
+        Ok(())
+    }
+
+    /// Whether `ty` is the standard library's `BufferSource` (any typed
+    /// array or an `ArrayBuffer`).
+    ///
+    /// Only heads are resolved: its members (`ArrayBuffer`, the typed
+    /// arrays) are shallow types, and a parameter's type written out whole
+    /// can be exponentially large (a record whose methods' receivers are
+    /// itself): resolving each argument's whole exhausted memory.
+    pub(in crate::infer) fn is_buffer_source(&mut self, ty: &Type) -> bool {
+        let Some(Type::Union(want)) = self
+            .stdlib_aliases
+            .get("BufferSource")
+            .map(|d| d.body.clone())
+        else {
+            return false;
+        };
+        let Type::Union(members) = self.zonk_head(ty) else {
+            return false;
+        };
+        members.len() == want.len()
+            && members
+                .iter()
+                .zip(&want)
+                .all(|(m, w)| self.zonk_head(m) == *w)
+    }
+
+    /// What a generator's iterator is, `Iterator<T>` (the stdlib's), for
+    /// elements `element`; without the stdlib, a record iterating them.
+    pub(in crate::infer) fn iterator_type(&mut self, element: Type) -> Type {
+        use crate::types::{FieldEntry, PropName, RowType, ITER_KEY};
+        match self.stdlib_aliases.get("Iterator").cloned() {
+            Some(def) if def.params.len() == 1 => match def.rec_id.or(def.nominal_id) {
+                Some(id) => Type::Named(id, vec![element]),
+                None => {
+                    let subst = HashMap::from([(def.params[0], element)]);
+                    super::super::type_parser::substitute_alias_body(&def.body, &subst)
+                }
+            },
+            _ => Type::Row(RowType::closed_entries(std::collections::BTreeMap::from([
+                (PropName(ITER_KEY.to_string()), FieldEntry::pre(element)),
+            ]))),
+        }
+    }
+
+    /// The calls a generator is lowered to (see
+    /// [`crate::types::GENERATOR`]): `GENERATOR(() => body)`, an
+    /// `Iterator<T>` of what `body`'s `yield`s give (`expected`, when
+    /// known, says what `T` is before the body is inferred, so each
+    /// `yield`'s value is checked against it); `YIELD(e)`, `e` one of the
+    /// innermost generator's elements; `YIELD_STAR(it)`, each element of
+    /// the iterable `it` one. A `yield` gives `undefined` (what `next()`
+    /// is called with). `None` for any other call.
+    pub(in crate::infer) fn infer_generator_marker(
+        &mut self,
+        env: &TypeEnv,
+        callee: &Expr,
+        arguments: &[Expr],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<InferResult<Type>> {
+        let Expr::Ident { name, .. } = callee else {
+            return None;
+        };
+        let name = name.as_str();
+        if ![
+            crate::types::GENERATOR,
+            crate::types::YIELD,
+            crate::types::YIELD_STAR,
+        ]
+        .contains(&name)
+        {
+            return None;
+        }
+        Some((|| {
+            if name == crate::types::GENERATOR {
+                let element = self.fresh_type_var();
+                let iterator = self.iterator_type(element.clone());
+                if let Some(expected) = expected {
+                    self.unify(span, &iterator, expected)?;
+                }
+                self.generator_elements.push((element.clone(), false));
+                let body = arguments
+                    .first()
+                    .map(|f| self.infer_expr(env, f))
+                    .transpose();
+                let yielded = self.generator_elements.pop().is_some_and(|(_, y)| y);
+                body?;
+                // One that never yields gives nothing: its elements are of
+                // no type (`never`), not of any type a use picks.
+                // (An annotation that says what it would yield stands.)
+                let undecided = matches!(self.zonk_head(&element), Type::Var(TVarName::Flex(_)));
+                if !yielded && undecided {
+                    self.unify(span, &element, &Type::Union(Vec::new()))?;
+                }
+                return Ok(self.zonk_head_into(iterator));
+            }
+            let element = match self.generator_elements.last_mut() {
+                Some((element, yielded)) => {
+                    *yielded = true;
+                    element.clone()
+                }
+                None => self.fresh_type_var(),
+            };
+            let element = self.zonk_head(&element);
+            match (name, arguments) {
+                (_, []) => self.subsume(span, &Type::Undefined, &element)?,
+                (n, [value]) if n == crate::types::YIELD => {
+                    self.check_expr(env, value, &element)
+                        .map_err(|e| self.locate_in_value(value, e))?;
+                }
+                (_, [iterable]) => {
+                    let it = self.infer_expr(env, iterable)?;
+                    let each = self.fresh_type_var();
+                    self.require_iterable(&it, &each, iterable.span())?;
+                    let each = self.zonk_head(&each);
+                    self.subsume(iterable.span(), &each, &element)?;
+                }
+                _ => {
+                    for a in arguments {
+                        self.infer_expr(env, a)?;
+                    }
+                }
+            }
+            Ok(Type::Undefined)
+        })())
+    }
+
+    /// A call of `callee`, a function type chosen by the type of the
+    /// call's first argument (`first`, already synthesised as
+    /// `first_ty`): the first argument is subsumed to its parameter, the
+    /// others (`rest`) checked against theirs, as an ordinary call's are.
+    /// The rules that pick a signature by an argument's type (a typed
+    /// array's constructor, `WebAssembly.instantiate`) synthesise it
+    /// once, here, rather than again in the ordinary call.
+    fn apply_with_first_typed(
+        &mut self,
+        env: &TypeEnv,
+        callee: &Type,
+        first: &Expr,
+        first_ty: &Type,
+        rest: &[Expr],
+        span: Span,
+    ) -> InferResult<Type> {
+        let params: Vec<Type> = (0..=rest.len()).map(|_| self.fresh_type_var()).collect();
+        let ret = self.fresh_type_var();
+        let this = self.fresh_type_var();
+        let expected = self.callable_row_open(Some(this), params.clone(), ret.clone());
+        let callee = self.fill_optional_params(callee, params.len(), span);
+        self.unify(span, &callee, &expected)?;
+        let want = self.zonk_head(&params[0]);
+        self.subsume(first.span(), first_ty, &want)
+            .map_err(|e| self.locate_in_value(first, e))?;
+        for (arg, param) in rest.iter().zip(&params[1..]) {
+            self.check_expr(env, arg, param)
+                .map_err(|e| self.locate_in_value(arg, e))?;
+        }
+        self.simplify_has_props()?;
+        Ok(self.zonk_head_into(ret))
+    }
+
+    /// A call of the standard library's `WebAssembly.instantiate`, whose
+    /// result depends on what it is given, which no one function type
+    /// says:
+    ///
+    /// - `instantiate(bytes, imports?)` compiles `bytes` (its declared
+    ///   type) and resolves to `{instance, module}`;
+    /// - `instantiate(module, imports?)`, a compiled
+    ///   `WebAssemblyModule`, resolves to the instance alone: what
+    ///   `new WebAssembly.Instance(module, imports)` makes.
+    ///
+    /// `None` for any other call (or a `WebAssembly` the program binds
+    /// itself).
+    fn infer_wasm_instantiate(
+        &mut self,
+        env: &TypeEnv,
+        callee: &Expr,
+        arguments: &[Expr],
+        keywords: &[(String, Expr)],
+        span: Span,
+    ) -> Option<InferResult<Type>> {
+        let Expr::Member {
+            object,
+            property,
+            span: member_span,
+        } = callee
+        else {
+            return None;
+        };
+        let Expr::Ident {
+            name,
+            span: name_span,
+        } = object.as_ref()
+        else {
+            return None;
+        };
+        if name != "WebAssembly"
+            || property != "instantiate"
+            || !keywords.is_empty()
+            || !(1..=2).contains(&arguments.len())
+            || arguments.iter().any(|a| matches!(a, Expr::Spread { .. }))
+            || !self.ambient.contains(&self.key_of(*name_span, name))
+        {
+            return None;
+        }
+        let module = self.stdlib_aliases.get("WebAssemblyModule")?.nominal_id?;
+        let member_span = *member_span;
+        Some((|| {
+            let wasm = self.infer_expr(env, object)?;
+            let wasm = self.zonk_head(&wasm);
+            let source = self.infer_expr(env, &arguments[0])?;
+            let by_module = matches!(self.zonk_head(&source), Type::Named(id, _) if id == module);
+            let member = if by_module { "Instance" } else { "instantiate" };
+            let f = self.infer_member_on_type(&wasm, member, member_span)?;
+            let made = self.apply_with_first_typed(
+                env,
+                &f,
+                &arguments[0],
+                &source,
+                &arguments[1..],
+                span,
+            )?;
+            Ok(if by_module { Type::promise(made) } else { made })
+        })())
+    }
+
+    /// `new T(…)` of a standard-library typed array (`Uint8Array`, …),
+    /// whose parameters depend on what its first argument is, which no
+    /// one function type says:
+    ///
+    /// - `new T()` / `new T(length)`: a zeroed array (an argument of a
+    ///   type not known yet is taken to be the length);
+    /// - `new T(buffer, byteOffset?, length?)`: a view of an
+    ///   `ArrayBuffer` (any call with more than one argument is one);
+    /// - `new T(array)` / `new T(typedArray)`: a copy of a `Number[]` or
+    ///   of another typed array (of any kind).
+    ///
+    /// `None` for any other `new` (or a typed array the program binds
+    /// itself, or a call with a spread or more than three arguments,
+    /// which the declared constructor rejects).
+    fn infer_typed_array_new(
+        &mut self,
+        env: &TypeEnv,
+        callee: &Expr,
+        arguments: &[Expr],
+        span: Span,
+    ) -> Option<InferResult<Type>> {
+        use crate::types::FuncParam;
+        let Expr::Ident {
+            name,
+            span: name_span,
+        } = callee
+        else {
+            return None;
+        };
+        let kind = crate::types::TypedArrayKind::from_name(name)?;
+        if arguments.len() > 3
+            || arguments.iter().any(|a| matches!(a, Expr::Spread { .. }))
+            || !self.ambient.contains(&self.key_of(*name_span, name))
+        {
+            return None;
+        }
+        let buffer = crate::builtins::array_buffer_type(self)?;
+        Some((|| {
+            // The constructor, recorded as the ordinary `new` would.
+            self.infer_expr(env, callee)?;
+            let made = Type::TypedArray(kind);
+            let Some((first, rest)) = arguments.split_first() else {
+                return Ok(made);
+            };
+            let source = self.infer_expr(env, first)?;
+            let head = self.zonk_head(&source);
+            let is_buffer = !rest.is_empty()
+                || match (&head, &buffer) {
+                    (Type::Named(id, _), Type::Named(b, _)) => id == b,
+                    // A record of an `ArrayBuffer`'s shape (not an
+                    // array-like one).
+                    (Type::Row(_), _) => {
+                        self.row_field_entry(&head, "byteLength").is_some()
+                            && self.row_field_entry(&head, "length").is_none()
+                    }
+                    _ => false,
+                };
+            // A value of several buffer kinds (`ArrayBuffer | Uint8Array`,
+            // a typed array or a `Number[]` each): a copy or a view of
+            // each, so any of them.
+            if let Type::Union(members) = &head {
+                if self.all_typed_array_sources(span, members, &buffer)? {
+                    let ctor = Type::simple_func(vec![head.clone()], made);
+                    return self.apply_with_first_typed(env, &ctor, first, &source, rest, span);
+                }
+            }
+            // A value of a type not known yet whose `byteLength` is read
+            // is a buffer or a typed array, not a length: its own reads
+            // say what it must have, and it is taken as it is.
+            if let Type::Var(var @ TVarName::Flex(_)) = &head {
+                if rest.is_empty() && self.reads_field_of(var, "byteLength") {
+                    let ctor = Type::simple_func(vec![head.clone()], made);
+                    return self.apply_with_first_typed(env, &ctor, first, &source, rest, span);
+                }
+            }
+            let ctor = if is_buffer {
+                let (p1, p2) = (self.fresh_pvar(), self.fresh_pvar());
+                Type::simple_func_with_params(
+                    vec![
+                        FuncParam::required(buffer.clone()),
+                        FuncParam::optional(p1, Type::Number),
+                        FuncParam::optional(p2, Type::Number),
+                    ],
+                    made,
+                )
+            } else {
+                let from = match head {
+                    Type::TypedArray(k) => Type::TypedArray(k),
+                    Type::Array(_) | Type::Tuple(_) => Type::array(Type::Number),
+                    _ => Type::Number,
+                };
+                Type::simple_func(vec![from], made)
+            };
+            self.apply_with_first_typed(env, &ctor, first, &source, rest, span)
+        })())
+    }
+
+    /// Whether each of `members` (a union's) is what `new T(x)` takes as
+    /// one argument besides a length: an `ArrayBuffer` (`buffer`), a typed
+    /// array, or an array of numbers (whose elements are made `Number`).
+    fn all_typed_array_sources(
+        &mut self,
+        span: Span,
+        members: &[Type],
+        buffer: &Type,
+    ) -> InferResult<bool> {
+        for m in members {
+            match (self.zonk_head(m), buffer) {
+                (Type::TypedArray(_), _) => {}
+                (Type::Named(id, _), Type::Named(b, _)) if id == *b => {}
+                (Type::Array(elem), _) => self.unify(span, &elem, &Type::Number)?,
+                _ => return Ok(false),
+            }
+        }
+        Ok(!members.is_empty())
+    }
+
+    /// Whether a pending constraint reads the field `name` of `var`
+    /// (`HasProp var name _`).
+    fn reads_field_of(&mut self, var: &TVarName, name: &str) -> bool {
+        let reads: Vec<Type> = self
+            .pending_constraints
+            .iter()
+            .filter_map(|c| match c.pred.as_has_prop() {
+                Some((recv, field, _)) if field == name => Some(recv.clone()),
+                _ => None,
+            })
+            .collect();
+        reads
+            .iter()
+            .any(|recv| matches!(self.zonk_head(recv), Type::Var(v) if &v == var))
+    }
+
+    /// Whether a call left the `this` variable `var` waiting for its
+    /// callee to be known (`pending_receivers`).
+    fn receiver_pending(&mut self, var: &TVarName) -> bool {
+        let pending: Vec<Type> = self
+            .pending_receivers
+            .iter()
+            .map(|p| p.this.clone())
+            .chain(self.calls_waiting_this.iter().cloned())
+            .collect();
+        pending
+            .iter()
+            .any(|t| matches!(self.zonk_head(t), Type::Var(w) if &w == var))
     }
 
     /// What a method called on `receiver` sees as `this`. A nominal brand
@@ -1373,7 +1799,7 @@ impl InferState {
     /// recorded as [`Self::fill_optional_params`] records a parameter.
     /// The fields an object literal writes, when it writes only named
     /// ones (a spread or a computed key may write any).
-    fn written_keys(
+    pub(in crate::infer) fn written_keys(
         properties: &[crate::ast::PropDef],
     ) -> Option<std::collections::BTreeSet<String>> {
         let written: std::collections::BTreeSet<String> = properties
@@ -1415,7 +1841,7 @@ impl InferState {
         (row.is_closed() && all_present).then(|| row.props.keys().map(|k| k.0.clone()).collect())
     }
 
-    fn fill_optional_fields(
+    pub(in crate::infer) fn fill_optional_fields(
         &mut self,
         expected: &Type,
         written: &std::collections::BTreeSet<String>,
@@ -1585,6 +2011,9 @@ impl InferState {
         arguments: &[Expr],
         span: Span,
     ) -> InferResult<Type> {
+        if let Some(result) = self.infer_typed_array_new(env, callee, arguments, span) {
+            return result;
+        }
         let callee_type = self.infer_expr(env, callee)?;
 
         // `new F(…)` calls `F` with a fresh object as `this` and gives
@@ -1718,6 +2147,25 @@ impl InferState {
         group: &[Stmt],
     ) -> InferResult<TypeEnv> {
         let env = &self.hoisted_env(env);
+        // Each class of the group is its class's type from the start (as
+        // OCaml's recursive class definitions are): provisional, its body
+        // the instance being inferred, so a peer making an instance
+        // (`new View(…)` in `Pane`) has the class, not the record that
+        // branding would leave behind. A generic class is monomorphic in
+        // its group (its uses there are the one instance being
+        // inferred), and generalised after.
+        for stmt in group {
+            if let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) {
+                if self
+                    .class_instances
+                    .get(&(span.start, span.end))
+                    .map(String::as_str)
+                    == Some(name)
+                {
+                    self.provisional_class_type((span.start, span.end));
+                }
+            }
+        }
         let mut hoisted = self.hoist_function_names(env, group)?;
 
         // Pass 1: infer every body with the full hoisted env in scope, then
@@ -1801,16 +2249,28 @@ impl InferState {
         // member of its group: one generalised over a variable another
         // keeps would come apart from it. Each keeps its monomorphic type,
         // which is sound, if less general.
-        let too_large = group.iter().find_map(|stmt| {
-            let (name, _, _, _, _, span) = function_decl_parts(stmt)?;
-            let key = self.key_of(hoisted_key_span(stmt)?, name);
-            let scheme = &hoisted.lookup_key(&key)?.scheme;
+        // (A class's as its brand writes it: with its instance's record.)
+        let mut too_large = None;
+        for stmt in group {
+            let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) else {
+                continue;
+            };
+            let Some(key) = hoisted_key_span(stmt).map(|s| self.key_of(s, name)) else {
+                continue;
+            };
+            let Some(scheme) = hoisted.lookup_key(&key).map(|b| b.scheme.clone()) else {
+                continue;
+            };
             if !scheme.is_mono() {
-                return None;
+                continue;
             }
-            let ty = scheme.ty().clone();
-            self.scheme_too_large(&ty).then(|| (name.to_string(), span))
-        });
+            let ty = self.zonk_head(scheme.ty());
+            let ty = self.with_class_record(name, &ty);
+            if self.scheme_too_large(&ty) {
+                too_large = Some((name.to_string(), span));
+                break;
+            }
+        }
         if let Some((name, span)) = too_large {
             self.warn(
                 span,
@@ -1823,6 +2283,66 @@ impl InferState {
                 ),
             );
             return Ok(hoisted);
+        }
+        // The group's classes are branded before any member is
+        // generalised, so a member's type mentioning one (provisional
+        // until then) is generalised with the class's parameters known
+        // (`complete_class_args`). (Classes come first in a group, in the
+        // order they were checked in.)
+        let mut branded: HashMap<String, Type> = HashMap::new();
+        for stmt in group {
+            let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) else {
+                continue;
+            };
+            if !self.class_brand_names.contains(name) {
+                continue;
+            }
+            let key = self.key_of(hoisted_key_span(stmt).expect("a hoisted function"), name);
+            let hoisted_scheme = &hoisted
+                .lookup_key(&key)
+                .expect("function must be in env after pass 1")
+                .scheme;
+            if !hoisted_scheme.is_mono() {
+                continue;
+            }
+            let ty = hoisted_scheme.ty().clone();
+            let ty = self.zonk(&ty);
+            // A JavaScript class can only be called with `new`, which alone
+            // gives `this` as `NewTarget`.
+            if self.language == crate::ast::SourceLanguage::JavaScript {
+                if let Some((Some(this), _, _)) = extract_callable(&ty) {
+                    self.unify(span, &this, &Type::NewTarget)?;
+                }
+            }
+            let ty = self.zonk(&ty);
+            // A factory lowered from a `class` gets its inferred return
+            // row branded nominally, so two structurally identical classes
+            // stay distinct types. (What the environment fixes is found
+            // with the factory giving its instance's record: its
+            // provisional type would count the record's variables as
+            // those of a named type the factory mentions.)
+            // (Its size was checked above.)
+            let with_record = self.with_class_record(name, &ty);
+            let with_record = self.zonk(&with_record);
+            let (fixed, _) = self.env_fixed_vars(&base_free, &with_record);
+            let ty = self.brand_class_factory(name, &ty, &fixed);
+            branded.insert(name.to_string(), ty);
+        }
+        // Each class's body at the parameters of the group's classes it
+        // made or named.
+        for name in branded.keys() {
+            let Some(&id) = self.class_brand_ids.get(name) else {
+                continue;
+            };
+            let body = self.complete_class_args(&self.named_types[&id].body);
+            if let Some(def) = self.named_types.get_mut(&id) {
+                def.body = body.clone();
+            }
+            if let Some(alias) = self.type_aliases.get_mut(name) {
+                if alias.nominal_id == Some(id) {
+                    alias.body = body;
+                }
+            }
         }
         for round in 0..2 {
             hoisted = outer.clone();
@@ -1848,24 +2368,10 @@ impl InferState {
                         );
                         continue;
                     }
-                    let ty = hoisted_scheme.ty().clone();
-                    let ty = self.zonk(&ty);
-                    // A factory lowered from a `class` gets its inferred
-                    // return row branded nominally, so two structurally
-                    // identical classes stay distinct types.
-                    let ty = if self.class_brand_names.contains(name) {
-                        // A JavaScript class can only be called with `new`,
-                        // which alone gives `this` as `NewTarget`.
-                        if self.language == crate::ast::SourceLanguage::JavaScript {
-                            if let Some((Some(this), _, _)) = extract_callable(&ty) {
-                                self.unify(span, &this, &Type::NewTarget)?;
-                            }
-                        }
-                        let ty = self.zonk(&ty);
-                        let (fixed, _) = self.env_fixed_vars(&base_free, &ty);
-                        self.brand_class_factory(name, &ty, &fixed)
-                    } else {
-                        ty
+                    // A class's constructor, branded above.
+                    let ty = match branded.get(name) {
+                        Some(ty) => ty.clone(),
+                        None => self.zonk(hoisted_scheme.ty()),
                     };
                     let scheme = self.generalize_seeded(&base_free, &ty, &group_vars);
                     schemes_vars.push(scheme.vars.clone());
@@ -1914,6 +2420,97 @@ impl InferState {
         Ok(hoisted)
     }
 
+    /// For each of a class's parameters `vars`, the member of its instance
+    /// row `body` whose type it is in (fields before methods): as written,
+    /// else written out whole (a parameter may be in a member's type only
+    /// through a binding: a method's receiver, bound to the instance).
+    fn class_param_places(
+        &mut self,
+        body: &Type,
+        vars: &[TVarName],
+    ) -> Vec<Option<(String, bool)>> {
+        use crate::types::is_callable_key;
+        let Type::Row(row) = body else {
+            return vars.iter().map(|_| None).collect();
+        };
+        let mut members: Vec<(bool, String, Type)> = row
+            .props
+            .iter()
+            .map(|(k, e)| {
+                let method = match &e.ty {
+                    Type::Func { .. } => true,
+                    Type::Row(r) => r.props.keys().any(is_callable_key),
+                    _ => false,
+                };
+                (method, k.0.clone(), e.ty.clone())
+            })
+            .collect();
+        members.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        // As each member's type is written (its own variables), else
+        // written out (one reached only through a binding; a method's
+        // receiver written out holds the whole instance, so this is the
+        // fallback).
+        let place = |(method, name, _): &(bool, String, Type)| (name.clone(), *method);
+        vars.iter()
+            .map(|v| {
+                members
+                    .iter()
+                    .find(|(_, _, ty)| ty.free_vars().contains(v))
+                    .map(place)
+                    .or_else(|| {
+                        members
+                            .iter()
+                            .find(|(_, _, ty)| self.flatten_type(ty).free_vars().contains(v))
+                            .map(place)
+                    })
+            })
+            .collect()
+    }
+
+    /// A class's factory type `ty` (resolved), giving the record its
+    /// instance's literal made where it gives the class's provisional type
+    /// (`provisional_class_type`).
+    fn with_class_record(&mut self, name: &str, ty: &Type) -> Type {
+        use crate::types::{PropName, RowType, CALLABLE_KEY};
+        let Some(&id) = self.reserved_class_ids.get(name) else {
+            return ty.clone();
+        };
+        let Some(record) = self.class_records.get(&id).cloned() else {
+            return ty.clone();
+        };
+        let Type::Row(row) = ty else {
+            return ty.clone();
+        };
+        let call_key = PropName(CALLABLE_KEY.to_string());
+        let Some(entry) = row.props.get(&call_key) else {
+            return ty.clone();
+        };
+        let Type::Func {
+            this_type,
+            params,
+            ret,
+        } = &entry.ty
+        else {
+            return ty.clone();
+        };
+        if !matches!(self.zonk_head(ret), Type::Named(n, _) if n == id) {
+            return ty.clone();
+        }
+        let mut props = row.props.clone();
+        props.insert(
+            call_key,
+            entry.with_ty(Type::Func {
+                this_type: this_type.clone(),
+                params: params.clone(),
+                ret: Box::new(record),
+            }),
+        );
+        Type::Row(RowType {
+            props,
+            tail: row.tail.clone(),
+        })
+    }
+
     /// Wrap a class factory's inferred return row in a fresh nominal
     /// brand. `ty` is the factory's callable-row type
     /// (`{ <CALL>: (params) => Row }`); the result is the same callable
@@ -1951,6 +2548,19 @@ impl InferState {
             return ty.clone();
         };
 
+        // The instance: what the factory returns, or, where that is the
+        // class's provisional type (`provisional_class_type`), the record
+        // its literal made.
+        let own = self.reserved_class_ids.get(name).copied();
+        let ret: &Type = &match self.zonk_head(ret) {
+            Type::Named(id, _) if Some(id) == own && self.provisional_classes.contains(&id) => {
+                match self.class_records.remove(&id) {
+                    Some(record) => self.zonk(&record),
+                    None => (**ret).clone(),
+                }
+            }
+            _ => (**ret).clone(),
+        };
         // Generalised type vars of the return row become brand params.
         let mut brand_vars: Vec<TVarName> = ret
             .free_vars()
@@ -1958,6 +2568,32 @@ impl InferState {
             .filter(|v| v.is_flex() && !env_free.contains(v))
             .collect();
         brand_vars.sort_by_key(|v| v.id());
+        // A class that failed to check (an error in a method was
+        // reported) has no instance type: a variable where its object
+        // would be. It is unknown (`Error`) where it is named, with no
+        // parameters, rather than a class generic in everything.
+        let failed = matches!(self.zonk_head(ret), Type::Var(_));
+        let body = if failed {
+            brand_vars.clear();
+            Type::Error
+        } else {
+            ret.clone()
+        };
+        // A method reading `this` has the instance as its receiver, a
+        // row tail bound to the instance's row, which holds the method:
+        // that tail is no type the class leaves open. When the instance,
+        // written out whole (where the cycle is cut at a variable still
+        // bound), has no variable of its own, the class has no
+        // parameters. (One that has keeps its receiver tails as
+        // parameters too, so each instance's methods have their own.)
+        if !brand_vars.is_empty() {
+            let open = self.flatten_type(ret).free_vars().into_iter().any(|v| {
+                v.is_flex() && !env_free.contains(&v) && self.main_subst.resolve(&v).is_none()
+            });
+            if !open {
+                brand_vars.clear();
+            }
+        }
 
         // The id reserved for the class before the program's aliases
         // were parsed, so they could name it (`type C = { m: InsertIx }`).
@@ -1965,11 +2601,18 @@ impl InferState {
             .reserved_class_ids
             .remove(name)
             .unwrap_or_else(|| self.fresh_type_id());
+        self.provisional_classes.remove(&id);
+        // The class's own uses of its type in the group (`new Pane()` in
+        // a method of `Pane`) are its one instance there: its parameters.
+        if !brand_vars.is_empty() {
+            self.class_params.insert(id, brand_vars.clone());
+        }
+        let body = self.complete_class_args(&body);
         self.register_named_type(TypeDef::nominal(
             id,
             name.to_string(),
             brand_vars.clone(),
-            (**ret).clone(),
+            body.clone(),
         ));
         self.class_brand_ids.insert(name.to_string(), id);
         // A JavaScript class's name is a type in annotations
@@ -1982,15 +2625,17 @@ impl InferState {
                 .get(name)
                 .is_none_or(|d| d.open_arity && d.nominal_id == Some(id));
             if reserved {
+                let param_places = self.class_param_places(&body, &brand_vars);
                 self.type_aliases.insert(
                     name.to_string(),
                     crate::infer::state::AliasDef {
                         params: brand_vars.iter().map(|v| v.id()).collect(),
-                        body: (**ret).clone(),
+                        body,
                         nominal_id: Some(id),
                         rec_id: None,
                         open_arity: false,
                         class: true,
+                        param_places,
                     },
                 );
             }
@@ -2284,8 +2929,79 @@ struct HoistableNode {
     stmt_index: usize,
     /// Names referenced inside this function's body, scoped to the
     /// outer environment (i.e., not bound locally by params, vars,
-    /// inner functions, etc.).
+    /// inner functions, etc.), and the names its annotations mention.
     free: std::collections::HashSet<String>,
+    /// Whether it is a class's factory.
+    class: bool,
+}
+
+/// The object literal a class's factory returns (its instance), when
+/// `body` (of a function spanning `span`) is one: the parser gives it the
+/// class's span, which the factory shares.
+fn class_instance(body: &Stmt, span: Span) -> Option<&[crate::ast::PropDef]> {
+    let Stmt::Block { body, .. } = body else {
+        return None;
+    };
+    match body.last() {
+        Some(Stmt::Return {
+            argument:
+                Some(Expr::Object {
+                    properties,
+                    span: at,
+                }),
+            ..
+        }) if *at == span => Some(properties),
+        _ => None,
+    }
+}
+
+/// The names an annotation of a function mentions (its own, and a
+/// class's: its fields', methods' and constructor lines'), as words.
+fn annotation_names(
+    annotation: &Option<TypeAnnotation>,
+    body: &Stmt,
+    span: Span,
+) -> std::collections::HashSet<String> {
+    let mut texts: Vec<&str> = annotation.iter().map(|a| a.content.as_str()).collect();
+    if let Some(properties) = class_instance(body, span) {
+        for p in properties {
+            match p {
+                crate::ast::PropDef::Property {
+                    type_annotation: Some(a),
+                    ..
+                }
+                | crate::ast::PropDef::Method {
+                    type_annotation: Some(a),
+                    ..
+                } => texts.push(&a.content),
+                _ => {}
+            }
+        }
+        if let Stmt::Block { body, .. } = body {
+            for st in body {
+                if let Stmt::Var { declarations, .. } = st {
+                    texts.extend(
+                        declarations
+                            .iter()
+                            .filter_map(|d| d.type_annotation.as_ref())
+                            .map(|a| a.content.as_str()),
+                    );
+                }
+            }
+        }
+    }
+    let mut names = std::collections::HashSet::new();
+    for text in texts {
+        let mut word = String::new();
+        for c in text.chars().chain(std::iter::once(' ')) {
+            if c.is_alphanumeric() || c == '_' || c == '$' {
+                word.push(c);
+            } else if !word.is_empty() {
+                names.insert(std::mem::take(&mut word));
+            }
+        }
+    }
+    names
 }
 
 /// The expression of a concise arrow body (`(x) => expr`), which the
@@ -2321,7 +3037,8 @@ pub(in crate::infer) fn group_free_names(
 
 /// Compute strongly-connected components of the hoistable-function
 /// call graph in `stmts`, returned in topological order. Each inner
-/// `Vec<usize>` lists statement indices in source order.
+/// `Vec<usize>` lists statement indices, classes first, then in source
+/// order.
 ///
 /// Statements that aren't hoistable function declarations do not
 /// appear in the output. The caller is responsible for interleaving
@@ -2339,12 +3056,18 @@ pub(in crate::infer) fn compute_scc_groups(
         if const_function_decl(stmt).is_some() && !const_functions.contains(&i) {
             continue;
         }
-        if let Some((name, params, body, _, _, _)) = function_decl_parts(stmt) {
-            let free = free_identifiers_in_function_body(Some(name), params, body);
+        if let Some((name, params, body, annotation, _, span)) = function_decl_parts(stmt) {
+            let mut free = free_identifiers_in_function_body(Some(name), params, body);
+            // A class an annotation names (`/** function f(p: Pane) */`,
+            // a field's `/** this.pane: Pane */`) is inferred first: its
+            // type is then defined where the annotation is read, and a
+            // member of a value of it can be read.
+            free.extend(annotation_names(annotation, body, span));
             let node_idx = nodes.len();
             nodes.push(HoistableNode {
                 stmt_index: i,
                 free,
+                class: class_instance(body, span).is_some(),
             });
             // Duplicate function names in the same scope are
             // illegal but the parser accepts them; the last one
@@ -2390,12 +3113,15 @@ pub(in crate::infer) fn compute_scc_groups(
     // callers see them).
     sccs.into_iter()
         .map(|scc| {
-            let mut indices: Vec<usize> = scc
+            // Classes first, then in source order: a function of the group
+            // reading a member of a class's value finds the class's type
+            // (its instance, while it is being inferred) defined.
+            let mut members: Vec<(bool, usize)> = scc
                 .into_iter()
-                .map(|node_id| nodes[node_id].stmt_index)
+                .map(|node_id| (!nodes[node_id].class, nodes[node_id].stmt_index))
                 .collect();
-            indices.sort_unstable();
-            indices
+            members.sort_unstable();
+            members.into_iter().map(|(_, i)| i).collect::<Vec<usize>>()
         })
         .collect()
 }
@@ -2538,6 +3264,17 @@ pub(crate) fn tarjan_scc(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
     result
 }
 
+/// Whether a loop's test is the literal `true`.
+fn is_true(test: &Expr) -> bool {
+    matches!(
+        test,
+        Expr::Lit {
+            value: Literal::Boolean(true),
+            ..
+        }
+    )
+}
+
 /// Conservative "does control definitely leave via `return`/`throw`
 /// rather than fall off the end" analysis, used to decide whether a
 /// function's inferred return type must also include `Undefined` (the
@@ -2576,15 +3313,14 @@ fn definitely_returns(
             }
             returns(block) && handler.as_ref().is_none_or(|h| returns(&h.body))
         }
-        // `while True:` never falls through, unless a `break` leaves it.
-        Stmt::While { test, body, .. } => {
-            matches!(
-                test,
-                Expr::Lit {
-                    value: Literal::Boolean(true),
-                    ..
-                }
-            ) && !super::control::breaks_out(body)
+        // A loop whose test is `true` (`while (true)`, `while True:`,
+        // `do … while (true)`) or missing (`for (;;)`) never falls
+        // through, unless a `break` leaves it.
+        Stmt::While { test, body, .. } | Stmt::DoWhile { test, body, .. } => {
+            is_true(test) && !super::control::breaks_out(body)
+        }
+        Stmt::For { test, body, .. } => {
+            test.as_ref().is_none_or(is_true) && !super::control::breaks_out(body)
         }
         // A switch that always takes some case, none of which breaks out
         // of it, runs on to its last case (falling through the others):
