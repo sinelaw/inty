@@ -1522,7 +1522,7 @@ impl Type {
             }
         }
 
-        seen.sort_by_key(union_member_sort_key);
+        seen.sort_by(union_member_order);
 
         if seen.len() == 1 {
             seen.into_iter().next().unwrap()
@@ -1551,7 +1551,7 @@ impl Type {
     /// back as the same sum.
     pub fn as_printed_union(&self) -> Type {
         let mut arms = self.arms();
-        arms.sort_by_key(union_member_sort_key);
+        arms.sort_by(union_member_order);
         Type::Union(arms)
     }
 
@@ -2173,10 +2173,162 @@ impl Type {
     }
 }
 
+/// The order of a union's members in its normal form: by
+/// [`union_member_sort_key`], members it doesn't tell apart (records with
+/// the same fields, `{kind: "local"}` and `{kind: "agent"}`) by their
+/// structure ([`structural_order`]). A total order, so two unions of the
+/// same members list them alike however each was built, and compare
+/// equal (`==`) — what a union's equality to another relies on
+/// (`unify_impl`'s `Union ~ Union`).
+fn union_member_order(a: &Type, b: &Type) -> std::cmp::Ordering {
+    union_member_sort_key(a)
+        .cmp(&union_member_sort_key(b))
+        .then_with(|| structural_order(a, b))
+}
+
+/// A total order on types, consistent with `==` (`Equal` exactly when
+/// the two are equal): by variant, then component by component.
+fn structural_order(a: &Type, b: &Type) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    fn var(v: &TVarName) -> (u8, TVarId) {
+        match v {
+            TVarName::Flex(id) => (0, *id),
+            TVarName::Skolem(id) => (1, *id),
+        }
+    }
+    fn presence(p: &Presence) -> (u8, Option<&PVarName>) {
+        match p {
+            Presence::Pre => (0, None),
+            Presence::Abs => (1, None),
+            Presence::Var(v) => (2, Some(v)),
+        }
+    }
+    fn all(a: &[Type], b: &[Type]) -> Ordering {
+        a.len().cmp(&b.len()).then_with(|| {
+            a.iter()
+                .zip(b)
+                .map(|(x, y)| structural_order(x, y))
+                .find(|o| o.is_ne())
+                .unwrap_or(Ordering::Equal)
+        })
+    }
+    fn tail(a: &RowTail, b: &RowTail) -> Ordering {
+        match (a, b) {
+            (RowTail::Closed, RowTail::Closed) => Ordering::Equal,
+            (RowTail::Open(x), RowTail::Open(y)) => var(x).cmp(&var(y)),
+            (RowTail::Recursive(i, xs), RowTail::Recursive(j, ys)) => {
+                i.cmp(j).then_with(|| all(xs, ys))
+            }
+            _ => {
+                let tag = |t: &RowTail| match t {
+                    RowTail::Closed => 0,
+                    RowTail::Open(_) => 1,
+                    RowTail::Recursive(..) => 2,
+                };
+                tag(a).cmp(&tag(b))
+            }
+        }
+    }
+    let tag = |t: &Type| -> u8 {
+        match t {
+            Type::Number => 0,
+            Type::String => 1,
+            Type::Boolean => 2,
+            Type::Undefined => 3,
+            Type::Null => 4,
+            Type::Regex => 5,
+            Type::NewTarget => 6,
+            Type::ArrowThis => 7,
+            Type::Var(_) => 8,
+            Type::Func { .. } => 9,
+            Type::Row(_) => 10,
+            Type::Array(_) => 11,
+            Type::Map(_) => 12,
+            Type::Promise(_) => 13,
+            Type::Tuple(_) => 14,
+            Type::Named(..) => 15,
+            Type::Literal(_) => 16,
+            Type::Union(_) => 17,
+            Type::Maybe(..) => 18,
+            Type::Module(_) => 19,
+            Type::TypedArray(_) => 20,
+            Type::Error => 21,
+        }
+    };
+    match (a, b) {
+        (Type::Var(x), Type::Var(y)) => var(x).cmp(&var(y)),
+        (
+            Type::Func {
+                this_type: t1,
+                params: p1,
+                ret: r1,
+            },
+            Type::Func {
+                this_type: t2,
+                params: p2,
+                ret: r2,
+            },
+        ) => {
+            let this = match (t1, t2) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+                (Some(x), Some(y)) => structural_order(x, y),
+            };
+            this.then_with(|| p1.len().cmp(&p2.len()))
+                .then_with(|| {
+                    p1.iter()
+                        .zip(p2)
+                        .map(|(x, y)| {
+                            presence(&x.presence)
+                                .cmp(&presence(&y.presence))
+                                .then_with(|| structural_order(&x.ty, &y.ty))
+                        })
+                        .find(|o| o.is_ne())
+                        .unwrap_or(Ordering::Equal)
+                })
+                .then_with(|| structural_order(r1, r2))
+        }
+        (Type::Row(x), Type::Row(y)) => x
+            .props
+            .len()
+            .cmp(&y.props.len())
+            .then_with(|| {
+                x.props
+                    .iter()
+                    .zip(y.props.iter())
+                    .map(|((n1, f1), (n2, f2))| {
+                        n1.cmp(n2)
+                            .then_with(|| presence(&f1.presence).cmp(&presence(&f2.presence)))
+                            .then_with(|| structural_order(&f1.ty, &f2.ty))
+                            .then_with(|| presence(&f1.writable).cmp(&presence(&f2.writable)))
+                            .then_with(|| presence(&f1.own).cmp(&presence(&f2.own)))
+                    })
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            })
+            .then_with(|| tail(&x.tail, &y.tail)),
+        (Type::Array(x), Type::Array(y))
+        | (Type::Map(x), Type::Map(y))
+        | (Type::Promise(x), Type::Promise(y)) => structural_order(x, y),
+        (Type::Maybe(z1, x), Type::Maybe(z2, y)) => z1.cmp(z2).then_with(|| structural_order(x, y)),
+        (Type::Tuple(xs), Type::Tuple(ys)) | (Type::Union(xs), Type::Union(ys)) => all(xs, ys),
+        (Type::Named(i, xs), Type::Named(j, ys)) => i.cmp(j).then_with(|| all(xs, ys)),
+        (Type::Literal(x), Type::Literal(y)) => x.sort_key().cmp(&y.sort_key()),
+        (Type::TypedArray(x), Type::TypedArray(y)) => x.cmp(y),
+        // A module's identity is its source; two of one source differ
+        // only in what their exports were written as.
+        (Type::Module(x), Type::Module(y)) => x
+            .source
+            .cmp(&y.source)
+            .then_with(|| format!("{:?}", x.exports).cmp(&format!("{:?}", y.exports))),
+        _ => tag(a).cmp(&tag(b)),
+    }
+}
+
 /// Stable sort key for union members so the normal form is deterministic
 /// across runs. Variants are first ordered by a small tag, then by a
-/// content-derived string. The exact ordering is unspecified — we only
-/// care that it's total and stable.
+/// content-derived string; [`union_member_order`] breaks its ties.
 fn union_member_sort_key(t: &Type) -> (u8, String) {
     match t {
         Type::Number => (0, String::new()),
@@ -2359,6 +2511,33 @@ mod tests {
         exports2.insert("k".to_string(), leaky_scheme);
         let module_ty2 = Type::module("./k.js", exports2);
         assert!(module_ty2.free_vars().contains(&escaped));
+    }
+
+    /// A union's members are in one order however it was built: two
+    /// records with the same fields (`{kind: "local"}`, `{kind:
+    /// "agent"}`) as much as any other two. (Ordered by their fields
+    /// alone, the two kept the order they came in, and rebuilding a union
+    /// — each copy of it does — reversed it: two copies of one declared
+    /// union didn't compare equal, nor did records holding them.)
+    #[test]
+    fn a_unions_members_are_in_one_order_however_it_is_built() {
+        let kind = |k: &str| {
+            let mut props = BTreeMap::new();
+            props.insert(
+                PropName("kind".to_string()),
+                Type::Literal(LitValue::String(k.to_string())),
+            );
+            Type::Row(RowType::closed(props))
+        };
+        let (local, agent) = (kind("local"), kind("agent"));
+        let one = Type::union([local.clone(), agent.clone()]);
+        let other = Type::union([agent, local]);
+        assert_eq!(one, other);
+        let Type::Union(members) = &one else {
+            panic!("a union of two records: {one:?}")
+        };
+        assert_eq!(Type::union(members.iter().cloned()), one);
+        assert_eq!(Type::union(members.iter().rev().cloned()), one);
     }
 
     #[test]
