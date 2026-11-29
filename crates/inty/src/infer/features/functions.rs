@@ -2238,6 +2238,7 @@ impl InferState {
                 continue;
             };
             let body = self.complete_class_args(&self.named_types[&id].body);
+            self.named_epoch += 1;
             if let Some(def) = self.named_types.get_mut(&id) {
                 def.body = body.clone();
             }
@@ -2615,6 +2616,7 @@ impl InferState {
             .remove(name)
             .unwrap_or_else(|| self.fresh_type_id());
         self.provisional_classes.remove(&id);
+        self.named_epoch += 1;
         // The class's own uses of its type in the group (`new Pane()` in
         // a method of `Pane`) are its one instance there: its parameters.
         if !brand_vars.is_empty() {

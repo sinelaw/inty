@@ -116,6 +116,8 @@ pub struct Subst {
     /// Counts the writes and undos that can change what a type reaches
     /// (not path compression): see [`Self::version`].
     version: u64,
+    /// How many writes took back what was bound (see [`Self::retracted`]).
+    retracted: u64,
     /// Apply each binding once, not again to what it is bound to: a
     /// simultaneous substitution of parameters by arguments, which may
     /// mention the parameters themselves (`Subst::simultaneous`).
@@ -173,6 +175,7 @@ impl Subst {
             next_serial: 0,
             mentioned_by: HashMap::default(),
             version: 0,
+            retracted: 0,
             simultaneous: false,
         }
     }
@@ -209,6 +212,9 @@ impl Subst {
             debug_assert!(false, "undo_to on a substitution without a trail");
             return;
         };
+        if trail.len() > mark.0 {
+            self.retracted += 1;
+        }
         while trail.len() > mark.0 {
             self.version += 1;
             self.serials.pop();
@@ -264,6 +270,16 @@ impl Subst {
         self.version
     }
 
+    /// Changes whenever a write takes back what was bound: a binding
+    /// replaced or removed, a presence rebound, writes undone. (Not path
+    /// compression, nor a binding linked to one shown equal: those keep
+    /// what every variable stands for.) Equal counts: every binding made
+    /// in between is still in place, so whatever unified then still does
+    /// (`InferState::unified_rows`).
+    pub fn retracted(&self) -> u64 {
+        self.retracted
+    }
+
     /// The current point of the trail, to list the writes since with
     /// [`Self::writes_since`].
     pub fn stamp(&self) -> SubstStamp {
@@ -311,6 +327,9 @@ impl Subst {
             });
         }
         let prev = self.map.insert(var.clone(), ty);
+        if prev.is_some() {
+            self.retracted += 1;
+        }
         if let Some(trail) = self.trail.as_mut() {
             trail.push(SubstUndo::Type(var, prev));
             self.serials.push(self.next_serial);
@@ -330,6 +349,7 @@ impl Subst {
             next_serial: 0,
             mentioned_by: HashMap::default(),
             version: 0,
+            retracted: 0,
             simultaneous: false,
         }
     }
@@ -464,6 +484,9 @@ impl Subst {
     pub fn insert_presence(&mut self, pvar: PVarName, pres: Presence) {
         self.version += 1;
         let prev = self.presences.insert(pvar.clone(), pres);
+        if prev.is_some() {
+            self.retracted += 1;
+        }
         if let Some(trail) = self.trail.as_mut() {
             trail.push(SubstUndo::Presence(pvar, prev));
             self.serials.push(self.next_serial);
@@ -475,6 +498,9 @@ impl Subst {
     pub fn remove(&mut self, var: &TVarName) {
         self.version += 1;
         let prev = self.map.remove(var);
+        if prev.is_some() {
+            self.retracted += 1;
+        }
         if let (Some(trail), Some(prev)) = (self.trail.as_mut(), prev) {
             trail.push(SubstUndo::Type(var.clone(), Some(prev)));
             self.serials.push(self.next_serial);
@@ -568,6 +594,7 @@ impl Subst {
             next_serial: 0,
             mentioned_by: HashMap::default(),
             version: 0,
+            retracted: 0,
             simultaneous: false,
         }
     }
@@ -603,6 +630,7 @@ impl Subst {
             next_serial: 0,
             mentioned_by: HashMap::default(),
             version: 0,
+            retracted: 0,
             simultaneous: false,
         }
     }
@@ -1156,6 +1184,7 @@ impl FromIterator<(TVarName, Type)> for Subst {
             next_serial: 0,
             mentioned_by: HashMap::default(),
             version: 0,
+            retracted: 0,
             simultaneous: false,
         }
     }

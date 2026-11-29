@@ -13,7 +13,7 @@ use crate::types::{
     FieldEntry, PropName, RowTail, RowType, Subst, TVarId, TVarName, Type, TypeDef,
 };
 
-use super::state::{InferState, UnfoldAssumption};
+use super::state::{InferState, UnfoldAssumption, UnifiedRows};
 
 /// Result type for unification.
 pub type UnifyResult<T> = Result<T, IntyError>;
@@ -254,6 +254,22 @@ impl InferState {
             // an open row) would make one variable lose what its type
             // says. Then nothing is linked.
             let exact = !std::mem::take(&mut self.unify_inexact);
+            // The row pairs it unified hold from now on, if it succeeded.
+            // (Had something been taken back meanwhile, which they could
+            // have unified only through, they are forgotten here.)
+            self.validate_unified_rows();
+            let rows = std::mem::take(&mut self.unified_rows_pending);
+            if result.is_ok() {
+                for (pair, mut known) in rows {
+                    known.exact = exact;
+                    if let std::collections::hash_map::Entry::Vacant(e) =
+                        self.unified_rows.entry(pair.clone())
+                    {
+                        e.insert(known);
+                        self.unified_rows_log.push(pair);
+                    }
+                }
+            }
             if result.is_ok() && exact {
                 for (a, b) in unified {
                     self.link_bound(a, b);
@@ -963,6 +979,89 @@ impl InferState {
 
     /// Unify two row types.
     fn unify_rows(&mut self, span: Span, r1: &RowType, r2: &RowType) -> UnifyResult<()> {
+        // A pair of rows unified before (by identity: the same field maps
+        // and tails) is unified still: nothing taken back since, and
+        // unifying it again would bind nothing (`unified_rows`). As one
+        // unified inexactly it rules out linking, as it did.
+        // (Within a unification: its pairs are committed at its end.)
+        debug_assert!(self.unify_depth > 0, "unify_rows outside a unification");
+        let pair = row_pair(r1, r2);
+        if let Some(pair) = &pair {
+            self.validate_unified_rows();
+            if let Some(known) = self.unified_rows.get(pair) {
+                let exact = known.exact;
+                #[cfg(debug_assertions)]
+                self.debug_check_unified_rows(span, r1, r2);
+                if !exact {
+                    self.unify_inexact = true;
+                }
+                return Ok(());
+            }
+        }
+        let result = self.unify_rows_compared(span, r1, r2);
+        if let (Ok(()), Some(pair)) = (&result, pair) {
+            self.unified_rows_pending.push((
+                pair,
+                UnifiedRows {
+                    _fields: (r1.props.clone(), r2.props.clone()),
+                    exact: true,
+                },
+            ));
+        }
+        result
+    }
+
+    /// `(Subst::retracted, named_epoch)`: equal, nothing that unified
+    /// since the last time can have stopped unifying.
+    fn unified_rows_epoch_now(&self) -> (u64, u64) {
+        (self.main_subst.retracted(), self.named_epoch)
+    }
+
+    /// Forget [`InferState::unified_rows`] (and the pairs the unification
+    /// under way found) if something was taken back since they were
+    /// found.
+    fn validate_unified_rows(&mut self) {
+        let now = self.unified_rows_epoch_now();
+        if self.unified_rows_epoch != now {
+            self.unified_rows.clear();
+            self.unified_rows_log.clear();
+            self.unified_rows_pending.clear();
+            self.unified_rows_generation += 1;
+            self.unified_rows_epoch = now;
+        }
+    }
+
+    /// Debug builds: a row pair taken as unified (`unified_rows`) does
+    /// unify, binding nothing that was there before: only variables it
+    /// makes itself (a fresh tail where both rows' tails are bound, bound
+    /// to the tail already there), which nothing else can mention.
+    #[cfg(debug_assertions)]
+    fn debug_check_unified_rows(&mut self, span: Span, r1: &RowType, r2: &RowType) {
+        use crate::types::subst::SubstWrite;
+        let stamp = self.main_subst.stamp();
+        let (first_var, first_pvar) = (self.next_var_id(), self.next_pvar_id());
+        let inexact = self.unify_inexact;
+        let result = self.unify_rows_compared(span, r1, r2);
+        debug_assert!(
+            result.is_ok(),
+            "a row pair unified before no longer unifies: {r1:?} ~ {r2:?}"
+        );
+        if let Some(writes) = self.main_subst.writes_since(stamp) {
+            debug_assert!(
+                writes.iter().all(|w| match w {
+                    SubstWrite::Compressed => true,
+                    SubstWrite::Bound(TVarName::Flex(id)) => *id >= first_var,
+                    SubstWrite::PresenceBound(p) => p.id() >= first_pvar,
+                    _ => false,
+                }),
+                "unifying a row pair unified before bound something: {writes:?}"
+            );
+        }
+        self.unify_inexact = inexact;
+    }
+
+    /// [`Self::unify_rows`] by comparing the rows' fields.
+    fn unify_rows_compared(&mut self, span: Span, r1: &RowType, r2: &RowType) -> UnifyResult<()> {
         // Two rows that end in the same tail, through the rows their tails
         // are bound to, differ only in the fields they list on the way:
         // compared as the one row each is (`flat_row`), so the shared tail
@@ -1934,6 +2033,22 @@ impl InferState {
     }
 }
 
+/// `r1` and `r2` by identity (see `InferState::unified_rows`); `None`
+/// for a row with a recursive tail.
+fn row_pair(r1: &RowType, r2: &RowType) -> Option<super::state::RowPair> {
+    let tail = |r: &RowType| match &r.tail {
+        RowTail::Closed => Some(None),
+        RowTail::Open(v) => Some(Some(v.clone())),
+        RowTail::Recursive(..) => None,
+    };
+    Some((
+        r1.props.identity(),
+        tail(r1)?,
+        r2.props.identity(),
+        tail(r2)?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2638,6 +2753,52 @@ mod tests {
         state.register_named_type(TypeDef::recursive(id, vec![], Type::Number));
         let named = Type::Named(id, vec![]);
         assert!(state.unify(span, &named, &Type::Number).is_ok());
+    }
+
+    /// `{x: t}` and the same row again (the same field map: a copy of
+    /// the type shares it), for the row-pair memo (`unified_rows`).
+    fn row_of(state: &mut InferState) -> (Type, TVarName) {
+        let t = state.fresh_flex();
+        (Type::object([("x", Type::Var(t.clone()))]), t)
+    }
+
+    #[test]
+    fn a_row_pair_unified_again_is_still_checked_against_what_changed() {
+        let span = Span::new(0, 0);
+        let num = Type::object([("x", Type::Number)]);
+
+        // Unified, then met again: still unified (taken from the memo).
+        let mut state = InferState::new();
+        let (row, t) = row_of(&mut state);
+        let w = state.fresh_flex();
+        assert!(state.unify(span, &Type::Var(w.clone()), &row).is_ok());
+        assert!(state.unify(span, &row, &num).is_ok());
+        assert!(state.unify(span, &row, &num).is_ok());
+        assert_eq!(state.zonk(&Type::Var(t)), Type::Number);
+
+        // Unified in an attempt that is undone: not unified after it.
+        let mut state = InferState::new();
+        let (row, t) = row_of(&mut state);
+        let snap = state.snapshot_inference();
+        assert!(state.unify(span, &row, &num).is_ok());
+        state.restore_snapshot(snap);
+        assert!(state
+            .unify(span, &Type::Var(t.clone()), &Type::String)
+            .is_ok());
+        assert!(
+            state.unify(span, &row, &num).is_err(),
+            "`x` is a string now: the undone attempt's pair must be forgotten"
+        );
+
+        // Unified, then a binding it relied on replaced: compared again.
+        let mut state = InferState::new();
+        let (row, t) = row_of(&mut state);
+        assert!(state.unify(span, &row, &num).is_ok());
+        state.rebind_var(t.clone(), Type::String);
+        assert!(
+            state.unify(span, &row, &num).is_err(),
+            "`x` was rebound to a string: the pair must be compared again"
+        );
     }
 
     #[test]
