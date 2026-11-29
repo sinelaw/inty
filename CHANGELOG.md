@@ -261,6 +261,11 @@ unterminated-comment error.
 
 ### Fixes
 
+- Classes that refer to each other (one names the other in an annotation,
+  the other makes an instance of the first) are each their class's type
+  wherever they meet: an instance made in a peer was the class's record,
+  which a later use of the class refused ("expected '{buf, pane}', found
+  'View'").
 - An annotated method's type is its annotation's before any member is
   checked: a call of it through `this` in an earlier method is checked
   against the annotation, rather than giving its parameters the
