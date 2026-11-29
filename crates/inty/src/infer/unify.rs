@@ -558,6 +558,10 @@ impl InferState {
             // invariantly. For nominal types this is the *only* way they
             // unify — identical brand id, matching args.
             (Type::Named(id1, args1), Type::Named(id2, args2)) if id1 == id2 => {
+                // A generic class its group made, written without
+                // arguments, is at its parameters (`complete_class_args`).
+                let args1 = self.class_args(*id1, args1.clone());
+                let args2 = self.class_args(*id2, args2.clone());
                 if args1.len() != args2.len() {
                     return Err(self.unification_error(span, t1, t2));
                 }

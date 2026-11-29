@@ -164,25 +164,16 @@ impl InferState {
         // on a bare variable — which the finished literal could only bind
         // through a non-parametric recursive type, freezing a factory's
         // type variables.
-        let shared_this = Type::Row(RowType::empty_open(self.fresh_flex()));
         // A class's instance (the literal its factory returns): while its
-        // members are inferred, the class's own type, named in an
-        // annotation in it (`/** this.pane: Pane */`, `=> Pane`), is this
+        // group is inferred, the class's own type, named in an annotation
+        // (`/** this.pane: Pane */`, `=> Pane`) or made by `new`, is this
         // instance, so `this` is a `Pane` there. Branding the class
         // replaces it with the class's type.
-        if let Some(name) = self.class_instances.get(&(span.start, span.end)).cloned() {
-            if let Some(&id) = self.reserved_class_ids.get(&name) {
-                if !self.named_types.contains_key(&id) {
-                    self.provisional_classes.insert(id);
-                    self.register_named_type(crate::types::TypeDef::nominal(
-                        id,
-                        name,
-                        Vec::new(),
-                        shared_this.clone(),
-                    ));
-                }
-            }
-        }
+        let class = self.provisional_class_type((span.start, span.end));
+        let shared_this = match class {
+            Some(id) => self.named_types[&id].body.clone(),
+            None => Type::Row(RowType::empty_open(self.fresh_flex())),
+        };
 
         // The methods and getters are checked after the fields, as a
         // recursive record is typed: `this` is the object, with every
@@ -536,6 +527,13 @@ impl InferState {
         self.unify(span, &shared_this, &obj_type)?;
 
         let _ = had_spread;
+        // A class's instance is its class's type (provisional until the
+        // class is branded): what its constructor returns, so what a peer
+        // makes with `new` is the class, the same type it is after.
+        if let Some(id) = class {
+            self.class_records.insert(id, obj_type);
+            return Ok(Type::Named(id, Vec::new()));
+        }
         Ok(self.zonk_head_into(obj_type))
     }
 

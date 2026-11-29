@@ -2147,6 +2147,25 @@ impl InferState {
         group: &[Stmt],
     ) -> InferResult<TypeEnv> {
         let env = &self.hoisted_env(env);
+        // Each class of the group is its class's type from the start (as
+        // OCaml's recursive class definitions are): provisional, its body
+        // the instance being inferred, so a peer making an instance
+        // (`new View(…)` in `Pane`) has the class, not the record that
+        // branding would leave behind. A generic class is monomorphic in
+        // its group (its uses there are the one instance being
+        // inferred), and generalised after.
+        for stmt in group {
+            if let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) {
+                if self
+                    .class_instances
+                    .get(&(span.start, span.end))
+                    .map(String::as_str)
+                    == Some(name)
+                {
+                    self.provisional_class_type((span.start, span.end));
+                }
+            }
+        }
         let mut hoisted = self.hoist_function_names(env, group)?;
 
         // Pass 1: infer every body with the full hoisted env in scope, then
@@ -2230,16 +2249,28 @@ impl InferState {
         // member of its group: one generalised over a variable another
         // keeps would come apart from it. Each keeps its monomorphic type,
         // which is sound, if less general.
-        let too_large = group.iter().find_map(|stmt| {
-            let (name, _, _, _, _, span) = function_decl_parts(stmt)?;
-            let key = self.key_of(hoisted_key_span(stmt)?, name);
-            let scheme = &hoisted.lookup_key(&key)?.scheme;
+        // (A class's as its brand writes it: with its instance's record.)
+        let mut too_large = None;
+        for stmt in group {
+            let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) else {
+                continue;
+            };
+            let Some(key) = hoisted_key_span(stmt).map(|s| self.key_of(s, name)) else {
+                continue;
+            };
+            let Some(scheme) = hoisted.lookup_key(&key).map(|b| b.scheme.clone()) else {
+                continue;
+            };
             if !scheme.is_mono() {
-                return None;
+                continue;
             }
-            let ty = scheme.ty().clone();
-            self.scheme_too_large(&ty).then(|| (name.to_string(), span))
-        });
+            let ty = self.zonk_head(scheme.ty());
+            let ty = self.with_class_record(name, &ty);
+            if self.scheme_too_large(&ty) {
+                too_large = Some((name.to_string(), span));
+                break;
+            }
+        }
         if let Some((name, span)) = too_large {
             self.warn(
                 span,
@@ -2252,6 +2283,66 @@ impl InferState {
                 ),
             );
             return Ok(hoisted);
+        }
+        // The group's classes are branded before any member is
+        // generalised, so a member's type mentioning one (provisional
+        // until then) is generalised with the class's parameters known
+        // (`complete_class_args`). (Classes come first in a group, in the
+        // order they were checked in.)
+        let mut branded: HashMap<String, Type> = HashMap::new();
+        for stmt in group {
+            let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) else {
+                continue;
+            };
+            if !self.class_brand_names.contains(name) {
+                continue;
+            }
+            let key = self.key_of(hoisted_key_span(stmt).expect("a hoisted function"), name);
+            let hoisted_scheme = &hoisted
+                .lookup_key(&key)
+                .expect("function must be in env after pass 1")
+                .scheme;
+            if !hoisted_scheme.is_mono() {
+                continue;
+            }
+            let ty = hoisted_scheme.ty().clone();
+            let ty = self.zonk(&ty);
+            // A JavaScript class can only be called with `new`, which alone
+            // gives `this` as `NewTarget`.
+            if self.language == crate::ast::SourceLanguage::JavaScript {
+                if let Some((Some(this), _, _)) = extract_callable(&ty) {
+                    self.unify(span, &this, &Type::NewTarget)?;
+                }
+            }
+            let ty = self.zonk(&ty);
+            // A factory lowered from a `class` gets its inferred return
+            // row branded nominally, so two structurally identical classes
+            // stay distinct types. (What the environment fixes is found
+            // with the factory giving its instance's record: its
+            // provisional type would count the record's variables as
+            // those of a named type the factory mentions.)
+            // (Its size was checked above.)
+            let with_record = self.with_class_record(name, &ty);
+            let with_record = self.zonk(&with_record);
+            let (fixed, _) = self.env_fixed_vars(&base_free, &with_record);
+            let ty = self.brand_class_factory(name, &ty, &fixed);
+            branded.insert(name.to_string(), ty);
+        }
+        // Each class's body at the parameters of the group's classes it
+        // made or named.
+        for name in branded.keys() {
+            let Some(&id) = self.class_brand_ids.get(name) else {
+                continue;
+            };
+            let body = self.complete_class_args(&self.named_types[&id].body);
+            if let Some(def) = self.named_types.get_mut(&id) {
+                def.body = body.clone();
+            }
+            if let Some(alias) = self.type_aliases.get_mut(name) {
+                if alias.nominal_id == Some(id) {
+                    alias.body = body;
+                }
+            }
         }
         for round in 0..2 {
             hoisted = outer.clone();
@@ -2277,24 +2368,10 @@ impl InferState {
                         );
                         continue;
                     }
-                    let ty = hoisted_scheme.ty().clone();
-                    let ty = self.zonk(&ty);
-                    // A factory lowered from a `class` gets its inferred
-                    // return row branded nominally, so two structurally
-                    // identical classes stay distinct types.
-                    let ty = if self.class_brand_names.contains(name) {
-                        // A JavaScript class can only be called with `new`,
-                        // which alone gives `this` as `NewTarget`.
-                        if self.language == crate::ast::SourceLanguage::JavaScript {
-                            if let Some((Some(this), _, _)) = extract_callable(&ty) {
-                                self.unify(span, &this, &Type::NewTarget)?;
-                            }
-                        }
-                        let ty = self.zonk(&ty);
-                        let (fixed, _) = self.env_fixed_vars(&base_free, &ty);
-                        self.brand_class_factory(name, &ty, &fixed)
-                    } else {
-                        ty
+                    // A class's constructor, branded above.
+                    let ty = match branded.get(name) {
+                        Some(ty) => ty.clone(),
+                        None => self.zonk(hoisted_scheme.ty()),
                     };
                     let scheme = self.generalize_seeded(&base_free, &ty, &group_vars);
                     schemes_vars.push(scheme.vars.clone());
@@ -2390,6 +2467,50 @@ impl InferState {
             .collect()
     }
 
+    /// A class's factory type `ty` (resolved), giving the record its
+    /// instance's literal made where it gives the class's provisional type
+    /// (`provisional_class_type`).
+    fn with_class_record(&mut self, name: &str, ty: &Type) -> Type {
+        use crate::types::{PropName, RowType, CALLABLE_KEY};
+        let Some(&id) = self.reserved_class_ids.get(name) else {
+            return ty.clone();
+        };
+        let Some(record) = self.class_records.get(&id).cloned() else {
+            return ty.clone();
+        };
+        let Type::Row(row) = ty else {
+            return ty.clone();
+        };
+        let call_key = PropName(CALLABLE_KEY.to_string());
+        let Some(entry) = row.props.get(&call_key) else {
+            return ty.clone();
+        };
+        let Type::Func {
+            this_type,
+            params,
+            ret,
+        } = &entry.ty
+        else {
+            return ty.clone();
+        };
+        if !matches!(self.zonk_head(ret), Type::Named(n, _) if n == id) {
+            return ty.clone();
+        }
+        let mut props = row.props.clone();
+        props.insert(
+            call_key,
+            entry.with_ty(Type::Func {
+                this_type: this_type.clone(),
+                params: params.clone(),
+                ret: Box::new(record),
+            }),
+        );
+        Type::Row(RowType {
+            props,
+            tail: row.tail.clone(),
+        })
+    }
+
     /// Wrap a class factory's inferred return row in a fresh nominal
     /// brand. `ty` is the factory's callable-row type
     /// (`{ <CALL>: (params) => Row }`); the result is the same callable
@@ -2427,6 +2548,19 @@ impl InferState {
             return ty.clone();
         };
 
+        // The instance: what the factory returns, or, where that is the
+        // class's provisional type (`provisional_class_type`), the record
+        // its literal made.
+        let own = self.reserved_class_ids.get(name).copied();
+        let ret: &Type = &match self.zonk_head(ret) {
+            Type::Named(id, _) if Some(id) == own && self.provisional_classes.contains(&id) => {
+                match self.class_records.remove(&id) {
+                    Some(record) => self.zonk(&record),
+                    None => (**ret).clone(),
+                }
+            }
+            _ => (**ret).clone(),
+        };
         // Generalised type vars of the return row become brand params.
         let mut brand_vars: Vec<TVarName> = ret
             .free_vars()
@@ -2443,7 +2577,7 @@ impl InferState {
             brand_vars.clear();
             Type::Error
         } else {
-            (**ret).clone()
+            ret.clone()
         };
         // A method reading `this` has the instance as its receiver, a
         // row tail bound to the instance's row, which holds the method:
@@ -2468,6 +2602,12 @@ impl InferState {
             .remove(name)
             .unwrap_or_else(|| self.fresh_type_id());
         self.provisional_classes.remove(&id);
+        // The class's own uses of its type in the group (`new Pane()` in
+        // a method of `Pane`) are its one instance there: its parameters.
+        if !brand_vars.is_empty() {
+            self.class_params.insert(id, brand_vars.clone());
+        }
+        let body = self.complete_class_args(&body);
         self.register_named_type(TypeDef::nominal(
             id,
             name.to_string(),

@@ -1158,6 +1158,69 @@ impl Type {
             _ => {}
         }
     }
+
+    /// `self` with each named type's arguments (a recursive row tail's
+    /// included) replaced by what `f` gives for its id and arguments
+    /// (themselves mapped first). Nothing is copied where `f` changes
+    /// nothing.
+    pub fn map_named(
+        &self,
+        f: &mut dyn FnMut(crate::types::TypeId, Vec<Type>) -> Vec<Type>,
+    ) -> Type {
+        if !self.has_named() {
+            return self.clone();
+        }
+        match self {
+            Type::Named(id, args) => {
+                let args = args.iter().map(|a| a.map_named(f)).collect();
+                Type::Named(*id, f(*id, args))
+            }
+            Type::Func {
+                this_type,
+                params,
+                ret,
+            } => Type::Func {
+                this_type: this_type.as_ref().map(|t| Box::new(t.map_named(f))),
+                params: params
+                    .iter()
+                    .map(|p| FuncParam {
+                        presence: p.presence.clone(),
+                        ty: p.ty.map_named(f),
+                        name: p.name.clone(),
+                    })
+                    .collect(),
+                ret: Box::new(ret.map_named(f)),
+            },
+            Type::Row(row) => Type::Row(RowType {
+                props: row
+                    .props
+                    .iter()
+                    .map(|(k, e)| (k.clone(), e.with_ty(e.ty.map_named(f))))
+                    .collect(),
+                tail: match &row.tail {
+                    RowTail::Recursive(id, args) => {
+                        let args = args.iter().map(|a| a.map_named(f)).collect();
+                        RowTail::Recursive(*id, f(*id, args))
+                    }
+                    tail => tail.clone(),
+                },
+            }),
+            Type::Array(t) => Type::Array(Box::new(t.map_named(f))),
+            Type::Maybe(z, t) => Type::Maybe(*z, Box::new(t.map_named(f))),
+            Type::Promise(t) => Type::Promise(Box::new(t.map_named(f))),
+            Type::Map(t) => Type::Map(Box::new(t.map_named(f))),
+            Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| t.map_named(f)).collect()),
+            Type::Union(ts) => Type::Union(ts.iter().map(|t| t.map_named(f)).collect()),
+            _ => self.clone(),
+        }
+    }
+
+    /// Whether `self` mentions a named type (see [`Self::for_each_named`]).
+    fn has_named(&self) -> bool {
+        let mut any = false;
+        self.for_each_named(&mut |_, _| any = true);
+        any
+    }
 }
 
 impl Type {

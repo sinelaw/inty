@@ -1,0 +1,57 @@
+$ inty crates/inty-cli/tests/soundness/mutually-recursive-classes.js
+exit: 0
+--- stdout
+export class View {
+  constructor(pane, buf) {
+    /** this.pane: Pane */
+    this.pane = pane;
+    this.buf = buf;
+  }
+}
+export function copyTab(v, to) {
+  const nv = new View(to, v.buf);
+  to.track(nv);
+  return nv;
+}
+export class Pane {
+  constructor() {
+    this.views = [];
+  }
+  /** function track(v: View) => Undefined */
+  track(v) { this.views.push(v); }
+  /** function show(buf: String) => View */
+  show(buf) {
+    const v = this.views.find((x) => x.buf === buf) ?? this.newTab(buf);
+    return v;
+  }
+  /** function newTab(buf: String) => View */
+  newTab(buf) {
+    const v = new View(this, buf);
+    this.track(v);
+    return v;
+  }
+}
+/** const p: Pane */
+const p = new Pane();
+/** const v: View */
+const v = p.newTab("a.txt");
+/** const w: View */
+const w = copyTab(v, new Pane());
+/** const tabs: View[] */
+const tabs = [v, w, p.show("a.txt"), new View(p, "b.txt")];
+console.log(tabs.map((t) => {
+  return t.buf.length + t.pane.views.length;
+}).join(","));
+All checks passed: crates/inty-cli/tests/soundness/mutually-recursive-classes.js (7 symbols) in <time>
+--- stderr
+
+$ inty declarations crates/inty-cli/tests/soundness/mutually-recursive-classes.js
+exit: 0
+--- stdout
+/** const View: new (μ20, String) => μ19 */
+const View;
+/** const copyTab: <a15> where a15 has {buf: String} => (a15, μ20) => μ19 */
+const copyTab;
+/** const Pane: new () => μ20 */
+const Pane;
+--- stderr
