@@ -12,6 +12,7 @@ mod decorate;
 mod env;
 mod features;
 pub(crate) use features::functions::extract_callable;
+mod levels;
 mod lower;
 mod narrow;
 mod state;

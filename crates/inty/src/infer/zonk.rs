@@ -83,7 +83,7 @@ pub fn zonk_head_cow<'a>(table: &mut VarTable, ty: &'a Type) -> Head<'a> {
             return Head::Owned(Type::Var(TVarName::Flex(id)));
         };
         match table.root_resolution(root) {
-            Resolution::Bound(bound) => match &*bound {
+            Resolution::Bound { ty: bound, .. } => match &*bound {
                 Type::Var(TVarName::Flex(next)) => id = *next,
                 _ => return Head::Shared(bound),
             },
@@ -441,7 +441,9 @@ fn zonk_filtered(table: &mut VarTable, subst: &Subst, ty: &Type, quantified: &[T
                     let root = table.find(*id);
                     Type::Var(TVarName::Flex(root))
                 }
-                Resolution::Bound(bound) => zonk_filtered(table, subst, &bound, quantified),
+                Resolution::Bound { ty: bound, .. } => {
+                    zonk_filtered(table, subst, &bound, quantified)
+                }
                 Resolution::Link(_) => ty.clone(),
             }
         }
@@ -579,7 +581,7 @@ mod tests {
             if root != id {
                 s.insert(TVarName::Flex(id), Type::Var(TVarName::Flex(root)));
             }
-            if let Resolution::Bound(ty) = table.root_resolution(id) {
+            if let Resolution::Bound { ty, .. } = table.root_resolution(id) {
                 s.insert(TVarName::Flex(root), (*ty).clone());
             }
         }

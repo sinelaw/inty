@@ -1273,6 +1273,7 @@ impl InferState {
     pub fn fresh_pvar(&mut self) -> crate::types::PVarName {
         let id = self.pvar_source;
         self.pvar_source += 1;
+        self.var_table.note_presence(id);
         crate::types::PVarName::Flex(id)
     }
 
@@ -1280,6 +1281,7 @@ impl InferState {
     pub fn fresh_pvar_skolem(&mut self) -> crate::types::PVarName {
         let id = self.pvar_source;
         self.pvar_source += 1;
+        self.var_table.note_presence(id);
         crate::types::PVarName::Skolem(id)
     }
 
@@ -1361,6 +1363,8 @@ impl InferState {
     /// `bump_var_id_to` for type variables.
     pub fn bump_pvar_id_to(&mut self, id: u32) {
         if id > self.pvar_source {
+            // (The type parser's, made at the current level.)
+            self.var_table.note_presence(id - 1);
             self.pvar_source = id;
         }
     }
@@ -2371,7 +2375,9 @@ impl InferState {
             // up bound to types that mutually reference each other
             // and zonk would loop. The four cases below preserve
             // the invariant by linking rather than duplicating.
-            match (&res_a, &res_b) {
+            // Linking keeps the class's shallower level; a bound root
+            // lowered by it has what its type reaches lowered too.
+            let lowered = match (&res_a, &res_b) {
                 (Resolution::Unbound { .. }, Resolution::Unbound { .. }) => {
                     // Bias: point LHS → RHS. `extend_subst(α,
                     // Var(β))` is a directed binding in
@@ -2383,18 +2389,18 @@ impl InferState {
                     // factor here; the equivalence with
                     // `apply_subst` is worth more than the α(n)
                     // tightness on the chain length.
-                    self.var_table.link_to_root(root_a, root_b);
+                    self.var_table.link_to_root(root_a, root_b)
                 }
-                (Resolution::Unbound { .. }, Resolution::Bound(_)) => {
+                (Resolution::Unbound { .. }, Resolution::Bound { .. }) => {
                     // root_a is free, root_b owns the value. Link
                     // root_a → root_b so the value stays in exactly
                     // one cell.
-                    self.var_table.link_to_root(root_a, root_b);
+                    self.var_table.link_to_root(root_a, root_b)
                 }
-                (Resolution::Bound(_), Resolution::Unbound { .. }) => {
-                    self.var_table.link_to_root(root_b, root_a);
+                (Resolution::Bound { .. }, Resolution::Unbound { .. }) => {
+                    self.var_table.link_to_root(root_b, root_a)
                 }
-                (Resolution::Bound(_), Resolution::Bound(_)) => {
+                (Resolution::Bound { .. }, Resolution::Bound { .. }) => {
                     // Both roots already bound. extend_subst's
                     // `resolve(&var)` at the call site is supposed
                     // to have caught this and recursed via `unify`
@@ -2409,15 +2415,21 @@ impl InferState {
                          indicates the var_table has aliased variables that \
                          main_subst does not — a real drift bug."
                     );
+                    None
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some((ty, level)) = lowered {
+                self.lower_levels(&ty, level);
             }
             return;
         }
-        // Variable-to-structured: bind the root iff still free.
+        // Variable-to-structured: bind the root iff still free. What the
+        // type reaches is lowered to the variable's level.
         let root = self.var_table.find(id);
         if self.var_table.is_free(root) {
-            self.var_table.bind_shared(root, ty.clone());
+            let level = self.var_table.bind_shared(root, ty.clone());
+            self.lower_levels(ty, level);
         } else {
             // Reachable only if some prior `mirror_extend` (via
             // another alias of `id`) bound this root, but
@@ -2458,7 +2470,12 @@ impl InferState {
         // Direct insert — same destructive-unification discipline as
         // `extend_subst` above; presence chains are followed lazily
         // by `resolve_presence`.
-        self.main_subst.insert_presence(pvar, pres);
+        let level = self.var_table.presence_level(pvar.id());
+        self.main_subst.insert_presence(pvar, pres.clone());
+        // A variable it is bound to is at its level or shallower.
+        if let crate::types::Presence::Var(other) = &pres {
+            self.lower_presence_level(other, level);
+        }
         Ok(())
     }
 
@@ -2522,12 +2539,19 @@ impl InferState {
         // (that's exactly why `rebind_var` exists). Rewrite the
         // root's cell, trail-logging the previous state so a future
         // rollback restores it.
-        if let TVarName::Flex(id) = &var {
+        // The variable keeps its level, to which the new type's
+        // variables are lowered.
+        let level = if let TVarName::Flex(id) = &var {
             self.var_table.ensure_id(*id);
             let root = self.var_table.find(*id);
-            self.var_table.force_bind_root(root, ty.clone());
+            Some(self.var_table.force_bind_root(root, ty.clone()))
+        } else {
+            None
+        };
+        self.main_subst.insert(var, ty.clone());
+        if let Some(level) = level {
+            self.lower_levels(&ty, level);
         }
-        self.main_subst.insert(var, ty);
     }
 
     /// Register a named type definition.
@@ -2537,7 +2561,11 @@ impl InferState {
         if self.named_types.contains_key(&def.id) {
             self.forget_closed_named();
         }
-        self.named_types.insert(def.id, def);
+        let id = def.id;
+        self.named_types.insert(id, def);
+        // Its body's variables are at its level (a redefined type keeps
+        // its own; one defined afresh gets the current level).
+        self.lower_named_body(id, None);
     }
 
     /// Forget which named types were found closed (see `closed_named`).
@@ -2694,8 +2722,16 @@ impl InferState {
                     self.local_decl_spans.insert(*id, span);
                 }
             }
+            // A binding read outside the environment holding it is never
+            // generalised over (see `read_binding`), declared again or not.
+            if self.escaped_locals.contains(id) {
+                self.lower_scheme_levels(&scheme, 0);
+            }
             self.local_types.insert(*id, scheme.clone());
         }
+        // What the environment holds is at the current level or shallower
+        // (its quantified variables aside).
+        self.lower_scheme_levels(&scheme, self.level());
         Ok(env.extend_key(
             key,
             name,
@@ -2727,9 +2763,17 @@ impl InferState {
         };
         self.escaped_locals.insert(id);
         let scheme = match self.local_types.get(&id) {
-            Some(s) => s.clone(),
+            Some(s) => {
+                // Read where its environment isn't, it is held fixed from
+                // now on: at the outermost level, as an environment that
+                // never goes away would hold it.
+                let s = s.clone();
+                self.lower_scheme_levels(&s, 0);
+                s
+            }
             None => {
                 let var = self.fresh_type_var();
+                self.lower_levels(&var, 0);
                 self.forward_locals
                     .insert(id, (var.clone(), name.to_string(), span));
                 let s = TypeScheme::mono(var);
@@ -3068,6 +3112,11 @@ impl InferState {
         }
         let mut ty = self.main_subst.flatten(ty);
         let (fixed_vars, fixed_pvars) = self.env_fixed_vars(env_free, &ty);
+        // Levels (not yet read here): what the environment fixes besides
+        // what it reaches is lowered to this generalisation's level.
+        self.lower_fixed_at_generalisation(&ty);
+        #[cfg(debug_assertions)]
+        self.debug_check_fixed_levels(&fixed_vars, &fixed_pvars, "the environment");
         // A method call's `this` first: a callee called both on a receiver
         // and detached that doesn't read `this` uses none, which both
         // calls accept; settling the detached call first would pin it to
@@ -3105,8 +3154,10 @@ impl InferState {
         // the returned type is: it isn't generalised meanwhile (an
         // instance would keep a variable the settling never reaches).
         let mut fixed_vars = fixed_vars;
-        for (_, value, _) in &self.pending_async_returns {
-            fixed_vars.extend(self.main_subst.flatten(value).free_vars());
+        let level = self.level();
+        for (_, value, _) in self.pending_async_returns.clone() {
+            fixed_vars.extend(self.main_subst.flatten(&value).free_vars());
+            self.lower_levels(&value, level);
         }
         // A parameter or field a call filled or skipped without deciding
         // isn't generalised while it is undecided: a generalised
@@ -3116,8 +3167,14 @@ impl InferState {
         // call (`settle_optional_params`).
         let mut fixed_pvars = fixed_pvars;
         if !self.pending_optional_params.is_empty() {
-            fixed_pvars.extend(self.settle_optional_params(false));
+            let open = self.settle_optional_params(false);
+            for p in &open {
+                self.lower_presence_level(p, level);
+            }
+            fixed_pvars.extend(open);
         }
+        #[cfg(debug_assertions)]
+        self.debug_check_fixed_levels(&fixed_vars, &fixed_pvars, "a pending settlement");
         let mut ty_vars = ty.free_vars();
         ty_vars.extend(extra.iter().cloned());
         let pvars = ty.free_pvars();
@@ -3931,62 +3988,7 @@ impl InferState {
         loop {
             let mut changed = false;
             for (class, types) in &preds {
-                let fixed = |r: &crate::types::subst::Reach| r.vars.is_subset(&vars);
-                let determined: Vec<&crate::types::subst::Reach> = match (class, *types) {
-                    // container → index, element
-                    (ClassName::Indexable, [container, index, element]) => {
-                        if fixed(container) {
-                            vec![index, element]
-                        } else {
-                            vec![]
-                        }
-                    }
-                    // receiver → result (and a method call's `this`)
-                    (ClassName::HasProp, [receiver, _, determined @ ..]) => {
-                        if fixed(receiver) {
-                            determined.iter().collect()
-                        } else {
-                            vec![]
-                        }
-                    }
-                    // the type → what it holds besides nothing
-                    (ClassName::Strip, [ty, sigma]) => {
-                        if fixed(ty) {
-                            vec![sigma]
-                        } else {
-                            vec![]
-                        }
-                    }
-                    // the operand and the fields before it → the result
-                    (ClassName::Spread, [operand, so_far, result]) => {
-                        if fixed(operand) && fixed(so_far) {
-                            vec![result]
-                        } else {
-                            vec![]
-                        }
-                    }
-                    // the container → its elements
-                    (ClassName::Iterable, [container, element]) => {
-                        if fixed(container) {
-                            vec![element]
-                        } else {
-                            vec![]
-                        }
-                    }
-                    (ClassName::Plus, _) => vec![],
-                    // Unknown shape: conservatively, any fixed variable
-                    // fixes the whole predicate.
-                    (_, types) => {
-                        if types
-                            .iter()
-                            .any(|r| r.vars.iter().any(|v| vars.contains(v)))
-                        {
-                            types.iter().collect()
-                        } else {
-                            vec![]
-                        }
-                    }
-                };
+                let determined = fd_determined(*class, types, |v| vars.contains(v));
                 let mut add_vars = Vec::new();
                 let mut add_pvars = Vec::new();
                 for r in determined {
@@ -4314,6 +4316,70 @@ impl InferState {
                 .any(|e| self.is_inside_row_type_impl(var, e, in_row, seen)),
 
             _ => false,
+        }
+    }
+}
+
+/// What a pending constraint's functional dependencies determine, given
+/// which variables are fixed (`fixed`): the reaches of its types that are
+/// fixed once those it depends on are. A generalisation keeps them fixed
+/// with what determines them.
+pub(in crate::infer) fn fd_determined(
+    class: ClassName,
+    types: &[crate::types::subst::Reach],
+    is_fixed: impl Fn(&TVarName) -> bool,
+) -> Vec<&crate::types::subst::Reach> {
+    let fixed = |r: &crate::types::subst::Reach| r.vars.iter().all(&is_fixed);
+    match (class, types) {
+        // container → index, element
+        (ClassName::Indexable, [container, index, element]) => {
+            if fixed(container) {
+                vec![index, element]
+            } else {
+                vec![]
+            }
+        }
+        // receiver → result (and a method call's `this`)
+        (ClassName::HasProp, [receiver, _, determined @ ..]) => {
+            if fixed(receiver) {
+                determined.iter().collect()
+            } else {
+                vec![]
+            }
+        }
+        // the type → what it holds besides nothing
+        (ClassName::Strip, [ty, sigma]) => {
+            if fixed(ty) {
+                vec![sigma]
+            } else {
+                vec![]
+            }
+        }
+        // the operand and the fields before it → the result
+        (ClassName::Spread, [operand, so_far, result]) => {
+            if fixed(operand) && fixed(so_far) {
+                vec![result]
+            } else {
+                vec![]
+            }
+        }
+        // the container → its elements
+        (ClassName::Iterable, [container, element]) => {
+            if fixed(container) {
+                vec![element]
+            } else {
+                vec![]
+            }
+        }
+        (ClassName::Plus, _) => vec![],
+        // Unknown shape: conservatively, any fixed variable fixes the
+        // whole predicate.
+        (_, types) => {
+            if types.iter().any(|r| r.vars.iter().any(&is_fixed)) {
+                types.iter().collect()
+            } else {
+                vec![]
+            }
         }
     }
 }

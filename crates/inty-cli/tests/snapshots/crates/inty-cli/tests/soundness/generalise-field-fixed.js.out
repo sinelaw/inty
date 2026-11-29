@@ -1,0 +1,21 @@
+$ inty crates/inty-cli/tests/soundness/generalise-field-fixed.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch in member `v`: expected 'Number', found 'String'
+   ╭─[ crates/inty-cli/tests/soundness/generalise-field-fixed.js:9:1 ]
+   │
+ 9 │ f({ v: "s" }).toFixed(0);
+   │ ┬  
+   │ ╰── Type mismatch in member `v`: expected 'Number', found 'String'
+   │
+   ├─[ crates/inty-cli/tests/soundness/generalise-field-fixed.js:9:1 ]
+   │
+ 4 │   const get = () => o.v;
+   │                     ─┬─  
+   │                      ╰─── required here, in the body of the function this uses
+   │ 
+   │ Note: `v` is a member of the types compared: expected '{v: Number | a}', found '{v: String}'
+───╯
+

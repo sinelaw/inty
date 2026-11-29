@@ -39,7 +39,8 @@
 //! existing speculative callers (`subsume`, the type-class solver) —
 //! they snapshot before a tentative match and restore on failure.
 
-use crate::types::{TVarId, Type};
+use crate::types::{PVarId, TVarId, Type, TypeId};
+use std::sync::Arc;
 
 /// Rémy's binder-nesting level. A type variable allocated at level
 /// `n` may be generalized only by a `let` whose binder lives at a
@@ -64,7 +65,26 @@ pub enum Resolution {
     /// Shared: a reader that resolves a variable's head (each level of a
     /// unification does) takes a reference to it, not a copy — a bound
     /// type can be large (a DOM element's row).
-    Bound(std::sync::Arc<Type>),
+    ///
+    /// `level` bounds the levels of the free variables `ty` reaches
+    /// (through further bindings, and named types' bodies): each is at
+    /// `level` or shallower. It is the variable's level when it was
+    /// bound, lowered with the variable's class since. A walk that lowers
+    /// levels (`InferState::lower_levels`) stops at a binding already at
+    /// or below its target, as OCaml's stops at a node of a low enough
+    /// level.
+    Bound { ty: Arc<Type>, level: Level },
+}
+
+/// One entry of [`VarTable`]'s undo log: what a write replaced.
+#[derive(Clone, Debug)]
+enum Undo {
+    /// A variable's cell.
+    Cell(TVarId, Resolution),
+    /// A presence variable's level.
+    Presence(PVarId, Level),
+    /// A named type's level (`None`: it had none yet).
+    Named(TypeId, Option<Level>),
 }
 
 /// Opaque trail mark returned by [`VarTable::snapshot`]. Passing it
@@ -90,7 +110,18 @@ pub struct VarTable {
     /// drained either by `restore` (on a backtrack) or by the
     /// inference driver between top-level bindings (see plan § 9
     /// "memory" risk).
-    trail: Vec<(TVarId, Resolution)>,
+    trail: Vec<Undo>,
+    /// Each presence variable's level, by id: the level of the
+    /// generalisation that may quantify it, as for a type variable's
+    /// cell. (What a presence variable is bound to is in the
+    /// substitution: a bound one's level isn't read.)
+    presence_levels: Vec<Level>,
+    /// Each named type's level: those of the free variables its body
+    /// reaches (other than its parameters) are at it or shallower, as for
+    /// a bound variable's (`Resolution::Bound`). A body is reached from
+    /// every type mentioning its name, so its variables are only as
+    /// generalisable as the shallowest of those.
+    named_levels: std::collections::HashMap<TypeId, Level>,
     /// Current binder-nesting level. Bumped on entry to a let-RHS
     /// being inferred for generalization; restored on exit. Read by
     /// [`VarTable::fresh`] so each new variable carries the depth at
@@ -224,7 +255,7 @@ impl VarTable {
                     continue;
                 }
             }
-            self.trail.push((node, prev));
+            self.trail.push(Undo::Cell(node, prev));
             self.cells[node as usize] = Resolution::Link(cur);
         }
         cur
@@ -254,7 +285,16 @@ impl VarTable {
     /// `root` isn't a root).
     pub fn bound(&self, root: TVarId) -> Option<&Type> {
         match self.cells.get(root as usize)? {
-            Resolution::Bound(ty) => Some(&**ty),
+            Resolution::Bound { ty, .. } => Some(&**ty),
+            _ => None,
+        }
+    }
+
+    /// What a root is bound to, shared, with its level; `None` if it is
+    /// free (or `root` isn't a root).
+    pub fn bound_at(&self, root: TVarId) -> Option<(Arc<Type>, Level)> {
+        match self.cells.get(root as usize)? {
+            Resolution::Bound { ty, level } => Some((ty.clone(), *level)),
             _ => None,
         }
     }
@@ -265,20 +305,24 @@ impl VarTable {
     /// doesn't copy it first; while it is out, the root reads as free,
     /// which is how such a reader treats a root it is already inside.
     /// `None` if `root` isn't a bound root.
-    pub fn take_bound(&mut self, root: TVarId) -> Option<std::sync::Arc<Type>> {
+    pub fn take_bound(&mut self, root: TVarId) -> Option<Arc<Type>> {
         let cell = self.cells.get_mut(root as usize)?;
-        if !matches!(cell, Resolution::Bound(_)) {
+        let Resolution::Bound { level, .. } = *cell else {
             return None;
-        }
-        match std::mem::replace(cell, Resolution::Unbound { level: 0, rank: 0 }) {
-            Resolution::Bound(ty) => Some(ty),
+        };
+        // (The level stays in the cell, for `restore_bound`.)
+        match std::mem::replace(cell, Resolution::Unbound { level, rank: 0 }) {
+            Resolution::Bound { ty, .. } => Some(ty),
             _ => unreachable!(),
         }
     }
 
     /// Put back what [`Self::take_bound`] took.
-    pub fn restore_bound(&mut self, root: TVarId, ty: std::sync::Arc<Type>) {
-        self.cells[root as usize] = Resolution::Bound(ty);
+    pub fn restore_bound(&mut self, root: TVarId, ty: Arc<Type>) {
+        let Resolution::Unbound { level, .. } = self.cells[root as usize] else {
+            panic!("restore_bound: {root} wasn't taken");
+        };
+        self.cells[root as usize] = Resolution::Bound { ty, level };
     }
 
     /// Like [`Self::find`] but returns `None` when `id` is past
@@ -330,22 +374,24 @@ impl VarTable {
     /// Note: this does *not* do an occurs-check. The caller (`unify`
     /// in Step 2) is responsible for ensuring `ty` doesn't refer back
     /// to `id`'s root.
-    pub fn bind(&mut self, id: TVarId, ty: Type) {
-        self.bind_shared(id, std::sync::Arc::new(ty));
+    ///
+    /// Returns the variable's level, which the binding keeps: the caller
+    /// lowers what `ty` reaches to it (`InferState::lower_levels`).
+    pub fn bind(&mut self, id: TVarId, ty: Type) -> Level {
+        self.bind_shared(id, Arc::new(ty))
     }
 
     /// [`Self::bind`] with a type already shared (the substitution
     /// holds the same `Arc`).
-    pub fn bind_shared(&mut self, id: TVarId, ty: std::sync::Arc<Type>) {
+    pub fn bind_shared(&mut self, id: TVarId, ty: Arc<Type>) -> Level {
         let root = self.find(id);
         let prev = self.cells[root as usize].clone();
-        debug_assert!(
-            matches!(prev, Resolution::Unbound { .. }),
-            "bind() called on non-Unbound root {:?}",
-            prev
-        );
-        self.trail.push((root, prev));
-        self.cells[root as usize] = Resolution::Bound(ty);
+        let Resolution::Unbound { level, .. } = prev else {
+            panic!("bind() called on non-Unbound root {prev:?}");
+        };
+        self.trail.push(Undo::Cell(root, prev));
+        self.cells[root as usize] = Resolution::Bound { ty, level };
+        level
     }
 
     /// Overwrite a root cell to `Bound(ty)`, regardless of its
@@ -360,14 +406,21 @@ impl VarTable {
     ///
     /// Panics in debug builds if `id` is not the root of its
     /// equivalence class — call `find(id)` first.
-    pub fn force_bind_root(&mut self, root: TVarId, ty: Type) {
-        debug_assert!(
-            !matches!(self.cells[root as usize], Resolution::Link(_)),
-            "force_bind_root called on non-root"
-        );
+    ///
+    /// The root keeps its level (free or bound), which is returned: the
+    /// caller lowers what `ty` reaches to it.
+    pub fn force_bind_root(&mut self, root: TVarId, ty: Type) -> Level {
         let prev = self.cells[root as usize].clone();
-        self.trail.push((root, prev));
-        self.cells[root as usize] = Resolution::Bound(std::sync::Arc::new(ty));
+        let level = match prev {
+            Resolution::Unbound { level, .. } | Resolution::Bound { level, .. } => level,
+            Resolution::Link(_) => panic!("force_bind_root called on non-root"),
+        };
+        self.trail.push(Undo::Cell(root, prev));
+        self.cells[root as usize] = Resolution::Bound {
+            ty: Arc::new(ty),
+            level,
+        };
+        level
     }
 
     /// Point `child`'s root cell at `parent`'s root, making the two
@@ -382,23 +435,123 @@ impl VarTable {
     /// `find` (i.e. roots); calling with arbitrary ids is a caller
     /// bug. If they are already the same root the call is a no-op.
     /// Trail-logs the prior state of `child`.
-    pub fn link_to_root(&mut self, child: TVarId, parent: TVarId) {
+    ///
+    /// The class keeps the shallower of the two levels (as [`Self::union`]
+    /// does): if that lowers a bound `parent`, its type is returned, for
+    /// the caller to lower what it reaches to the class's new level.
+    pub fn link_to_root(&mut self, child: TVarId, parent: TVarId) -> Option<(Arc<Type>, Level)> {
         if child == parent {
-            return;
+            return None;
         }
-        debug_assert!(
-            !matches!(self.cells[child as usize], Resolution::Link(_)),
-            "link_to_root: child {} is not a root",
-            child
-        );
+        let child_level = match &self.cells[child as usize] {
+            Resolution::Unbound { level, .. } | Resolution::Bound { level, .. } => *level,
+            Resolution::Link(_) => panic!("link_to_root: child {child} is not a root"),
+        };
         debug_assert!(
             !matches!(self.cells[parent as usize], Resolution::Link(_)),
             "link_to_root: parent {} is not a root",
             parent
         );
         let prev = self.cells[child as usize].clone();
-        self.trail.push((child, prev));
+        self.trail.push(Undo::Cell(child, prev));
         self.cells[child as usize] = Resolution::Link(parent);
+        self.lower_root(parent, child_level)
+    }
+
+    /// The level of `id`'s class (see [`Self::root_level`]), found
+    /// without path compression (so through `&self`). `None` for an id
+    /// never allocated.
+    pub fn level_of(&self, id: TVarId) -> Option<Level> {
+        let mut cur = id;
+        for _ in 0..=self.cells.len() {
+            match self.cells.get(cur as usize)? {
+                Resolution::Link(next) => cur = *next,
+                Resolution::Unbound { level, .. } | Resolution::Bound { level, .. } => {
+                    return Some(*level)
+                }
+            }
+        }
+        None
+    }
+
+    /// The level of a root: a free one's, or a bound one's (see
+    /// [`Resolution::Bound`]).
+    pub fn root_level(&self, root: TVarId) -> Level {
+        match &self.cells[root as usize] {
+            Resolution::Unbound { level, .. } | Resolution::Bound { level, .. } => *level,
+            Resolution::Link(_) => panic!("root_level: {root} is not a root"),
+        }
+    }
+
+    /// Lower `root`'s level to `level` if it is deeper. A bound root
+    /// lowered gives back its type: what it reaches must be lowered too
+    /// (the caller walks it). `None` when nothing more is to be done: the
+    /// root was free, or already at `level` or shallower (and so,
+    /// bound, is everything it reaches).
+    pub fn lower_root(&mut self, root: TVarId, level: Level) -> Option<(Arc<Type>, Level)> {
+        let prev = self.cells[root as usize].clone();
+        match prev {
+            Resolution::Unbound { level: own, rank } if own > level => {
+                self.trail.push(Undo::Cell(root, prev));
+                self.cells[root as usize] = Resolution::Unbound { level, rank };
+                None
+            }
+            Resolution::Bound { level: own, ref ty } if own > level => {
+                let ty = ty.clone();
+                self.trail.push(Undo::Cell(root, prev));
+                self.cells[root as usize] = Resolution::Bound {
+                    ty: ty.clone(),
+                    level,
+                };
+                Some((ty, level))
+            }
+            Resolution::Link(_) => panic!("lower_root: {root} is not a root"),
+            _ => None,
+        }
+    }
+
+    /// Record presence variable `id` as allocated at the current level
+    /// (and any skipped before it, as the type parser's are).
+    pub fn note_presence(&mut self, id: PVarId) {
+        let needed = id as usize + 1;
+        while self.presence_levels.len() < needed {
+            self.presence_levels.push(self.current_level);
+        }
+    }
+
+    /// A presence variable's level. One never allocated (a builtin's,
+    /// baked into its type) is at the outermost level: never
+    /// generalised.
+    pub fn presence_level(&self, id: PVarId) -> Level {
+        self.presence_levels.get(id as usize).copied().unwrap_or(0)
+    }
+
+    /// Lower presence variable `id`'s level to `level` if it is deeper.
+    pub fn lower_presence(&mut self, id: PVarId, level: Level) {
+        if let Some(own) = self.presence_levels.get_mut(id as usize) {
+            if *own > level {
+                self.trail.push(Undo::Presence(id, *own));
+                *own = level;
+            }
+        }
+    }
+
+    /// A named type's level (see `named_levels`), if it was given one.
+    pub fn named_level(&self, id: TypeId) -> Option<Level> {
+        self.named_levels.get(&id).copied()
+    }
+
+    /// Give a named type a level, or lower the one it has to `level`.
+    /// Whether its body must be lowered to `level` (it had no level, or
+    /// a deeper one).
+    pub fn lower_named(&mut self, id: TypeId, level: Level) -> bool {
+        let prev = self.named_levels.get(&id).copied();
+        if prev.is_some_and(|own| own <= level) {
+            return false;
+        }
+        self.trail.push(Undo::Named(id, prev));
+        self.named_levels.insert(id, level);
+        true
     }
 
     /// Union the equivalence classes of `a` and `b`. Both must be
@@ -433,10 +586,10 @@ impl VarTable {
         };
         // Log both prior states then write.
         let prev_loser = self.cells[loser as usize].clone();
-        self.trail.push((loser, prev_loser));
+        self.trail.push(Undo::Cell(loser, prev_loser));
         self.cells[loser as usize] = Resolution::Link(winner);
         let prev_winner = self.cells[winner as usize].clone();
-        self.trail.push((winner, prev_winner));
+        self.trail.push(Undo::Cell(winner, prev_winner));
         self.cells[winner as usize] = Resolution::Unbound {
             level: merged_level,
             rank: new_rank,
@@ -466,8 +619,16 @@ impl VarTable {
             self.trail.len()
         );
         while self.trail.len() > target {
-            let (id, prev) = self.trail.pop().expect("trail not empty");
-            self.cells[id as usize] = prev;
+            match self.trail.pop().expect("trail not empty") {
+                Undo::Cell(id, prev) => self.cells[id as usize] = prev,
+                Undo::Presence(id, prev) => self.presence_levels[id as usize] = prev,
+                Undo::Named(id, Some(prev)) => {
+                    self.named_levels.insert(id, prev);
+                }
+                Undo::Named(id, None) => {
+                    self.named_levels.remove(&id);
+                }
+            }
         }
     }
 
@@ -528,7 +689,7 @@ mod tests {
         t.bind(a, ty_number());
         for id in [a, b, c] {
             match t.root_resolution(id) {
-                Resolution::Bound(ty) => assert_eq!(*ty, ty_number()),
+                Resolution::Bound { ty, .. } => assert_eq!(*ty, ty_number()),
                 other => panic!("expected Bound(Number), got {:?}", other),
             }
         }
@@ -600,7 +761,7 @@ mod tests {
         let a = t.fresh();
         let mark = t.snapshot();
         t.bind(a, ty_number());
-        assert!(matches!(t.root_resolution(a), Resolution::Bound(_)));
+        assert!(matches!(t.root_resolution(a), Resolution::Bound { .. }));
         t.restore(mark);
         assert!(matches!(t.root_resolution(a), Resolution::Unbound { .. }));
     }
@@ -618,7 +779,7 @@ mod tests {
         t.bind(a, ty_string());
         // All three resolve to String now.
         for &id in &[a, b, c] {
-            assert!(matches!(t.root_resolution(id), Resolution::Bound(_)));
+            assert!(matches!(t.root_resolution(id), Resolution::Bound { .. }));
         }
         t.restore(mark);
         // All three are independent Unbound again.
@@ -668,7 +829,97 @@ mod tests {
         // Mark is now stale; restoring to it should do nothing
         // because the trail is empty (the mark length 0 matches).
         t.restore(mark);
-        assert!(matches!(t.root_resolution(a), Resolution::Bound(_)));
+        assert!(matches!(t.root_resolution(a), Resolution::Bound { .. }));
+    }
+
+    /// A binding keeps the variable's level (what its type reaches is
+    /// lowered to it by the caller), and a rebinding keeps it too.
+    #[test]
+    fn bind_keeps_the_variables_level() {
+        let mut t = VarTable::new();
+        t.push_level();
+        t.push_level();
+        let a = t.fresh();
+        assert_eq!(t.bind(a, ty_number()), 2);
+        assert_eq!(t.root_level(a), 2);
+        assert_eq!(t.force_bind_root(a, ty_string()), 2);
+        assert_eq!(t.level_of(a), Some(2));
+    }
+
+    /// Lowering a free root lowers it; a bound one hands back its type
+    /// (to be walked); one already shallow enough is left, and so is
+    /// what it reaches (the walk's cut).
+    #[test]
+    fn lower_root_lowers_and_cuts() {
+        let mut t = VarTable::new();
+        t.current_level = 3;
+        let a = t.fresh();
+        let b = t.fresh();
+        t.bind(b, ty_number());
+        assert!(t.lower_root(a, 1).is_none());
+        assert_eq!(t.root_level(a), 1);
+        let (ty, level) = t
+            .lower_root(b, 2)
+            .expect("a bound root lowered gives its type");
+        assert_eq!((&*ty, level), (&ty_number(), 2));
+        assert_eq!(t.root_level(b), 2);
+        assert!(t.lower_root(b, 2).is_none(), "already at the level: cut");
+        assert!(t.lower_root(a, 2).is_none());
+        assert_eq!(t.root_level(a), 1, "lowering never raises");
+    }
+
+    /// Linking keeps the shallower level, and a bound parent lowered by
+    /// it hands back its type.
+    #[test]
+    fn link_keeps_the_shallower_level() {
+        let mut t = VarTable::new();
+        t.current_level = 1;
+        let shallow = t.fresh();
+        t.current_level = 4;
+        let deep = t.fresh();
+        t.bind(deep, ty_number());
+        let lowered = t.link_to_root(shallow, deep);
+        assert_eq!(lowered.map(|(_, l)| l), Some(1));
+        assert_eq!(t.level_of(shallow), Some(1));
+        assert_eq!(t.level_of(deep), Some(1));
+    }
+
+    /// A rollback restores levels with bindings: of cells, presence
+    /// variables and named types.
+    #[test]
+    fn restore_undoes_lowering() {
+        let mut t = VarTable::new();
+        t.current_level = 3;
+        let a = t.fresh();
+        t.note_presence(0);
+        assert!(t.lower_named(7, 3));
+        let mark = t.snapshot();
+        t.lower_root(a, 1);
+        t.lower_presence(0, 0);
+        assert!(t.lower_named(7, 2));
+        assert!(t.lower_named(8, 1));
+        assert_eq!(
+            (t.root_level(a), t.presence_level(0), t.named_level(7)),
+            (1, 0, Some(2))
+        );
+        t.restore(mark);
+        assert_eq!(t.root_level(a), 3);
+        assert_eq!(t.presence_level(0), 3);
+        assert_eq!(t.named_level(7), Some(3));
+        assert_eq!(t.named_level(8), None);
+    }
+
+    /// Taking a bound type out (`zonk`) and putting it back keeps the
+    /// root's level.
+    #[test]
+    fn take_and_restore_bound_keep_the_level() {
+        let mut t = VarTable::new();
+        t.current_level = 2;
+        let a = t.fresh();
+        t.bind(a, ty_number());
+        let ty = t.take_bound(a).expect("bound");
+        t.restore_bound(a, ty);
+        assert_eq!(t.bound_at(a).map(|(_, l)| l), Some(2));
     }
 
     /// Skolems are never in the table — only flex variables. This

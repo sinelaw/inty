@@ -261,9 +261,12 @@ impl InferState {
         if self.reaches_var(rb, ra) {
             return;
         }
-        self.var_table.link_to_root(ra, rb);
+        let lowered = self.var_table.link_to_root(ra, rb);
         self.main_subst
             .link_equal(TVarName::Flex(ra), Type::Var(TVarName::Flex(rb)));
+        if let Some((ty, level)) = lowered {
+            self.lower_levels(&ty, level);
+        }
     }
 
     /// Whether the type `from` is bound to mentions the variable `to`,

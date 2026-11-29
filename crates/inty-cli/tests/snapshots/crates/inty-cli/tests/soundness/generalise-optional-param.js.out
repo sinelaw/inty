@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/generalise-optional-param.js
+exit: 0
+--- stdout
+/** function greet(o: {name: String, punct?: String}) => String */
+function greet(o) {
+  return o.name + "!";
+}
+greet({name: "a"}).toUpperCase();
+greet({name: "a", punct: "?"}).toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generalise-optional-param.js (1 symbol) in <time>
+--- stderr

@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/generalise-class-group-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'v' not found in type {proto readonly add: (this: {…}, Number) => Item<{list: {proto readonly add: (this: {…}, Number) => c, items: μ21[]}, proto readonly owner: (this: {…}) => {proto readonly add: (this: {…}, Number) => c, items: μ21[]}, v: Number}, {proto readonly add: (this: {…}, Number) => c, items: μ21[]}, Number>}
+    ╭─[ crates/inty-cli/tests/soundness/generalise-class-group-wrong.js:13:1 ]
+    │
+ 13 │ l.add(1).owner().v.toFixed(0);
+    │ ─────────┬────────  
+    │          ╰────────── Property 'v' not found in type {proto readonly add: (this: {…}, Number) => Item<{list: {proto readonly add: (this: {…}, Number) => c, items: μ21[]}, proto readonly owner: (this: {…}) => {proto readonly add: (this: {…}, Number) => c, items: μ21[]}, v: Number}, {proto readonly add: (this: {…}, Number) => c, items: μ21[]}, Number>}
+────╯

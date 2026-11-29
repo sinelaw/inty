@@ -1,0 +1,17 @@
+$ inty crates/inty-cli/tests/soundness/generalise-optional-callback.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected '{() => a | b}', found '(c) => d'
+   ╭─[ crates/inty-cli/tests/soundness/generalise-optional-callback.js:4:6 ]
+   │
+ 4 │ call((x) => x.length);
+   │      ───────┬───────  
+   │             ╰───────── Type mismatch: expected '{() => a | b}', found '(c) => d'
+   │             │         
+   │             ╰───────── Found type: from parameter 'x' (position 0)
+   │ 
+   │ Note: Cannot unify expected '{() => a | b}' with found '(c) => d'
+───╯
+
