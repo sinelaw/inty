@@ -51,6 +51,12 @@ use std::sync::Arc;
 /// `state.rs::generalize` does today.
 pub type Level = u32;
 
+/// The level of what a scheme quantifies (OCaml's `generic_level`): its
+/// quantified variables, and every binding that reaches one. Deeper than
+/// any generalisation, never lowered; instantiating a scheme copies
+/// exactly the part of its type at this level and shares the rest.
+pub const GENERIC_LEVEL: Level = Level::MAX;
+
 /// State of a single variable cell in [`VarTable`].
 #[derive(Clone, Debug)]
 pub enum Resolution {
@@ -524,6 +530,36 @@ impl VarTable {
     /// generalised.
     pub fn presence_level(&self, id: PVarId) -> Level {
         self.presence_levels.get(id as usize).copied().unwrap_or(0)
+    }
+
+    /// Mark a root (free or bound) generic: quantified by a scheme, or a
+    /// binding reaching what one quantifies (see [`GENERIC_LEVEL`]). The
+    /// only write that raises a level; trail-logged as any.
+    pub fn mark_generic(&mut self, root: TVarId) {
+        let prev = self.cells[root as usize].clone();
+        let marked = match &prev {
+            Resolution::Unbound { rank, .. } => Resolution::Unbound {
+                level: GENERIC_LEVEL,
+                rank: *rank,
+            },
+            Resolution::Bound { ty, .. } => Resolution::Bound {
+                ty: ty.clone(),
+                level: GENERIC_LEVEL,
+            },
+            Resolution::Link(_) => panic!("mark_generic: {root} is not a root"),
+        };
+        self.trail.push(Undo::Cell(root, prev));
+        self.cells[root as usize] = marked;
+    }
+
+    /// Mark presence variable `id` generic (quantified by a scheme).
+    pub fn mark_presence_generic(&mut self, id: PVarId) {
+        self.note_presence(id);
+        let own = self.presence_levels[id as usize];
+        if own != GENERIC_LEVEL {
+            self.trail.push(Undo::Presence(id, own));
+            self.presence_levels[id as usize] = GENERIC_LEVEL;
+        }
     }
 
     /// Lower presence variable `id`'s level to `level` if it is deeper.

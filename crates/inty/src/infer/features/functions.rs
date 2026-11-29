@@ -2293,8 +2293,11 @@ impl InferState {
                 }
             }
         }
+        // Each member's binding, once generalised: bound after the group
+        // is (see below).
+        let mut members = Vec::new();
         for round in 0..2 {
-            hoisted = outer.clone();
+            members.clear();
             let mut left_by_all = vec![true; pending.len()];
             let mut schemes_vars: Vec<Vec<TVarName>> = Vec::new();
             for stmt in group {
@@ -2336,14 +2339,7 @@ impl InferState {
                     }
                     self.record_decl_scheme(hoisted_name_span(stmt, name, span), scheme.clone());
                     let key_span = hoisted_key_span(stmt).expect("a hoisted function");
-                    hoisted = self.rebind(
-                        &hoisted,
-                        key,
-                        key_span,
-                        name,
-                        scheme,
-                        hoisted_mutability(stmt),
-                    )?;
+                    members.push((key, key_span, name, scheme, hoisted_mutability(stmt)));
                 }
             }
             self.pending_constraints = pending
@@ -2364,6 +2360,18 @@ impl InferState {
                 break;
             }
             group_vars = all;
+        }
+        // Each member's scheme is its own once all are generalised (each
+        // was generalised with the group's variables as the others left
+        // them): instantiating one copies what it quantifies. Then the
+        // members are bound (which lowers what each scheme shares with the
+        // environment, not what it quantifies).
+        hoisted = outer;
+        for (_, _, _, scheme, _) in &members {
+            self.mark_scheme_generic(scheme);
+        }
+        for (key, key_span, name, scheme, mutability) in members {
+            hoisted = self.rebind(&hoisted, key, key_span, name, scheme, mutability)?;
         }
 
         Ok(hoisted)

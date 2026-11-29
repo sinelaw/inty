@@ -25,7 +25,7 @@
 //! speculative unification rolled back restores them too.
 
 use super::state::InferState;
-use super::var_table::{Level, VarTable};
+use super::var_table::{Level, VarTable, GENERIC_LEVEL};
 use crate::types::subst::Subst;
 use crate::types::{PVarName, Presence, RowTail, TVarName, Type, TypeDef, TypeId, TypeScheme};
 use std::collections::{HashMap, HashSet};
@@ -69,6 +69,11 @@ struct Lowering<'s> {
     work: Vec<(Work<'s>, Arc<Bound>)>,
     /// The bindings gone through without being lowered (see `var`).
     visited: HashSet<crate::types::TVarId>,
+    /// Whether what is lowered is now live (bound into a variable, or
+    /// held by an environment): it must reach nothing generic, which is
+    /// a scheme's own (checked in debug builds). A scheme's own type, or
+    /// what a rule at a generalisation lowers, may.
+    live: bool,
 }
 
 enum Work<'s> {
@@ -93,6 +98,17 @@ impl<'s> Lowering<'s> {
         let Some(root) = self.table.find_if_present(v.id()) else {
             return;
         };
+        // What a scheme quantifies is never lowered: it is no one's but
+        // the scheme's, and instantiating the scheme copies it. Something
+        // live holding it would be a scheme's type used without being
+        // instantiated.
+        if self.table.root_level(root) == GENERIC_LEVEL {
+            debug_assert!(
+                !self.live,
+                "{v:?} is a scheme's own (generic), and a live type reaches it"
+            );
+            return;
+        }
         if bound.vars.contains(&root) {
             // Left alone; but a parameter can be bound (a class's
             // receiver tail), and what its binding reaches is the body's
@@ -139,7 +155,9 @@ impl<'s> Lowering<'s> {
             }
         }
         if let Presence::Var(v) = self.subst.resolve_presence(p) {
-            self.table.lower_presence(v.id(), self.level);
+            if self.table.presence_level(v.id()) != GENERIC_LEVEL {
+                self.table.lower_presence(v.id(), self.level);
+            }
         }
     }
 
@@ -366,7 +384,14 @@ impl InferState {
     /// Lower every free variable `ty` reaches (through bindings, and the
     /// bodies of the named types it mentions) to `level`, if deeper.
     pub(crate) fn lower_levels(&mut self, ty: &Type, level: Level) {
-        self.lower_levels_bound(ty, level, Bound::default());
+        self.lower_levels_bound(ty, level, Bound::default(), true);
+    }
+
+    /// [`Self::lower_levels`] for what a rule at a generalisation fixes
+    /// (a functional dependency, a pending `async` return): what a scheme
+    /// already quantifies is left as it is.
+    pub(crate) fn lower_fixed_levels(&mut self, ty: &Type, level: Level) {
+        self.lower_levels_bound(ty, level, Bound::default(), false);
     }
 
     /// [`Self::lower_levels`] of what a scheme's type reaches besides its
@@ -380,10 +405,10 @@ impl InferState {
             pvars: scheme.pvars.iter().cloned().collect(),
             through_bindings: false,
         };
-        self.lower_levels_bound(&scheme.body.ty, level, bound);
+        self.lower_levels_bound(&scheme.body.ty, level, bound, false);
     }
 
-    fn lower_levels_bound(&mut self, ty: &Type, level: Level, bound: Bound) {
+    fn lower_levels_bound(&mut self, ty: &Type, level: Level, bound: Bound, live: bool) {
         let mut walk = Lowering {
             table: &mut self.var_table,
             subst: &self.main_subst,
@@ -392,6 +417,7 @@ impl InferState {
             level,
             work: Vec::new(),
             visited: HashSet::new(),
+            live,
         };
         walk.ty(ty, &Arc::new(bound));
         walk.run();
@@ -401,7 +427,9 @@ impl InferState {
     /// resolves to) to `level`, if deeper.
     pub(crate) fn lower_presence_level(&mut self, p: &PVarName, level: Level) {
         if let Presence::Var(v) = self.main_subst.resolve_presence(&Presence::Var(p.clone())) {
-            self.var_table.lower_presence(v.id(), level);
+            if self.var_table.presence_level(v.id()) != GENERIC_LEVEL {
+                self.var_table.lower_presence(v.id(), level);
+            }
         }
     }
 
@@ -442,6 +470,7 @@ impl InferState {
             level,
             work: Vec::new(),
             visited: HashSet::new(),
+            live: true,
         };
         walk.work.push((Work::Body(&def.body), Arc::new(bound)));
         walk.run();
@@ -489,11 +518,19 @@ impl InferState {
             for (c, rs) in self.pending_constraints.iter().zip(reaches.iter()) {
                 for r in super::state::fd_determined(c.pred.class, rs, |v| self.fixed_at(v, level))
                 {
-                    lower_vars.extend(r.vars.iter().filter(|v| !self.fixed_at(v, level)).cloned());
+                    // (What a scheme already quantifies, a peer's in a
+                    // group, is the scheme's, and isn't lowered.)
+                    let lowered = |l: Level| l > level && l != GENERIC_LEVEL;
+                    lower_vars.extend(
+                        r.vars
+                            .iter()
+                            .filter(|v| self.var_level(v).is_some_and(lowered))
+                            .cloned(),
+                    );
                     lower_pvars.extend(
                         r.pvars
                             .iter()
-                            .filter(|p| self.presence_var_level(p).is_some_and(|l| l > level))
+                            .filter(|p| self.presence_var_level(p).is_some_and(lowered))
                             .cloned(),
                     );
                 }
@@ -502,7 +539,7 @@ impl InferState {
                 break;
             }
             for v in lower_vars {
-                self.lower_levels(&Type::Var(v), level);
+                self.lower_fixed_levels(&Type::Var(v), level);
             }
             for p in lower_pvars {
                 self.lower_presence_level(&p, level);
@@ -524,7 +561,10 @@ impl InferState {
     ) {
         let level = self.level();
         for v in fixed {
-            if self.main_subst.contains(v) {
+            // A scheme's quantified variable: the rule reaches it through
+            // a binding the scheme's type holds (where writing it out cut
+            // a cycle), which instantiating the scheme copies.
+            if self.main_subst.contains(v) || self.var_level(v) == Some(GENERIC_LEVEL) {
                 continue;
             }
             assert!(
@@ -534,7 +574,7 @@ impl InferState {
             );
         }
         for p in fixed_pvars {
-            if let Some(l) = self.presence_var_level(p) {
+            if let Some(l) = self.presence_var_level(p).filter(|&l| l != GENERIC_LEVEL) {
                 assert!(
                     l <= level,
                     "{what} fixes presence {p:?}, at level {l}, deeper than the \
