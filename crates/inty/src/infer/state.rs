@@ -689,14 +689,14 @@ impl Default for InferState {
     }
 }
 
-/// The largest type (in nodes, written out) a module's export is written
-/// out at, at the module's end (`load_module`): a type that nests types
-/// mentioning each other many times (an element whose fields mention the
-/// element it was appended to, and so on) is exponentially larger written
-/// out than the substitution it is in. A larger export is left as the
-/// substitution holds it, which its importers read it through. (Nothing
-/// generalised is written out: a scheme's type and a class's body are
-/// graphs.)
+/// The largest type (in nodes, written out) a checked module's binding
+/// is written out at for a reader without the state (`check_module`, for
+/// declarations): a type that nests types mentioning each other many
+/// times (an element whose fields mention the element it was appended
+/// to, and so on) is exponentially larger written out than the
+/// substitution it is in. A larger one is left as the substitution holds
+/// it. (Checking writes nothing out: a scheme's type, a class's body and
+/// a module's exports are graphs.)
 pub(crate) const MAX_WRITTEN_OUT: usize = 200_000;
 
 impl InferState {
@@ -2254,6 +2254,37 @@ impl InferState {
         if self.main_subst.flattened_size(&ty_var, PROBE_CAP) >= PROBE_CAP {
             return;
         }
+        // Nor one holding a module namespace: `flatten` (which the size
+        // counts) leaves it as it is, but both sides write its exports'
+        // schemes out, graphs as any scheme's.
+        fn holds_module(ty: &Type) -> bool {
+            match ty {
+                Type::Module(_) => true,
+                Type::Row(row) => {
+                    row.props.values().any(|e| holds_module(&e.ty))
+                        || matches!(&row.tail, RowTail::Recursive(_, args) if args.iter().any(holds_module))
+                }
+                Type::Func {
+                    this_type,
+                    params,
+                    ret,
+                } => {
+                    this_type.as_deref().is_some_and(holds_module)
+                        || params.iter().any(|p| holds_module(&p.ty))
+                        || holds_module(ret)
+                }
+                Type::Array(t) | Type::Maybe(_, t) | Type::Promise(t) | Type::Map(t) => {
+                    holds_module(t)
+                }
+                Type::Tuple(ts) | Type::Union(ts) | Type::Named(_, ts) => {
+                    ts.iter().any(holds_module)
+                }
+                _ => false,
+            }
+        }
+        if holds_module(&self.main_subst.flatten(&ty_var)) {
+            return;
+        }
         let via_subst = self.main_subst.apply(&ty_var);
         let via_zonk = super::zonk::zonk(&mut self.var_table, &self.main_subst, &ty_var);
         // If either side reached a non-Var (a structured type), the
@@ -3782,17 +3813,14 @@ impl InferState {
             Type::Literal(_) => false,
             Type::Union(members) => members.iter().any(|m| self.occurs_in_impl(var, m, seen)),
 
-            Type::Module(_) => {
-                // A module's exports are schemes; the occurs check looks
-                // at free variables of each scheme (i.e. those not bound
-                // by the scheme's quantifier).
-                let Type::Module(m) = self.apply_subst(ty) else {
-                    unreachable!("a module stays one")
-                };
-                m.exports
-                    .values()
-                    .any(|scheme| scheme.free_vars().contains(&TVarName::Flex(var)))
-            }
+            // A module's exports are schemes: their free variables, less
+            // what each quantifies (`module_free`), through their bindings
+            // as any variable's.
+            Type::Module(_) => self
+                .module_free(ty)
+                .0
+                .iter()
+                .any(|v| self.occurs_in_impl(var, &Type::Var(v.clone()), seen)),
         }
     }
 

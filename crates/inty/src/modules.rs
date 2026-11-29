@@ -441,7 +441,9 @@ fn error_scheme() -> TypeScheme {
 ///
 /// This is the public entry point downstream consumers use when they
 /// need both halves of a checked module (typically to render a `.d.js`
-/// declarations file via [`crate::declarations::emit_declarations`]).
+/// declarations file via [`crate::declarations::emit_declarations`]),
+/// so its schemes are written out (`written_out`), not graphs through
+/// the state's substitution as importers read them.
 /// Equivalent to the internal `load_module` but exposed and not gated
 /// on a caller-supplied cycle-detection set — top-level callers always
 /// start from an empty `visiting` set.
@@ -451,13 +453,40 @@ pub fn check_module(
     path: &Path,
 ) -> Result<(TypeEnv, ExportTable), IntyError> {
     let mut visiting = HashSet::new();
-    load_module(state, starting_env, path, &mut visiting, false)
+    let (module_env, exports) = load_module(state, starting_env, path, &mut visiting, false)?;
+    let module_env = module_env.map_schemes(|s| written_out(state, s));
+    // A re-export's scheme is its target module's, as importers read it.
+    let exports = exports
+        .into_iter()
+        .map(|e| ExportEntry {
+            binding: match e.binding {
+                ExportBinding::Inline(s) => ExportBinding::Inline(written_out(state, &s)),
+                local => local,
+            },
+            ..e
+        })
+        .collect();
+    Ok((module_env, exports))
+}
+
+/// `scheme` written out through the substitution, for a reader without
+/// the state (declarations: `check_module`). One larger written out than
+/// `MAX_WRITTEN_OUT` nodes (holding element trees, exponentially larger
+/// as a tree than the substitution holds it) stays as it is. Checking
+/// never writes a type out: this is only for what is printed.
+fn written_out(state: &InferState, scheme: &TypeScheme) -> TypeScheme {
+    if scheme.body.ty.free_vars().is_empty() || state.too_large_to_write_out(&scheme.body.ty) {
+        scheme.clone()
+    } else {
+        state.flatten_scheme(scheme)
+    }
 }
 
 /// Check `path` as one of several entry modules of a run (`inty a.js
 /// b.js`): like [`check_module`], but a module already checked this run —
 /// as another entry, or imported by one — isn't checked again (`Ok(None)`),
-/// and one checked now is reused by later importers.
+/// and one checked now is reused by later importers. Its schemes are as
+/// importers read them: graphs, read through `state`'s substitution.
 pub fn check_entry(
     state: &mut InferState,
     starting_env: TypeEnv,
@@ -676,23 +705,13 @@ fn load_module(
             .module_timings
             .push((path.display().to_string(), started.elapsed()));
     }
-    // Through the substitution: a binding's type can be a variable the end
-    // of inference decided, and
-    // what reads the environment next (declarations, importers) has no
-    // substitution to apply.
-    //
-    // A type too large to write out (one holding element trees, which
-    // mention each other in many places, is exponentially larger as a
-    // tree than the substitution holds it) stays as it is: the importers,
-    // checked with this same state, read it through the substitution, as
-    // they read any type; a printer bounds what it writes.
-    let module_env = module_env.map_schemes(|s| {
-        if s.body.ty.free_vars().is_empty() || state.too_large_to_write_out(&s.body.ty) {
-            s.clone()
-        } else {
-            state.flatten_scheme(s)
-        }
-    });
+    // The environment stays as the substitution holds it, a graph, as
+    // any scheme is while checking: the importers, checked with this same
+    // state, read it through the substitution (and copy what each export
+    // quantifies at each use). Writing it out, which a type holding
+    // element trees (they mention each other in many places) makes
+    // exponentially larger, is left to what reads it without the state:
+    // `check_module`'s callers (`written_out`).
 
     let exports = compute_export_table(state, &starting_env, &program, &base_dir, visiting)?;
 
@@ -1042,6 +1061,92 @@ mod tests {
         match state.take_errors().into_iter().next() {
             Some(e) => Err(e),
             None => Ok(()),
+        }
+    }
+
+    /// A module exporting `mk`, whose result nests `{x, y}` 24 deep over
+    /// one `{v}`, each level through `pair`'s parameter: written out,
+    /// 2^24 copies of `{v}` (far over `MAX_WRITTEN_OUT`); as the
+    /// substitution holds it, a few cells a level. And `cell`, a
+    /// monomorphic array whose element type its importers decide.
+    fn write_large_exports(dir: &Path) {
+        let mut lib = String::from(
+            "function pair(a) { return { x: a, y: a }; }\n\
+             export function mk(v) {\n  const a0 = { v: v };\n",
+        );
+        for i in 1..=24 {
+            lib.push_str(&format!("  const a{i} = pair(a{p});\n", p = i - 1));
+        }
+        lib.push_str("  return a24;\n}\nexport const cell = [];\n");
+        write_file(dir, "big.js", &lib);
+    }
+
+    fn deep_v() -> String {
+        format!("{}v", "x.".repeat(24))
+    }
+
+    #[test]
+    fn an_export_too_large_to_write_out_is_polymorphic_by_name_and_namespace() {
+        let dir = tempdir();
+        write_large_exports(dir.path());
+        let v = deep_v();
+        let accepted = [
+            format!("import {{ mk }} from \"./big.js\"; mk(1).{v}.toFixed(0); mk(\"s\").{v}.length;"),
+            format!("import * as ns from \"./big.js\"; ns.mk(1).{v}.toFixed(0); ns.mk(\"s\").{v}.length;"),
+            // The namespace held by a generalised function: the export is
+            // still polymorphic, each access a copy of its own.
+            format!(
+                "import * as ns from \"./big.js\"; const get = () => ns; \
+                 get().mk(1).{v}.toFixed(0); get().mk(\"s\").{v}.length;"
+            ),
+        ];
+        for src in &accepted {
+            write_file(dir.path(), "main.js", src);
+            check(dir.path(), "main.js").unwrap_or_else(|e| panic!("should accept {src}: {e:?}"));
+        }
+        let rejected = [
+            format!("import {{ mk }} from \"./big.js\"; mk(\"s\").{v}.toFixed(0);"),
+            format!("import * as ns from \"./big.js\"; ns.mk(\"s\").{v}.toFixed(0);"),
+            format!(
+                "import * as ns from \"./big.js\"; const get = () => ns; \
+                 get().mk(\"s\").{v}.toFixed(0);"
+            ),
+        ];
+        for src in &rejected {
+            write_file(dir.path(), "main.js", src);
+            assert!(check(dir.path(), "main.js").is_err(), "should reject {src}");
+        }
+    }
+
+    #[test]
+    fn a_namespaces_monomorphic_export_is_decided_once() {
+        // `cell` is one array: what one use puts in, every use reads,
+        // however the namespace is reached (a generalised function
+        // holding it included).
+        let dir = tempdir();
+        write_large_exports(dir.path());
+        for (src, ok) in [
+            (
+                "import * as ns from \"./big.js\"; ns.cell.push(1); ns.cell[0].toFixed(0);",
+                true,
+            ),
+            (
+                "import * as ns from \"./big.js\"; ns.cell.push(1); ns.cell[0].length;",
+                false,
+            ),
+            (
+                "import * as ns from \"./big.js\"; const get = () => ns; \
+                 get().cell.push(1); get().cell[0].length;",
+                false,
+            ),
+            (
+                "import * as ns from \"./big.js\"; import { cell } from \"./big.js\"; \
+                 ns.cell.push(1); cell[0].length;",
+                false,
+            ),
+        ] {
+            write_file(dir.path(), "main.js", src);
+            assert_eq!(check(dir.path(), "main.js").is_ok(), ok, "{src}");
         }
     }
 

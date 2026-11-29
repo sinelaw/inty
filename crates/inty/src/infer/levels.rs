@@ -239,10 +239,17 @@ impl<'s> Lowering<'s> {
                 }
             }
             Type::Named(id, args) => self.named(*id, args, bound),
-            // A module's exports' free variables.
+            // A module's exports' free variables, less each export's own
+            // (generic: see `InferState::module_free`).
             Type::Module(_) => {
                 for v in ty.free_vars() {
-                    self.var(&v, bound);
+                    let generic = self
+                        .table
+                        .find_if_present(v.id())
+                        .is_some_and(|root| self.table.root_level(root) == GENERIC_LEVEL);
+                    if !generic {
+                        self.var(&v, bound);
+                    }
                 }
                 for p in ty.free_pvars() {
                     self.presence(&Presence::Var(p), bound);
@@ -304,6 +311,35 @@ impl GenFixed {
 }
 
 impl InferState {
+    /// A module namespace's free variables and presences, less each
+    /// export's own. Its exports are schemes, with bodies that are graphs
+    /// as any scheme's: what one quantifies (its generic part) is the
+    /// export's, copied by each access to it (`ns.f`), and nothing else
+    /// reaches it. (A namespace is bound by an import, at a module's top
+    /// level, so a generic variable in it is never an enclosing scheme's.)
+    pub(crate) fn module_free(&self, ty: &Type) -> (Vec<TVarName>, Vec<PVarName>) {
+        let vars = ty
+            .free_vars()
+            .into_iter()
+            .filter(|v| {
+                self.var_table
+                    .root_of(v.id())
+                    .is_none_or(|root| self.var_table.root_level(root) != GENERIC_LEVEL)
+            })
+            .collect();
+        let pvars = ty
+            .free_pvars()
+            .into_iter()
+            .filter(
+                |p| match self.main_subst.resolve_presence(&Presence::Var(p.clone())) {
+                    Presence::Var(q) => self.var_table.presence_level(q.id()) != GENERIC_LEVEL,
+                    _ => true,
+                },
+            )
+            .collect();
+        (vars, pvars)
+    }
+
     /// What `types` reach deeper than `level`: the free variables (and
     /// presences, and named types) a generalisation at `level` may
     /// quantify, found through bindings as a graph (a binding at `level`
@@ -377,9 +413,11 @@ impl InferState {
                             found.extend(params.iter().skip(args.len()).cloned());
                         }
                     }
+                    // Less each export's own (`module_free`).
                     Type::Module(_) => {
-                        found.extend(t.free_vars());
-                        for q in t.free_pvars() {
+                        let (vs, ps) = self.module_free(t);
+                        found.extend(vs);
+                        for q in ps {
                             if let Presence::Var(q) =
                                 self.main_subst.resolve_presence(&Presence::Var(q))
                             {
