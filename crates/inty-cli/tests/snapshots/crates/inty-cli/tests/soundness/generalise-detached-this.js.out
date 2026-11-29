@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/generalise-detached-this.js
+exit: 1
+--- stdout
+--- stderr
+Error: `g` is a method (it reads `this`), so calling it detached passes `this` = undefined
+   ╭─[ crates/inty-cli/tests/soundness/generalise-detached-this.js:5:1 ]
+   │
+ 5 │ g().toFixed(0);
+   │ ─┬─  
+   │  ╰─── `g` is a method (it reads `this`), so calling it detached passes `this` = undefined
+   │ 
+   │ Help: call it on its object (`o.m()`), or give it no `this`: an arrow function, or a function that doesn't mention `this`, can be called either way
+───╯

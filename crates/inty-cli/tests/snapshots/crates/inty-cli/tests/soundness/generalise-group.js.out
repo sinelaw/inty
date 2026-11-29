@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/generalise-group.js
+exit: 0
+--- stdout
+/** function count<a, b, d> where a has {length: b, slice: {(Number) => a | d}} => (a) => Number */
+function count(xs) {
+  return (xs.length === 0) ? 0 : 1 + rest(xs);
+}
+/** function rest<a, b, d> where a has {length: b, slice: {(Number) => a | d}} => (a) => Number */
+function rest(xs) {
+  return count(xs.slice(1));
+}
+count([1, 2]).toFixed(0);
+count(["a"]).toFixed(0);
+All checks passed: crates/inty-cli/tests/soundness/generalise-group.js (2 symbols) in <time>
+--- stderr

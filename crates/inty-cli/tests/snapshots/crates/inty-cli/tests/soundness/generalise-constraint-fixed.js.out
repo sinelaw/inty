@@ -1,0 +1,21 @@
+$ inty crates/inty-cli/tests/soundness/generalise-constraint-fixed.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'Number', found 'String'
+    ╭─[ crates/inty-cli/tests/soundness/generalise-constraint-fixed.js:10:1 ]
+    │
+ 10 │ f(["s"]).toFixed(0);
+    │ ┬  
+    │ ╰── Type mismatch: expected 'Number', found 'String'
+    │
+    ├─[ crates/inty-cli/tests/soundness/generalise-constraint-fixed.js:10:1 ]
+    │
+  5 │   const get = (k) => o[k];
+    │                      ──┬─  
+    │                        ╰─── required here, in the body of the function this uses
+    │ 
+    │ Note: Cannot unify expected 'Number' with found 'String'
+────╯
+

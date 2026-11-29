@@ -1,0 +1,17 @@
+$ inty crates/inty-cli/tests/soundness/generalise-let.js
+exit: 0
+--- stdout
+const id = (x) => {
+  return x;
+};
+const first = (a) => {
+  return (b) => {
+  return a;
+};
+};
+id(1).toFixed(0);
+id("a").toUpperCase();
+first(1)("b").toFixed(0);
+first("s")(2).toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generalise-let.js (2 symbols) in <time>
+--- stderr

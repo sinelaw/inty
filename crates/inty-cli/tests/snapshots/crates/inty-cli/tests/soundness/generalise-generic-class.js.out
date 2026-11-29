@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/generalise-generic-class.js
+exit: 0
+--- stdout
+class Box {
+  constructor(v) { this.v = v; }
+  get() { return this.v; }
+}
+new Box(1).v.toFixed(0);
+new Box("a").v.toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generalise-generic-class.js (1 symbol) in <time>
+--- stderr

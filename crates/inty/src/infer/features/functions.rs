@@ -2147,80 +2147,9 @@ impl InferState {
         group: &[Stmt],
     ) -> InferResult<TypeEnv> {
         let env = &self.hoisted_env(env);
-        // Each class of the group is its class's type from the start (as
-        // OCaml's recursive class definitions are): provisional, its body
-        // the instance being inferred, so a peer making an instance
-        // (`new View(…)` in `Pane`) has the class, not the record that
-        // branding would leave behind. A generic class is monomorphic in
-        // its group (its uses there are the one instance being
-        // inferred), and generalised after.
-        for stmt in group {
-            if let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) {
-                if self
-                    .class_instances
-                    .get(&(span.start, span.end))
-                    .map(String::as_str)
-                    == Some(name)
-                {
-                    self.provisional_class_type((span.start, span.end));
-                }
-            }
-        }
-        let mut hoisted = self.hoist_function_names(env, group)?;
-
-        // Pass 1: infer every body with the full hoisted env in scope, then
-        // unify each function's type with its hoisted variable. Bindings
-        // stay monomorphic here so peer references (still type variables at
-        // this point) get filled in as their own bodies are processed.
-        // Both `function f` and `export function f` participate; the
-        // helper function_decl_parts unifies the two shapes.
-        for stmt in group {
-            if let Some((name, params, body, type_annotation, return_type_ast, span)) =
-                function_decl_parts(stmt)
-            {
-                let key = self.key_of(hoisted_key_span(stmt).expect("a hoisted function"), name);
-                let hoisted_scheme = hoisted
-                    .lookup_key(&key)
-                    .expect("hoisted name must be in env")
-                    .scheme
-                    .clone();
-                // A polymorphic annotation: the body is checked against it.
-                if !hoisted_scheme.is_mono() {
-                    let ann_span = type_annotation
-                        .as_ref()
-                        .map(|a| Span::new(a.span.start, a.span.end))
-                        .unwrap_or(span);
-                    let ty = self.check_function_annotation(
-                        &hoisted,
-                        params,
-                        body,
-                        span,
-                        &hoisted_scheme,
-                        ann_span,
-                    )?;
-                    self.record_decl_type(hoisted_name_span(stmt, name, span), ty);
-                    continue;
-                }
-                let func_var = hoisted_scheme.ty().clone();
-                let func_type = self.infer_function(
-                    &hoisted,
-                    Some(name),
-                    params,
-                    body,
-                    type_annotation,
-                    return_type_ast,
-                    hoisted_is_arrow(stmt),
-                    span,
-                )?;
-                self.unify(span, &func_var, &func_type)?;
-                // Key the recorded type by the *name* offset so the LSP
-                // resolver (which returns the name span for go-to-def)
-                // can look the type up directly. The exported form is
-                // prefixed with `export `, so the keyword offset
-                // accounts for that.
-                self.record_decl_type(hoisted_name_span(stmt, name, span), func_type);
-            }
-        }
+        // The group is inferred one level deeper than its bindings: what
+        // generalising them may quantify.
+        let mut hoisted = self.deeper(|this| this.infer_group_bodies(env, group))?;
 
         // Pass 2: every function in the group now has a fully resolved
         // monomorphic type sitting under its hoisted variable. Generalise
@@ -2234,7 +2163,6 @@ impl InferState {
         // a predicate the others need too (leaving `b` in `a ↔ b` with no
         // `Indexable` predicate at all). A predicate stays pending only if no
         // member took it.
-        self.simplify_has_props()?;
         let pending = self.pending_constraints.clone();
         let outer = hoisted.clone();
         // The variables every member is generalised over: those any
@@ -2282,6 +2210,18 @@ impl InferState {
                      type (a project's own element type) avoids this"
                 ),
             );
+            // Monomorphic, the members' types are the environment's: at
+            // its level.
+            let level = self.level();
+            for stmt in group {
+                if let Some((name, ..)) = function_decl_parts(stmt) {
+                    let key =
+                        self.key_of(hoisted_key_span(stmt).expect("a hoisted function"), name);
+                    if let Some(scheme) = hoisted.lookup_key(&key).map(|b| b.scheme.clone()) {
+                        self.lower_scheme_levels(&scheme, level);
+                    }
+                }
+            }
             return Ok(hoisted);
         }
         // The group's classes are branded before any member is
@@ -2338,6 +2278,8 @@ impl InferState {
             if let Some(def) = self.named_types.get_mut(&id) {
                 def.body = body.clone();
             }
+            // (Its variables at its level, as any body's.)
+            self.lower_named_body(id, None);
             if let Some(alias) = self.type_aliases.get_mut(name) {
                 if alias.nominal_id == Some(id) {
                     alias.body = body;
@@ -2417,6 +2359,89 @@ impl InferState {
             group_vars = all;
         }
 
+        Ok(hoisted)
+    }
+
+    /// Pass 1 of [`Self::infer_function_group`], one level deeper than
+    /// the group's bindings: every member's body inferred with the
+    /// group's names hoisted (each monomorphic, its type unified with its
+    /// body's), and the constraints generalising needs simplified.
+    fn infer_group_bodies(&mut self, env: &TypeEnv, group: &[Stmt]) -> InferResult<TypeEnv> {
+        // Each class of the group is its class's type from the start (as
+        // OCaml's recursive class definitions are): provisional, its body
+        // the instance being inferred, so a peer making an instance
+        // (`new View(…)` in `Pane`) has the class, not the record that
+        // branding would leave behind. A generic class is monomorphic in
+        // its group (its uses there are the one instance being
+        // inferred), and generalised after.
+        for stmt in group {
+            if let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) {
+                if self
+                    .class_instances
+                    .get(&(span.start, span.end))
+                    .map(String::as_str)
+                    == Some(name)
+                {
+                    self.provisional_class_type((span.start, span.end));
+                }
+            }
+        }
+        let hoisted = self.hoist_function_names(env, group)?;
+
+        // Pass 1: infer every body with the full hoisted env in scope, then
+        // unify each function's type with its hoisted variable. Bindings
+        // stay monomorphic here so peer references (still type variables at
+        // this point) get filled in as their own bodies are processed.
+        // Both `function f` and `export function f` participate; the
+        // helper function_decl_parts unifies the two shapes.
+        for stmt in group {
+            if let Some((name, params, body, type_annotation, return_type_ast, span)) =
+                function_decl_parts(stmt)
+            {
+                let key = self.key_of(hoisted_key_span(stmt).expect("a hoisted function"), name);
+                let hoisted_scheme = hoisted
+                    .lookup_key(&key)
+                    .expect("hoisted name must be in env")
+                    .scheme
+                    .clone();
+                // A polymorphic annotation: the body is checked against it.
+                if !hoisted_scheme.is_mono() {
+                    let ann_span = type_annotation
+                        .as_ref()
+                        .map(|a| Span::new(a.span.start, a.span.end))
+                        .unwrap_or(span);
+                    let ty = self.check_function_annotation(
+                        &hoisted,
+                        params,
+                        body,
+                        span,
+                        &hoisted_scheme,
+                        ann_span,
+                    )?;
+                    self.record_decl_type(hoisted_name_span(stmt, name, span), ty);
+                    continue;
+                }
+                let func_var = hoisted_scheme.ty().clone();
+                let func_type = self.infer_function(
+                    &hoisted,
+                    Some(name),
+                    params,
+                    body,
+                    type_annotation,
+                    return_type_ast,
+                    hoisted_is_arrow(stmt),
+                    span,
+                )?;
+                self.unify(span, &func_var, &func_type)?;
+                // Key the recorded type by the *name* offset so the LSP
+                // resolver (which returns the name span for go-to-def)
+                // can look the type up directly. The exported form is
+                // prefixed with `export `, so the keyword offset
+                // accounts for that.
+                self.record_decl_type(hoisted_name_span(stmt, name, span), func_type);
+            }
+        }
+        self.simplify_has_props()?;
         Ok(hoisted)
     }
 
@@ -2606,6 +2631,15 @@ impl InferState {
         // a method of `Pane`) are its one instance there: its parameters.
         if !brand_vars.is_empty() {
             self.class_params.insert(id, brand_vars.clone());
+            // Where the class was written without them (its provisional
+            // type), they are what it stands for: as fixed as what
+            // reached it (its level, lowered by anything shallower that
+            // came to hold it).
+            if let Some(level) = self.var_table.named_level(id) {
+                for v in &brand_vars {
+                    self.lower_levels(&Type::Var(v.clone()), level);
+                }
+            }
         }
         let body = self.complete_class_args(&body);
         self.register_named_type(TypeDef::nominal(
@@ -2730,21 +2764,27 @@ impl InferState {
             return Ok(None);
         }
         let annotation_span = Span::new(annotation.span.start, annotation.span.end);
-        let parsed = parse_type_annotation_with_preds(
-            &annotation.content,
-            annotation_span,
-            annotation.content_start,
-            self.next_var_id(),
-            self.next_pvar_id(),
-            &self.type_aliases,
-        );
-        let Some((ann_ty, var_map, next_pvar, preds)) = self.annotation_or_report(parsed) else {
+        // Its variables are one level deeper than the function's binding,
+        // as an initialiser's are (`infer_stmt_var`).
+        let parsed = self.deeper(|this| {
+            let parsed = parse_type_annotation_with_preds(
+                &annotation.content,
+                annotation_span,
+                annotation.content_start,
+                this.next_var_id(),
+                this.next_pvar_id(),
+                &this.type_aliases,
+            );
+            let (ann_ty, var_map, next_pvar, preds) = this.annotation_or_report(parsed)?;
+            this.bump_pvar_id_to(next_pvar);
+            if let Some(&max) = var_map.values().max() {
+                this.bump_var_id_to(max + 1);
+            }
+            Some((ann_ty, var_map, preds))
+        });
+        let Some((ann_ty, var_map, preds)) = parsed else {
             return Ok(None);
         };
-        self.bump_pvar_id_to(next_pvar);
-        if let Some(&max) = var_map.values().max() {
-            self.bump_var_id_to(max + 1);
-        }
         if var_map.is_empty() || !preds.is_empty() {
             return Ok(None);
         }
@@ -2844,8 +2884,9 @@ impl InferState {
             self.function_annotation_scheme(env, name, type_annotation, return_type_ast, span)?
         {
             let pre_env = self.rebind(env, key, span, name, scheme.clone(), Mutability::Mutable)?;
-            let ty =
-                self.check_function_annotation(&pre_env, params, body, span, &scheme, ann_span)?;
+            let ty = self.deeper(|this| {
+                this.check_function_annotation(&pre_env, params, body, span, &scheme, ann_span)
+            })?;
             let name_span = crate::ast::function_name_span(name_span, span, name);
             self.record_decl_type(name_span, ty);
             self.record_decl_scheme(name_span, scheme.clone());
@@ -2854,45 +2895,49 @@ impl InferState {
                 self.bind(env, span, name, scheme, Mutability::Mutable)?,
             ));
         }
-        let func_var = match env.lookup_key(&key) {
-            Some(b) if b.scheme.is_mono() => b.scheme.ty().clone(),
-            _ => self.fresh_type_var(),
-        };
-        let pre_env = self.rebind(
-            env,
-            key.clone(),
-            span,
-            name,
-            TypeScheme::mono(func_var.clone()),
-            Mutability::Mutable,
-        )?;
-
-        // Infer the function type
-        let func_type = self.infer_function(
-            &pre_env,
-            Some(name),
-            params,
-            body,
-            type_annotation,
-            return_type_ast,
-            false,
-            span,
-        )?;
-
-        // Unify pre-bound type with inferred type
-        self.unify(span, &func_var, &func_type)?;
-
-        // Record the type at the *name* offset (not the `function`
-        // keyword) so LSP go-to-def → hover lookups line up.
+        // The function is inferred one level deeper than its binding.
         let name_span = crate::ast::function_name_span(name_span, span, name);
-        self.record_decl_type(name_span, func_type.clone());
+        let func_type = self.deeper(|this| -> InferResult<Type> {
+            let func_var = match env.lookup_key(&key) {
+                Some(b) if b.scheme.is_mono() => b.scheme.ty().clone(),
+                _ => this.fresh_type_var(),
+            };
+            let pre_env = this.rebind(
+                env,
+                key.clone(),
+                span,
+                name,
+                TypeScheme::mono(func_var.clone()),
+                Mutability::Mutable,
+            )?;
+
+            // Infer the function type
+            let func_type = this.infer_function(
+                &pre_env,
+                Some(name),
+                params,
+                body,
+                type_annotation,
+                return_type_ast,
+                false,
+                span,
+            )?;
+
+            // Unify pre-bound type with inferred type
+            this.unify(span, &func_var, &func_type)?;
+
+            // Record the type at the *name* offset (not the `function`
+            // keyword) so LSP go-to-def → hover lookups line up.
+            this.record_decl_type(name_span, func_type.clone());
+            this.simplify_has_props()?;
+            Ok(func_type)
+        })?;
 
         // Generalize the function type. The enclosing scope may have
         // pre-bound `name` to the placeholder `func_var` (now unified with
         // the function's own type), which must not count as the
         // environment fixing the function's variables.
         let env_free = env.remove_key(&key).free();
-        self.simplify_has_props()?;
         let scheme = self.generalize(&env_free, &func_type);
         self.record_decl_scheme(name_span, scheme.clone());
 

@@ -498,139 +498,28 @@ impl InferState {
             // Check if this is a declaration (no init, with type annotation)
             let is_declaration =
                 decl.init.is_none() && (decl.type_annotation.is_some() || decl.type_ast.is_some());
-            // Whether the annotation quantifies type variables and says no
-            // constraints on them (`/** const id: <a>(a) => a */`): its
-            // initialiser is checked with them rigid.
-            let mut polymorphic_annotation = false;
+            // The annotation's variables, and everything the initialiser's
+            // inference makes, are one level deeper than the binding: what
+            // generalising the binding may quantify.
+            let (annotated_type, polymorphic_annotation) =
+                self.deeper(|this| this.declarator_annotation(env, decl))?;
 
-            // Parse the annotation up-front (if any) so we can use it
-            // as the *expected* type when checking the initialiser
-            // bidirectionally — that's how an object-literal RHS can
-            // keep its singleton field types when the annotation
-            // pins them.
-            //
-            // A Python variable annotation (`x: int = …`) arrives as the
-            // shared TypeAst IR; the JS/`.d.js` string form is parsed by
-            // `type_parser`. A declarator carries at most one.
-            let annotated_type: Option<(Type, Span)> = if let Some(type_ast) = &decl.type_ast {
-                Some((
-                    self.lower_type_ast_in_env_with_span(type_ast, env, decl.span),
-                    decl.span,
-                ))
-            } else if let Some(annotation) = decl
-                .type_annotation
-                .as_ref()
-                .filter(|a| a.kind == AnnotationKind::Class)
-            {
-                let annotation_span = Span::new(annotation.span.start, annotation.span.end);
-                let ty = self.class_annotation_type(env, &annotation.content, annotation_span)?;
-                let ty = self.declared_callbacks_detached(&ty);
-                Some((ty, annotation_span))
-            } else if let Some((annotation_span, (ann_ty, var_map, next_pvar, preds))) =
-                decl.type_annotation.as_ref().and_then(|annotation| {
-                    let annotation_span = Span::new(annotation.span.start, annotation.span.end);
-                    let parsed = parse_type_annotation_with_preds(
-                        &annotation.content,
-                        annotation_span,
-                        annotation.content_start,
-                        self.next_var_id(),
-                        self.next_pvar_id(),
-                        &self.type_aliases,
-                    );
-                    self.annotation_or_report(parsed)
-                        .map(|parsed| (annotation_span, parsed))
-                })
-            {
-                self.bump_pvar_id_to(next_pvar);
-                if let Some(&max) = var_map.values().max() {
-                    self.bump_var_id_to(max + 1);
-                }
-                polymorphic_annotation = !var_map.is_empty() && preds.is_empty();
-                // `<a> where Plus a => …`: the declared scheme's constraints,
-                // taken into it when the binding is generalised.
-                for pred in preds {
-                    self.add_constraint(pred, annotation_span);
-                }
-                // Checked against an initialiser, a function type says
-                // what `this` it is called with; a declaration keeps its.
-                let ann_ty = if decl.init.is_some() {
-                    crate::infer::lower::annotation_this(&ann_ty, &Type::ArrowThis)
-                } else {
-                    self.declared_callbacks_detached(&ann_ty)
-                };
-                Some((ann_ty, annotation_span))
-            } else {
-                None
-            };
-
-            // A polymorphic annotation's scheme, which the binding gets.
+            // A polymorphic annotation's scheme, which the binding gets (found
+            // at the binding's level: it generalises the annotation).
             let annotated_scheme = match (&decl.init, &annotated_type) {
                 (Some(init), Some((ann_ty, ann_span))) if polymorphic_annotation => self
                     .check_polymorphic_annotation(&new_env, kind, decl, init, ann_ty, *ann_span)?,
                 _ => None,
             };
-            let var_type = match (&decl.init, &annotated_type) {
-                (Some(_), Some((ann_ty, _))) if annotated_scheme.is_some() => ann_ty.clone(),
-                (Some(init), Some((ann_ty, _))) => {
-                    // Bidirectional check: pushes the annotation into
-                    // the initialiser so e.g. an object literal's
-                    // primitive fields keep their singleton types
-                    // when the annotation asks for them.
-                    self.check_expr(&new_env, init, ann_ty)?
-                }
-                (Some(init), None) => self.infer_expr(&new_env, init)?,
-                (None, _) => self.fresh_type_var(),
-            };
-
-            // If there was an annotation, the annotation governs the
-            // resulting type. Otherwise apply fresh-literal widening:
-            // `var k = "circle"` becomes `k : String`, not
-            // `k : "circle"`. The annotation is the escape hatch when
-            // the user wants to keep the singleton type.
-            let var_type = if let Some((ann_ty, ann_span)) = annotated_type {
-                // The check_expr above already enforced the
-                // subsumption when an init was present; for
-                // declaration-only forms we still need a sanity
-                // subsume against the fresh var (no-op here, but
-                // keeps the same diagnostic flow).
-                if decl.init.is_none() {
-                    self.subsume(ann_span, &var_type, &ann_ty)?;
-                }
-                // Its head only: what is inside is read through the
-                // substitution, and resolving a declaration's type whole
-                // (a document holding elements, events holding elements,
-                // …) writes it out as a tree.
-                self.zonk_head(&ann_ty)
-            } else {
-                self.widen(decl.span, &var_type)
-            };
-
-            // Record the type for this declaration
-            self.record_decl_type(decl.span, var_type.clone());
-
-            // Determine if we should generalize:
-            // 1. Declarations (no init, with type annotation) are always
-            //    generalized because they represent external bindings whose
-            //    polytype is explicitly stated. Writes through annotated
-            //    polymorphic record fields are then subsumption-checked at
-            //    the assignment site (see `infer_assign`).
-            // 2. Definitions with syntactic-value initializers are generalized
-            //    EXCEPT for mutable container literals (arrays, object
-            //    literals), regardless of var/let/const. Container fields and
-            //    elements can be mutated via aliasing — e.g.
-            //    `var alias = c; alias.f = ...` writes through to `c` — so
-            //    giving them a polytype lets writes silently violate the
-            //    polymorphism. Polymorphic record/array storage must be
-            //    opted in via an explicit type annotation (case 1).
-            // 3. A `let` or `var` that is written after its initialiser is
-            //    never generalized: an assignment unifies with its one
-            //    type. (Generalizing it would leave each assignment to be
-            //    checked at least as polymorphic as the initialiser, which
-            //    no typing rule can state: the rules could always pick a
-            //    less general type for the binding.)
-            if is_declaration || decl.init.as_ref().is_some_and(is_syntactic_value) {
-                self.simplify_has_props()?;
-            }
+            let var_type = self.deeper(|this| {
+                this.declarator_type(
+                    &new_env,
+                    decl,
+                    is_declaration,
+                    annotated_type,
+                    annotated_scheme.is_some(),
+                )
+            })?;
             let scheme = if let Some(scheme) = annotated_scheme {
                 scheme
             } else if is_declaration {
@@ -683,6 +572,157 @@ impl InferState {
         Ok((Type::Undefined, new_env))
     }
 
+    /// A declarator's annotation, parsed (`None` without one), and whether
+    /// it is polymorphic: it quantifies type variables and says no
+    /// constraints on them (`/** const id: <a>(a) => a */`), so its
+    /// initialiser is checked with them rigid.
+    fn declarator_annotation(
+        &mut self,
+        env: &TypeEnv,
+        decl: &VarDeclarator,
+    ) -> InferResult<(Option<(Type, Span)>, bool)> {
+        let mut polymorphic_annotation = false;
+
+        // Parse the annotation up-front (if any) so we can use it
+        // as the *expected* type when checking the initialiser
+        // bidirectionally — that's how an object-literal RHS can
+        // keep its singleton field types when the annotation
+        // pins them.
+        //
+        // A Python variable annotation (`x: int = …`) arrives as the
+        // shared TypeAst IR; the JS/`.d.js` string form is parsed by
+        // `type_parser`. A declarator carries at most one.
+        let annotated_type: Option<(Type, Span)> = if let Some(type_ast) = &decl.type_ast {
+            Some((
+                self.lower_type_ast_in_env_with_span(type_ast, env, decl.span),
+                decl.span,
+            ))
+        } else if let Some(annotation) = decl
+            .type_annotation
+            .as_ref()
+            .filter(|a| a.kind == AnnotationKind::Class)
+        {
+            let annotation_span = Span::new(annotation.span.start, annotation.span.end);
+            let ty = self.class_annotation_type(env, &annotation.content, annotation_span)?;
+            let ty = self.declared_callbacks_detached(&ty);
+            Some((ty, annotation_span))
+        } else if let Some((annotation_span, (ann_ty, var_map, next_pvar, preds))) =
+            decl.type_annotation.as_ref().and_then(|annotation| {
+                let annotation_span = Span::new(annotation.span.start, annotation.span.end);
+                let parsed = parse_type_annotation_with_preds(
+                    &annotation.content,
+                    annotation_span,
+                    annotation.content_start,
+                    self.next_var_id(),
+                    self.next_pvar_id(),
+                    &self.type_aliases,
+                );
+                self.annotation_or_report(parsed)
+                    .map(|parsed| (annotation_span, parsed))
+            })
+        {
+            self.bump_pvar_id_to(next_pvar);
+            if let Some(&max) = var_map.values().max() {
+                self.bump_var_id_to(max + 1);
+            }
+            polymorphic_annotation = !var_map.is_empty() && preds.is_empty();
+            // `<a> where Plus a => …`: the declared scheme's constraints,
+            // taken into it when the binding is generalised.
+            for pred in preds {
+                self.add_constraint(pred, annotation_span);
+            }
+            // Checked against an initialiser, a function type says
+            // what `this` it is called with; a declaration keeps its.
+            let ann_ty = if decl.init.is_some() {
+                crate::infer::lower::annotation_this(&ann_ty, &Type::ArrowThis)
+            } else {
+                self.declared_callbacks_detached(&ann_ty)
+            };
+            Some((ann_ty, annotation_span))
+        } else {
+            None
+        };
+        Ok((annotated_type, polymorphic_annotation))
+    }
+
+    /// A declarator's type, at the binding's level plus one (see
+    /// `infer_stmt_var`): its initialiser's, checked against its
+    /// annotation (`annotated_type`) if it has one, or its annotation's
+    /// when that is `polymorphic` (checked already). Recorded for the
+    /// declaration; with the constraints a generalisation needs simplified.
+    fn declarator_type(
+        &mut self,
+        env: &TypeEnv,
+        decl: &VarDeclarator,
+        is_declaration: bool,
+        annotated_type: Option<(Type, Span)>,
+        polymorphic: bool,
+    ) -> InferResult<Type> {
+        let var_type = match (&decl.init, &annotated_type) {
+            (Some(_), Some((ann_ty, _))) if polymorphic => ann_ty.clone(),
+            (Some(init), Some((ann_ty, _))) => {
+                // Bidirectional check: pushes the annotation into
+                // the initialiser so e.g. an object literal's
+                // primitive fields keep their singleton types
+                // when the annotation asks for them.
+                self.check_expr(env, init, ann_ty)?
+            }
+            (Some(init), None) => self.infer_expr(env, init)?,
+            (None, _) => self.fresh_type_var(),
+        };
+
+        // If there was an annotation, the annotation governs the
+        // resulting type. Otherwise apply fresh-literal widening:
+        // `var k = "circle"` becomes `k : String`, not
+        // `k : "circle"`. The annotation is the escape hatch when
+        // the user wants to keep the singleton type.
+        let var_type = if let Some((ann_ty, ann_span)) = annotated_type {
+            // The check_expr above already enforced the
+            // subsumption when an init was present; for
+            // declaration-only forms we still need a sanity
+            // subsume against the fresh var (no-op here, but
+            // keeps the same diagnostic flow).
+            if decl.init.is_none() {
+                self.subsume(ann_span, &var_type, &ann_ty)?;
+            }
+            // Its head only: what is inside is read through the
+            // substitution, and resolving a declaration's type whole
+            // (a document holding elements, events holding elements,
+            // …) writes it out as a tree.
+            self.zonk_head(&ann_ty)
+        } else {
+            self.widen(decl.span, &var_type)
+        };
+
+        // Record the type for this declaration
+        self.record_decl_type(decl.span, var_type.clone());
+
+        // Determine if we should generalize:
+        // 1. Declarations (no init, with type annotation) are always
+        //    generalized because they represent external bindings whose
+        //    polytype is explicitly stated. Writes through annotated
+        //    polymorphic record fields are then subsumption-checked at
+        //    the assignment site (see `infer_assign`).
+        // 2. Definitions with syntactic-value initializers are generalized
+        //    EXCEPT for mutable container literals (arrays, object
+        //    literals), regardless of var/let/const. Container fields and
+        //    elements can be mutated via aliasing — e.g.
+        //    `var alias = c; alias.f = ...` writes through to `c` — so
+        //    giving them a polytype lets writes silently violate the
+        //    polymorphism. Polymorphic record/array storage must be
+        //    opted in via an explicit type annotation (case 1).
+        // 3. A `let` or `var` that is written after its initialiser is
+        //    never generalized: an assignment unifies with its one
+        //    type. (Generalizing it would leave each assignment to be
+        //    checked at least as polymorphic as the initialiser, which
+        //    no typing rule can state: the rules could always pick a
+        //    less general type for the binding.)
+        if is_declaration || decl.init.as_ref().is_some_and(is_syntactic_value) {
+            self.simplify_has_props()?;
+        }
+        Ok(var_type)
+    }
+
     /// A binding annotated with a polymorphic scheme
     /// (`/** const id: <a>(a) => a */ const id = (x) => x;`), as the Lean
     /// model's `HasTypeS.letPoly` and its inference (`lean/Inty/Infer.lean`):
@@ -718,21 +758,24 @@ impl InferState {
         let env_free = env.free();
         let scheme = self.generalize(&env_free, ann_ty);
         let env_free_before = env.free_vars();
-        // Only the type variables are rigid: an optional field's presence
-        // (`{p?: T}`) stays flexible, as it does under a monomorphic
-        // annotation.
-        let (skolems, rigid_ty) = self.skolemize(&TypeScheme {
-            pvars: Vec::new(),
-            ..scheme.clone()
-        });
-        let self_env = env.extend_key(
-            self.key_of(decl.span, &decl.name),
-            &decl.name,
-            super::super::env::Binding::immutable(scheme),
-        );
-        self.check_expr(&self_env, init, &rigid_ty)?;
-        self.simplify_has_props()?;
-        self.reject_escaped_skolems(&env_free_before, skolems, ann_span)?;
+        // The initialiser is inferred one level deeper, as any is.
+        self.deeper(|this| -> InferResult<()> {
+            // Only the type variables are rigid: an optional field's
+            // presence (`{p?: T}`) stays flexible, as it does under a
+            // monomorphic annotation.
+            let (skolems, rigid_ty) = this.skolemize(&TypeScheme {
+                pvars: Vec::new(),
+                ..scheme.clone()
+            });
+            let self_env = env.extend_key(
+                this.key_of(decl.span, &decl.name),
+                &decl.name,
+                super::super::env::Binding::immutable(scheme),
+            );
+            this.check_expr(&self_env, init, &rigid_ty)?;
+            this.simplify_has_props()?;
+            this.reject_escaped_skolems(&env_free_before, skolems, ann_span)
+        })?;
         // Generalised again: a presence the initialiser decided is no
         // longer quantified.
         Ok(Some(self.generalize(&env_free, ann_ty)))

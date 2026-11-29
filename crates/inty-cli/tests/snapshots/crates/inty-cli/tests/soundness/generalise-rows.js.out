@@ -1,0 +1,10 @@
+$ inty crates/inty-cli/tests/soundness/generalise-rows.js
+exit: 0
+--- stdout
+const getX = (o) => {
+  return o.x;
+};
+getX({x: 1, y: 2}).toFixed(0);
+getX({x: "a"}).toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generalise-rows.js (1 symbol) in <time>
+--- stderr

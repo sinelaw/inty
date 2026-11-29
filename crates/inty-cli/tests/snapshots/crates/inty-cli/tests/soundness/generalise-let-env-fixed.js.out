@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/generalise-let-env-fixed.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'Number', found '"str"'
+    ╭─[ crates/inty-cli/tests/soundness/generalise-let-env-fixed.js:12:3 ]
+    │
+ 12 │ f("str").toFixed(0);
+    │   ──┬──  
+    │     ╰──── Type mismatch: expected 'Number', found '"str"'
+    │ 
+    │ Note: Cannot unify expected 'Number' with found '"str"'
+────╯
+
