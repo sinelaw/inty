@@ -710,12 +710,14 @@ impl Default for InferState {
     }
 }
 
-/// The largest type (in nodes, written out) a binding is generalised at.
-/// A scheme holds its type written out, as a tree: a type that nests
+/// The largest type (in nodes, written out) a class's instance record is
+/// branded at, and a module's export written out at: branding writes the
+/// record out as a tree (`brand_class_factory`), and a type that nests
 /// types mentioning each other many times (an element whose fields
 /// mention the element it was appended to, and so on) is exponentially
-/// larger than the substitution it is in. One larger than this keeps its
-/// monomorphic type.
+/// larger than the substitution it is in. A class larger than this keeps
+/// its monomorphic type; such an export is left as the substitution
+/// holds it. (A scheme's type isn't written out: no limit.)
 pub(crate) const MAX_GENERALISED: usize = 200_000;
 
 impl InferState {
@@ -1533,16 +1535,21 @@ impl InferState {
         }
     }
 
-    /// Whether `ty` written out (as a scheme holds it) would exceed
+    /// Whether `ty` written out (as branding writes a class's record) would exceed
     /// [`MAX_GENERALISED`] nodes.
     pub(crate) fn too_large_to_generalise(&self, ty: &Type) -> bool {
         self.main_subst.flattened_size(ty, MAX_GENERALISED + 1) > MAX_GENERALISED
     }
 
-    /// [`Self::too_large_to_generalise`], or a waiting constraint the
-    /// generalisation of `ty` would carry in its scheme (one reaching its
-    /// variables, or those of another it carries) is: `generalize` writes
-    /// those out too.
+    /// Whether a class (its factory's type `ty`, with its instance's
+    /// record) is too large to brand: [`Self::too_large_to_generalise`], or
+    /// a waiting constraint its generalisation would carry in its scheme
+    /// (one reaching its variables, or those of another it carries) is.
+    /// The constraints count as they did when a scheme was written out:
+    /// branding a class writes its record out, and a branded class is
+    /// unrolled at its arguments where its body holds its parameters
+    /// literally only (`unroll_named`), so which classes are branded
+    /// generic stays as it was until both work on graphs.
     pub(crate) fn scheme_too_large(&self, ty: &Type) -> bool {
         if self.too_large_to_generalise(ty) {
             return true;
@@ -3083,34 +3090,25 @@ impl InferState {
         extra: &[TVarName],
     ) -> TypeScheme {
         self.constraint_removals += 1;
-        // A type too large to write out isn't generalised: it keeps its
-        // monomorphic type (sound, if less general) rather than be copied
-        // into a scheme.
-        if self.too_large_to_generalise(ty) {
-            return TypeScheme::mono(ty.clone());
-        }
-        // Flatten row tails through the substitution before
-        // computing free vars. `apply_subst` is shallow on tails
-        // for performance reasons; without flattening here, a
-        // function whose parameter row picked up extra fields via
-        // later property-access constraints would generalise to a
-        // scheme that's missing those fields, letting calls with
-        // incompatible argument shapes through. See
-        // `Subst::flatten` for the full story.
         // A `Plus` on a known type is decided, not carried in the scheme.
         if let Err(e) = self.resolve_known_plus() {
             self.push_error(e);
         }
-        let mut ty = self.main_subst.flatten(ty);
+        // The scheme's type is `ty` as the substitution has it, a graph:
+        // not written out, which for a type mentioning large types in
+        // many places is exponentially larger. What it reaches through
+        // its bindings (a row tail bound to more fields, …) is found
+        // through them (`deep_reach`), and instantiating copies what
+        // reaches a quantified variable (`generic.rs`).
         // What may be quantified is what is deeper than this level, once
         // what the environment fixes besides what it reaches is lowered
         // to it.
         let level = self.level();
         #[cfg(debug_assertions)]
-        let rule = self.env_fixed_vars(env_free, &ty);
+        let rule = self.env_fixed_vars(env_free, ty);
         #[cfg(not(debug_assertions))]
         let _ = env_free;
-        self.lower_fixed_at_generalisation(&ty);
+        self.lower_fixed_at_generalisation(ty);
         #[cfg(debug_assertions)]
         self.debug_check_fixed_levels(&rule.0, &rule.1, "the environment");
         let mut fixed = super::levels::GenFixed::new(
@@ -3125,37 +3123,41 @@ impl InferState {
         if !self.pending_receivers.is_empty() {
             // The variables generalising would quantify: the type's, and
             // those of the constraints it may carry.
-            let mut reached = ty.free_vars();
+            let mut reached: std::collections::HashSet<TVarName> =
+                self.deep_reach(&[ty], level).vars.into_iter().collect();
             for r in self
                 .pending_constraint_reaches()
                 .iter()
                 .flat_map(|rs| rs.iter())
             {
-                reached.extend(r.vars.iter().cloned());
+                for v in r.vars.iter() {
+                    reached.insert(self.root_name(v));
+                }
             }
             reached.retain(|v| !fixed.var(self, v));
-            if self.settle_receivers(Some(&reached)) {
-                ty = self.main_subst.flatten(&ty);
-            }
+            self.settle_receivers(Some(&reached));
         }
         // A detached call's `this` that would be generalised is settled
         // then: as `Undefined`, what the call passes. (Which variables
         // the environment fixes doesn't change: one is bound to a type
         // without variables.)
-        if !self.pending_detached.is_empty() && self.settle_detached(Some(&fixed)) {
-            ty = self.main_subst.flatten(&ty);
+        if !self.pending_detached.is_empty() {
+            self.settle_detached(Some(&fixed));
         }
-        if !self.pending_async_returns.is_empty() && self.settle_async_returns(Some(&fixed)) {
-            ty = self.main_subst.flatten(&ty);
+        if !self.pending_async_returns.is_empty() {
+            self.settle_async_returns(Some(&fixed));
         }
-        // A generic class its group made (written without arguments) at
-        // its parameters, which this then quantifies with the rest.
+        // The type, its head resolved (what settling bound included); a
+        // generic class its group made (written without arguments) at its
+        // parameters, which this then quantifies with the rest (where the
+        // type's bindings hold one, instantiating completes it).
+        let ty = self.zonk_head(ty);
         let ty = self.complete_class_args(&ty);
         // What a `return` still waiting gives its promise is decided when
         // the returned type is: it isn't generalised meanwhile (an
         // instance would keep a variable the settling never reaches).
         for (_, value, _) in self.pending_async_returns.clone() {
-            fixed.by_rule(&self.main_subst.flatten(&value).free_vars(), &[]);
+            fixed.by_rule(self, Some(&value), &[]);
             self.lower_fixed_levels(&value, level);
         }
         // A parameter or field a call filled or skipped without deciding
@@ -3169,13 +3171,14 @@ impl InferState {
             for p in &open {
                 self.lower_presence_level(p, level);
             }
-            fixed.by_rule(&Default::default(), &open.into_iter().collect::<Vec<_>>());
+            fixed.by_rule(self, None, &open.into_iter().collect::<Vec<_>>());
         }
         #[cfg(debug_assertions)]
         fixed.debug_check(self, "a pending settlement");
-        let mut ty_vars = ty.free_vars();
+        let deep = self.deep_reach(&[&ty], level);
+        let mut ty_vars: std::collections::HashSet<TVarName> = deep.vars.into_iter().collect();
         ty_vars.extend(extra.iter().cloned());
-        let pvars = ty.free_pvars();
+        let pvars = deep.pvars;
 
         // Sort by TVarName id so the scheme's quantification order is
         // deterministic. `ty.free_vars()` returns a HashSet, whose
@@ -3236,6 +3239,12 @@ impl InferState {
                         (c, r)
                     })
                     .collect();
+            // (Each variable by its class's root, as the type's are named
+            // by `deep_reach`: the substitution's chains may end at
+            // another member of the class.)
+            for (_, r) in remaining.iter_mut() {
+                r.vars = r.vars.iter().map(|v| self.root_name(v)).collect();
+            }
             loop {
                 let mut rest = Vec::new();
                 let mut took = false;
@@ -3243,12 +3252,13 @@ impl InferState {
                     // Whether it mentions a generalised variable, found
                     // without building its flattened types.
                     if reach.vars.iter().any(|v| gen_var_set.contains(v)) {
-                        let mut pred = self.apply_subst_pred(&constraint.pred);
-                        // Flattened, as the type is: a row's bound tail (a
-                        // `Spread`'s rows) would otherwise be left out of the
-                        // quantified variables and shared by every instance.
+                        // As the substitution has it, as the type is: what a
+                        // row's bound tail (a `Spread`'s rows) reaches is
+                        // quantified through it (`reach`) and copied with it.
+                        let mut pred = constraint.pred.clone();
                         for t in pred.types.iter_mut() {
-                            *t = self.complete_class_args(&self.main_subst.flatten(t));
+                            let head = self.zonk_head(t);
+                            *t = self.complete_class_args(&head);
                         }
                         // Where the requirement is written, for a failure of
                         // one of its instances at a call.
@@ -3296,7 +3306,7 @@ impl InferState {
                     ) {
                         return true;
                     }
-                    let ty = self.main_subst.flatten(&pred.types[0]);
+                    let ty = self.zonk_head(&pred.types[0]);
                     if matches!(ty, Type::Var(_)) {
                         return true;
                     }
@@ -3329,7 +3339,8 @@ impl InferState {
             // what it would be with it, so a variable still to be decided
             // elsewhere (an enclosing function's `return`s) is still
             // checked when it is.
-            let mut reached: std::collections::HashSet<TVarName> = ty.free_vars();
+            let mut reached: std::collections::HashSet<TVarName> =
+                self.deep_reach(&[&ty], level).vars.into_iter().collect();
             reached.extend(extra.iter().cloned());
             // (And what the environment fixes, which it reaches.)
             let mut kept = vec![false; scheme_preds.len()];
@@ -3355,9 +3366,8 @@ impl InferState {
                     if !kept[i] && subject_reached {
                         kept[i] = true;
                         changed = true;
-                        for t in &pred.types {
-                            reached.extend(t.free_vars());
-                        }
+                        let deep = self.deep_reach(&pred.types.iter().collect::<Vec<_>>(), level);
+                        reached.extend(deep.vars);
                     }
                 }
                 if !changed {
@@ -3660,7 +3670,12 @@ impl InferState {
             want.vars.insert(v.clone());
             self.main_subst.reach(&Type::Var(v.clone()), &mut want);
         }
-        named.extend(ty.named_ids());
+        {
+            // (Through the type's bindings, as `env_fixed_vars` does.)
+            let mut r = Reach::default();
+            self.main_subst.reach(ty, &mut r);
+            named.extend(r.named);
+        }
         for c in &self.pending_constraints {
             for t in &c.pred.types {
                 let mut r = Reach::default();
@@ -3890,7 +3905,13 @@ impl InferState {
         // `generalize` may take into the scheme and quantify the
         // variables of: one that also sits in a shared body would then
         // come apart from it in each instance).
-        named.extend(ty.named_ids());
+        // (Through the type's bindings: it may be a scheme's, not
+        // written out.)
+        {
+            let mut reach = crate::types::subst::Reach::default();
+            self.main_subst.reach(ty, &mut reach);
+            named.extend(reach.named);
+        }
         // Each pending constraint's types' reaches, found once (for
         // these named types and for the functional dependencies below).
         let reaches = self.pending_constraint_reaches();
@@ -4041,22 +4062,6 @@ impl InferState {
                 "generalize quantified {:?}, which the environment reaches",
                 v
             );
-        }
-    }
-
-    /// Apply substitution to a predicate.
-    ///
-    /// Reads through `main_subst` rather than `zonk` because this
-    /// runs from a `&self` context (the type-class solver holds an
-    /// immutable borrow of the constraint list across the call). The
-    /// mirror keeps both views equivalent; correctness is identical.
-    /// Migrating this off `main_subst` is a follow-up that requires
-    /// restructuring the solver loop.
-    pub(crate) fn apply_subst_pred(&self, pred: &TypePred) -> TypePred {
-        TypePred {
-            class: pred.class,
-            types: pred.types.iter().map(|t| self.apply_subst(t)).collect(),
-            origin: pred.origin,
         }
     }
 

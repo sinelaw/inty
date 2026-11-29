@@ -250,6 +250,19 @@ impl<'s> Lowering<'s> {
     }
 }
 
+/// What a type reaches deeper than a level (see
+/// [`InferState::deep_reach`]): the candidates of a generalisation at that
+/// level, found through the bindings, not by writing the type out.
+#[derive(Default, Debug)]
+pub(crate) struct DeepReach {
+    /// Free type variables (their roots), in order of id.
+    pub(crate) vars: Vec<TVarName>,
+    /// Free presence variables, in order of id.
+    pub(crate) pvars: Vec<PVarName>,
+    /// The named types reached on the way (their bodies aren't walked).
+    pub(crate) named: Vec<TypeId>,
+}
+
 /// What a generalisation at `level` holds fixed: a variable at its
 /// level or shallower (after `lower_fixed_at_generalisation`).
 ///
@@ -280,15 +293,21 @@ impl GenFixed {
     }
 
     /// What the rule holds fixed besides the environment (the pending
-    /// settlements): levels have them lowered.
-    pub(crate) fn by_rule(&mut self, vars: &HashSet<TVarName>, pvars: &[PVarName]) {
+    /// settlements): what `ty` reaches (a pending `async` return's
+    /// value), and the presences `pvars` (the optional parameters left
+    /// open). Levels have them lowered; only debug builds keep the rule.
+    pub(crate) fn by_rule(&mut self, state: &InferState, ty: Option<&Type>, pvars: &[PVarName]) {
         #[cfg(debug_assertions)]
         {
-            self.rule.0.extend(vars.iter().cloned());
+            if let Some(ty) = ty {
+                let mut reach = crate::types::subst::Reach::default();
+                state.main_subst.reach(ty, &mut reach);
+                self.rule.0.extend(reach.vars);
+            }
             self.rule.1.extend(pvars.iter().cloned());
         }
         #[cfg(not(debug_assertions))]
-        let _ = (vars, pvars);
+        let _ = (state, ty, pvars);
     }
 
     /// Whether type variable `v` (free) is fixed.
@@ -338,6 +357,124 @@ impl GenFixed {
 }
 
 impl InferState {
+    /// What `types` reach deeper than `level`: the free variables (and
+    /// presences, and named types) a generalisation at `level` may
+    /// quantify, found through bindings as a graph (a binding at `level`
+    /// or shallower reaches nothing deeper: the walk stops there). A
+    /// generic class written without its arguments stands for it at its
+    /// parameters (`complete_class_args`).
+    pub(crate) fn deep_reach(&mut self, types: &[&Type], level: Level) -> DeepReach {
+        let mut vars: HashSet<crate::types::TVarId> = HashSet::new();
+        let mut pvars: HashSet<PVarName> = HashSet::new();
+        let mut named: HashSet<TypeId> = HashSet::new();
+        let mut visited: HashSet<crate::types::TVarId> = HashSet::new();
+        let mut work: Vec<Arc<Type>> = types.iter().map(|t| Arc::new((*t).clone())).collect();
+        // (A generic one, a scheme's, is deeper than any level: a type
+        // generalised again, as a polymorphic annotation's is once its
+        // initialiser is checked, quantifies it again.)
+        let deep = |l: Level| l > level;
+        while let Some(ty) = work.pop() {
+            let mut stack: Vec<&Type> = vec![&ty];
+            let mut found: Vec<TVarName> = Vec::new();
+            while let Some(t) = stack.pop() {
+                match t {
+                    Type::Var(v) => found.push(v.clone()),
+                    Type::Row(row) => {
+                        for e in row.props.values() {
+                            for p in e.presences() {
+                                if let Presence::Var(q) = self.main_subst.resolve_presence(p) {
+                                    if q.is_flex() && deep(self.var_table.presence_level(q.id())) {
+                                        pvars.insert(q);
+                                    }
+                                }
+                            }
+                            stack.push(&e.ty);
+                        }
+                        match &row.tail {
+                            RowTail::Closed => {}
+                            RowTail::Open(v) => found.push(v.clone()),
+                            RowTail::Recursive(id, args) => {
+                                named.insert(*id);
+                                stack.extend(args.iter());
+                                if let Some(params) = self.class_params.get(id) {
+                                    found.extend(params.iter().skip(args.len()).cloned());
+                                }
+                            }
+                        }
+                    }
+                    Type::Func {
+                        this_type,
+                        params,
+                        ret,
+                    } => {
+                        stack.extend(this_type.as_deref());
+                        for p in params {
+                            if let Presence::Var(q) = self.main_subst.resolve_presence(&p.presence)
+                            {
+                                if q.is_flex() && deep(self.var_table.presence_level(q.id())) {
+                                    pvars.insert(q);
+                                }
+                            }
+                            stack.push(&p.ty);
+                        }
+                        stack.push(ret);
+                    }
+                    Type::Array(t) | Type::Maybe(_, t) | Type::Promise(t) | Type::Map(t) => {
+                        stack.push(t)
+                    }
+                    Type::Tuple(ts) | Type::Union(ts) => stack.extend(ts.iter()),
+                    Type::Named(id, args) => {
+                        named.insert(*id);
+                        stack.extend(args.iter());
+                        if let Some(params) = self.class_params.get(id) {
+                            found.extend(params.iter().skip(args.len()).cloned());
+                        }
+                    }
+                    Type::Module(_) => {
+                        found.extend(t.free_vars());
+                        for q in t.free_pvars() {
+                            if let Presence::Var(q) =
+                                self.main_subst.resolve_presence(&Presence::Var(q))
+                            {
+                                if q.is_flex() && deep(self.var_table.presence_level(q.id())) {
+                                    pvars.insert(q);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for v in found {
+                if !v.is_flex() {
+                    continue;
+                }
+                let Some(root) = self.var_table.find_if_present(v.id()) else {
+                    continue;
+                };
+                match self.var_table.bound_at(root) {
+                    Some((bound, l)) => {
+                        if deep(l) && visited.insert(root) {
+                            work.push(bound);
+                        }
+                    }
+                    None => {
+                        if deep(self.var_table.root_level(root)) {
+                            vars.insert(root);
+                        }
+                    }
+                }
+            }
+        }
+        let mut vars: Vec<TVarName> = vars.into_iter().map(TVarName::Flex).collect();
+        vars.sort_by_key(|v| v.id());
+        let mut pvars: Vec<PVarName> = pvars.into_iter().collect();
+        pvars.sort_by_key(|p| p.id());
+        let mut named: Vec<TypeId> = named.into_iter().collect();
+        named.sort_unstable();
+        DeepReach { vars, pvars, named }
+    }
+
     /// The current level: how many generalisation points enclose what is
     /// being inferred.
     pub fn level(&self) -> Level {
@@ -476,6 +613,15 @@ impl InferState {
         walk.run();
     }
 
+    /// A flex variable by its class's root (another variable stays as it
+    /// is): the name every walk of the union-find table gives it.
+    pub(crate) fn root_name(&self, v: &TVarName) -> TVarName {
+        match v {
+            TVarName::Flex(id) => TVarName::Flex(self.var_table.root_of(*id).unwrap_or(*id)),
+            other => other.clone(),
+        }
+    }
+
     /// The level of a type variable: its class's (a bound one's is its
     /// binding's). `None` for one never allocated.
     pub(crate) fn var_level(&self, v: &TVarName) -> Option<Level> {
@@ -501,7 +647,7 @@ impl InferState {
     pub(crate) fn lower_fixed_at_generalisation(&mut self, ty: &Type) {
         let level = self.level();
         let reaches = self.pending_constraint_reaches();
-        let mut named: Vec<TypeId> = ty.named_ids().into_iter().collect();
+        let mut named: Vec<TypeId> = self.deep_reach(&[ty], level).named;
         for r in reaches.iter().flat_map(|rs| rs.iter()) {
             named.extend(r.named.iter().copied());
         }
