@@ -23,7 +23,7 @@
 //! - Property names in object literals and member access are not
 //!   resolved (they aren't bindings).
 
-use std::collections::HashMap;
+use inty::fxhash::HashMap;
 
 use inty::ast::{
     ExportDecl, Expr, ForInLhs, ForInit, ImportSpecifier, Param, Program, PropDef, Stmt,
@@ -189,7 +189,7 @@ impl Resolution {
             Some(id) => id,
             None => return Vec::new(),
         };
-        let mut seen: HashMap<&str, &Def> = HashMap::new();
+        let mut seen: HashMap<&str, &Def> = HashMap::default();
         let mut cur = Some(scope_id);
         while let Some(id) = cur {
             let scope = &self.scopes[id];
@@ -213,7 +213,7 @@ impl Resolution {
             parent,
             span,
             bindings: Vec::new(),
-            map: HashMap::new(),
+            map: HashMap::default(),
         });
         id
     }

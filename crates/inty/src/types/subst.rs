@@ -3,8 +3,8 @@
 //! Implements the substitution data structure and the Substitutable trait
 //! for applying substitutions to types, type schemes, and other structures.
 
+use crate::fxhash::{HashMap, HashSet};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::ty::{
@@ -166,12 +166,12 @@ impl Subst {
     /// Create an empty substitution.
     pub fn empty() -> Self {
         Subst {
-            map: HashMap::new(),
-            presences: HashMap::new(),
+            map: HashMap::default(),
+            presences: HashMap::default(),
             trail: None,
             serials: Vec::new(),
             next_serial: 0,
-            mentioned_by: HashMap::new(),
+            mentioned_by: HashMap::default(),
             version: 0,
             simultaneous: false,
         }
@@ -241,7 +241,7 @@ impl Subst {
         if self.trail.is_none() {
             return true;
         }
-        let mut found: HashSet<&TVarName> = HashSet::new();
+        let mut found: HashSet<&TVarName> = HashSet::default();
         found.insert(var);
         let mut queue = vec![var];
         while let Some(v) = queue.pop() {
@@ -320,15 +320,15 @@ impl Subst {
 
     /// Create a singleton substitution.
     pub fn singleton(var: TVarName, ty: Type) -> Self {
-        let mut map = HashMap::new();
+        let mut map = HashMap::default();
         map.insert(var, Arc::new(ty));
         Subst {
             map,
-            presences: HashMap::new(),
+            presences: HashMap::default(),
             trail: None,
             serials: Vec::new(),
             next_serial: 0,
-            mentioned_by: HashMap::new(),
+            mentioned_by: HashMap::default(),
             version: 0,
             simultaneous: false,
         }
@@ -369,7 +369,7 @@ impl Subst {
 
         let mut chain: Vec<TVarName> = vec![var.clone()];
         let mut current = first;
-        let mut visited: HashSet<TVarName> = HashSet::new();
+        let mut visited: HashSet<TVarName> = HashSet::default();
         visited.insert(var.clone());
 
         while let Type::Var(v) = &*current {
@@ -496,7 +496,7 @@ impl Subst {
     /// presence concrete or the first unbound variable.
     pub fn resolve_presence(&self, pres: &Presence) -> Presence {
         let mut current = pres.clone();
-        let mut visited: HashSet<PVarName> = HashSet::new();
+        let mut visited: HashSet<PVarName> = HashSet::default();
         loop {
             match &current {
                 Presence::Pre | Presence::Abs => return current,
@@ -519,7 +519,7 @@ impl Subst {
     /// Variables in `other` are mapped through `self`, and variables
     /// only in `self` are kept.
     pub fn compose(&self, other: &Subst) -> Subst {
-        let mut result = HashMap::new();
+        let mut result = HashMap::default();
 
         // Apply self to all mappings in other
         for (var, ty) in &other.map {
@@ -536,7 +536,7 @@ impl Subst {
         // Same composition rule on presences. Both maps live in
         // separate namespaces so we never need to thread a presence
         // through a type-map lookup or vice versa.
-        let mut presences = HashMap::new();
+        let mut presences = HashMap::default();
         for (pvar, pres) in &other.presences {
             presences.insert(pvar.clone(), self.apply_presence(pres));
         }
@@ -552,7 +552,7 @@ impl Subst {
             trail: None,
             serials: Vec::new(),
             next_serial: 0,
-            mentioned_by: HashMap::new(),
+            mentioned_by: HashMap::default(),
             version: 0,
             simultaneous: false,
         }
@@ -587,7 +587,7 @@ impl Subst {
             trail: None,
             serials: Vec::new(),
             next_serial: 0,
-            mentioned_by: HashMap::new(),
+            mentioned_by: HashMap::default(),
             version: 0,
             simultaneous: false,
         }
@@ -1136,11 +1136,11 @@ impl FromIterator<(TVarName, Type)> for Subst {
     fn from_iter<T: IntoIterator<Item = (TVarName, Type)>>(iter: T) -> Self {
         Subst {
             map: iter.into_iter().map(|(v, t)| (v, Arc::new(t))).collect(),
-            presences: HashMap::new(),
+            presences: HashMap::default(),
             trail: None,
             serials: Vec::new(),
             next_serial: 0,
-            mentioned_by: HashMap::new(),
+            mentioned_by: HashMap::default(),
             version: 0,
             simultaneous: false,
         }
@@ -1242,11 +1242,12 @@ impl Substitutable for Type {
             // substitution which already shadows quantified vars.
             Type::Module(m) => Type::Module(crate::types::ModuleType {
                 source: m.source.clone(),
-                exports: m
-                    .exports
-                    .iter()
-                    .map(|(k, scheme)| (k.clone(), scheme.apply_subst(subst)))
-                    .collect(),
+                exports: std::sync::Arc::new(
+                    m.exports
+                        .iter()
+                        .map(|(k, scheme)| (k.clone(), scheme.apply_subst(subst)))
+                        .collect(),
+                ),
             }),
 
             // Error sentinel: substitution is the identity. The
@@ -1295,7 +1296,7 @@ impl Substitutable for RowType {
     }
 
     fn free_vars(&self) -> HashSet<TVarName> {
-        let mut vars = HashSet::new();
+        let mut vars = HashSet::default();
         for entry in self.props.values() {
             vars.extend(entry.free_vars());
         }
@@ -1334,7 +1335,7 @@ impl Substitutable for TypePred {
     }
 
     fn free_vars(&self) -> HashSet<TVarName> {
-        let mut vars = HashSet::new();
+        let mut vars = HashSet::default();
         for ty in &self.types {
             vars.extend(ty.free_vars());
         }
@@ -1389,7 +1390,7 @@ impl<T: Substitutable> Substitutable for Vec<T> {
     }
 
     fn free_vars(&self) -> HashSet<TVarName> {
-        let mut vars = HashSet::new();
+        let mut vars = HashSet::default();
         for t in self {
             vars.extend(t.free_vars());
         }

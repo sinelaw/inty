@@ -7,7 +7,7 @@
 //! Python), and later assignments to a plain assignment. Constructs the
 //! type system can't express are rejected with `ParseError::Unsupported`.
 
-use std::collections::HashSet;
+use crate::fxhash::HashSet;
 
 use super::lexer::{tokenize, AugOp, Tok, TypeComment};
 use crate::ast::*;
@@ -89,7 +89,7 @@ impl Parser {
             self_name: None,
             class_names: Vec::new(),
             type_aliases: Vec::new(),
-            globals: HashSet::new(),
+            globals: HashSet::default(),
             starlark: false,
             top_def: None,
             top_defs: Vec::new(),
@@ -717,13 +717,13 @@ impl Parser {
     /// around, not called, is not followed, so a call through a parameter
     /// isn't seen (Starlark reports that one when it runs).
     fn check_no_recursion(&self) -> Result<()> {
-        use std::collections::HashMap;
+        use crate::fxhash::HashMap;
         let defs: HashMap<&str, Span> = self
             .top_defs
             .iter()
             .map(|(n, sp)| (n.as_str(), *sp))
             .collect();
-        let mut edges: HashMap<&str, Vec<(&str, Span)>> = HashMap::new();
+        let mut edges: HashMap<&str, Vec<(&str, Span)>> = HashMap::default();
         for (caller, callee, span) in &self.top_calls {
             if defs.contains_key(callee.as_str()) {
                 edges
@@ -740,7 +740,7 @@ impl Parser {
                 .flatten()
                 .map(|(c, sp)| (*c, vec![name.as_str(), *c], *sp))
                 .collect();
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             while let Some((cur, path, first_span)) = stack.pop() {
                 if cur == name {
                     return Err(ParseError::Unsupported {
@@ -1806,14 +1806,14 @@ impl Parser {
         }
 
         // Names that have an initialised (non-placeholder) field.
-        let initialised: std::collections::HashSet<String> = props
+        let initialised: crate::fxhash::HashSet<String> = props
             .iter()
             .filter(|p| !is_placeholder_decl(p))
             .filter_map(|p| ident(p).map(str::to_owned))
             .collect();
 
         // Declared types for placeholder-only declarations, keyed by name.
-        let declared: std::collections::HashMap<String, crate::types::TypeAst> = props
+        let declared: crate::fxhash::HashMap<String, crate::types::TypeAst> = props
             .iter()
             .filter(|p| is_placeholder_decl(p) && ident(p).is_some_and(|n| initialised.contains(n)))
             .filter_map(|p| match p {

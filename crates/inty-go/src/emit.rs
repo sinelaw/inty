@@ -20,7 +20,7 @@
 //! runtime helpers          (runtime.go)
 //! ```
 
-use std::collections::{HashMap, HashSet};
+use inty::fxhash::{HashMap, HashSet};
 use std::rc::Rc;
 
 use inty::ast::free_idents::free_identifiers_in_stmt;
@@ -99,7 +99,7 @@ pub fn emit_program(program: &Program, state: &mut InferState) -> Result<String>
         )?;
         let mut tm = collecting.tm;
         tm.kinds.solve();
-        let mut asked: HashMap<CallKey, Vec<Option<bool>>> = HashMap::new();
+        let mut asked: HashMap<CallKey, Vec<Option<bool>>> = HashMap::default();
         let kind_of = |t: &GoType| match t {
             GoType::NumVar(v) => Some(tm.kinds.is_int(*v)),
             GoType::Int => Some(true),
@@ -223,7 +223,7 @@ const VALUE_WORDS: usize = 4;
 
 /// The structs no operation needs a pointer for and whose values, with
 /// nested value structs inline, take at most [`VALUE_WORDS`] words.
-fn small_value_structs(tm: &crate::types::TypeMapper) -> std::collections::HashSet<usize> {
+fn small_value_structs(tm: &crate::types::TypeMapper) -> inty::fxhash::HashSet<usize> {
     fn words(
         tm: &crate::types::TypeMapper,
         t: &GoType,
@@ -260,7 +260,7 @@ fn small_value_structs(tm: &crate::types::TypeMapper) -> std::collections::HashS
         memo.insert(i, w);
         w
     }
-    let mut memo = HashMap::new();
+    let mut memo = HashMap::default();
     (0..tm.structs.len())
         .filter(|&i| value_words(tm, i, &mut memo).is_some())
         .collect()
@@ -271,7 +271,7 @@ fn emit_pass(
     state: &mut InferState,
     types: HashMap<(usize, usize), Type>,
     instantiations: HashMap<(usize, usize), Vec<(TVarName, Type)>>,
-    by_value: std::collections::HashSet<usize>,
+    by_value: inty::fxhash::HashSet<usize>,
     pass: Pass,
     exact: Rc<HashSet<(usize, usize)>>,
 ) -> Result<PassOut> {
@@ -287,13 +287,13 @@ fn emit_pass(
     tm.collect = collected.is_none();
     let mut e = Emitter {
         collect: collected.is_none(),
-        shapes: HashMap::new(),
+        shapes: HashMap::default(),
         collected,
         patterns,
         call_args: Vec::new(),
         exact,
-        realized: HashMap::new(),
-        spec_names: HashMap::new(),
+        realized: HashMap::default(),
+        spec_names: HashMap::default(),
         quiet: 0,
         state,
         types,
@@ -303,21 +303,21 @@ fn emit_pass(
         indent: 0,
         ret_stack: Vec::new(),
         tmp: 0,
-        scopes: vec![HashMap::new()],
+        scopes: vec![HashMap::default()],
         funcs: Vec::new(),
-        mappings: vec![Rc::new(Mapping::new())],
+        mappings: vec![Rc::new(Mapping::default())],
         blocks: 0,
         block_stack: Vec::new(),
-        deferred: HashMap::new(),
-        pure_funcs: HashMap::new(),
-        literal_consts: HashMap::new(),
+        deferred: HashMap::default(),
+        pure_funcs: HashMap::default(),
+        literal_consts: HashMap::default(),
         resolution: inty::ast::resolve::Resolution::of_program(
             &program.statements,
             program.language,
         ),
         headers: Vec::new(),
         header_marks: Vec::new(),
-        in_bounds: HashSet::new(),
+        in_bounds: HashSet::default(),
     };
 
     // Bind every top-level name first: function bodies may refer to
@@ -1682,7 +1682,7 @@ impl<'a> Emitter<'a> {
         body: &Stmt,
         ret: &GoType,
     ) -> Result<()> {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::default());
         for (p, t) in params.iter().zip(ptys) {
             self.bind(&p.name, t.clone());
         }
@@ -1720,7 +1720,7 @@ impl<'a> Emitter<'a> {
     /// Emit a statement list that forms one Go block. Nested function
     /// declarations are declared up front (JS hoists them).
     fn block_stmts(&mut self, stmts: &[Stmt]) -> Result<()> {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::default());
         let r = self.block_stmts_in_scope(stmts);
         self.scopes.pop();
         r
@@ -1969,7 +1969,7 @@ impl<'a> Emitter<'a> {
                     GoType::Array(e) => *e,
                     _ => return Err(unsupported("for-of over a non-array", right.span())),
                 };
-                self.scopes.push(HashMap::new());
+                self.scopes.push(HashMap::default());
                 let arr = self.fresh("Arr");
                 let idx = self.fresh("I");
                 let a = self.expr(right)?;
@@ -2053,7 +2053,7 @@ impl<'a> Emitter<'a> {
         body: &Stmt,
         _span: Span,
     ) -> Result<()> {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::default());
         let r = self.for_stmt_in_scope(init, test, update, body);
         self.scopes.pop();
         r
@@ -2159,7 +2159,7 @@ impl<'a> Emitter<'a> {
         self.line(&format!("switch {} {{", d));
         let mut pending: Vec<String> = Vec::new();
         // Constant labels already used: Go rejects a duplicate one.
-        let mut constants: std::collections::HashSet<String> = Default::default();
+        let mut constants: inty::fxhash::HashSet<String> = Default::default();
         for (i, case) in cases.iter().enumerate() {
             match &case.test {
                 Some(t) => {
@@ -2212,7 +2212,7 @@ impl<'a> Emitter<'a> {
     /// Returns whether it did; `end_loop_headers` closes the block.
     fn new_loop_headers(&mut self, s: &Stmt) -> Result<bool> {
         let scan = crate::loops::LoopScan::of_loop(s, self.lookup("Math").is_none());
-        let mut kinds = HashMap::new();
+        let mut kinds = HashMap::default();
         for name in scan.uses.keys() {
             if self.headers.iter().any(|(n, _)| n == name) {
                 continue;

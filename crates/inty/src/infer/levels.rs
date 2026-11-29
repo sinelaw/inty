@@ -26,9 +26,9 @@
 
 use super::state::InferState;
 use super::var_table::{Level, VarTable, GENERIC_LEVEL};
+use crate::fxhash::{HashMap, HashSet};
 use crate::types::subst::Subst;
 use crate::types::{PVarName, Presence, RowTail, TVarName, Type, TypeDef, TypeId, TypeScheme};
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Variables a lowering walk leaves alone: a scheme's quantified ones,
@@ -193,7 +193,7 @@ impl<'s> Lowering<'s> {
         if self.table.lower_named(id, self.level) {
             let params = Bound {
                 vars: roots(self.table, &def.params),
-                pvars: HashSet::new(),
+                pvars: HashSet::default(),
                 through_bindings: true,
             };
             self.work.push((Work::Body(&def.body), Arc::new(params)));
@@ -347,10 +347,10 @@ impl InferState {
     /// generic class written without its arguments stands for it at its
     /// parameters (`complete_class_args`).
     pub(crate) fn deep_reach(&mut self, types: &[&Type], level: Level) -> DeepReach {
-        let mut vars: HashSet<crate::types::TVarId> = HashSet::new();
-        let mut pvars: HashSet<PVarName> = HashSet::new();
-        let mut named: HashSet<TypeId> = HashSet::new();
-        let mut visited: HashSet<crate::types::TVarId> = HashSet::new();
+        let mut vars: HashSet<crate::types::TVarId> = HashSet::default();
+        let mut pvars: HashSet<PVarName> = HashSet::default();
+        let mut named: HashSet<TypeId> = HashSet::default();
+        let mut visited: HashSet<crate::types::TVarId> = HashSet::default();
         let mut work: Vec<Arc<Type>> = types.iter().map(|t| Arc::new((*t).clone())).collect();
         // (A generic one, a scheme's, is deeper than any level: a type
         // generalised again, as a polymorphic annotation's is once its
@@ -538,7 +538,7 @@ impl InferState {
             class_params: &self.class_params,
             level,
             work: Vec::new(),
-            visited: HashSet::new(),
+            visited: HashSet::default(),
             live,
         };
         walk.ty(ty, &Arc::new(bound));
@@ -581,7 +581,7 @@ impl InferState {
         };
         let bound = Bound {
             vars: roots(&mut self.var_table, &def.params),
-            pvars: HashSet::new(),
+            pvars: HashSet::default(),
             through_bindings: true,
         };
         let mut walk = Lowering {
@@ -591,7 +591,7 @@ impl InferState {
             class_params: &self.class_params,
             level,
             work: Vec::new(),
-            visited: HashSet::new(),
+            visited: HashSet::default(),
             live: true,
         };
         walk.work.push((Work::Body(&def.body), Arc::new(bound)));

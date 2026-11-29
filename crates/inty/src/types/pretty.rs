@@ -3,7 +3,7 @@
 //! Provides human-readable string representations of types,
 //! type schemes, and related structures.
 
-use std::collections::HashSet;
+use crate::fxhash::HashSet;
 use std::fmt::{self, Display, Write};
 
 use super::ty::{
@@ -47,7 +47,7 @@ pub struct PrettyContext {
     /// brand-mismatch diagnostics legible. Empty by default; callers
     /// with access to the named-type registry seed it via
     /// [`PrettyContext::with_nominal_names`].
-    nominal_names: std::collections::HashMap<crate::types::TypeId, String>,
+    nominal_names: crate::fxhash::HashMap<crate::types::TypeId, String>,
     /// Diagnostics: a record with more fields than this shows only the
     /// fields in `focus` (or, with none of them, its first few) and
     /// "… and N more" — DOM element rows run to hundreds of fields.
@@ -72,17 +72,17 @@ impl PrettyContext {
     /// Create a pretty-printing context. Stateless apart from the
     /// (usually empty) nominal-name map.
     pub fn new() -> Self {
-        Self::with_nominal_names(std::collections::HashMap::new())
+        Self::with_nominal_names(crate::fxhash::HashMap::default())
     }
 
     /// Create a context that renders the given nominal `TypeId`s by name.
     pub fn with_nominal_names(
-        nominal_names: std::collections::HashMap<crate::types::TypeId, String>,
+        nominal_names: crate::fxhash::HashMap<crate::types::TypeId, String>,
     ) -> Self {
         PrettyContext {
             nominal_names,
             row_limit: None,
-            focus: HashSet::new(),
+            focus: HashSet::default(),
             aliases: Vec::new(),
             hide_row_args: false,
             param_names: false,
@@ -334,7 +334,7 @@ impl PrettyContext {
         if !self.aliases.is_empty() && matches!(ty, Type::Row(_) | Type::Union(_) | Type::Maybe(..))
         {
             let found = self.aliases.iter().find_map(|(name, params, body)| {
-                let mut bound = std::collections::HashMap::new();
+                let mut bound = crate::fxhash::HashMap::default();
                 match_alias(body, ty, params, &mut bound).then(|| {
                     let args: Vec<Type> = params
                         .iter()
@@ -882,7 +882,7 @@ pub fn displayed_vars_of_scheme(scheme: &TypeScheme) -> HashSet<TVarName> {
     for p in &scheme.body.preds {
         used.extend(p.free_vars());
     }
-    let mut hidden = HashSet::new();
+    let mut hidden = HashSet::default();
     collect_hidden_this_vars(&scheme.body.ty, &mut hidden);
     for p in &scheme.body.preds {
         for t in &p.types {
@@ -979,7 +979,7 @@ fn match_alias(
     pattern: &Type,
     ty: &Type,
     params: &[u32],
-    bound: &mut std::collections::HashMap<u32, Type>,
+    bound: &mut crate::fxhash::HashMap<u32, Type>,
 ) -> bool {
     match (pattern, ty) {
         (Type::Var(TVarName::Flex(p)), _) if params.contains(p) => match bound.get(p) {

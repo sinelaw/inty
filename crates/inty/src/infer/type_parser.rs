@@ -7,7 +7,7 @@
 //! - `<T>(x: T) => T`
 //! - `{name: String, age: Number}`
 
-use std::collections::HashMap;
+use crate::fxhash::HashMap;
 
 use crate::error::TypeError;
 use crate::span::Span;
@@ -85,7 +85,7 @@ impl<'a> TypeParser<'a> {
             input,
             pos: 0,
             span,
-            type_vars: HashMap::new(),
+            type_vars: HashMap::default(),
             next_var_id: start_var_id,
             next_pvar_id: 0,
             allow_quantifiers: true, // Quantifiers allowed at top level
@@ -110,7 +110,7 @@ impl<'a> TypeParser<'a> {
             input,
             pos: 0,
             span,
-            type_vars: HashMap::new(),
+            type_vars: HashMap::default(),
             next_var_id: start_var_id,
             next_pvar_id: 0,
             allow_quantifiers: true,
@@ -1281,7 +1281,8 @@ impl<'a> TypeParser<'a> {
                         // parameter var with the corresponding argument
                         // type. For a nullary alias the subst is empty
                         // and the body is returned as-is.
-                        let mut subst: HashMap<u32, Type> = HashMap::with_capacity(args.len());
+                        let mut subst: HashMap<u32, Type> =
+                            HashMap::with_capacity_and_hasher(args.len(), Default::default());
                         for (p, a) in def.params.iter().zip(args.iter()) {
                             subst.insert(*p, a.clone());
                         }
@@ -1657,7 +1658,7 @@ pub(crate) fn substitute_alias_body(
     AliasCopy {
         subst,
         fresh,
-        presences: HashMap::new(),
+        presences: HashMap::default(),
     }
     .ty(ty)
 }
@@ -2037,7 +2038,7 @@ mod tests {
     fn types_structurally_equal(
         t1: &Type,
         t2: &Type,
-        var_map: &mut std::collections::HashMap<u32, u32>,
+        var_map: &mut crate::fxhash::HashMap<u32, u32>,
     ) -> bool {
         use crate::types::TVarName;
 
@@ -2112,7 +2113,7 @@ mod tests {
     fn assert_round_trip(ty: &Type) {
         let printed = ty.to_string();
         let parsed = parse(&printed);
-        let mut var_map = std::collections::HashMap::new();
+        let mut var_map = crate::fxhash::HashMap::default();
         assert!(
             types_structurally_equal(ty, &parsed, &mut var_map),
             "Round-trip failed:\nOriginal: {:?}\nPrinted: {}\nParsed: {:?}",
@@ -2202,7 +2203,7 @@ mod proptests {
 
     /// Check structural equality (ignoring type variable IDs).
     fn types_equal(t1: &Type, t2: &Type) -> bool {
-        let mut var_map = std::collections::HashMap::new();
+        let mut var_map = crate::fxhash::HashMap::default();
         types_structurally_equal(t1, t2, &mut var_map)
     }
 
@@ -2210,7 +2211,7 @@ mod proptests {
     fn types_structurally_equal(
         t1: &Type,
         t2: &Type,
-        var_map: &mut std::collections::HashMap<u32, u32>,
+        var_map: &mut crate::fxhash::HashMap<u32, u32>,
     ) -> bool {
         use crate::types::TVarName;
 

@@ -3,7 +3,7 @@
 //! via the importing file's directory and configured search roots
 //! ("typeshed"). See `docs/pyi-import-mapping.md`.
 
-use std::collections::HashSet;
+use inty::fxhash::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -34,7 +34,7 @@ fn check(main_src: &str, base_dir: &Path, search_paths: &[PathBuf]) -> Result<St
     let program = parse_source(main_src).map_err(|e| format!("parse error: {:?}", e))?;
     let (env, mut state) =
         initial_env_with_stdlib().map_err(|e| format!("stdlib error: {:?}", e))?;
-    let mut visiting = HashSet::new();
+    let mut visiting = HashSet::default();
     let env = resolve_python_imports(
         &mut state,
         env,

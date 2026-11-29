@@ -103,7 +103,7 @@ pub fn expr_strategy() -> impl Strategy<Value = Expr> {
             prop::collection::vec((prop_key_strategy(), inner.clone()), 1..3).prop_map(|pairs| {
                 // Deduplicate by key so we don't emit `{k: 1, k: 2}` which
                 // the parser rejects as a duplicate-property error.
-                let mut seen = std::collections::HashSet::new();
+                let mut seen = inty::fxhash::HashSet::default();
                 let properties = pairs
                     .into_iter()
                     .filter_map(|(key, value)| {

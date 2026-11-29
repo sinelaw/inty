@@ -1,6 +1,6 @@
 //! Function expressions, calls, `new`, and function declarations.
 
-use std::collections::HashMap;
+use crate::fxhash::HashMap;
 
 use crate::ast::free_idents::free_identifiers_in_function_body;
 use crate::ast::{ExportDecl, Expr, Literal, Param, Stmt, TypeAnnotation, VarDeclarator, VarKind};
@@ -174,17 +174,15 @@ fn hoisted_mutability(stmt: &Stmt) -> super::super::env::Mutability {
 /// `const`). A `const` that does, e.g. `const g = () => alias(1)` after
 /// `const alias = id`, is left in source order so it sees that binding's
 /// real (possibly polymorphic) type, exactly as before.
-pub(in crate::infer) fn hoistable_const_functions(
-    stmts: &[Stmt],
-) -> std::collections::HashSet<usize> {
-    use std::collections::HashSet;
+pub(in crate::infer) fn hoistable_const_functions(stmts: &[Stmt]) -> crate::fxhash::HashSet<usize> {
+    use crate::fxhash::HashSet;
     let mut candidates: HashSet<usize> = stmts
         .iter()
         .enumerate()
         .filter(|(_, s)| const_function_decl(s).is_some())
         .map(|(i, _)| i)
         .collect();
-    let mut placeholders: HashSet<String> = HashSet::new();
+    let mut placeholders: HashSet<String> = HashSet::default();
     for (i, stmt) in stmts.iter().enumerate() {
         if candidates.contains(&i) {
             continue;
@@ -199,7 +197,7 @@ pub(in crate::infer) fn hoistable_const_functions(
         };
         placeholders.extend(decls.iter().map(|d| d.name.clone()));
     }
-    let free: std::collections::HashMap<usize, HashSet<String>> = candidates
+    let free: crate::fxhash::HashMap<usize, HashSet<String>> = candidates
         .iter()
         .map(|&i| {
             let (decl, params, body, _, _) = const_function_decl(&stmts[i]).expect("candidate");
@@ -1260,7 +1258,7 @@ impl InferState {
             Some(def) if def.params.len() == 1 => match def.rec_id.or(def.nominal_id) {
                 Some(id) => Type::Named(id, vec![element]),
                 None => {
-                    let subst = HashMap::from([(def.params[0], element)]);
+                    let subst = HashMap::from_iter([(def.params[0], element)]);
                     super::super::type_parser::substitute_alias_body(&def.body, &subst, &mut || {
                         self.fresh_pvar()
                     })
@@ -2183,7 +2181,7 @@ impl InferState {
         // until then) is generalised with the class's parameters known
         // (`complete_class_args`). (Classes come first in a group, in the
         // order they were checked in.)
-        let mut branded: HashMap<String, Type> = HashMap::new();
+        let mut branded: HashMap<String, Type> = HashMap::default();
         for stmt in group {
             let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) else {
                 continue;
@@ -2959,7 +2957,7 @@ struct HoistableNode {
     /// Names referenced inside this function's body, scoped to the
     /// outer environment (i.e., not bound locally by params, vars,
     /// inner functions, etc.), and the names its annotations mention.
-    free: std::collections::HashSet<String>,
+    free: crate::fxhash::HashSet<String>,
     /// Whether it is a class's factory.
     class: bool,
 }
@@ -2990,7 +2988,7 @@ fn annotation_names(
     annotation: &Option<TypeAnnotation>,
     body: &Stmt,
     span: Span,
-) -> std::collections::HashSet<String> {
+) -> crate::fxhash::HashSet<String> {
     let mut texts: Vec<&str> = annotation.iter().map(|a| a.content.as_str()).collect();
     if let Some(properties) = class_instance(body, span) {
         for p in properties {
@@ -3019,7 +3017,7 @@ fn annotation_names(
             }
         }
     }
-    let mut names = std::collections::HashSet::new();
+    let mut names = crate::fxhash::HashSet::default();
     for text in texts {
         let mut word = String::new();
         for c in text.chars().chain(std::iter::once(' ')) {
@@ -3054,8 +3052,8 @@ fn concise_body(body: &Stmt) -> Option<(&Expr, Span)> {
 pub(in crate::infer) fn group_free_names(
     stmts: &[Stmt],
     group: &[usize],
-) -> std::collections::HashSet<String> {
-    let mut free = std::collections::HashSet::new();
+) -> crate::fxhash::HashSet<String> {
+    let mut free = crate::fxhash::HashSet::default();
     for &i in group {
         if let Some((name, params, body, _, _, _)) = function_decl_parts(&stmts[i]) {
             free.extend(free_identifiers_in_function_body(Some(name), params, body));
@@ -3074,13 +3072,13 @@ pub(in crate::infer) fn group_free_names(
 /// non-function statements with the SCC results.
 pub(in crate::infer) fn compute_scc_groups(
     stmts: &[Stmt],
-    const_functions: &std::collections::HashSet<usize>,
+    const_functions: &crate::fxhash::HashSet<usize>,
 ) -> Vec<Vec<usize>> {
     // Pass 1: collect the hoistable function decls (and the function-
     // valued `const`s chosen by `hoistable_const_functions`) and their
     // free identifiers.
     let mut nodes: Vec<HoistableNode> = Vec::new();
-    let mut name_to_node: HashMap<String, usize> = HashMap::new();
+    let mut name_to_node: HashMap<String, usize> = HashMap::default();
     for (i, stmt) in stmts.iter().enumerate() {
         if const_function_decl(stmt).is_some() && !const_functions.contains(&i) {
             continue;
@@ -3309,10 +3307,7 @@ fn is_true(test: &Expr) -> bool {
 /// function's inferred return type must also include `Undefined` (the
 /// implicit `None`/`undefined` of a fall-through). Erring toward `false`
 /// is sound: it only adds `Undefined`, matching the runtime fall-through.
-fn definitely_returns(
-    stmt: &Stmt,
-    exhaustive: &std::collections::HashSet<crate::span::Span>,
-) -> bool {
+fn definitely_returns(stmt: &Stmt, exhaustive: &crate::fxhash::HashSet<crate::span::Span>) -> bool {
     let returns = |s: &Stmt| definitely_returns(s, exhaustive);
     match stmt {
         Stmt::Return { .. } | Stmt::Throw { .. } => true,

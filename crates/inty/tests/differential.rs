@@ -2685,7 +2685,7 @@ fn literal_arity(text: &str) -> Option<usize> {
 
 fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features) {
     let mut state = InferState::new();
-    state.expr_types = Some(std::collections::HashMap::new());
+    state.expr_types = Some(inty::fxhash::HashMap::default());
     // As the CLI checks: infer, then resolve the class constraints.
     let mut errors = Vec::new();
     let typing = match state.infer_program(&initial_env(), program) {

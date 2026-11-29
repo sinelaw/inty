@@ -1,6 +1,6 @@
 //! Inty CLI: Type inference for mquickjs JavaScript subset.
 
-use std::collections::HashSet;
+use inty::fxhash::HashSet;
 use std::env;
 use std::fs;
 use std::io::{self, Read};

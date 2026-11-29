@@ -11,7 +11,7 @@
 //! checking (#35). Lowering to a real type happens in
 //! `InferState::lower_type_ast`.
 
-use std::collections::HashSet;
+use crate::fxhash::HashSet;
 
 use super::lexer::Tok;
 use crate::span::Spanned;
@@ -25,7 +25,7 @@ use crate::types::{LitValue, TypeAst};
 /// primitive or [`TypeAst::Opaque`]. Use [`parse_type_with_vars`] to have
 /// declared `TypeVar`s lower as shareable [`TypeAst::Var`] nodes.
 pub fn parse_type(toks: &[Spanned<Tok>], pos: usize) -> (TypeAst, usize) {
-    let empty = HashSet::new();
+    let empty = HashSet::default();
     parse_type_with_vars(toks, pos, &empty)
 }
 
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn known_type_var_parses_to_var_and_shares_in_scope() {
         use super::parse_type_with_vars;
-        use std::collections::{HashMap, HashSet};
+        use crate::fxhash::{HashMap, HashSet};
 
         let vars: HashSet<String> = ["T".to_string()].into_iter().collect();
         // A name not in the set stays opaque; one in the set is a `Var`.
@@ -482,7 +482,7 @@ mod tests {
         // Lowering two `T` references through one scope yields the *same*
         // variable; an unrelated name lowers to a different one.
         let mut state = InferState::new();
-        let mut scope: HashMap<String, Type> = HashMap::new();
+        let mut scope: HashMap<String, Type> = HashMap::default();
         let t1 = state.lower_type_ast_scoped(&super::TypeAst::Var("T".into()), &mut scope);
         let t2 = state.lower_type_ast_scoped(&super::TypeAst::Var("T".into()), &mut scope);
         let u = state.lower_type_ast_scoped(&super::TypeAst::Var("U".into()), &mut scope);

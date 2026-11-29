@@ -17,6 +17,7 @@ pub mod diagnostics;
 pub mod dynamics;
 pub mod error;
 pub mod frontends;
+pub mod fxhash;
 pub mod infer;
 pub mod meta;
 pub mod model_wire;

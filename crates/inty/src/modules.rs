@@ -88,7 +88,7 @@
 //!   ExportTable)>` keyed on the canonical path would eliminate it; the
 //!   `visiting` set already gives us the right key shape.
 
-use std::collections::HashSet;
+use crate::fxhash::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::ast::{ExportDecl, ExportFromKind, Expr, ImportSpecifier, Program, Stmt};
@@ -452,7 +452,7 @@ pub fn check_module(
     starting_env: TypeEnv,
     path: &Path,
 ) -> Result<(TypeEnv, ExportTable), IntyError> {
-    let mut visiting = HashSet::new();
+    let mut visiting = HashSet::default();
     let (module_env, exports) = load_module(state, starting_env, path, &mut visiting, false)?;
     let module_env = module_env.map_schemes(|s| written_out(state, s));
     // A re-export's scheme is its target module's, as importers read it.
@@ -496,8 +496,8 @@ pub fn check_entry(
     if state.module_cache.contains_key(&canonical) || state.failed_modules.contains(&canonical) {
         return Ok(None);
     }
-    let checked =
-        load_module(state, starting_env, path, &mut HashSet::new(), false).inspect_err(|_| {
+    let checked = load_module(state, starting_env, path, &mut HashSet::default(), false)
+        .inspect_err(|_| {
             state.failed_modules.insert(canonical.clone());
         })?;
     state.module_cache.insert(canonical, checked.clone());
@@ -749,7 +749,7 @@ struct IntyConfig {
     #[serde(default, rename = "baseUrl")]
     base_url: Option<String>,
     #[serde(default)]
-    paths: std::collections::HashMap<String, Vec<String>>,
+    paths: crate::fxhash::HashMap<String, Vec<String>>,
     /// Declaration files, relative to the config's directory, in the
     /// order they're loaded.
     #[serde(default)]
@@ -1029,7 +1029,7 @@ mod tests {
         let source = std::fs::read_to_string(&main_path).unwrap();
         let program = parse(&source).unwrap();
         let mut state = InferState::new();
-        let mut visiting = HashSet::new();
+        let mut visiting = HashSet::default();
         let env = resolve_imports(
             &mut state,
             crate::builtins::initial_env(),
@@ -1049,7 +1049,7 @@ mod tests {
         let source = std::fs::read_to_string(&main_path).unwrap();
         let program = parse(&source).unwrap();
         let mut state = InferState::new();
-        let mut visiting = HashSet::new();
+        let mut visiting = HashSet::default();
         let env = resolve_imports(
             &mut state,
             crate::builtins::initial_env(),
@@ -2125,7 +2125,7 @@ export function f(i, name) {
             crate::builtins::initial_env(),
             &program,
             dir.path(),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         );
         assert!(
             !state.errors.is_empty(),
@@ -2143,7 +2143,7 @@ export function f(i, name) {
             crate::builtins::initial_env(),
             &program,
             dir.path(),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         );
         assert!(state.errors.is_empty());
         assert_eq!(
@@ -2339,7 +2339,7 @@ export function f(i, name) {
             crate::builtins::initial_env(),
             &program,
             dir.path(),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         );
         assert_eq!(
             state.apply_subst(&env.lookup("one").unwrap().body.ty),
@@ -2365,7 +2365,7 @@ export function f(i, name) {
             crate::builtins::initial_env(),
             &program,
             dir.path(),
-            &mut HashSet::new(),
+            &mut HashSet::default(),
         );
         state
             .infer_program_with_env(&env, &program)

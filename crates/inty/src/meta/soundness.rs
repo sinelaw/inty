@@ -201,7 +201,7 @@ pub fn check_program(source: &str, expected: SynthType) -> Result<(), String> {
 
     // Type-check, recording each expression's type.
     let mut infer = InferState::new();
-    infer.expr_types = Some(std::collections::HashMap::new());
+    infer.expr_types = Some(crate::fxhash::HashMap::default());
     let env = initial_env();
     let ty = infer
         .infer_program(&env, &program)

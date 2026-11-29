@@ -86,7 +86,7 @@ pub fn emit_bundle(
 
     // Register every module's source for the source map. The index
     // returned is what we put in each mapping's source_id.
-    let mut source_ids: std::collections::HashMap<PathBuf, u32> = std::collections::HashMap::new();
+    let mut source_ids: inty::fxhash::HashMap<PathBuf, u32> = inty::fxhash::HashMap::default();
     for path in order {
         if let Some(m) = graph.get(path) {
             let id = smap.add_source(&path.to_string_lossy());

@@ -22,13 +22,13 @@
 
 use super::state::InferState;
 use super::var_table::{Level, GENERIC_LEVEL};
+use crate::fxhash::{HashMap, HashSet};
 use crate::span::Span;
 use crate::types::subst::ApplySubstGuard;
 use crate::types::{
     FieldEntry, FuncParam, PVarName, Presence, RowTail, RowType, TVarId, TVarName, Type, TypePred,
     TypeScheme,
 };
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 impl InferState {
@@ -65,7 +65,7 @@ impl InferState {
         // A binding reaching a generic one, or a generic variable, is
         // generic: from those that mention one directly, back along what
         // mentions them.
-        let mut mentioned_by: HashMap<TVarId, Vec<TVarId>> = HashMap::new();
+        let mut mentioned_by: HashMap<TVarId, Vec<TVarId>> = HashMap::default();
         for (cell, mentions) in &walk.mentions {
             for m in mentions {
                 mentioned_by.entry(*m).or_default().push(*cell);
@@ -111,9 +111,9 @@ impl InferState {
     ) -> (Type, Vec<(TVarName, Type)>, Vec<TypePred>) {
         let mut copy = SchemeCopy {
             skolem,
-            names: HashMap::new(),
-            roots: HashMap::new(),
-            presences: HashMap::new(),
+            names: HashMap::default(),
+            roots: HashMap::default(),
+            presences: HashMap::default(),
             quantified_pvars: scheme.pvars.iter().cloned().collect(),
         };
         // The quantified variables first, in order, so each instance's
@@ -161,10 +161,10 @@ impl InferState {
     ) -> Type {
         let mut copy = SchemeCopy {
             skolem: false,
-            names: HashMap::new(),
-            roots: HashMap::new(),
-            presences: HashMap::new(),
-            quantified_pvars: HashSet::new(),
+            names: HashMap::default(),
+            roots: HashMap::default(),
+            presences: HashMap::default(),
+            quantified_pvars: HashSet::default(),
         };
         // (A parameter given no argument, a generic class written without
         // them, is itself: `complete_class_args`.)
@@ -210,7 +210,7 @@ impl GenericWalk {
                     self.direct.insert(root);
                 }
                 if let std::collections::hash_map::Entry::Vacant(e) = self.mentions.entry(root) {
-                    e.insert(HashSet::new());
+                    e.insert(HashSet::default());
                     self.work.push((root, ty));
                 }
             }

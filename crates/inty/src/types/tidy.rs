@@ -15,7 +15,7 @@
 //!
 //! Inspired by GHC's `tidyType` / `TidyEnv`.
 
-use std::collections::HashMap;
+use crate::fxhash::HashMap;
 
 use super::ty::{
     ModuleType, PVarId, PVarName, Presence, QualType, RowTail, RowType, TVarId, TVarName, Type,
@@ -166,11 +166,12 @@ impl TidyEnv {
             }
             Type::Module(m) => Type::Module(ModuleType {
                 source: m.source.clone(),
-                exports: m
-                    .exports
-                    .iter()
-                    .map(|(k, s)| (k.clone(), self.tidy_scheme(s)))
-                    .collect(),
+                exports: std::sync::Arc::new(
+                    m.exports
+                        .iter()
+                        .map(|(k, s)| (k.clone(), self.tidy_scheme(s)))
+                        .collect(),
+                ),
             }),
         }
     }

@@ -1,6 +1,7 @@
 //! Object literals, member access, and row polymorphism.
 
-use std::collections::{BTreeMap, HashMap};
+use crate::fxhash::HashMap;
+use std::collections::BTreeMap;
 
 use crate::ast::{AnnotationKind, Expr, Literal, PropDef, PropKey};
 use crate::span::Span;
@@ -86,7 +87,7 @@ impl InferState {
         env: &TypeEnv,
         content: &str,
     ) -> TypeOfTable {
-        let mut table: TypeOfTable = HashMap::new();
+        let mut table: TypeOfTable = HashMap::default();
         for name in collect_typeof_names(content) {
             if table.contains_key(&name) {
                 continue;
@@ -1772,9 +1773,9 @@ impl InferState {
 
     /// [`Self::lookup_property_in_row_tail`]'s field, presence and all.
     fn lookup_entry_in_row_tail(&self, row: &RowType, property: &str) -> Option<FieldEntry> {
-        use std::collections::HashSet;
+        use crate::fxhash::HashSet;
         let prop_name = PropName(property.to_string());
-        let mut visited: HashSet<TVarId> = HashSet::new();
+        let mut visited: HashSet<TVarId> = HashSet::default();
         let mut current_tail = &row.tail;
 
         loop {

@@ -7,7 +7,7 @@
 //! Variable cells (`Cell::Var`) back mutable bindings: assignment to a
 //! `var` updates the cell, reads dereference it.
 
-use std::collections::HashMap;
+use crate::fxhash::HashMap;
 
 use crate::types::PropName;
 

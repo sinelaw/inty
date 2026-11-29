@@ -82,7 +82,7 @@ pub struct Parser {
     /// Where each `/** this.x: T */` annotation a constructor's
     /// `this.x = …` line took starts: any other is reported (see
     /// [`Self::parse_program`]).
-    this_annotations_used: std::collections::HashSet<usize>,
+    this_annotations_used: crate::fxhash::HashSet<usize>,
     /// Lexical depth of `class { … }` bodies we're currently inside.
     /// Private identifiers (`#name`) can only be referenced when this
     /// is > 0; outside any class body, `#name` is a parse error
@@ -132,7 +132,7 @@ impl Parser {
             next_fn_is_async: false,
             next_fn_is_generator: false,
             in_generator: false,
-            this_annotations_used: std::collections::HashSet::new(),
+            this_annotations_used: crate::fxhash::HashSet::default(),
             class_depth: 0,
             class_brands: Vec::new(),
             class_decls: Vec::new(),
@@ -1237,19 +1237,19 @@ impl Parser {
 
         // The annotations of class-body fields (`x: T`, `/** x: T */ x`),
         // checked against the value the field ends up with.
-        let mut field_annotations: std::collections::HashMap<String, TypeAnnotation> =
-            std::collections::HashMap::new();
+        let mut field_annotations: crate::fxhash::HashMap<String, TypeAnnotation> =
+            crate::fxhash::HashMap::default();
         // Names already declared as class-body fields. Used to catch
         // duplicate declarations like `class Foo { a; a = 1; }`. Note we
         // intentionally allow a class-body declaration AND a `this.a = …`
         // in the constructor — the constructor is the value site, the
         // declaration carries the annotation.
-        let mut declared_field_names: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
+        let mut declared_field_names: crate::fxhash::HashSet<String> =
+            crate::fxhash::HashSet::default();
         // The names the methods and the class-body field initialisers
         // read from outside them: see the check on the constructor's
         // parameters below.
-        let mut outer_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut outer_names: crate::fxhash::HashSet<String> = crate::fxhash::HashSet::default();
 
         while !self.check(&Token::RBrace) && !self.is_at_end() {
             // Skip empty separators (class bodies don't require semicolons
@@ -1761,7 +1761,7 @@ impl Parser {
 
         // A field and a method or getter of the same name: the instance's
         // own field would hide the prototype's member.
-        let member_names: std::collections::HashSet<String> = method_props
+        let member_names: crate::fxhash::HashSet<String> = method_props
             .iter()
             .filter_map(|p| match p {
                 PropDef::Method {
@@ -1810,10 +1810,10 @@ impl Parser {
         // Set the fields one by one, as JavaScript does, each value kept
         // in a local, and build the instance from the last value of each:
         // `const $field$0 = …; …; return {x: $field$0, …, methods};`.
-        let mut set: std::collections::HashMap<String, class_fields::SetField> =
-            std::collections::HashMap::new();
+        let mut set: crate::fxhash::HashMap<String, class_fields::SetField> =
+            crate::fxhash::HashMap::default();
         let mut order: Vec<String> = Vec::new();
-        let mut last: std::collections::HashMap<String, PropDef> = std::collections::HashMap::new();
+        let mut last: crate::fxhash::HashMap<String, PropDef> = crate::fxhash::HashMap::default();
         let mut body_stmts: Vec<Stmt> = Vec::new();
         let mut ctor_stmts = ctor_stmts.into_iter().peekable();
         for (i, (field, mut value, at, line_annotation)) in field_sets.into_iter().enumerate() {

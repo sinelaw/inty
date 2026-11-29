@@ -1,6 +1,6 @@
 //! Variable bindings: declarations, assignment, value restriction.
 
-use std::collections::HashSet;
+use crate::fxhash::HashSet;
 
 use crate::ast::{AnnotationKind, AssignOp, Expr, PropDef, VarDeclarator, VarKind};
 use crate::error::TypeError;

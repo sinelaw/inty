@@ -11,7 +11,7 @@
 //! arrow function (`f = () => this.n`) runs later, on the finished
 //! instance, so it is lowered to a method whose `this` is the instance.
 
-use std::collections::HashMap;
+use crate::fxhash::HashMap;
 
 use crate::ast::*;
 use crate::error::{ParseError, Result};
