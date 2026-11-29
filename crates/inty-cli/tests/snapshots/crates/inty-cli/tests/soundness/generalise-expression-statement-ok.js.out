@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/generalise-expression-statement-ok.js
+exit: 0
+--- stdout
+/** const fns: ((Number) => Number)[] */
+const fns = [];
+fns.push((x) => {
+  return x + 1;
+});
+const id = (y) => {
+  return y;
+};
+id(fns[0](1)).toFixed(0);
+id("s").toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generalise-expression-statement-ok.js (2 symbols) in <time>
+--- stderr

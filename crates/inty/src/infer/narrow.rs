@@ -415,7 +415,9 @@ fn narrow_binding(
         return narrowed;
     }
     match refinement(state, env, path, narrowing) {
-        Some((key, _, after)) if !after.is_never() => env.narrow(&key, TypeScheme::mono(after)),
+        Some((key, _, after)) if !after.is_never() => {
+            state.narrow_env(env, &key, TypeScheme::mono(after))
+        }
         _ => env.clone(),
     }
 }
@@ -443,7 +445,7 @@ fn strip_unknown(
     }
     let sigma = state.fresh_type_var();
     state.add_constraint(crate::types::TypePred::strip(ty, sigma.clone()), *span);
-    Some(env.narrow(&key, TypeScheme::mono(sigma)))
+    Some(state.narrow_env(env, &key, TypeScheme::mono(sigma)))
 }
 
 /// `ty` resolved through the substitution as far as narrowing looks:

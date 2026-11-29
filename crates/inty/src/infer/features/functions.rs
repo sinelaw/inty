@@ -608,7 +608,12 @@ impl InferState {
         let mut body_env = if matches!(this_type, Type::ArrowThis) {
             env.clone()
         } else {
-            env.extend("this".to_string(), TypeScheme::mono(this_type))
+            self.extend_env(
+                env,
+                crate::infer::env::Key::Name("this".to_string()),
+                "this",
+                crate::infer::env::Binding::mutable(TypeScheme::mono(this_type)),
+            )
         };
 
         // The function's own name first, so a parameter of the same name

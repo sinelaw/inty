@@ -51,6 +51,14 @@ use std::sync::Arc;
 /// `state.rs::generalize` does today.
 pub type Level = u32;
 
+/// The level of a template's variables: the presences of a type alias's
+/// optional fields, which every use of the alias shares (applying an
+/// alias replaces its parameters only). Deeper than any generalisation,
+/// such a variable is generalised wherever it is met, until something
+/// live comes to hold it and lowers it: as the environment rule treats a
+/// variable nothing in the environment reaches.
+pub const TEMPLATE_LEVEL: Level = Level::MAX;
+
 /// State of a single variable cell in [`VarTable`].
 #[derive(Clone, Debug)]
 pub enum Resolution {
@@ -147,8 +155,15 @@ impl VarTable {
     /// [`VarTable::pop_level`]. Pairs with `pop_level` LIFO.
     pub fn push_level(&mut self) -> Level {
         let prev = self.current_level;
-        self.current_level = prev + 1;
+        self.current_level = prev.saturating_add(1);
         prev
+    }
+
+    /// Make `level` the current level (for a template's variables:
+    /// [`TEMPLATE_LEVEL`]). Returns the previous one, for
+    /// [`VarTable::pop_level`].
+    pub fn set_level(&mut self, level: Level) -> Level {
+        std::mem::replace(&mut self.current_level, level)
     }
 
     /// Restore the level saved by a prior [`VarTable::push_level`].
@@ -513,6 +528,24 @@ impl VarTable {
     /// Record presence variable `id` as allocated at the current level
     /// (and any skipped before it, as the type parser's are).
     pub fn note_presence(&mut self, id: PVarId) {
+        if let Some(t) = std::env::var("TRACE_P")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+        {
+            if (self.presence_levels.len() as u32) <= t && t <= id {
+                eprintln!(
+                    "PNOTE {t} at {}: {}",
+                    self.current_level,
+                    std::backtrace::Backtrace::force_capture()
+                        .to_string()
+                        .lines()
+                        .filter(|l| l.contains("inty::"))
+                        .take(9)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+            }
+        }
         let needed = id as usize + 1;
         while self.presence_levels.len() < needed {
             self.presence_levels.push(self.current_level);
@@ -528,6 +561,23 @@ impl VarTable {
 
     /// Lower presence variable `id`'s level to `level` if it is deeper.
     pub fn lower_presence(&mut self, id: PVarId, level: Level) {
+        if std::env::var("TRACE_P")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            == Some(id)
+        {
+            eprintln!(
+                "PLOWER {id} -> {level} from {:?}: {}",
+                self.presence_levels.get(id as usize),
+                std::backtrace::Backtrace::force_capture()
+                    .to_string()
+                    .lines()
+                    .filter(|l| l.contains("inty::"))
+                    .take(9)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
         if let Some(own) = self.presence_levels.get_mut(id as usize) {
             if *own > level {
                 self.trail.push(Undo::Presence(id, *own));
