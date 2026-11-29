@@ -595,6 +595,15 @@ pub struct InferState {
     /// each of its handlers' events mentions the element) is compared
     /// again at each, which is exponential in how deeply such types nest.
     pub(in crate::infer) unify_bound_pairs: std::collections::HashSet<(TVarId, TVarId)>,
+    /// The unfoldings of a named type (against another, or a row) that
+    /// the outermost [`Self::unify`] under way has unified, by the (first)
+    /// named type's id: met again, in another branch of the same types,
+    /// one is taken as unified, as [`Self::unify_bound_pairs`] are. (The
+    /// assumptions of [`Self::unfold_assumptions`] are only those in
+    /// progress; without this, a pair a large type reaches along many
+    /// paths is unrolled and compared again along each: fresh's `App`
+    /// config against its `Orchestrator`, 200,000 times.)
+    pub(in crate::infer) unify_unfolded: HashMap<TypeId, Vec<UnfoldAssumption>>,
     /// The pairs of [`Self::unify_bound_pairs`] the outermost
     /// unification under way has unified: linked when it succeeds
     /// (`link_bound`).
@@ -629,6 +638,18 @@ pub(in crate::infer) enum UnfoldAssumption {
     /// node: met again, by whatever type it has been bound to since (a
     /// row extended with fresh tails), it is the same goal.
     VarNamed(TVarId, TypeId, Vec<Type>),
+}
+
+impl UnfoldAssumption {
+    /// The (first) named type's id: what [`InferState::unify_unfolded`]
+    /// files it under.
+    pub(in crate::infer) fn first_id(&self) -> TypeId {
+        match self {
+            UnfoldAssumption::NamedPair(id, ..)
+            | UnfoldAssumption::NamedRow(id, ..)
+            | UnfoldAssumption::VarNamed(_, id, _) => *id,
+        }
+    }
 }
 
 /// State captured by [`InferState::snapshot_inference`] and consumed
@@ -789,6 +810,7 @@ impl InferState {
             max_unify_depth: 0,
             unify_path: Vec::new(),
             unify_bound_pairs: std::collections::HashSet::new(),
+            unify_unfolded: HashMap::new(),
             unified_bound_pairs: Vec::new(),
             unify_inexact: false,
             assigned_values: HashMap::new(),
@@ -1461,6 +1483,7 @@ impl InferState {
         }
         // A pair unified in what was undone isn't unified any more.
         self.unify_bound_pairs.clear();
+        self.unify_unfolded.clear();
         self.unified_bound_pairs.clear();
         self.unify_inexact = false;
         // Post-restore probe (debug only): the var_table and

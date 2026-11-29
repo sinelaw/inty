@@ -160,6 +160,31 @@ impl InferState {
         }
     }
 
+    /// Whether the outermost unification under way has unified this
+    /// unfolding already (see [`InferState::unify_unfolded`]): the
+    /// substitution has only grown since, so the two still unify.
+    fn unfolded(&self, assumption: &UnfoldAssumption) -> bool {
+        self.unify_unfolded
+            .get(&assumption.first_id())
+            .is_some_and(|done| done.contains(assumption))
+    }
+
+    /// End the unfolding on top of [`InferState::unfold_assumptions`],
+    /// remembering it if it unified (one that failed may be met again by
+    /// a caller that recovers, as a pair of bound variables may).
+    fn finish_unfold(&mut self, result: &UnifyResult<()>) {
+        let assumption = self
+            .unfold_assumptions
+            .pop()
+            .expect("an unfolding under way");
+        if result.is_ok() {
+            self.unify_unfolded
+                .entry(assumption.first_id())
+                .or_default()
+                .push(assumption);
+        }
+    }
+
     /// The goal of a recursive type met by a variable bound to a type
     /// (see [`UnfoldAssumption::VarNamed`]).
     fn var_named_goal(&mut self, t1: &Type, t2: &Type) -> Option<UnfoldAssumption> {
@@ -220,6 +245,7 @@ impl InferState {
         }
         if self.unify_depth == 0 {
             self.unify_bound_pairs.clear();
+            self.unify_unfolded.clear();
             let unified = std::mem::take(&mut self.unified_bound_pairs);
             // Linking is sound only when unifying showed the two types
             // equal: an arm that accepts types that differ (an `Error`
@@ -600,7 +626,7 @@ impl InferState {
                 } else {
                     UnfoldAssumption::NamedPair(*id2, a2, *id1, a1)
                 };
-                if self.unfold_assumptions.contains(&assumption) {
+                if self.unfold_assumptions.contains(&assumption) || self.unfolded(&assumption) {
                     return Ok(());
                 }
                 self.unfold_assumptions.push(assumption);
@@ -617,7 +643,7 @@ impl InferState {
                         None => Err(self.unification_error(span, t1, t2)),
                     }
                 };
-                self.unfold_assumptions.pop();
+                self.finish_unfold(&result);
                 result
             }
 
@@ -661,13 +687,15 @@ impl InferState {
                             self.unify_inexact = true;
                             let assumption =
                                 UnfoldAssumption::NamedRow(*id, args.clone(), other.clone());
-                            if self.unfold_assumptions.contains(&assumption) {
+                            if self.unfold_assumptions.contains(&assumption)
+                                || self.unfolded(&assumption)
+                            {
                                 return Ok(());
                             }
                             if let Some(unrolled) = self.unroll_named(*id, args) {
                                 self.unfold_assumptions.push(assumption);
                                 let r = self.unify_in_order(span, t1, &unrolled, other);
-                                self.unfold_assumptions.pop();
+                                self.finish_unfold(&r);
                                 return r;
                             }
                         }
@@ -678,12 +706,12 @@ impl InferState {
                     // Cycle-guarded so a recursive equi-type doesn't
                     // unroll forever against a row that mentions it.
                     let assumption = UnfoldAssumption::NamedRow(*id, args.clone(), other.clone());
-                    if self.unfold_assumptions.contains(&assumption) {
+                    if self.unfold_assumptions.contains(&assumption) || self.unfolded(&assumption) {
                         return Ok(());
                     }
                     self.unfold_assumptions.push(assumption);
                     let r = self.unify_in_order(span, t1, &unrolled, other);
-                    self.unfold_assumptions.pop();
+                    self.finish_unfold(&r);
                     r
                 } else {
                     Err(self.unification_error(span, t1, t2))
@@ -2523,7 +2551,7 @@ mod tests {
     // brand of identical shape. Field access still sees through to the
     // representation. See `docs/pyi-import-mapping.md` §8.
 
-    use crate::types::TypeDef;
+    use crate::types::{TypeDef, TypeId};
 
     /// Declare a nominal type with the given representation and return a
     /// nullary reference to it.
@@ -2585,6 +2613,55 @@ mod tests {
         state.register_named_type(TypeDef::recursive(id, vec![], Type::Number));
         let named = Type::Named(id, vec![]);
         assert!(state.unify(span, &named, &Type::Number).is_ok());
+    }
+
+    #[test]
+    fn a_pair_of_recursive_types_reached_along_many_paths_is_unified_once() {
+        // Two families of recursive types of one shape, each type's fields
+        // the next two of its family: `R0 ~ S0` meets `R1 ~ S1` and
+        // `R2 ~ S2`, each of which meets the next two, … — every pair
+        // along 2^k paths. A pair is unrolled and compared once per
+        // outermost unification (`unify_unfolded`), not once per path
+        // (fresh's `App` config against its `Orchestrator`: 15 s). Once
+        // per path, this took 6 s at 28 types (a debug build), doubling
+        // with each two more.
+        let mut state = InferState::new();
+        let span = Span::new(0, 0);
+        const K: usize = 30;
+        // `odd`: the last type's `n` is a string.
+        let family = |state: &mut InferState, odd: bool| -> Vec<TypeId> {
+            let ids: Vec<TypeId> = (0..K).map(|_| state.fresh_type_id()).collect();
+            for i in 0..K {
+                let n = if odd && i == K - 1 {
+                    Type::String
+                } else {
+                    Type::Number
+                };
+                let body = Type::object([
+                    ("f0", Type::Named(ids[(i + 1) % K], vec![])),
+                    ("f1", Type::Named(ids[(i + 2) % K], vec![])),
+                    ("n", n),
+                ]);
+                state.register_named_type(TypeDef::recursive(ids[i], vec![], body));
+            }
+            ids
+        };
+        let r = family(&mut state, false);
+        let s = family(&mut state, false);
+        let t = family(&mut state, true);
+        let start = std::time::Instant::now();
+        assert!(state
+            .unify(span, &Type::Named(r[0], vec![]), &Type::Named(s[0], vec![]))
+            .is_ok());
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "took {:?}",
+            start.elapsed()
+        );
+        // One pair that differs, deep in both, still fails the whole.
+        assert!(state
+            .unify(span, &Type::Named(r[0], vec![]), &Type::Named(t[0], vec![]))
+            .is_err());
     }
 
     // === Nominal × open-row constraint (#71) ===
