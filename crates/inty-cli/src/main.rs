@@ -1,5 +1,11 @@
 //! Inty CLI: Type inference for mquickjs JavaScript subset.
 
+/// mimalloc rather than the system allocator: checking allocates and frees
+/// many small types (a fifth of its instructions went to glibc's `malloc`
+/// and `free`, profiled on a large program).
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use inty::fxhash::HashSet;
 use std::env;
 use std::fs;
