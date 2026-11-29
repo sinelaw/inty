@@ -918,16 +918,9 @@ impl Reach {
 /// The state of a walk shared by several [`Subst::reach_in`] calls.
 #[derive(Default, Debug)]
 pub struct ReachWalk {
-    /// Bound variables whose bindings have been gone through, each with
-    /// the layer that went through it: what it reaches is in that
-    /// layer's reach or a lower one's.
-    done: HashMap<TVarName, usize>,
-    /// The layer being walked: a variable a higher layer went through is
-    /// gone through again (so that layer can be forgotten).
-    level: usize,
-    /// The variables each layer went through (some since gone through
-    /// again by a lower one).
-    owned: Vec<Vec<TVarName>>,
+    /// Bound variables whose bindings have been gone through: what each
+    /// reaches is in an earlier call's reach.
+    done: HashSet<TVarName>,
     /// Tarjan's search for the cycles of bindings (strongly connected
     /// components): each bound variable being gone through, by the order
     /// it was met in; the ones whose component isn't finished, in that
@@ -941,45 +934,6 @@ pub struct ReachWalk {
     next_index: usize,
     /// The last call met a variable an earlier call went through.
     pub skipped: bool,
-}
-
-impl ReachWalk {
-    /// Walk as layer `level` from now on.
-    pub fn set_level(&mut self, level: usize) {
-        self.level = level;
-    }
-
-    /// Forget what the layers from `level` up went through.
-    pub fn forget_from(&mut self, level: usize) {
-        while self.owned.len() > level {
-            let gone = self.owned.len() - 1;
-            for v in self.owned.pop().expect("a layer") {
-                if self.done.get(&v) == Some(&gone) {
-                    self.done.remove(&v);
-                }
-            }
-        }
-        self.level = self.level.min(level);
-    }
-
-    /// Record that the current layer went through what `other` (a walk of
-    /// its own) went through.
-    fn absorb(&mut self, other: ReachWalk) {
-        if self.owned.len() <= self.level {
-            self.owned.resize_with(self.level + 1, Vec::new);
-        }
-        for (v, _) in other.done {
-            if self.done.get(&v).is_none_or(|&l| l > self.level) {
-                self.done.insert(v.clone(), self.level);
-                self.owned[self.level].push(v);
-            }
-        }
-    }
-
-    /// Whether this walk went through `var`'s binding (in any layer).
-    pub fn went_through(&self, var: &TVarName) -> bool {
-        self.done.contains_key(var)
-    }
 }
 
 impl Subst {
@@ -999,16 +953,6 @@ impl Subst {
     /// [`ReachWalk`] shares.
     pub fn reach(&self, ty: &Type, into: &mut Reach) {
         self.reach_in(ty, into, &mut ReachWalk::default());
-    }
-
-    /// [`Self::reach`], on a walk of its own, what it went through then
-    /// recorded in `walk`'s current layer: for a type whose bindings may
-    /// close a cycle through ones `walk` went through (and so skips, not
-    /// seeing the cycle).
-    pub fn reach_afresh_in(&self, ty: &Type, into: &mut Reach, walk: &mut ReachWalk) {
-        let mut own = ReachWalk::default();
-        self.reach_type(ty, into, &mut own);
-        walk.absorb(own);
     }
 
     /// [`Self::reach`], as part of `walk`: a bound variable an earlier
@@ -1035,7 +979,7 @@ impl Subst {
             walk.met_again.insert(name.clone());
             return;
         }
-        if walk.done.get(name).is_some_and(|&l| l <= walk.level) {
+        if walk.done.contains(name) {
             walk.skipped = true;
             return;
         }
@@ -1065,14 +1009,10 @@ impl Subst {
             .expect("on the stack");
         let component: Vec<TVarName> = walk.stack.drain(at..).collect();
         let cyclic = component.len() > 1 || walk.met_again.contains(name);
-        if walk.owned.len() <= walk.level {
-            walk.owned.resize_with(walk.level + 1, Vec::new);
-        }
         for v in component {
             walk.index.remove(&v);
             walk.met_again.remove(&v);
-            walk.done.insert(v.clone(), walk.level);
-            walk.owned[walk.level].push(v.clone());
+            walk.done.insert(v.clone());
             if cyclic {
                 into.vars.insert(v);
             }
@@ -1424,8 +1364,8 @@ impl Substitutable for TypeScheme {
         // Remove quantified type variables from substitution. We
         // don't need to filter presence variables similarly: a
         // generalized pvar in `self.pvars` couldn't be bound in the
-        // outer substitution unless it had leaked, which the
-        // env-difference rule in `generalize` prevents.
+        // outer substitution unless it had leaked, which generalising
+        // by levels prevents (`infer/levels.rs`).
         let filtered_subst = subst.remove_vars(&self.vars);
         TypeScheme {
             vars: self.vars.clone(),

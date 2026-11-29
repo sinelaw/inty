@@ -523,8 +523,7 @@ impl InferState {
             let scheme = if let Some(scheme) = annotated_scheme {
                 scheme
             } else if is_declaration {
-                let env_free = new_env.free();
-                self.generalize(&env_free, &var_type)
+                self.generalize(&new_env, &var_type)
             } else {
                 match &decl.init {
                     Some(init)
@@ -534,8 +533,7 @@ impl InferState {
                             && (self.config.generalize_mutable_var_containers
                                 || !is_mutable_container_literal(init)) =>
                     {
-                        let env_free = new_env.free();
-                        self.generalize(&env_free, &var_type)
+                        self.generalize(&new_env, &var_type)
                     }
                     _ => TypeScheme::mono(var_type),
                 }
@@ -755,8 +753,7 @@ impl InferState {
         if !is_value || written {
             return Ok(None);
         }
-        let env_free = env.free();
-        let scheme = self.generalize(&env_free, ann_ty);
+        let scheme = self.generalize(env, ann_ty);
         let env_free_before = env.free_vars();
         // The initialiser is inferred one level deeper, as any is.
         self.deeper(|this| -> InferResult<()> {
@@ -778,7 +775,7 @@ impl InferState {
         })?;
         // Generalised again: a presence the initialiser decided is no
         // longer quantified.
-        Ok(Some(self.generalize(&env_free, ann_ty)))
+        Ok(Some(self.generalize(env, ann_ty)))
     }
 
     /// After checking against an annotation with its type variables rigid,
