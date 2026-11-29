@@ -1114,6 +1114,43 @@ mod tests {
         }
     }
 
+    /// An exported value's optional field the module left undecided is
+    /// decided by its importers, and checked against the value: a read
+    /// of `tag` off a value without one is rejected, as in one file. (A
+    /// module dropped the check when it ended, before its importers read
+    /// the field, and `shared.tag.length` passed, then threw.) The second
+    /// value's type is written out rather than `Opt`: every use of an
+    /// alias shares its fields' presences, so a read of `tag` off one
+    /// `Opt` would be checked against the other's value too, in one file
+    /// as across modules.
+    #[test]
+    fn an_importers_read_of_an_optional_field_is_checked_against_the_value() {
+        let dir = tempdir();
+        write_file(
+            dir.path(),
+            "opt.js",
+            "/** type Opt = {name: String, tag?: String} */\n\
+             /** const without: Opt */\n\
+             export const without = { name: \"a\" };\n\
+             /** const with: {name: String, tag?: String} */\n\
+             export const with = { name: \"b\", tag: \"t\" };\n",
+        );
+        for (main, ok) in [
+            ("without.name.length;", true),
+            ("with.tag.length;", true),
+            ("without.tag.length;", false),
+            ("const get = () => without; get().tag.length;", false),
+        ] {
+            write_file(
+                dir.path(),
+                "main.js",
+                &format!("import {{ without, with }} from \"./opt.js\";\n{main}\n"),
+            );
+            let r = check(dir.path(), "main.js");
+            assert_eq!(r.is_ok(), ok, "{main}: {r:?}");
+        }
+    }
+
     /// Two reads of a field of a value an importer gives are reads of the
     /// one field, whichever comes first: what the second does with it
     /// (`.toUpperCase()`) is still asked of the importer's value. Only the

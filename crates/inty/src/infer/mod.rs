@@ -255,8 +255,13 @@ impl InferState {
         self.settle_detached(None);
         // The `async` returns whose value's type is still unknown.
         self.settle_async_returns(None);
-        // Optional parameters calls left open: fine either way.
-        self.settle_optional_params(true);
+        // Optional parameters calls left open: fine either way, once the
+        // whole program is checked. A module's importers can still decide
+        // them (read the field off a value it exports), so an imported
+        // module keeps them pending, to be checked against what the
+        // importers decide; dropped here, an importer's read of a field
+        // the module's value doesn't have went unchecked.
+        self.settle_optional_params(self.module_depth == 0);
         let mut ambient = outer_ambient;
         if let Ok((_, env)) = &result {
             for (name, key) in env.name_keys() {
