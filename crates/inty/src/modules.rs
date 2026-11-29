@@ -1118,11 +1118,8 @@ mod tests {
     /// decided by its importers, and checked against the value: a read
     /// of `tag` off a value without one is rejected, as in one file. (A
     /// module dropped the check when it ended, before its importers read
-    /// the field, and `shared.tag.length` passed, then threw.) The second
-    /// value's type is written out rather than `Opt`: every use of an
-    /// alias shares its fields' presences, so a read of `tag` off one
-    /// `Opt` would be checked against the other's value too, in one file
-    /// as across modules.
+    /// the field, and `shared.tag.length` passed, then threw.) Each value
+    /// of `Opt` has its own: the one with `tag` may be read.
     #[test]
     fn an_importers_read_of_an_optional_field_is_checked_against_the_value() {
         let dir = tempdir();
@@ -1132,7 +1129,7 @@ mod tests {
             "/** type Opt = {name: String, tag?: String} */\n\
              /** const without: Opt */\n\
              export const without = { name: \"a\" };\n\
-             /** const with: {name: String, tag?: String} */\n\
+             /** const with: Opt */\n\
              export const with = { name: \"b\", tag: \"t\" };\n",
         );
         for (main, ok) in [

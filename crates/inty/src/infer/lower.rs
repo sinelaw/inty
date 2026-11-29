@@ -157,7 +157,9 @@ impl InferState {
                     Some(def) => {
                         let subst: std::collections::HashMap<u32, Type> =
                             def.params.iter().cloned().zip(lowered_args).collect();
-                        super::type_parser::substitute_alias_body(&def.body, &subst)
+                        super::type_parser::substitute_alias_body(&def.body, &subst, &mut || {
+                            self.fresh_pvar()
+                        })
                     }
                     // Not an alias: resolve the name *in scope* against the
                     // annotation env — a bare class name binds locally / by

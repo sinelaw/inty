@@ -1285,7 +1285,9 @@ impl<'a> TypeParser<'a> {
                         for (p, a) in def.params.iter().zip(args.iter()) {
                             subst.insert(*p, a.clone());
                         }
-                        return Ok(substitute_alias_body(&def.body, &subst));
+                        return Ok(substitute_alias_body(&def.body, &subst, &mut || {
+                            self.fresh_pvar()
+                        }));
                     }
                 }
 
@@ -1638,92 +1640,123 @@ pub(crate) fn set_callable_this(ty: &mut Type, this: Type) {
     }
 }
 
-/// Capture-avoiding substitution against an alias body. Walks a
-/// `Type` cloning structure and replaces every flex variable whose
-/// id is a key in `subst` with the corresponding type. Other type
-/// variables are left alone — alias parameters use the dedicated
-/// IDs the alias was registered with, so collisions are impossible.
-pub(crate) fn substitute_alias_body(ty: &Type, subst: &HashMap<u32, Type>) -> Type {
-    use crate::types::{RowTail, RowType, TVarName};
-    match ty {
-        Type::Var(TVarName::Flex(id)) => {
-            if let Some(replacement) = subst.get(id) {
-                replacement.clone()
-            } else {
-                ty.clone()
+/// An alias applied: its body with each parameter replaced by its
+/// argument (`subst`), and each presence variable of the body's own (an
+/// optional field's, a field's `writable`/`own`) by a fresh one from
+/// `fresh`, the same one wherever it occurs. Each use of an alias is then
+/// a type of its own: one value of the alias having an optional field
+/// doesn't make every other one have it. What an argument holds is the
+/// argument's, left as it is. Other type variables are left alone —
+/// alias parameters use the dedicated IDs the alias was registered with,
+/// so collisions are impossible.
+pub(crate) fn substitute_alias_body(
+    ty: &Type,
+    subst: &HashMap<u32, Type>,
+    fresh: &mut dyn FnMut() -> crate::types::PVarName,
+) -> Type {
+    AliasCopy {
+        subst,
+        fresh,
+        presences: HashMap::new(),
+    }
+    .ty(ty)
+}
+
+/// One application of an alias (see [`substitute_alias_body`]).
+struct AliasCopy<'a> {
+    subst: &'a HashMap<u32, Type>,
+    fresh: &'a mut dyn FnMut() -> crate::types::PVarName,
+    /// The body's presence variables met so far, and their fresh ones.
+    presences: HashMap<crate::types::PVarName, crate::types::PVarName>,
+}
+
+impl AliasCopy<'_> {
+    fn presence(&mut self, p: &crate::types::Presence) -> crate::types::Presence {
+        use crate::types::Presence;
+        match p {
+            Presence::Var(v) if v.is_flex() => Presence::Var(
+                self.presences
+                    .entry(v.clone())
+                    .or_insert_with(&mut *self.fresh)
+                    .clone(),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    fn ty(&mut self, ty: &Type) -> Type {
+        use crate::types::{FieldEntry, RowTail, RowType, TVarName};
+        match ty {
+            Type::Var(TVarName::Flex(id)) => match self.subst.get(id) {
+                Some(replacement) => replacement.clone(),
+                None => ty.clone(),
+            },
+            Type::Var(_) => ty.clone(),
+            Type::Number
+            | Type::String
+            | Type::Boolean
+            | Type::Undefined
+            | Type::Null
+            | Type::Regex
+            | Type::NewTarget
+            | Type::ArrowThis
+            | Type::TypedArray(_)
+            | Type::Literal(_)
+            | Type::Error => ty.clone(),
+            Type::Array(elem) => Type::array(self.ty(elem)),
+            Type::Maybe(z, inner) => Type::Maybe(*z, Box::new(self.ty(inner))),
+            Type::Map(value) => Type::Map(Box::new(self.ty(value))),
+            Type::Promise(inner) => Type::promise(self.ty(inner)),
+            Type::Tuple(elems) => Type::Tuple(elems.iter().map(|e| self.ty(e)).collect()),
+            Type::Func {
+                this_type,
+                params,
+                ret,
+            } => Type::Func {
+                this_type: this_type.as_ref().map(|t| Box::new(self.ty(t))),
+                params: params
+                    .iter()
+                    .map(|p| crate::types::FuncParam {
+                        presence: self.presence(&p.presence),
+                        ty: self.ty(&p.ty),
+                        name: p.name.clone(),
+                    })
+                    .collect(),
+                ret: Box::new(self.ty(ret)),
+            },
+            Type::Union(members) => {
+                let members: Vec<Type> = members.iter().map(|m| self.ty(m)).collect();
+                Type::union(members)
             }
-        }
-        Type::Var(_) => ty.clone(),
-        Type::Number
-        | Type::String
-        | Type::Boolean
-        | Type::Undefined
-        | Type::Null
-        | Type::Regex
-        | Type::NewTarget
-        | Type::ArrowThis
-        | Type::TypedArray(_)
-        | Type::Literal(_)
-        | Type::Error => ty.clone(),
-        Type::Array(elem) => Type::array(substitute_alias_body(elem, subst)),
-        Type::Maybe(z, inner) => Type::Maybe(*z, Box::new(substitute_alias_body(inner, subst))),
-        Type::Map(value) => Type::Map(Box::new(substitute_alias_body(value, subst))),
-        Type::Promise(inner) => Type::promise(substitute_alias_body(inner, subst)),
-        Type::Tuple(elems) => Type::Tuple(
-            elems
-                .iter()
-                .map(|e| substitute_alias_body(e, subst))
-                .collect(),
-        ),
-        Type::Func {
-            this_type,
-            params,
-            ret,
-        } => Type::Func {
-            this_type: this_type
-                .as_ref()
-                .map(|t| Box::new(substitute_alias_body(t, subst))),
-            params: params
-                .iter()
-                .map(|p| crate::types::FuncParam {
-                    presence: p.presence.clone(),
-                    ty: substitute_alias_body(&p.ty, subst),
-                    name: p.name.clone(),
+            Type::Row(row) => {
+                let new_props: std::collections::BTreeMap<_, _> = row
+                    .props
+                    .iter()
+                    .map(|(k, e)| {
+                        let entry = FieldEntry {
+                            presence: self.presence(&e.presence),
+                            ty: self.ty(&e.ty),
+                            writable: self.presence(&e.writable),
+                            own: self.presence(&e.own),
+                        };
+                        (k.clone(), entry)
+                    })
+                    .collect();
+                let new_tail = match &row.tail {
+                    RowTail::Closed => RowTail::Closed,
+                    RowTail::Open(v) => RowTail::Open(v.clone()),
+                    RowTail::Recursive(id, args) => {
+                        RowTail::Recursive(*id, args.iter().map(|a| self.ty(a)).collect())
+                    }
+                };
+                Type::Row(RowType {
+                    props: new_props.into(),
+                    tail: new_tail,
                 })
-                .collect(),
-            ret: Box::new(substitute_alias_body(ret, subst)),
-        },
-        Type::Union(members) => {
-            Type::union(members.iter().map(|m| substitute_alias_body(m, subst)))
+            }
+            Type::Named(id, args) => Type::Named(*id, args.iter().map(|a| self.ty(a)).collect()),
+            Type::Module(_) => ty.clone(),
         }
-        Type::Row(row) => {
-            let new_props: std::collections::BTreeMap<_, _> = row
-                .props
-                .iter()
-                .map(|(k, e)| (k.clone(), e.with_ty(substitute_alias_body(&e.ty, subst))))
-                .collect();
-            let new_tail = match &row.tail {
-                RowTail::Closed => RowTail::Closed,
-                RowTail::Open(v) => RowTail::Open(v.clone()),
-                RowTail::Recursive(id, args) => RowTail::Recursive(
-                    *id,
-                    args.iter()
-                        .map(|a| substitute_alias_body(a, subst))
-                        .collect(),
-                ),
-            };
-            Type::Row(RowType {
-                props: new_props.into(),
-                tail: new_tail,
-            })
-        }
-        Type::Named(id, args) => Type::Named(
-            *id,
-            args.iter()
-                .map(|a| substitute_alias_body(a, subst))
-                .collect(),
-        ),
-        Type::Module(_) => ty.clone(),
     }
 }
 

@@ -1261,7 +1261,9 @@ impl InferState {
                 Some(id) => Type::Named(id, vec![element]),
                 None => {
                     let subst = HashMap::from([(def.params[0], element)]);
-                    super::super::type_parser::substitute_alias_body(&def.body, &subst)
+                    super::super::type_parser::substitute_alias_body(&def.body, &subst, &mut || {
+                        self.fresh_pvar()
+                    })
                 }
             },
             _ => Type::Row(RowType::closed_entries(std::collections::BTreeMap::from([

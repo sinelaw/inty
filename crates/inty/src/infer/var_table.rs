@@ -51,14 +51,6 @@ use std::sync::Arc;
 /// `state.rs::generalize` does today.
 pub type Level = u32;
 
-/// The level of a template's variables: the presences of a type alias's
-/// optional fields, which every use of the alias shares (applying an
-/// alias replaces its parameters only). Deeper than any generalisation,
-/// such a variable is generalised wherever it is met, until something
-/// live comes to hold it and lowers it: as the environment rule treats a
-/// variable nothing in the environment reaches.
-pub const TEMPLATE_LEVEL: Level = Level::MAX;
-
 /// State of a single variable cell in [`VarTable`].
 #[derive(Clone, Debug)]
 pub enum Resolution {
@@ -155,15 +147,8 @@ impl VarTable {
     /// [`VarTable::pop_level`]. Pairs with `pop_level` LIFO.
     pub fn push_level(&mut self) -> Level {
         let prev = self.current_level;
-        self.current_level = prev.saturating_add(1);
+        self.current_level = prev + 1;
         prev
-    }
-
-    /// Make `level` the current level (for a template's variables:
-    /// [`TEMPLATE_LEVEL`]). Returns the previous one, for
-    /// [`VarTable::pop_level`].
-    pub fn set_level(&mut self, level: Level) -> Level {
-        std::mem::replace(&mut self.current_level, level)
     }
 
     /// Restore the level saved by a prior [`VarTable::push_level`].
