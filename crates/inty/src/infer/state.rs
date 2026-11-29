@@ -4012,29 +4012,35 @@ impl InferState {
     }
 
     /// Debug-build invariant for [`Self::generalize`], derived independently
-    /// of [`Self::env_fixed_vars`]: no quantified variable is bound, and none
-    /// is reachable from the environment through the substitution (read via
-    /// `main_subst`, the other mirror of the substitution).
+    /// of [`Self::env_fixed_vars`] and of levels: no quantified variable is
+    /// bound, and none is reachable from the environment through the
+    /// substitution (read via `main_subst`, the other mirror of the
+    /// substitution).
     #[cfg(debug_assertions)]
     fn debug_check_generalisation(
         &mut self,
         env_free: &crate::infer::EnvFree,
         gen_vars: &[TVarName],
     ) {
-        let reachable: std::collections::HashSet<TVarName> = env_free
-            .vars
-            .iter()
-            .flat_map(|v| self.main_subst.apply(&Type::Var(v.clone())).free_vars())
-            .collect();
+        // What the environment's variables reach through the
+        // substitution, found as a graph (`reach`, one walk for all): not
+        // written out, which for types mentioning large types in many
+        // places (elements chained through `appendChild`) is
+        // exponentially larger, and ran out of memory.
+        let mut reachable = crate::types::subst::Reach::default();
+        let mut walk = crate::types::subst::ReachWalk::default();
+        for v in &env_free.vars {
+            self.main_subst
+                .reach_in(&Type::Var(v.clone()), &mut reachable, &mut walk);
+        }
         for v in gen_vars {
-            let var = Type::Var(v.clone());
             debug_assert!(
-                self.main_subst.apply(&var) == var,
+                !self.main_subst.contains(v),
                 "generalize quantified {:?}, which is bound",
                 v
             );
             debug_assert!(
-                !env_free.vars.contains(v) && !reachable.contains(v),
+                !env_free.vars.contains(v) && !reachable.vars.contains(v),
                 "generalize quantified {:?}, which the environment reaches",
                 v
             );
