@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/alias-presence-per-use-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Type mismatch: expected 'a function that may be called without this argument', found 'one that requires it'
+   ╭─[ crates/inty-cli/tests/soundness/alias-presence-per-use-wrong.js:7:17 ]
+   │
+ 7 │ const without = { name: "a" };
+   │                 ──────┬──────  
+   │                       ╰──────── Type mismatch: expected 'a function that may be called without this argument', found 'one that requires it'
+───╯

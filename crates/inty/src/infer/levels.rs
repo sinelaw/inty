@@ -336,15 +336,6 @@ impl InferState {
         result
     }
 
-    /// Run `f` at the level of templates (`TEMPLATE_LEVEL`): what it
-    /// makes is shared by every use and held by nothing live yet.
-    pub(crate) fn as_template<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let outer = self.var_table.set_level(super::var_table::TEMPLATE_LEVEL);
-        let result = f(self);
-        self.var_table.pop_level(outer);
-        result
-    }
-
     /// `env` with `name` (under `key`) bound to `binding`, whose free part
     /// is lowered to the current level first: whatever an environment
     /// holds is at its level or shallower. (`rebind`, which declarations
@@ -427,16 +418,10 @@ impl InferState {
                 level
             }
             None => {
-                // A type an alias declares is named wherever the alias is
-                // written, as a global binding is read: its body is at the
-                // outermost level.
                 let level = self
                     .var_table
                     .named_level(id)
-                    .unwrap_or_else(|| match self.level() {
-                        super::var_table::TEMPLATE_LEVEL => 0,
-                        level => level,
-                    });
+                    .unwrap_or_else(|| self.level());
                 self.var_table.lower_named(id, level);
                 level
             }

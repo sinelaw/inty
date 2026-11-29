@@ -406,12 +406,6 @@ impl InferState {
     /// each other, become equi-recursive named types
     /// (`type Tree = { kids: Tree[] }`).
     pub fn load_type_aliases(&mut self, aliases: &[crate::ast::TypeAlias]) {
-        // Their variables are a template's: shared by every use (see
-        // `TEMPLATE_LEVEL`).
-        self.as_template(|state| state.load_type_aliases_here(aliases));
-    }
-
-    fn load_type_aliases_here(&mut self, aliases: &[crate::ast::TypeAlias]) {
         use crate::infer::state::AliasDef;
         use crate::types::{TVarName, TypeDef};
 
