@@ -2178,62 +2178,6 @@ impl InferState {
         // `f` with nothing to decide it. So a second round generalises
         // every member over all of them, when the first didn't.
         let mut group_vars: Vec<TVarName> = Vec::new();
-        // A class too large to brand (`scheme_too_large`) isn't
-        // generalised, and so neither is any member of its group: one
-        // generalised over a variable another keeps would come apart from
-        // it. Each keeps its monomorphic type, which is sound, if less
-        // general. (Branding a class writes its instance's record out,
-        // `brand_class_factory`; a scheme's type isn't written out, so a
-        // member that isn't a class has no limit.)
-        let mut too_large = None;
-        for stmt in group {
-            let Some((name, _, _, _, _, span)) = function_decl_parts(stmt) else {
-                continue;
-            };
-            if !self.class_brand_names.contains(name) {
-                continue;
-            }
-            let Some(key) = hoisted_key_span(stmt).map(|s| self.key_of(s, name)) else {
-                continue;
-            };
-            let Some(scheme) = hoisted.lookup_key(&key).map(|b| b.scheme.clone()) else {
-                continue;
-            };
-            if !scheme.is_mono() {
-                continue;
-            }
-            let ty = self.zonk_head(scheme.ty());
-            let ty = self.with_class_record(name, &ty);
-            if self.scheme_too_large(&ty) {
-                too_large = Some((name.to_string(), span));
-                break;
-            }
-        }
-        if let Some((name, span)) = too_large {
-            self.warn(
-                span,
-                format!(
-                    "`{name}`'s type is too large to write out (it nests types that mention \
-                     each other many times, such as elements chained through `appendChild`), \
-                     so it and the functions it calls back aren't generalised: each is \
-                     checked with one type for all its uses. Annotating it with a smaller \
-                     type (a project's own element type) avoids this"
-                ),
-            );
-            // Monomorphic, the members' types are the environment's: at
-            // its level.
-            let level = self.level();
-            for stmt in group {
-                if let Some((name, ..)) = function_decl_parts(stmt) {
-                    let key =
-                        self.key_of(hoisted_key_span(stmt).expect("a hoisted function"), name);
-                    if let Some(scheme) = hoisted.lookup_key(&key).map(|b| b.scheme.clone()) {
-                        self.lower_scheme_levels(&scheme, level);
-                    }
-                }
-            }
-            return Ok(hoisted);
-        }
         // The group's classes are branded before any member is
         // generalised, so a member's type mentioning one (provisional
         // until then) is generalised with the class's parameters known
@@ -2256,7 +2200,7 @@ impl InferState {
                 continue;
             }
             let ty = hoisted_scheme.ty().clone();
-            let ty = self.zonk(&ty);
+            let ty = self.factory_head(&ty);
             // A JavaScript class can only be called with `new`, which alone
             // gives `this` as `NewTarget`.
             if self.language == crate::ast::SourceLanguage::JavaScript {
@@ -2264,7 +2208,7 @@ impl InferState {
                     self.unify(span, &this, &Type::NewTarget)?;
                 }
             }
-            let ty = self.zonk(&ty);
+            let ty = self.factory_head(&ty);
             // A factory lowered from a `class` gets its inferred return
             // row branded nominally, so two structurally identical classes
             // stay distinct types. Its parameters are what generalising
@@ -2273,16 +2217,24 @@ impl InferState {
             // reaches is lowered to it (found with the factory giving its
             // instance's record: its provisional type would count the
             // record's variables as those of a named type the factory
-            // mentions). (Its size was checked above.)
+            // mentions). Nothing is written out: the record is the graph
+            // its literal made.
+            // What generalising it settles first (a detached call's `this`,
+            // …) is settled first: it isn't one of its parameters.
             let with_record = self.with_class_record(name, &ty);
-            let with_record = self.zonk(&with_record);
             self.lower_fixed_at_generalisation(&with_record);
             let level = self.level();
+            self.settle_before_generalising(
+                &with_record,
+                &super::super::levels::GenFixed::new(level),
+            );
+            let ty = self.factory_head(&ty);
             let ty = self.brand_class_factory(name, &ty, level);
             branded.insert(name.to_string(), ty);
         }
         // Each class's body at the parameters of the group's classes it
         // made or named.
+        let level = self.level();
         for name in branded.keys() {
             let Some(&id) = self.class_brand_ids.get(name) else {
                 continue;
@@ -2293,6 +2245,21 @@ impl InferState {
             }
             // (Its variables at its level, as any body's.)
             self.lower_named_body(id, None);
+            // Its template: the parameters its factory quantifies, and the
+            // bindings reaching them, are generic, and unrolling the class
+            // at its arguments copies them (`unroll_named`), as
+            // instantiating a scheme copies its own. (Once every class of
+            // the group is branded: a body reaching a peer written without
+            // its arguments reaches its parameters.)
+            let params: Vec<TVarName> = self.named_types[&id]
+                .params
+                .iter()
+                .filter(|p| !self.fixed_at(p, level))
+                .cloned()
+                .collect();
+            if !params.is_empty() {
+                self.mark_generic(&[&body], &params, &[], level);
+            }
             if let Some(alias) = self.type_aliases.get_mut(name) {
                 if alias.nominal_id == Some(id) {
                     alias.body = body;
@@ -2469,13 +2436,14 @@ impl InferState {
     }
 
     /// For each of a class's parameters `vars`, the member of its instance
-    /// row `body` whose type it is in (fields before methods): as written,
-    /// else written out whole (a parameter may be in a member's type only
-    /// through a binding: a method's receiver, bound to the instance).
+    /// row `body` whose type reaches it (fields before methods), through
+    /// its bindings (a parameter may be in a member's type only through a
+    /// binding: a method's receiver, bound to the instance).
     fn class_param_places(
         &mut self,
         body: &Type,
         vars: &[TVarName],
+        level: crate::infer::var_table::Level,
     ) -> Vec<Option<(String, bool)>> {
         use crate::types::is_callable_key;
         let Type::Row(row) = body else {
@@ -2485,7 +2453,7 @@ impl InferState {
             .props
             .iter()
             .map(|(k, e)| {
-                let method = match &e.ty {
+                let method = match self.zonk_head(&e.ty) {
                     Type::Func { .. } => true,
                     Type::Row(r) => r.props.keys().any(is_callable_key),
                     _ => false,
@@ -2494,25 +2462,42 @@ impl InferState {
             })
             .collect();
         members.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        // As each member's type is written (its own variables), else
-        // written out (one reached only through a binding; a method's
-        // receiver written out holds the whole instance, so this is the
-        // fallback).
-        let place = |(method, name, _): &(bool, String, Type)| (name.clone(), *method);
+        let reached: Vec<Vec<TVarName>> = members
+            .iter()
+            .map(|(_, _, ty)| self.deep_reach(&[ty], level).vars)
+            .collect();
         vars.iter()
             .map(|v| {
+                let v = self.root_name(v);
                 members
                     .iter()
-                    .find(|(_, _, ty)| ty.free_vars().contains(v))
-                    .map(place)
-                    .or_else(|| {
-                        members
-                            .iter()
-                            .find(|(_, _, ty)| self.flatten_type(ty).free_vars().contains(v))
-                            .map(place)
-                    })
+                    .zip(&reached)
+                    .find(|(_, reached)| reached.contains(&v))
+                    .map(|((method, name, _), _)| (name.clone(), *method))
             })
             .collect()
+    }
+
+    /// A class's factory type `ty` with its head resolved, and its call's
+    /// (a callable record's `<CALL>` member) too: what branding reads of
+    /// it, without writing out what its types reach.
+    fn factory_head(&mut self, ty: &Type) -> Type {
+        use crate::types::{PropName, RowType, CALLABLE_KEY};
+        let head = self.zonk_head(ty);
+        let Type::Row(row) = &head else {
+            return head;
+        };
+        let call_key = PropName(CALLABLE_KEY.to_string());
+        let Some(entry) = row.props.get(&call_key) else {
+            return head;
+        };
+        let call = self.zonk_head(&entry.ty);
+        let mut props = row.props.clone();
+        props.insert(call_key, entry.with_ty(call));
+        Type::Row(RowType {
+            props,
+            tail: row.tail.clone(),
+        })
     }
 
     /// A class's factory type `ty` (resolved), giving the record its
@@ -2603,19 +2588,17 @@ impl InferState {
         let ret: &Type = &match self.zonk_head(ret) {
             Type::Named(id, _) if Some(id) == own && self.provisional_classes.contains(&id) => {
                 match self.class_records.remove(&id) {
-                    Some(record) => self.zonk(&record),
+                    Some(record) => self.zonk_head(&record),
                     None => (**ret).clone(),
                 }
             }
             _ => (**ret).clone(),
         };
-        // Generalised type vars of the return row become brand params.
-        let mut brand_vars: Vec<TVarName> = ret
-            .free_vars()
-            .into_iter()
-            .filter(|v| v.is_flex() && !self.fixed_at(v, level))
-            .collect();
-        brand_vars.sort_by_key(|v| v.id());
+        // Generalised type vars of the return row become brand params:
+        // the free ones it reaches deeper than the group's level, through
+        // its bindings (a method's receiver, bound to the instance, is
+        // copied with the rest of what reaches them: `unroll_named`).
+        let mut brand_vars: Vec<TVarName> = self.deep_reach(&[ret], level).vars;
         // A class that failed to check (an error in a method was
         // reported) has no instance type: a variable where its object
         // would be. It is unknown (`Error`) where it is named, with no
@@ -2627,22 +2610,6 @@ impl InferState {
         } else {
             ret.clone()
         };
-        // A method reading `this` has the instance as its receiver, a
-        // row tail bound to the instance's row, which holds the method:
-        // that tail is no type the class leaves open. When the instance,
-        // written out whole (where the cycle is cut at a variable still
-        // bound), has no variable of its own, the class has no
-        // parameters. (One that has keeps its receiver tails as
-        // parameters too, so each instance's methods have their own.)
-        if !brand_vars.is_empty() {
-            let open = self.flatten_type(ret).free_vars().into_iter().any(|v| {
-                v.is_flex() && !self.fixed_at(&v, level) && self.main_subst.resolve(&v).is_none()
-            });
-            if !open {
-                brand_vars.clear();
-            }
-        }
-
         // The id reserved for the class before the program's aliases
         // were parsed, so they could name it (`type C = { m: InsertIx }`).
         let id = self
@@ -2682,7 +2649,7 @@ impl InferState {
                 .get(name)
                 .is_none_or(|d| d.open_arity && d.nominal_id == Some(id));
             if reserved {
-                let param_places = self.class_param_places(&body, &brand_vars);
+                let param_places = self.class_param_places(&body, &brand_vars, level);
                 self.type_aliases.insert(
                     name.to_string(),
                     crate::infer::state::AliasDef {

@@ -352,7 +352,7 @@ fn value_arms(
             Some(())
         }
         Type::Named(id, args) if !state.is_nominal_type(*id) => {
-            let body = state.unroll_named(*id, args)?;
+            let body = state.unroll_named_literal(*id, args)?;
             value_arms(state, &body, depth + 1, out)
         }
         t => {
@@ -564,20 +564,21 @@ fn refinement(
 /// narrowing can pick its members; a union's named members likewise.
 fn expose_named(state: &super::state::InferState, ty: &Type) -> Type {
     let unroll = |t: &Type| match t {
-        Type::Named(id, args) if !state.is_nominal_type(*id) => match state.unroll_named(*id, args)
-        {
-            Some(u @ (Type::Union(_) | Type::Maybe(..))) => u,
-            _ => t.clone(),
-        },
+        Type::Named(id, args) if !state.is_nominal_type(*id) => {
+            match state.unroll_named_literal(*id, args) {
+                Some(u @ (Type::Union(_) | Type::Maybe(..))) => u,
+                _ => t.clone(),
+            }
+        }
         _ => t.clone(),
     };
     // A union's member unrolls whatever its body (`String | ArrayBuffer`
     // with `ArrayBuffer` a recursive record): `typeof` can then rule it
     // out. The unrolled member is the same (equi-recursive) type.
     let unroll_member = |t: &Type| match t {
-        Type::Named(id, args) if !state.is_nominal_type(*id) => {
-            state.unroll_named(*id, args).unwrap_or_else(|| t.clone())
-        }
+        Type::Named(id, args) if !state.is_nominal_type(*id) => state
+            .unroll_named_literal(*id, args)
+            .unwrap_or_else(|| t.clone()),
         _ => t.clone(),
     };
     match ty {

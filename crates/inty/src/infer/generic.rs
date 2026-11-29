@@ -42,23 +42,9 @@ impl InferState {
         pvars: &[PVarName],
         level: Level,
     ) {
-        // A class's parameters are its named type's too: its body holds
-        // them, and is unrolled at its arguments where it holds them
-        // literally (`unroll_named`), not through the bindings reaching
-        // them, which every instance's members share. Those stay shared,
-        // and the parameters with them: the factory's scheme quantifies
-        // them by name, as before.
-        let class_params: HashSet<TVarId> = self
-            .class_params
-            .values()
-            .flatten()
-            .filter_map(|p| self.var_table.find_if_present(p.id()))
-            .collect();
         for v in vars {
             if let Some(root) = self.var_table.find_if_present(v.id()) {
-                if !class_params.contains(&root) {
-                    self.var_table.mark_generic(root);
-                }
+                self.var_table.mark_generic(root);
             }
         }
         for p in pvars {
@@ -157,6 +143,42 @@ impl InferState {
             .collect();
         let ty = copy.ty(self, &scheme.body.ty);
         (ty, instantiation, preds)
+    }
+}
+
+impl InferState {
+    /// A named type's body `body` at its parameters `params` replaced by
+    /// `args` (`unroll_named`): a copy of its generic part (a class's
+    /// body is marked generic over its parameters when it is branded,
+    /// `brand_class_factory`), as instantiating a scheme copies its own,
+    /// with the arguments where it has fresh variables. What isn't generic
+    /// is shared, as a body written out shared what its bindings reached.
+    pub(crate) fn copy_named_body(
+        &mut self,
+        body: &Type,
+        params: &[TVarName],
+        args: &[Type],
+    ) -> Type {
+        let mut copy = SchemeCopy {
+            skolem: false,
+            names: HashMap::new(),
+            roots: HashMap::new(),
+            presences: HashMap::new(),
+            quantified_pvars: HashSet::new(),
+        };
+        // (A parameter given no argument, a generic class written without
+        // them, is itself: `complete_class_args`.)
+        for (i, param) in params.iter().enumerate() {
+            let arg = args
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| Type::Var(param.clone()));
+            copy.names.insert(param.clone(), arg.clone());
+            if let Some(root) = self.var_table.find_if_present(param.id()) {
+                copy.roots.insert(root, arg);
+            }
+        }
+        copy.ty(self, body)
     }
 }
 

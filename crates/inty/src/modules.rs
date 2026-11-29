@@ -687,7 +687,7 @@ fn load_module(
     // checked with this same state, read it through the substitution, as
     // they read any type; a printer bounds what it writes.
     let module_env = module_env.map_schemes(|s| {
-        if s.body.ty.free_vars().is_empty() || state.too_large_to_generalise(&s.body.ty) {
+        if s.body.ty.free_vars().is_empty() || state.too_large_to_write_out(&s.body.ty) {
             s.clone()
         } else {
             state.flatten_scheme(s)

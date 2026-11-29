@@ -1,0 +1,18 @@
+$ inty crates/inty-cli/tests/soundness/generic-class-closure.js
+exit: 0
+--- stdout
+class Pair {
+  constructor(x) { this.x = x; this.on = (g) => g(this.x); }
+}
+/** const p: Pair<Number, Number, {}> */
+const p = new Pair(2);
+/** const q: Pair<String, String, {}> */
+const q = new Pair("t");
+p.on((n) => {
+  return n * 2;
+}).toFixed(0);
+q.on((s) => {
+  return s + "!";
+}).toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generic-class-closure.js (3 symbols) in <time>
+--- stderr

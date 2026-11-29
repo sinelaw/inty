@@ -1,0 +1,16 @@
+$ inty crates/inty-cli/tests/soundness/generic-class-self.js
+exit: 0
+--- stdout
+class Cell {
+  constructor(v) { this.v = v; }
+  get() { return this.v; }
+  self() { return this; }
+}
+/** const a: Cell<Number> */
+const a = new Cell(1);
+/** const b: Cell<String> */
+const b = new Cell("s");
+a.self().get().toFixed(0);
+b.self().get().toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generic-class-self.js (3 symbols) in <time>
+--- stderr
