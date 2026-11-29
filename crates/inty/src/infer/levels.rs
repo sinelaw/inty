@@ -40,13 +40,13 @@ struct Bound {
     /// linked to it.
     vars: HashSet<crate::types::TVarId>,
     pvars: HashSet<PVarName>,
-    /// Whether they are left alone where reached through a binding too:
-    /// a named type's parameters are (what its body reaches is counted
-    /// less its parameters); a scheme's
-    /// quantified variables aren't, as instantiating it replaces only
-    /// those its type (written out) holds, so one reached through a
-    /// variable it holds bound (where writing it out cut a cycle) is
-    /// shared by every instance.
+    /// Whether this is a named type's body: its parameters are left alone
+    /// where reached through a binding too (what the body reaches is
+    /// counted less its parameters), and its bindings deeper than the
+    /// target are gone through rather than lowered, its generic part (a
+    /// class's template, `brand_class_factory`) included. A scheme's
+    /// quantified variables (`lower_scheme_levels`) are left alone only
+    /// where met: its generic part, which reaches them, isn't lowered.
     through_bindings: bool,
 }
 
@@ -109,6 +109,17 @@ impl<'s> Lowering<'s> {
                 !self.live || bound.through_bindings,
                 "{v:?} is a scheme's own (generic), and a live type reaches it"
             );
+            // A class body's template is its own, but what it shares (a
+            // variable it doesn't copy: one the class captured from an
+            // enclosing function) is the body's, as fixed as the rest of
+            // it: the template's bindings are gone through, not lowered.
+            if bound.through_bindings {
+                if let Some((ty, _)) = self.table.bound_at(root) {
+                    if self.visited.insert(root) {
+                        self.work.push((Work::Binding(ty), bound.clone()));
+                    }
+                }
+            }
             return;
         }
         if bound.vars.contains(&root) {

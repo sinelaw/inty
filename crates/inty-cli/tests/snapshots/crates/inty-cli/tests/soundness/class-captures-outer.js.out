@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/class-captures-outer.js
+exit: 0
+--- stdout
+/** function outer(String) => Inner<Number> */
+function outer(x) {
+  class Inner {
+    constructor(v) { this.v = v; this.x = x; }
+    m() { return this; }
+  }
+  return new Inner(1);
+}
+outer("s").m().x.toUpperCase();
+outer("t").m().v.toFixed(0);
+All checks passed: crates/inty-cli/tests/soundness/class-captures-outer.js (1 symbol) in <time>
+--- stderr

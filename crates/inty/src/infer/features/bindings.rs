@@ -757,25 +757,21 @@ impl InferState {
         let env_free_before = env.free_vars();
         // The initialiser is inferred one level deeper, as any is.
         self.deeper(|this| -> InferResult<()> {
-            // Only the type variables are rigid: an optional field's
-            // presence (`{p?: T}`) stays flexible, as it does under a
-            // monomorphic annotation.
-            let (skolems, rigid_ty) = this.skolemize(&TypeScheme {
-                pvars: Vec::new(),
-                ..scheme.clone()
-            });
+            // Rigid, as the scheme's callers choose them: its type
+            // variables, and its optional fields' presences (`{p?: T}`: a
+            // caller may leave the field out, so the initialiser can't
+            // decide it is there).
+            let (skolems, rigid_ty) = this.skolemize(&scheme);
             let self_env = env.extend_key(
                 this.key_of(decl.span, &decl.name),
                 &decl.name,
-                super::super::env::Binding::immutable(scheme),
+                super::super::env::Binding::immutable(scheme.clone()),
             );
             this.check_expr(&self_env, init, &rigid_ty)?;
             this.simplify_has_props()?;
             this.reject_escaped_skolems(&env_free_before, skolems, ann_span)
         })?;
-        // Generalised again: a presence the initialiser decided is no
-        // longer quantified.
-        Ok(Some(self.generalize(env, ann_ty)))
+        Ok(Some(scheme))
     }
 
     /// After checking against an annotation with its type variables rigid,
