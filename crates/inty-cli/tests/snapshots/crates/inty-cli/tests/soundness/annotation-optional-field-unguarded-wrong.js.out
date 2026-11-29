@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/annotation-optional-field-unguarded-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Presence mismatch: expected optional (a caller of the annotated function may leave it out), found present
+   ╭─[ crates/inty-cli/tests/soundness/annotation-optional-field-unguarded-wrong.js:7:23 ]
+   │
+ 7 │ function pick(o, x) { o.tag.length; return x; }
+   │                       ──┬──  
+   │                         ╰──── Presence mismatch: expected optional (a caller of the annotated function may leave it out), found present
+───╯

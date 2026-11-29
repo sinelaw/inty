@@ -184,6 +184,18 @@ struct ConstraintReaches {
     reaches: std::sync::Arc<Vec<std::sync::Arc<Vec<crate::types::subst::Reach>>>>,
 }
 
+/// The index of [`InferState::unroll_named`]'s memo: the named type, and
+/// its first argument's variable when it is one.
+type UnrollKey = (TypeId, Option<TVarId>);
+
+fn unroll_key(id: TypeId, args: &[Type]) -> UnrollKey {
+    let first = match args.first() {
+        Some(Type::Var(v)) => Some(v.id()),
+        _ => None,
+    };
+    (id, first)
+}
+
 /// Inference state tracking type variables, substitution, and constraints.
 pub struct InferState {
     /// Counter for generating fresh type variables.
@@ -241,10 +253,12 @@ pub struct InferState {
     constraint_reaches: std::cell::RefCell<Option<ConstraintReaches>>,
     /// Each named type's unrollings (see [`Self::unroll_named`]), by
     /// arguments: a type unrolled at the same arguments is the same type,
-    /// so the same copy. In order made, for a snapshot's restore to take
-    /// back those made since (their bindings are undone).
-    unrolled: HashMap<TypeId, Vec<(Vec<Type>, Type)>>,
-    unrolled_log: Vec<TypeId>,
+    /// so the same copy. Indexed by the type and its first argument's
+    /// variable (a class's instances each have their own), so a lookup
+    /// compares the arguments of few. In order made, for a snapshot's
+    /// restore to take back those made since (their bindings are undone).
+    unrolled: HashMap<UnrollKey, Vec<(Vec<Type>, Type)>>,
+    unrolled_log: Vec<UnrollKey>,
 
     /// Inferred types for declarations, keyed by span start position.
     /// Used for decorating the AST with type annotations.
@@ -1440,8 +1454,8 @@ impl InferState {
         self.var_table.restore(snap.trail);
         // An unrolling made since holds bindings now undone.
         while self.unrolled_log.len() > snap.unrolled {
-            let id = self.unrolled_log.pop().expect("an unrolling");
-            if let Some(made) = self.unrolled.get_mut(&id) {
+            let key = self.unrolled_log.pop().expect("an unrolling");
+            if let Some(made) = self.unrolled.get_mut(&key) {
                 made.pop();
             }
         }
@@ -2412,36 +2426,27 @@ impl InferState {
         use crate::types::Presence;
         let p1 = self.main_subst.resolve_presence(p1);
         let p2 = self.main_subst.resolve_presence(p2);
+        // In words: a rigid presence is an annotation's optional field
+        // (or parameter) as its own body sees it, which a caller may
+        // leave out.
+        let word = |p: &Presence| match p {
+            Presence::Pre => "present",
+            Presence::Abs => "absent",
+            Presence::Var(v) if v.is_flex() => "not yet known",
+            Presence::Var(_) => "optional (a caller of the annotated function may leave it out)",
+        };
         match (&p1, &p2) {
             (Presence::Pre, Presence::Pre) | (Presence::Abs, Presence::Abs) => Ok(()),
-            (Presence::Pre, Presence::Abs) | (Presence::Abs, Presence::Pre) => {
-                Err(crate::error::TypeError::PresenceMismatch {
-                    expected: if matches!(p1, Presence::Pre) {
-                        "present"
-                    } else {
-                        "absent"
-                    }
-                    .to_string(),
-                    found: if matches!(p2, Presence::Pre) {
-                        "present"
-                    } else {
-                        "absent"
-                    }
-                    .to_string(),
-                    span,
-                }
-                .into())
-            }
             (Presence::Var(v1), Presence::Var(v2)) if v1 == v2 => Ok(()),
             (Presence::Var(v), other) | (other, Presence::Var(v)) if v.is_flex() => {
                 self.extend_subst_presence(span, v.clone(), other.clone())
             }
-            // Two distinct skolem pvars, or a skolem ~ concrete:
-            // unification fails because the skolem was supposed to
-            // remain abstract.
+            // Present against absent; or two distinct skolem pvars, or a
+            // skolem ~ concrete: the skolem was supposed to remain
+            // abstract.
             _ => Err(crate::error::TypeError::PresenceMismatch {
-                expected: format!("{:?}", p1),
-                found: format!("{:?}", p2),
+                expected: word(&p1).to_string(),
+                found: word(&p2).to_string(),
                 span,
             }
             .into()),
@@ -2711,9 +2716,10 @@ impl InferState {
         if def.params.is_empty() {
             return Some(def.body.clone());
         }
+        let key = unroll_key(id, args);
         if let Some((_, made)) = self
             .unrolled
-            .get(&id)
+            .get(&key)
             .and_then(|made| made.iter().find(|(at, _)| at.as_slice() == args))
         {
             return Some(made.clone());
@@ -2721,10 +2727,10 @@ impl InferState {
         let (body, params) = (def.body.clone(), def.params.clone());
         let made = self.copy_named_body(&body, &params, args);
         self.unrolled
-            .entry(id)
+            .entry(key)
             .or_default()
             .push((args.to_vec(), made.clone()));
-        self.unrolled_log.push(id);
+        self.unrolled_log.push(key);
         Some(made)
     }
 
@@ -3397,6 +3403,15 @@ impl InferState {
         let mut named: Vec<TypeId> = roots.named.iter().copied().collect();
         let mut seen: std::collections::HashSet<TypeId> = std::collections::HashSet::new();
         let mut found: std::collections::HashSet<TVarName> = std::collections::HashSet::new();
+        // A generic class the roots reach through the substitution may be
+        // one its group made, written without arguments
+        // (`complete_class_args`): there it is at its parameters. (A
+        // binding naming a class has it at its arguments.)
+        for id in &reach.named {
+            if let Some(params) = self.class_params.get(id) {
+                found.extend(params.iter().cloned());
+            }
+        }
         loop {
             named.extend(reach.named.drain());
             let Some(id) = named.pop() else {
@@ -3405,20 +3420,23 @@ impl InferState {
             if !seen.insert(id) {
                 continue;
             }
-            // A generic class its group wrote without arguments is at its
-            // parameters there.
-            if let Some(params) = self.class_params.get(&id) {
-                found.extend(params.iter().cloned());
-            }
             let Some(def) = self.named_types.get(&id) else {
                 continue;
             };
             if def.params.is_empty() {
                 self.main_subst.reach_in(&def.body, &mut reach, &mut walk);
             } else {
+                // (A parameter by its class's root: a class's body, a
+                // graph, may hold a variable linked to one.)
+                let params: std::collections::HashSet<TVarName> =
+                    def.params.iter().map(|p| self.root_name(p)).collect();
                 let mut body = Reach::default();
                 self.main_subst.reach(&def.body, &mut body);
-                found.extend(body.vars.into_iter().filter(|v| !def.params.contains(v)));
+                found.extend(
+                    body.vars
+                        .into_iter()
+                        .filter(|v| !params.contains(&self.root_name(v))),
+                );
                 named.extend(body.named);
             }
         }
@@ -3649,24 +3667,18 @@ impl InferState {
     }
 
     /// Debug-build invariant for [`Self::generalize`], derived independently
-    /// of levels: no quantified variable is
-    /// bound, and none is reachable from the environment through the
-    /// substitution (read via `main_subst`, the other mirror of the
-    /// substitution).
+    /// of levels: no quantified variable is bound, and none is one the
+    /// environment reaches (`vars_reached_from`: through the substitution,
+    /// the named bodies reached less their parameters, escaped locals, and
+    /// what pending constraints' functional dependencies determine from
+    /// those), all found as a graph, not written out.
     #[cfg(debug_assertions)]
     fn debug_check_generalisation(&mut self, env: &crate::infer::TypeEnv, gen_vars: &[TVarName]) {
-        let env_free = env.free();
-        // What the environment's variables reach through the
-        // substitution, found as a graph (`reach`, one walk for all): not
-        // written out, which for types mentioning large types in many
-        // places (elements chained through `appendChild`) is
-        // exponentially larger, and ran out of memory.
-        let mut reachable = crate::types::subst::Reach::default();
-        let mut walk = crate::types::subst::ReachWalk::default();
-        for v in &env_free.vars {
-            self.main_subst
-                .reach_in(&Type::Var(v.clone()), &mut reachable, &mut walk);
-        }
+        let reached: std::collections::HashSet<TVarName> = self
+            .vars_reached_from(&env.free())
+            .iter()
+            .map(|v| self.root_name(v))
+            .collect();
         for v in gen_vars {
             debug_assert!(
                 !self.main_subst.contains(v),
@@ -3674,7 +3686,7 @@ impl InferState {
                 v
             );
             debug_assert!(
-                !env_free.vars.contains(v) && !reachable.vars.contains(v),
+                !reached.contains(&self.root_name(v)),
                 "generalize quantified {:?}, which the environment reaches",
                 v
             );

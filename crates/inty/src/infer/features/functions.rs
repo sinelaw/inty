@@ -2800,12 +2800,10 @@ impl InferState {
         ann_span: Span,
     ) -> InferResult<Type> {
         let env_free_before = env.free_vars();
-        // Only the type variables are rigid: an optional field's presence
-        // stays flexible, as under a monomorphic annotation.
-        let (skolems, rigid_ty) = self.skolemize(&TypeScheme {
-            pvars: Vec::new(),
-            ..scheme.clone()
-        });
+        // Rigid, as the scheme's callers choose them: its type variables,
+        // and its optional fields' presences (a caller may leave such a
+        // field out, so the body can't decide it is there).
+        let (skolems, rigid_ty) = self.skolemize(scheme);
         let func = Expr::Function {
             name: None,
             params: params.to_vec(),
