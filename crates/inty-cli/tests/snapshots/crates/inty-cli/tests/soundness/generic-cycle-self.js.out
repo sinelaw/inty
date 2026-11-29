@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/generic-cycle-self.js
+exit: 0
+--- stdout
+function wrap(x) {
+  const o = {v: x, me() {
+  return this;
+}};
+  return o;
+}
+wrap(1).me().v.toFixed(0);
+wrap("s").me().v.toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generic-cycle-self.js (1 symbol) in <time>
+--- stderr

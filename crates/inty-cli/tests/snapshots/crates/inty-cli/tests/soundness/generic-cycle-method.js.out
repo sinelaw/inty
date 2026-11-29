@@ -1,0 +1,12 @@
+$ inty crates/inty-cli/tests/soundness/generic-cycle-method.js
+exit: 0
+--- stdout
+const mk = (x) => {
+  return {v: x, get() {
+  return this.v;
+}};
+};
+mk(1).get().toFixed(0);
+mk("s").get().toUpperCase();
+All checks passed: crates/inty-cli/tests/soundness/generic-cycle-method.js (1 symbol) in <time>
+--- stderr

@@ -2544,6 +2544,14 @@ impl InferState {
         let level = if let TVarName::Flex(id) = &var {
             self.var_table.ensure_id(*id);
             let root = self.var_table.find(*id);
+            // A scheme's own binding is never replaced: its instances are
+            // copies of it, which a later rebinding would leave apart from
+            // it.
+            debug_assert!(
+                self.var_table.root_level(root) != super::var_table::GENERIC_LEVEL,
+                "rebinding {var:?}, which a scheme quantifies or reaches its quantified \
+                 variables through"
+            );
             Some(self.var_table.force_bind_root(root, ty.clone()))
         } else {
             None
@@ -2834,27 +2842,14 @@ impl InferState {
         if scheme.is_mono() {
             return (scheme.body.ty.clone(), Vec::new());
         }
-
-        let mut subst = Subst::empty();
-        let mut instantiation = Vec::with_capacity(scheme.vars.len());
-        for var in &scheme.vars {
-            let fresh = self.fresh_type_var();
-            instantiation.push((var.clone(), fresh.clone()));
-            subst.insert(var.clone(), fresh);
-        }
-        for pvar in &scheme.pvars {
-            let fresh = self.fresh_pvar();
-            subst.insert_presence(pvar.clone(), crate::types::Presence::Var(fresh));
-        }
-
-        // Also instantiate predicates as pending constraints
-        for pred in &scheme.body.preds {
-            let instantiated_pred = subst.apply(pred);
+        // A copy of the scheme's generic part (`generic.rs`); its
+        // predicates are pending constraints of the instance.
+        let (ty, instantiation, preds) = self.copy_scheme(scheme, false);
+        for pred in preds {
             self.pending_constraints
-                .push(PendingConstraint::new(instantiated_pred, span));
+                .push(PendingConstraint::new(pred, span));
         }
-
-        (subst.apply(&scheme.body.ty), instantiation)
+        (ty, instantiation)
     }
 
     /// Skolemize a type scheme (for subsumption checking).
@@ -2865,21 +2860,15 @@ impl InferState {
         if scheme.is_mono() {
             return (vec![], scheme.body.ty.clone());
         }
-
-        let mut skolems = Vec::new();
-        let mut subst = Subst::empty();
-
-        for var in &scheme.vars {
-            let skolem = self.fresh_skolem();
-            skolems.push(skolem.clone());
-            subst.insert(var.clone(), Type::Var(skolem));
-        }
-        for pvar in &scheme.pvars {
-            let skolem = self.fresh_pvar_skolem();
-            subst.insert_presence(pvar.clone(), crate::types::Presence::Var(skolem));
-        }
-
-        (skolems, subst.apply(&scheme.body.ty))
+        let (ty, instantiation, _) = self.copy_scheme(scheme, true);
+        let skolems = instantiation
+            .into_iter()
+            .map(|(_, skolem)| match skolem {
+                Type::Var(v) => v,
+                other => unreachable!("a skolem copied to {other:?}"),
+            })
+            .collect();
+        (skolems, ty)
     }
 
     /// Settle the `this` of callees called detached that weren't known
@@ -3071,14 +3060,22 @@ impl InferState {
     /// Also collects relevant predicates from pending_constraints.
     /// Generalizes over presence variables too (Remy '94), with the
     /// same env-difference rule.
+    ///
+    /// What the scheme quantifies, and the bindings reaching it, are then
+    /// its own (generic): instantiating copies them (`generic.rs`).
     pub fn generalize(&mut self, env_free: &crate::infer::EnvFree, ty: &Type) -> TypeScheme {
-        self.generalize_seeded(env_free, ty, &[])
+        let scheme = self.generalize_seeded(env_free, ty, &[]);
+        self.mark_scheme_generic(&scheme);
+        scheme
     }
 
     /// [`Self::generalize`], quantifying the variables `extra` too (where
     /// the environment doesn't fix them), with the constraints on them: a
     /// mutually recursive group's members are generalised over the same
-    /// variables (see `infer_function_group`).
+    /// variables (see `infer_function_group`). What it quantifies isn't
+    /// marked generic: a group's members share variables, and each is
+    /// generalised as the others were not yet; the group marks its
+    /// members' schemes once all are (`mark_scheme_generic`).
     pub fn generalize_seeded(
         &mut self,
         env_free: &crate::infer::EnvFree,
@@ -3159,7 +3156,7 @@ impl InferState {
         // instance would keep a variable the settling never reaches).
         for (_, value, _) in self.pending_async_returns.clone() {
             fixed.by_rule(&self.main_subst.flatten(&value).free_vars(), &[]);
-            self.lower_levels(&value, level);
+            self.lower_fixed_levels(&value, level);
         }
         // A parameter or field a call filled or skipped without deciding
         // isn't generalised while it is undecided: a generalised
