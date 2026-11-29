@@ -257,9 +257,13 @@ Since then generalisation writes nothing out (level-based generalisation,
 `infer/levels.rs`): a scheme's type and its constraints, and a class's
 body, are kept as the substitution holds them, a graph, and
 instantiating (or unrolling a class) copies the part that reaches what
-is quantified. The group check and its warning are gone; the size limit
-(`MAX_WRITTEN_OUT`) now only bounds a module's exports written out at
-its end.
+is quantified. The group check and its warning are gone. A module's
+exports are kept as graphs too: importers, checked with the same state,
+read them through the substitution, a namespace import's (`ns.f`) as a
+named one's, and a namespace's walkers leave what each export quantifies
+to it (`module_free`). The size limit (`MAX_WRITTEN_OUT`) now only bounds
+what `check_module` writes out for a reader without the state (the
+declarations a `.d.js` is printed from); checking writes nothing out.
 
 What stays open is the general cost described above: types are trees
 (`Box`), so `flatten` and `apply_subst` cannot share a repeated subterm.

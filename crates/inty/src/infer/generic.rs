@@ -272,11 +272,14 @@ impl GenericWalk {
                 }
             }
             Type::Named(id, args) => self.named(state, *id, args, owner, level),
+            // Less each export's own (`module_free`): an export's
+            // generic part is its scheme's, not the one being marked.
             Type::Module(_) => {
-                for v in ty.free_vars() {
+                let (vars, pvars) = state.module_free(ty);
+                for v in vars {
                     self.var(state, &v, owner, level);
                 }
-                for p in ty.free_pvars() {
+                for p in pvars {
                     self.presence(state, &Presence::Var(p), owner);
                 }
             }
@@ -473,16 +476,19 @@ impl SchemeCopy {
             }
             Type::Named(id, args) => Type::Named(*id, self.named_args(state, *id, args)),
             // A module's exports are schemes of their own: what this one
-            // quantifies is replaced in them, as substitution does.
+            // quantifies is replaced in them, as substitution does. (What
+            // an export quantifies is its own, copied by each access to
+            // it, not by this copy: `module_free`.)
             Type::Module(_) => {
                 let mut subst = crate::types::Subst::empty();
-                for v in ty.free_vars() {
+                let (vars, pvars) = state.module_free(ty);
+                for v in vars {
                     let copied = self.var(state, &v);
                     if copied != Type::Var(v.clone()) {
                         subst.insert(v, copied);
                     }
                 }
-                for p in ty.free_pvars() {
+                for p in pvars {
                     let copied = self.presence(state, &Presence::Var(p.clone()));
                     if copied != Presence::Var(p.clone()) {
                         subst.insert_presence(p, copied);
