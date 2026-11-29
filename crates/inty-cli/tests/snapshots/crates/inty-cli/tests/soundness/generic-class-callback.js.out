@@ -1,0 +1,19 @@
+$ inty crates/inty-cli/tests/soundness/generic-class-callback.js
+exit: 0
+--- stdout
+class Box {
+  constructor(f) { this.f = f; }
+  run(x) { return this.f(x); }
+}
+/** const a: Box<Number, Number, {}> */
+const a = new Box((n) => {
+  return n + 1;
+});
+/** const b: Box<String, Number, {}> */
+const b = new Box((s) => {
+  return s.length;
+});
+a.run(1).toFixed(0);
+b.run("abc").toFixed(0);
+All checks passed: crates/inty-cli/tests/soundness/generic-class-callback.js (3 symbols) in <time>
+--- stderr

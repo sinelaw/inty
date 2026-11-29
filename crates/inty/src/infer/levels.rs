@@ -101,10 +101,12 @@ impl<'s> Lowering<'s> {
         // What a scheme quantifies is never lowered: it is no one's but
         // the scheme's, and instantiating the scheme copies it. Something
         // live holding it would be a scheme's type used without being
-        // instantiated.
+        // instantiated. (A class's body has a generic part of its own, its
+        // template over its parameters, which unrolling copies: reached
+        // in the body, through its parameters' `Bound`, it is the body's.)
         if self.table.root_level(root) == GENERIC_LEVEL {
             debug_assert!(
-                !self.live,
+                !self.live || bound.through_bindings,
                 "{v:?} is a scheme's own (generic), and a live type reaches it"
             );
             return;
@@ -272,6 +274,11 @@ pub(crate) struct GenFixed {
 impl GenFixed {
     pub(crate) fn new(level: Level) -> Self {
         GenFixed { level }
+    }
+
+    /// The generalisation's level.
+    pub(crate) fn level(&self) -> Level {
+        self.level
     }
 
     /// Whether type variable `v` (free) is fixed.

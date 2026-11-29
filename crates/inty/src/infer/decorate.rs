@@ -907,7 +907,7 @@ impl Decorator<'_> {
             _ => return None,
         };
         let members = match named {
-            Some((id, args)) => self.state.unroll_named(*id, args)?,
+            Some((id, args)) => self.state.unroll_named_literal(*id, args)?,
             None => instance,
         };
         let Type::Row(members) = members else {

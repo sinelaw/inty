@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/generic-class-closure-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'toFixed' not found in type String
+   ╭─[ crates/inty-cli/tests/soundness/generic-class-closure-wrong.js:8:13 ]
+   │
+ 8 │ q.on((n) => n.toFixed(0));
+   │             ────┬────  
+   │                 ╰────── Property 'toFixed' not found in type String
+───╯

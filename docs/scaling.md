@@ -253,6 +253,14 @@ The example now checks in 70 ms. The debug-only mirror probe
 (`assert_mirror_consistent`) skips bindings over 20,000 nodes for the
 same reason.
 
+Since then generalisation writes nothing out (level-based generalisation,
+`infer/levels.rs`): a scheme's type and its constraints, and a class's
+body, are kept as the substitution holds them, a graph, and
+instantiating (or unrolling a class) copies the part that reaches what
+is quantified. The group check and its warning are gone; the size limit
+(`MAX_WRITTEN_OUT`) now only bounds a module's exports written out at
+its end.
+
 What stays open is the general cost described above: types are trees
 (`Box`), so `flatten` and `apply_subst` cannot share a repeated subterm.
 Hash-consed or `Rc`-shared types would remove the blow-up rather than

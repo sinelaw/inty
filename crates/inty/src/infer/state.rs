@@ -239,6 +239,12 @@ pub struct InferState {
     /// [`Self::pending_constraint_reaches`]), with what they were found
     /// for.
     constraint_reaches: std::cell::RefCell<Option<ConstraintReaches>>,
+    /// Each named type's unrollings (see [`Self::unroll_named`]), by
+    /// arguments: a type unrolled at the same arguments is the same type,
+    /// so the same copy. In order made, for a snapshot's restore to take
+    /// back those made since (their bindings are undone).
+    unrolled: HashMap<TypeId, Vec<(Vec<Type>, Type)>>,
+    unrolled_log: Vec<TypeId>,
 
     /// Inferred types for declarations, keyed by span start position.
     /// Used for decorating the AST with type annotations.
@@ -623,6 +629,8 @@ pub(crate) struct InferSnapshot {
     /// `constraint_removals` at the snapshot, to check that claim.
     pub(crate) constraint_removals: u64,
     pub(crate) trail: TrailMark,
+    /// How many unrollings `unrolled_log` held.
+    pub(crate) unrolled: usize,
 }
 
 /// A parsed generic type alias. Treated as not-nominal: applying
@@ -667,15 +675,15 @@ impl Default for InferState {
     }
 }
 
-/// The largest type (in nodes, written out) a class's instance record is
-/// branded at, and a module's export written out at: branding writes the
-/// record out as a tree (`brand_class_factory`), and a type that nests
-/// types mentioning each other many times (an element whose fields
-/// mention the element it was appended to, and so on) is exponentially
-/// larger than the substitution it is in. A class larger than this keeps
-/// its monomorphic type; such an export is left as the substitution
-/// holds it. (A scheme's type isn't written out: no limit.)
-pub(crate) const MAX_GENERALISED: usize = 200_000;
+/// The largest type (in nodes, written out) a module's export is written
+/// out at, at the module's end (`load_module`): a type that nests types
+/// mentioning each other many times (an element whose fields mention the
+/// element it was appended to, and so on) is exponentially larger written
+/// out than the substitution it is in. A larger export is left as the
+/// substitution holds it, which its importers read it through. (Nothing
+/// generalised is written out: a scheme's type and a class's body are
+/// graphs.)
+pub(crate) const MAX_WRITTEN_OUT: usize = 200_000;
 
 impl InferState {
     /// Create a new inference state with default policy.
@@ -700,6 +708,8 @@ impl InferState {
             recording_member_receiver: false,
             imported_roots: Default::default(),
             constraint_reaches: Default::default(),
+            unrolled: HashMap::new(),
+            unrolled_log: Vec::new(),
             decl_types: HashMap::new(),
             decl_schemes: HashMap::new(),
             expr_types: None,
@@ -1079,7 +1089,7 @@ impl InferState {
                         t = self.var_table.bound(self.class_root(v)?)?.clone()
                     }
                     Type::Named(id, ref args) if !self.is_nominal_type(id) => {
-                        t = self.unroll_named(id, args)?
+                        t = self.unroll_named_literal(id, args)?
                     }
                     _ => return Some(t),
                 }
@@ -1405,6 +1415,7 @@ impl InferState {
             constraints: self.pending_constraints.len(),
             constraint_removals: self.constraint_removals,
             trail: self.var_table.snapshot(),
+            unrolled: self.unrolled_log.len(),
         }
     }
 
@@ -1427,6 +1438,13 @@ impl InferState {
         );
         self.pending_constraints.truncate(snap.constraints);
         self.var_table.restore(snap.trail);
+        // An unrolling made since holds bindings now undone.
+        while self.unrolled_log.len() > snap.unrolled {
+            let id = self.unrolled_log.pop().expect("an unrolling");
+            if let Some(made) = self.unrolled.get_mut(&id) {
+                made.pop();
+            }
+        }
         // A pair unified in what was undone isn't unified any more.
         self.unify_bound_pairs.clear();
         self.unified_bound_pairs.clear();
@@ -1483,61 +1501,9 @@ impl InferState {
         }
     }
 
-    /// Whether `ty` written out (as branding writes a class's record) would exceed
-    /// [`MAX_GENERALISED`] nodes.
-    pub(crate) fn too_large_to_generalise(&self, ty: &Type) -> bool {
-        self.main_subst.flattened_size(ty, MAX_GENERALISED + 1) > MAX_GENERALISED
-    }
-
-    /// Whether a class (its factory's type `ty`, with its instance's
-    /// record) is too large to brand: [`Self::too_large_to_generalise`], or
-    /// a waiting constraint its generalisation would carry in its scheme
-    /// (one reaching its variables, or those of another it carries) is.
-    /// The constraints count as they did when a scheme was written out:
-    /// branding a class writes its record out, and a branded class is
-    /// unrolled at its arguments where its body holds its parameters
-    /// literally only (`unroll_named`), so which classes are branded
-    /// generic stays as it was until both work on graphs.
-    pub(crate) fn scheme_too_large(&self, ty: &Type) -> bool {
-        if self.too_large_to_generalise(ty) {
-            return true;
-        }
-        let mut reach = crate::types::subst::Reach::default();
-        self.main_subst.reach(ty, &mut reach);
-        let mut vars = reach.vars;
-        // Each constraint's reach, found once.
-        let reaches = self.pending_constraint_reaches();
-        let mut left: Vec<(&PendingConstraint, crate::types::subst::Reach)> = self
-            .pending_constraints
-            .iter()
-            .zip(reaches.iter())
-            .map(|(c, rs)| {
-                let mut r = crate::types::subst::Reach::default();
-                for t in rs.iter() {
-                    r.vars.extend(t.vars.iter().cloned());
-                }
-                (c, r)
-            })
-            .collect();
-        loop {
-            let mut rest = Vec::new();
-            let mut took = false;
-            for (c, r) in left {
-                if r.vars.iter().any(|v| v.is_flex() && vars.contains(v)) {
-                    if c.pred.types.iter().any(|t| self.too_large_to_generalise(t)) {
-                        return true;
-                    }
-                    vars.extend(r.vars);
-                    took = true;
-                } else {
-                    rest.push((c, r));
-                }
-            }
-            left = rest;
-            if !took {
-                return false;
-            }
-        }
+    /// Whether `ty` written out would exceed [`MAX_WRITTEN_OUT`] nodes.
+    pub(crate) fn too_large_to_write_out(&self, ty: &Type) -> bool {
+        self.main_subst.flattened_size(ty, MAX_WRITTEN_OUT + 1) > MAX_WRITTEN_OUT
     }
 
     /// How large `ty` is written out (see [`Subst::flattened_size`]),
@@ -2733,8 +2699,41 @@ impl InferState {
         Some(crate::infer::env::Binding::mutable(scheme))
     }
 
-    /// Unroll a named recursive type by substituting its definition.
-    pub fn unroll_named(&self, id: TypeId, args: &[Type]) -> Option<Type> {
+    /// Unroll a named type at `args`: its body with its parameters
+    /// replaced by them. A class's body is a graph whose part reaching its
+    /// parameters is generic (`brand_class_factory`), and is copied, as an
+    /// instance of a scheme is (`copy_named_body`); the rest is shared.
+    /// The same arguments give the same copy: a type unrolled again (a
+    /// unification going through a class's own instance in its body) is
+    /// the type met before.
+    pub fn unroll_named(&mut self, id: TypeId, args: &[Type]) -> Option<Type> {
+        let def = self.named_types.get(&id)?;
+        if def.params.is_empty() {
+            return Some(def.body.clone());
+        }
+        if let Some((_, made)) = self
+            .unrolled
+            .get(&id)
+            .and_then(|made| made.iter().find(|(at, _)| at.as_slice() == args))
+        {
+            return Some(made.clone());
+        }
+        let (body, params) = (def.body.clone(), def.params.clone());
+        let made = self.copy_named_body(&body, &params, args);
+        self.unrolled
+            .entry(id)
+            .or_default()
+            .push((args.to_vec(), made.clone()));
+        self.unrolled_log.push(id);
+        Some(made)
+    }
+
+    /// [`Self::unroll_named`] for readers that can't make variables: the
+    /// parameters replaced where the body holds them itself, not through
+    /// its bindings. Exact for a body with no generic part (an
+    /// equi-recursive type's, `create_recursive_type`; a declared one's,
+    /// written out), and for a class's at its own parameters.
+    pub fn unroll_named_literal(&self, id: TypeId, args: &[Type]) -> Option<Type> {
         let def = self.named_types.get(&id)?;
 
         // Parameters to arguments, at once: an argument may mention a
@@ -2997,6 +2996,50 @@ impl InferState {
         open
     }
 
+    /// What generalising `ty` at `fixed`'s level settles before choosing
+    /// what to quantify: the pending method receivers, detached calls'
+    /// `this` and `async` returns that would otherwise be generalised.
+    /// (Branding a class runs it too: its parameters are what generalising
+    /// it quantifies.)
+    pub(crate) fn settle_before_generalising(
+        &mut self,
+        ty: &Type,
+        fixed: &super::levels::GenFixed,
+    ) {
+        let level = fixed.level();
+        // A method call's `this` first: a callee called both on a receiver
+        // and detached that doesn't read `this` uses none, which both
+        // calls accept; settling the detached call first would pin it to
+        // `Undefined`, which the method call's receiver then contradicts.
+        if !self.pending_receivers.is_empty() {
+            // The variables generalising would quantify: the type's, and
+            // those of the constraints it may carry.
+            let mut reached: std::collections::HashSet<TVarName> =
+                self.deep_reach(&[ty], level).vars.into_iter().collect();
+            for r in self
+                .pending_constraint_reaches()
+                .iter()
+                .flat_map(|rs| rs.iter())
+            {
+                for v in r.vars.iter() {
+                    reached.insert(self.root_name(v));
+                }
+            }
+            reached.retain(|v| !fixed.var(self, v));
+            self.settle_receivers(Some(&reached));
+        }
+        // A detached call's `this` that would be generalised is settled
+        // then: as `Undefined`, what the call passes. (Which variables
+        // the environment fixes doesn't change: one is bound to a type
+        // without variables.)
+        if !self.pending_detached.is_empty() {
+            self.settle_detached(Some(fixed));
+        }
+        if !self.pending_async_returns.is_empty() {
+            self.settle_async_returns(Some(fixed));
+        }
+    }
+
     /// Generalize a type at the current level: over the type and presence
     /// variables (Rémy '94) deeper than it, which nothing live reaches
     /// (`levels.rs`). Also collects relevant predicates from
@@ -3044,37 +3087,7 @@ impl InferState {
         let _ = env;
         self.lower_fixed_at_generalisation(ty);
         let fixed = super::levels::GenFixed::new(level);
-        // A method call's `this` first: a callee called both on a receiver
-        // and detached that doesn't read `this` uses none, which both
-        // calls accept; settling the detached call first would pin it to
-        // `Undefined`, which the method call's receiver then contradicts.
-        if !self.pending_receivers.is_empty() {
-            // The variables generalising would quantify: the type's, and
-            // those of the constraints it may carry.
-            let mut reached: std::collections::HashSet<TVarName> =
-                self.deep_reach(&[ty], level).vars.into_iter().collect();
-            for r in self
-                .pending_constraint_reaches()
-                .iter()
-                .flat_map(|rs| rs.iter())
-            {
-                for v in r.vars.iter() {
-                    reached.insert(self.root_name(v));
-                }
-            }
-            reached.retain(|v| !fixed.var(self, v));
-            self.settle_receivers(Some(&reached));
-        }
-        // A detached call's `this` that would be generalised is settled
-        // then: as `Undefined`, what the call passes. (Which variables
-        // the environment fixes doesn't change: one is bound to a type
-        // without variables.)
-        if !self.pending_detached.is_empty() {
-            self.settle_detached(Some(&fixed));
-        }
-        if !self.pending_async_returns.is_empty() {
-            self.settle_async_returns(Some(&fixed));
-        }
+        self.settle_before_generalising(ty, &fixed);
         // The type, its head resolved (what settling bound included); a
         // generic class its group made (written without arguments) at its
         // parameters, which this then quantifies with the rest (where the
@@ -3430,8 +3443,7 @@ impl InferState {
     /// substitution, in order. Found again only when the substitution or
     /// the constraints have changed since: generalising asks several
     /// times (the functional dependencies, the receivers to settle, the
-    /// constraints to take into the scheme), and a function group before
-    /// it (`scheme_too_large`).
+    /// constraints to take into the scheme).
     pub(crate) fn pending_constraint_reaches(
         &self,
     ) -> std::sync::Arc<Vec<std::sync::Arc<Vec<crate::types::subst::Reach>>>> {
@@ -3841,7 +3853,7 @@ impl InferState {
                     if !seen_named.insert(*id) {
                         return false;
                     }
-                    match self.unroll_named(*id, args) {
+                    match self.unroll_named_literal(*id, args) {
                         Some(t) => unrolled = t,
                         None => return false,
                     }

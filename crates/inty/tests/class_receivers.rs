@@ -252,7 +252,10 @@ fn a_callback_to_a_member_of_this_may_take_fewer_parameters() {
 }
 
 /// A class's arity message names the member each of its type parameters
-/// is in, one reached only through a method's receiver too.
+/// is in. A method's receiver, bound to the instance, is no parameter of
+/// its own: unrolling the class at its arguments copies it with the rest
+/// of what reaches them (`unroll_named`), so each instance's methods have
+/// their own.
 #[test]
 fn the_class_arity_message_names_each_parameter_s_member() {
     let r = check(
@@ -261,7 +264,7 @@ fn the_class_arity_message_names_each_parameter_s_member() {
     );
     let err = r.unwrap_err();
     assert!(
-        err.contains("the type of field 'v', a type in method 'get'"),
+        err.contains("class 'B' takes 1 type argument (the type of field 'v')"),
         "{err}"
     );
 }
