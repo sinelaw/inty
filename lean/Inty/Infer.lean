@@ -320,13 +320,16 @@ def fixLoop : Nat → List Pred → List Nat → List Nat
       (fixed ++ (preds.filter (Pred.fires fixed)).flatMap Pred.fixes)
 
 /-- The variables the environment fixes, through the constraints'
-dependencies (inty's `env_fixed_vars`). -/
+dependencies. inty finds them by levels: what the environment reaches is
+at its level or shallower, and what the dependencies determine from it is
+lowered to that level when a binding generalises
+(`lower_fixed_at_generalisation`, `fd_determined`). -/
 def fixedVars (preds : List Pred) (env : List Nat) : List Nat :=
   fixLoop preds.length preds env
 
 /-- The variables a `const` or `let` quantifies: every variable of its type
 and of the constraints that the environment doesn't fix (through the
-constraints' dependencies, inty's `env_fixed_vars`). inty starts from the
+constraints' dependencies, inty's levels). inty starts from the
 type's variables and adds those of the constraints on them; a constraint
 none of whose variables the type reaches, it leaves pending instead. Such a
 constraint's variables appear in no type, then or later, so it stays on

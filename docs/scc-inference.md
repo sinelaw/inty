@@ -323,9 +323,11 @@ callback invoked synchronously before the binding it reads.
 **Placeholders and generalisation.** A placeholder is monomorphic
 while the hoisted functions are inferred, and it can be bound (through
 a function body) to a type mentioning other variables. Generalisation
-therefore uses the environment's free variables *after* substitution
-(`ftv(S Γ)`), closed over the pending constraints' functional
-dependencies (`InferState::env_fixed_vars`). Otherwise a hoisted
+therefore holds fixed what the environment reaches *through* the
+substitution (`ftv(S Γ)`), closed over the pending constraints'
+functional dependencies: by levels, binding the placeholder lowers what
+its type reaches to the placeholder's level (`infer/levels.rs`).
+Otherwise a hoisted
 function could be generalised over a variable that the placeholder,
 and later the declared `const`, depend on.
 

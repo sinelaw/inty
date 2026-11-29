@@ -2160,9 +2160,8 @@ impl InferState {
 
         // Pass 2: every function in the group now has a fully resolved
         // monomorphic type sitting under its hoisted variable. Generalise
-        // each against the *outer* env's free variables so all peers
+        // each at the group's level (that of the outer env), so all peers
         // receive the same polymorphism.
-        let base_free = env.free();
         // Every member is generalised against the same pending constraints:
         // `generalize` moves the predicates that mention a member's
         // quantified variables into its scheme, and mutually recursive
@@ -2268,15 +2267,18 @@ impl InferState {
             let ty = self.zonk(&ty);
             // A factory lowered from a `class` gets its inferred return
             // row branded nominally, so two structurally identical classes
-            // stay distinct types. (What the environment fixes is found
-            // with the factory giving its instance's record: its
-            // provisional type would count the record's variables as
-            // those of a named type the factory mentions.)
-            // (Its size was checked above.)
+            // stay distinct types. Its parameters are what generalising
+            // the factory would quantify: what is deeper than the group's
+            // level, once what the environment fixes besides what it
+            // reaches is lowered to it (found with the factory giving its
+            // instance's record: its provisional type would count the
+            // record's variables as those of a named type the factory
+            // mentions). (Its size was checked above.)
             let with_record = self.with_class_record(name, &ty);
             let with_record = self.zonk(&with_record);
-            let (fixed, _) = self.env_fixed_vars(&base_free, &with_record);
-            let ty = self.brand_class_factory(name, &ty, &fixed);
+            self.lower_fixed_at_generalisation(&with_record);
+            let level = self.level();
+            let ty = self.brand_class_factory(name, &ty, level);
             branded.insert(name.to_string(), ty);
         }
         // Each class's body at the parameters of the group's classes it
@@ -2331,7 +2333,7 @@ impl InferState {
                         Some(ty) => ty.clone(),
                         None => self.zonk_head(hoisted_scheme.ty()),
                     };
-                    let scheme = self.generalize_seeded(&base_free, &ty, &group_vars);
+                    let scheme = self.generalize_seeded(env, &ty, &group_vars);
                     schemes_vars.push(scheme.vars.clone());
                     // `generalize` keeps the predicates it doesn't take, in
                     // order: mark the ones it took.
@@ -2563,8 +2565,8 @@ impl InferState {
     /// row with its return type replaced by `Named(id, [vars])` after
     /// registering a nominal `TypeDef` whose representation is the
     /// original return row. Type vars of the row that would be
-    /// generalised (free in the row but not in the surrounding env)
-    /// become the brand's parameters, so a generic class like
+    /// generalised (deeper than `level`, the group's: what nothing live
+    /// reaches) become the brand's parameters, so a generic class like
     /// `class Box: self.value = v` brands per instantiation
     /// (`Box(1): Box<Number>`, `Box("x"): Box<String>`). Field and
     /// method access see *through* the brand to this representation;
@@ -2573,7 +2575,7 @@ impl InferState {
         &mut self,
         name: &str,
         ty: &Type,
-        env_free: &std::collections::HashSet<crate::types::TVarName>,
+        level: crate::infer::var_table::Level,
     ) -> Type {
         use crate::types::{PropName, RowType, TVarName, TypeDef, CALLABLE_KEY};
 
@@ -2611,7 +2613,7 @@ impl InferState {
         let mut brand_vars: Vec<TVarName> = ret
             .free_vars()
             .into_iter()
-            .filter(|v| v.is_flex() && !env_free.contains(v))
+            .filter(|v| v.is_flex() && !self.fixed_at(v, level))
             .collect();
         brand_vars.sort_by_key(|v| v.id());
         // A class that failed to check (an error in a method was
@@ -2634,7 +2636,7 @@ impl InferState {
         // parameters too, so each instance's methods have their own.)
         if !brand_vars.is_empty() {
             let open = self.flatten_type(ret).free_vars().into_iter().any(|v| {
-                v.is_flex() && !env_free.contains(&v) && self.main_subst.resolve(&v).is_none()
+                v.is_flex() && !self.fixed_at(&v, level) && self.main_subst.resolve(&v).is_none()
             });
             if !open {
                 brand_vars.clear();
@@ -2812,10 +2814,7 @@ impl InferState {
         // Called detached unless it says otherwise, as for a monomorphic
         // annotation (`infer_function_expecting`).
         let ann_ty = crate::infer::lower::annotation_this(&ann_ty, &Type::ArrowThis);
-        Ok(Some((
-            self.generalize(&env.free(), &ann_ty),
-            annotation_span,
-        )))
+        Ok(Some((self.generalize(env, &ann_ty), annotation_span)))
     }
 
     /// Check a function declaration's body against its polymorphic
@@ -2958,8 +2957,7 @@ impl InferState {
         // pre-bound `name` to the placeholder `func_var` (now unified with
         // the function's own type), which must not count as the
         // environment fixing the function's variables.
-        let env_free = env.remove_key(&key).free();
-        let scheme = self.generalize(&env_free, &func_type);
+        let scheme = self.generalize(&env.remove_key(&key), &func_type);
         self.record_decl_scheme(name_span, scheme.clone());
 
         Ok((

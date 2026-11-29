@@ -230,7 +230,7 @@ touching the generic proofs.
   arguments determine the rest: the receiver its field, the container its
   index and element. Resolution on a known type (when a binding
   generalises, and at the end) and the closure of the variables the
-  environment fixes (`env_fixed_vars`) are written once for any such
+  environment fixes (`fd_determined`) are written once for any such
   class, so each container adds only a constructor and instances. A
   constraint left on a type variable is harmless, since no value has a
   type variable's type (`HoldsOrVar`); inty defaults a `HasProp` left so

@@ -42,7 +42,7 @@ struct Bound {
     pvars: HashSet<PVarName>,
     /// Whether they are left alone where reached through a binding too:
     /// a named type's parameters are (what its body reaches is counted
-    /// less its parameters, as `env_fixed_vars` counts it); a scheme's
+    /// less its parameters); a scheme's
     /// quantified variables aren't, as instantiating it replaces only
     /// those its type (written out) holds, so one reached through a
     /// variable it holds bound (where writing it out cut a cycle) is
@@ -112,8 +112,8 @@ impl<'s> Lowering<'s> {
         if bound.vars.contains(&root) {
             // Left alone; but a parameter can be bound (a class's
             // receiver tail), and what its binding reaches is the body's
-            // (as `env_fixed_vars` finds it: the parameters are taken out
-            // of what the body reaches, not cut off from it).
+            // (the parameters are taken out of what the body reaches, not
+            // cut off from it).
             if bound.through_bindings {
                 if let Some((ty, level)) = self.table.bound_at(root) {
                     if level > self.level && self.visited.insert(root) {
@@ -263,96 +263,25 @@ pub(crate) struct DeepReach {
     pub(crate) named: Vec<TypeId>,
 }
 
-/// What a generalisation at `level` holds fixed: a variable at its
-/// level or shallower (after `lower_fixed_at_generalisation`).
-///
-/// During the migration to levels, debug builds also carry what today's
-/// rule (`env_fixed_vars`, and the pending settlements) holds fixed, and
-/// check every answer against it: what the rule holds fixed, levels must
-/// (fixing less would quantify what the environment reaches: unsound).
-/// Levels may fix more: a variable lowered once stays lowered, where the
-/// rule asks afresh at each generalisation (a named body reached once).
-/// That is sound; whether it changes what inty infers, the output tests
-/// say. With `INTY_LEVELS_REPORT` set, each such answer is reported.
+/// What a generalisation at `level` holds fixed: a variable or presence
+/// at its level or shallower (after `lower_fixed_at_generalisation`).
 pub(crate) struct GenFixed {
     level: Level,
-    #[cfg(debug_assertions)]
-    rule: (HashSet<TVarName>, HashSet<PVarName>),
 }
 
 impl GenFixed {
-    pub(crate) fn new(
-        level: Level,
-        #[cfg(debug_assertions)] rule: (HashSet<TVarName>, HashSet<PVarName>),
-    ) -> Self {
-        GenFixed {
-            level,
-            #[cfg(debug_assertions)]
-            rule,
-        }
-    }
-
-    /// What the rule holds fixed besides the environment (the pending
-    /// settlements): what `ty` reaches (a pending `async` return's
-    /// value), and the presences `pvars` (the optional parameters left
-    /// open). Levels have them lowered; only debug builds keep the rule.
-    pub(crate) fn by_rule(&mut self, state: &InferState, ty: Option<&Type>, pvars: &[PVarName]) {
-        #[cfg(debug_assertions)]
-        {
-            if let Some(ty) = ty {
-                let mut reach = crate::types::subst::Reach::default();
-                state.main_subst.reach(ty, &mut reach);
-                self.rule.0.extend(reach.vars);
-            }
-            self.rule.1.extend(pvars.iter().cloned());
-        }
-        #[cfg(not(debug_assertions))]
-        let _ = (state, ty, pvars);
+    pub(crate) fn new(level: Level) -> Self {
+        GenFixed { level }
     }
 
     /// Whether type variable `v` (free) is fixed.
     pub(crate) fn var(&self, state: &InferState, v: &TVarName) -> bool {
-        let fixed = state.fixed_at(v, self.level);
-        #[cfg(debug_assertions)]
-        self.check(fixed, self.rule.0.contains(v), || {
-            format!("{v:?} (level {:?})", state.var_level(v))
-        });
-        fixed
+        state.fixed_at(v, self.level)
     }
 
     /// Whether presence variable `p` (free) is fixed.
     pub(crate) fn pvar(&self, state: &InferState, p: &PVarName) -> bool {
-        let fixed = state.presence_var_level(p).is_none_or(|l| l <= self.level);
-        #[cfg(debug_assertions)]
-        self.check(fixed, self.rule.1.contains(p), || {
-            format!("presence {p:?} (level {:?})", state.presence_var_level(p))
-        });
-        fixed
-    }
-
-    /// Every variable the rule holds fixed is at the level or shallower
-    /// (`debug_check_fixed_levels`).
-    #[cfg(debug_assertions)]
-    pub(crate) fn debug_check(&self, state: &InferState, what: &str) {
-        state.debug_check_fixed_levels(&self.rule.0, &self.rule.1, what);
-    }
-
-    /// Levels' answer (`by_level`) against the rule's (see above).
-    #[cfg(debug_assertions)]
-    fn check(&self, by_level: bool, by_rule: bool, what: impl Fn() -> String) {
-        assert!(
-            by_level || !by_rule,
-            "{} is fixed by the environment, but deeper than the generalisation's level {}",
-            what(),
-            self.level
-        );
-        if by_level && !by_rule && std::env::var_os("INTY_LEVELS_REPORT").is_some() {
-            eprintln!(
-                "levels fix {}, which the environment rule doesn't, at level {}",
-                what(),
-                self.level
-            );
-        }
+        state.presence_var_level(p).is_none_or(|l| l <= self.level)
     }
 }
 
@@ -689,43 +618,6 @@ impl InferState {
             }
             for p in lower_pvars {
                 self.lower_presence_level(&p, level);
-            }
-        }
-    }
-
-    /// Debug-build check, during the migration to levels: every variable
-    /// the environment-difference rule (`env_fixed_vars`) holds fixed at
-    /// this generalisation (`fixed`, `fixed_pvars`) that is free is at
-    /// the current level or shallower. A deeper one is one levels would
-    /// quantify though the environment reaches it: unsound.
-    #[cfg(debug_assertions)]
-    pub(crate) fn debug_check_fixed_levels(
-        &self,
-        fixed: &HashSet<TVarName>,
-        fixed_pvars: &HashSet<PVarName>,
-        what: &str,
-    ) {
-        let level = self.level();
-        for v in fixed {
-            // A scheme's quantified variable: the rule reaches it through
-            // a binding the scheme's type holds (where writing it out cut
-            // a cycle), which instantiating the scheme copies.
-            if self.main_subst.contains(v) || self.var_level(v) == Some(GENERIC_LEVEL) {
-                continue;
-            }
-            assert!(
-                self.fixed_at(v, level),
-                "{what} fixes {v:?}, at level {:?}, deeper than the generalisation's {level}",
-                self.var_level(v)
-            );
-        }
-        for p in fixed_pvars {
-            if let Some(l) = self.presence_var_level(p).filter(|&l| l != GENERIC_LEVEL) {
-                assert!(
-                    l <= level,
-                    "{what} fixes presence {p:?}, at level {l}, deeper than the \
-                     generalisation's {level}"
-                );
             }
         }
     }

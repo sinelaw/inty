@@ -57,7 +57,7 @@ argument is one, as in `<a> where Plus a => …` or
 `<a, b> where a has {name: b} => …`. inty decides a constraint on a type
 already known when it generalises (`InferState::generalize`), so no scheme
 carries one that could fail at a use; and a `HasProp` whose receiver the
-environment fixes fixes its field type too (`env_fixed_vars`), so it stays
+environment fixes fixes its field type too (`fd_determined`), so it stays
 outside the scheme.
 
 A `Merge` is different: its decision waits for the operand's presence,

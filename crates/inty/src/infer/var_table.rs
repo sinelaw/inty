@@ -44,11 +44,9 @@ use std::sync::Arc;
 
 /// Rémy's binder-nesting level. A type variable allocated at level
 /// `n` may be generalized only by a `let` whose binder lives at a
-/// strictly shallower level. See `docs/destructive-unification-plan.md`
-/// § 3.2 for the integration plan with `generalize`. Stored on every
-/// `Unbound` cell so generalization is a single-pass walk over a
-/// type's zonked form, not the env-difference scan
-/// `state.rs::generalize` does today.
+/// strictly shallower level (`infer/levels.rs`). Stored on every cell,
+/// bound or not, so generalization walks the type alone, not the
+/// environment.
 pub type Level = u32;
 
 /// The level of what a scheme quantifies (OCaml's `generic_level`): its

@@ -173,28 +173,6 @@ impl Default for InferConfig {
 /// quantified variables were instantiated.
 pub type Instantiations = HashMap<(usize, usize), Vec<(TVarName, Type)>>;
 
-/// What the environment's variables reach through the substitution, as
-/// [`InferState::env_fixed_vars`] last found it, kept up to date rather
-/// than found again at each generalisation (each function's, nested
-/// ones' too, where the environment is mostly the same and reaches much
-/// of the substitution).
-///
-/// In layers, one per set of variables the environment added: a nested
-/// function's environment is its enclosing one's and its own locals', so
-/// leaving it forgets its layer only. A layer's walk doesn't go through
-/// a binding a lower layer went through (what that reaches is there).
-/// Brought up to date from the substitution's writes since: a variable a
-/// layer reached free that has been bound adds what its binding reaches.
-/// A binding the layers went through that was replaced or undone starts
-/// it afresh.
-#[derive(Default, Debug)]
-pub(crate) struct EnvReach {
-    layers: Vec<EnvReachLayer>,
-    walk: crate::types::subst::ReachWalk,
-    /// The substitution's writes before this are in the layers.
-    mark: Option<crate::types::subst::SubstStamp>,
-}
-
 /// [`InferState::pending_constraint_reaches`]'s last answer.
 #[derive(Debug)]
 struct ConstraintReaches {
@@ -204,12 +182,6 @@ struct ConstraintReaches {
     /// The constraints it was found for, each with its types' reaches.
     ids: Vec<u64>,
     reaches: std::sync::Arc<Vec<std::sync::Arc<Vec<crate::types::subst::Reach>>>>,
-}
-
-#[derive(Debug)]
-struct EnvReachLayer {
-    roots: Vec<TVarName>,
-    reach: crate::types::subst::Reach,
 }
 
 /// Inference state tracking type variables, substitution, and constraints.
@@ -260,22 +232,9 @@ pub struct InferState {
     /// Whether member reads record `last_member_receiver` and
     /// `last_index_container` (while a store's target is checked).
     pub(crate) recording_member_receiver: bool,
-    /// Named types whose body has no variable but its parameters (most
-    /// declared ones): nothing in them is fixed by an environment that
-    /// reaches them, so `env_fixed_vars` needn't resolve them again.
-    /// A body found closed through bindings stays closed as bindings are
-    /// added (they bind free variables, which it has none of), but not
-    /// when one is undone or replaced: see `closed_log`.
-    pub(crate) closed_named: std::collections::HashSet<TypeId>,
-    /// The types put in `closed_named`, in order, so a snapshot's restore
-    /// takes back those found closed since (under bindings it undoes).
-    closed_log: Vec<TypeId>,
     /// The free variables of the bindings of every imported module
     /// checked so far (see [`Self::importer_reachable_vars`]).
     imported_roots: crate::infer::EnvFree,
-    /// What the environment's variables reach through the substitution,
-    /// kept from one generalisation to the next (see [`EnvReach`]).
-    env_reach: EnvReach,
     /// The pending constraints' reaches (see
     /// [`Self::pending_constraint_reaches`]), with what they were found
     /// for.
@@ -664,8 +623,6 @@ pub(crate) struct InferSnapshot {
     /// `constraint_removals` at the snapshot, to check that claim.
     pub(crate) constraint_removals: u64,
     pub(crate) trail: TrailMark,
-    /// How many types `closed_log` held.
-    pub(crate) closed: usize,
 }
 
 /// A parsed generic type alias. Treated as not-nominal: applying
@@ -741,10 +698,7 @@ impl InferState {
             last_member_receiver: None,
             caught_exceptions: std::collections::HashSet::new(),
             recording_member_receiver: false,
-            closed_named: std::collections::HashSet::new(),
-            closed_log: Vec::new(),
             imported_roots: Default::default(),
-            env_reach: EnvReach::default(),
             constraint_reaches: Default::default(),
             decl_types: HashMap::new(),
             decl_schemes: HashMap::new(),
@@ -1451,7 +1405,6 @@ impl InferState {
             constraints: self.pending_constraints.len(),
             constraint_removals: self.constraint_removals,
             trail: self.var_table.snapshot(),
-            closed: self.closed_log.len(),
         }
     }
 
@@ -1474,11 +1427,6 @@ impl InferState {
         );
         self.pending_constraints.truncate(snap.constraints);
         self.var_table.restore(snap.trail);
-        // A body found closed under bindings now undone may not be.
-        let from = snap.closed.min(self.closed_log.len());
-        for id in self.closed_log.drain(from..) {
-            self.closed_named.remove(&id);
-        }
         // A pair unified in what was undone isn't unified any more.
         self.unify_bound_pairs.clear();
         self.unified_bound_pairs.clear();
@@ -2539,8 +2487,6 @@ impl InferState {
     /// Used when we discover a more specific type for a variable that was
     /// previously bound to a less specific type (e.g., Row -> Array).
     pub fn rebind_var(&mut self, var: TVarName, ty: Type) {
-        // A replaced binding may give a body found closed a variable.
-        self.forget_closed_named();
         // Mirror into the var_table by direct cell-rewrite. We can't
         // use `bind` here because the root may already be `Bound`
         // (that's exactly why `rebind_var` exists). Rewrite the
@@ -2571,23 +2517,11 @@ impl InferState {
 
     /// Register a named type definition.
     pub fn register_named_type(&mut self, def: TypeDef) {
-        // A body redefined may have variables, and so may those found
-        // closed for holding it.
-        if self.named_types.contains_key(&def.id) {
-            self.forget_closed_named();
-        }
         let id = def.id;
         self.named_types.insert(id, def);
         // Its body's variables are at its level (a redefined type keeps
         // its own; one defined afresh gets the current level).
         self.lower_named_body(id, None);
-    }
-
-    /// Forget which named types were found closed (see `closed_named`).
-    fn forget_closed_named(&mut self) {
-        // (The log stays: a snapshot's restore takes back what was put
-        // since by its position.)
-        self.closed_named.clear();
     }
 
     /// The class whose instance is the object literal at `span` (its
@@ -3063,15 +2997,17 @@ impl InferState {
         open
     }
 
-    /// Generalize a type over free variables not in the environment.
-    /// Also collects relevant predicates from pending_constraints.
-    /// Generalizes over presence variables too (Remy '94), with the
-    /// same env-difference rule.
+    /// Generalize a type at the current level: over the type and presence
+    /// variables (Rémy '94) deeper than it, which nothing live reaches
+    /// (`levels.rs`). Also collects relevant predicates from
+    /// pending_constraints. `env` is the environment the scheme is bound
+    /// in, which debug builds check it against
+    /// (`debug_check_generalisation`).
     ///
     /// What the scheme quantifies, and the bindings reaching it, are then
     /// its own (generic): instantiating copies them (`generic.rs`).
-    pub fn generalize(&mut self, env_free: &crate::infer::EnvFree, ty: &Type) -> TypeScheme {
-        let scheme = self.generalize_seeded(env_free, ty, &[]);
+    pub fn generalize(&mut self, env: &crate::infer::TypeEnv, ty: &Type) -> TypeScheme {
+        let scheme = self.generalize_seeded(env, ty, &[]);
         self.mark_scheme_generic(&scheme);
         scheme
     }
@@ -3085,7 +3021,7 @@ impl InferState {
     /// members' schemes once all are (`mark_scheme_generic`).
     pub fn generalize_seeded(
         &mut self,
-        env_free: &crate::infer::EnvFree,
+        env: &crate::infer::TypeEnv,
         ty: &Type,
         extra: &[TVarName],
     ) -> TypeScheme {
@@ -3104,18 +3040,10 @@ impl InferState {
         // what the environment fixes besides what it reaches is lowered
         // to it.
         let level = self.level();
-        #[cfg(debug_assertions)]
-        let rule = self.env_fixed_vars(env_free, ty);
         #[cfg(not(debug_assertions))]
-        let _ = env_free;
+        let _ = env;
         self.lower_fixed_at_generalisation(ty);
-        #[cfg(debug_assertions)]
-        self.debug_check_fixed_levels(&rule.0, &rule.1, "the environment");
-        let mut fixed = super::levels::GenFixed::new(
-            level,
-            #[cfg(debug_assertions)]
-            rule,
-        );
+        let fixed = super::levels::GenFixed::new(level);
         // A method call's `this` first: a callee called both on a receiver
         // and detached that doesn't read `this` uses none, which both
         // calls accept; settling the detached call first would pin it to
@@ -3157,7 +3085,6 @@ impl InferState {
         // the returned type is: it isn't generalised meanwhile (an
         // instance would keep a variable the settling never reaches).
         for (_, value, _) in self.pending_async_returns.clone() {
-            fixed.by_rule(self, Some(&value), &[]);
             self.lower_fixed_levels(&value, level);
         }
         // A parameter or field a call filled or skipped without deciding
@@ -3171,10 +3098,7 @@ impl InferState {
             for p in &open {
                 self.lower_presence_level(p, level);
             }
-            fixed.by_rule(self, None, &open.into_iter().collect::<Vec<_>>());
         }
-        #[cfg(debug_assertions)]
-        fixed.debug_check(self, "a pending settlement");
         let deep = self.deep_reach(&[&ty], level);
         let mut ty_vars: std::collections::HashSet<TVarName> = deep.vars.into_iter().collect();
         ty_vars.extend(extra.iter().cloned());
@@ -3209,7 +3133,7 @@ impl InferState {
 
         if gen_vars.is_empty() && gen_pvars.is_empty() {
             #[cfg(debug_assertions)]
-            self.debug_check_generalisation(env_free, &gen_vars);
+            self.debug_check_generalisation(env, &gen_vars);
             TypeScheme::mono(ty)
         } else {
             // Collect the predicates that involve the generalized
@@ -3385,7 +3309,7 @@ impl InferState {
             gen_pvars.sort_by_key(|p| p.id());
 
             #[cfg(debug_assertions)]
-            self.debug_check_generalisation(env_free, &gen_vars);
+            self.debug_check_generalisation(env, &gen_vars);
 
             let mut tidy: Vec<TypePred> = Vec::new();
             for p in scheme_preds {
@@ -3398,14 +3322,14 @@ impl InferState {
         }
     }
 
-    /// The type variables `env`'s bindings reach (through the
-    /// substitution and named types): what a module leaves for its
+    /// The type variables `env`'s bindings reach (see
+    /// [`Self::vars_reached_from`]): what a module leaves for its
     /// importers to decide.
     pub fn reachable_vars(
         &mut self,
         env: &crate::infer::TypeEnv,
     ) -> std::collections::HashSet<TVarName> {
-        self.env_fixed_vars(&env.free(), &Type::Undefined).0
+        self.vars_reached_from(&env.free())
     }
 
     /// The type variables an importer may still decide at the end of a
@@ -3423,7 +3347,83 @@ impl InferState {
         self.imported_roots.pvars.extend(free.pvars);
         self.imported_roots.named.extend(free.named);
         let roots = self.imported_roots.clone();
-        self.env_fixed_vars(&roots, &Type::Undefined).0
+        self.vars_reached_from(&roots)
+    }
+
+    /// The type variables `roots` (an environment's free part) reach:
+    /// through the substitution, the bodies of the named types reached
+    /// (less their parameters; a generic class's, which its group wrote
+    /// without arguments, at its parameters), the locals read outside
+    /// their scope (`escaped_locals`), and what the pending constraints'
+    /// functional dependencies determine from those (`fd_determined`).
+    fn vars_reached_from(
+        &mut self,
+        roots: &crate::infer::EnvFree,
+    ) -> std::collections::HashSet<TVarName> {
+        use crate::types::subst::{Reach, ReachWalk};
+        // One walk for the roots and the bodies without parameters: they
+        // share much of what they reach (a module's types, the DOM's),
+        // and only the union is wanted. A body with parameters has a walk
+        // of its own: what it reaches is less its parameters, so what it
+        // shares with another can't be left to that one's walk.
+        let mut reach = Reach::default();
+        let mut walk = ReachWalk::default();
+        let mut vars: Vec<TVarName> = roots.vars.iter().cloned().collect();
+        for id in &self.escaped_locals {
+            if let Some(scheme) = self.local_types.get(id) {
+                vars.extend(scheme.free_vars());
+                self.main_subst
+                    .reach_in(&scheme.body.ty, &mut reach, &mut walk);
+            }
+        }
+        for v in &vars {
+            reach.vars.insert(v.clone());
+            self.main_subst
+                .reach_in(&Type::Var(v.clone()), &mut reach, &mut walk);
+        }
+        let mut named: Vec<TypeId> = roots.named.iter().copied().collect();
+        let mut seen: std::collections::HashSet<TypeId> = std::collections::HashSet::new();
+        let mut found: std::collections::HashSet<TVarName> = std::collections::HashSet::new();
+        loop {
+            named.extend(reach.named.drain());
+            let Some(id) = named.pop() else {
+                break;
+            };
+            if !seen.insert(id) {
+                continue;
+            }
+            // A generic class its group wrote without arguments is at its
+            // parameters there.
+            if let Some(params) = self.class_params.get(&id) {
+                found.extend(params.iter().cloned());
+            }
+            let Some(def) = self.named_types.get(&id) else {
+                continue;
+            };
+            if def.params.is_empty() {
+                self.main_subst.reach_in(&def.body, &mut reach, &mut walk);
+            } else {
+                let mut body = Reach::default();
+                self.main_subst.reach(&def.body, &mut body);
+                found.extend(body.vars.into_iter().filter(|v| !def.params.contains(v)));
+                named.extend(body.named);
+            }
+        }
+        found.extend(reach.vars);
+        let reaches = self.pending_constraint_reaches();
+        loop {
+            let mut changed = false;
+            for (c, rs) in self.pending_constraints.iter().zip(reaches.iter()) {
+                for r in fd_determined(c.pred.class, rs, |v| found.contains(v)) {
+                    for v in &r.vars {
+                        changed |= found.insert(v.clone());
+                    }
+                }
+            }
+            if !changed {
+                return found;
+            }
+        }
     }
 
     /// What each pending constraint's types reach through the
@@ -3636,410 +3636,14 @@ impl InferState {
         }
     }
 
-    /// Debug-build invariant for [`Self::env_fixed_vars`]: the variables
-    /// it found the environment reaching (before the functional
-    /// dependencies), with its kept layers, shared walks and bodies found
-    /// closed, are those walks of their own find now, with no body
-    /// skipped.
-    #[cfg(debug_assertions)]
-    fn debug_check_env_reach(
-        &self,
-        env_free: &crate::infer::EnvFree,
-        ty: &Type,
-        env_vars: &[TVarName],
-        vars: &std::collections::HashSet<TVarName>,
-        pvars: &std::collections::HashSet<crate::types::PVarName>,
-    ) {
-        use crate::types::subst::Reach;
-        use std::collections::HashSet;
-        let free = |v: &TVarName| !self.main_subst.contains(v);
-        let pfree = |p: &crate::types::PVarName| !self.main_subst.contains_presence(p);
-        let mut want = Reach::default();
-        let mut named: Vec<TypeId> = env_free.named.iter().copied().collect();
-        want.pvars.extend(env_free.pvars.iter().cloned());
-        for id in &self.escaped_locals {
-            if let Some(scheme) = self.local_types.get(id) {
-                want.pvars.extend(scheme.free_pvars());
-                named.extend(scheme.body.ty.named_ids());
-            }
-        }
-        for p in want.pvars.clone() {
-            self.main_subst.reach_presence_var(&p, &mut want);
-        }
-        for v in env_vars {
-            want.vars.insert(v.clone());
-            self.main_subst.reach(&Type::Var(v.clone()), &mut want);
-        }
-        {
-            // (Through the type's bindings, as `env_fixed_vars` does.)
-            let mut r = Reach::default();
-            self.main_subst.reach(ty, &mut r);
-            named.extend(r.named);
-        }
-        for c in &self.pending_constraints {
-            for t in &c.pred.types {
-                let mut r = Reach::default();
-                self.main_subst.reach(t, &mut r);
-                named.extend(r.named);
-            }
-        }
-        for id in &want.named {
-            if let Some(params) = self.class_params.get(id) {
-                want.vars.extend(params.iter().cloned());
-            }
-        }
-        named.extend(want.named.iter().copied());
-        let mut seen = HashSet::new();
-        while let Some(id) = named.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let Some(def) = self.named_types.get(&id) else {
-                continue;
-            };
-            let mut body = Reach::default();
-            self.main_subst.reach(&def.body, &mut body);
-            want.vars
-                .extend(body.vars.into_iter().filter(|v| !def.params.contains(v)));
-            want.pvars.extend(body.pvars);
-            named.extend(body.named);
-        }
-        let got: HashSet<&TVarName> = vars.iter().filter(|v| free(v)).collect();
-        let wanted: HashSet<&TVarName> = want.vars.iter().filter(|v| free(v)).collect();
-        assert!(
-            got == wanted,
-            "the environment's reach differs from a walk's: missing {:?}, extra {:?}",
-            wanted.difference(&got).collect::<Vec<_>>(),
-            got.difference(&wanted).collect::<Vec<_>>()
-        );
-        let got: HashSet<&crate::types::PVarName> = pvars.iter().filter(|p| pfree(p)).collect();
-        let wanted: HashSet<&crate::types::PVarName> =
-            want.pvars.iter().filter(|p| pfree(p)).collect();
-        assert!(
-            got == wanted,
-            "the environment's presence reach differs from a walk's: missing {:?}, extra {:?}",
-            wanted.difference(&got).collect::<Vec<_>>(),
-            got.difference(&wanted).collect::<Vec<_>>()
-        );
-    }
-
-    /// Bring `cache` up to date (see [`EnvReach`]) and make its layers
-    /// the reach of `roots`, the environment's variables (in order).
-    fn update_env_reach(&mut self, cache: &mut EnvReach, roots: &[TVarName]) {
-        use crate::types::subst::SubstWrite;
-        // The writes since: what the variables the layers reached free
-        // have been bound to is reached too.
-        let writes = cache.mark.and_then(|m| self.main_subst.writes_since(m));
-        let mut afresh = writes.is_none();
-        let mut bound: Vec<(usize, TVarName)> = Vec::new();
-        let mut pbound: Vec<(usize, crate::types::PVarName)> = Vec::new();
-        for w in writes.into_iter().flatten() {
-            match w {
-                SubstWrite::Compressed => {}
-                SubstWrite::Bound(v) => {
-                    if let Some(i) = cache.layers.iter().position(|l| l.reach.vars.contains(v)) {
-                        bound.push((i, v.clone()));
-                    }
-                }
-                SubstWrite::PresenceBound(p) => {
-                    if let Some(i) = cache.layers.iter().position(|l| l.reach.pvars.contains(p)) {
-                        pbound.push((i, p.clone()));
-                    }
-                }
-                SubstWrite::Rebound(v) => {
-                    if cache.walk.went_through(v)
-                        || cache.layers.iter().any(|l| l.reach.vars.contains(v))
-                    {
-                        afresh = true;
-                        break;
-                    }
-                }
-                // A presence chain the layers resolved may run through it.
-                SubstWrite::PresenceRebound(_) => {
-                    afresh = true;
-                    break;
-                }
-            }
-        }
-        if afresh {
-            *cache = EnvReach::default();
-        } else {
-            for (i, v) in bound {
-                // Bound, it isn't free: what its binding reaches is.
-                for l in &mut cache.layers {
-                    l.reach.vars.remove(&v);
-                }
-                // A binding that may close a cycle (one that may reach the
-                // variable it binds, `Subst::may_reach`) is gone through on a
-                // walk of its own: the cycle may run through bindings the
-                // layers went through, which their walk skips (and a fresh
-                // walk lists). Any other is gone through as part of theirs.
-                cache.walk.set_level(i);
-                let closes_cycle = self
-                    .main_subst
-                    .get(&v)
-                    .is_some_and(|b| self.main_subst.may_reach(&v, b));
-                if closes_cycle {
-                    self.main_subst.reach_afresh_in(
-                        &Type::Var(v),
-                        &mut cache.layers[i].reach,
-                        &mut cache.walk,
-                    );
-                } else {
-                    self.main_subst.reach_in(
-                        &Type::Var(v),
-                        &mut cache.layers[i].reach,
-                        &mut cache.walk,
-                    );
-                }
-            }
-            for (i, p) in pbound {
-                self.main_subst
-                    .reach_presence_var(&p, &mut cache.layers[i].reach);
-            }
-        }
-        // The layers whose variables the environment still has; then one
-        // for the rest.
-        let root_set: std::collections::HashSet<&TVarName> = roots.iter().collect();
-        let keep = cache
-            .layers
-            .iter()
-            .take_while(|l| l.roots.iter().all(|r| root_set.contains(r)))
-            .count();
-        cache.layers.truncate(keep);
-        cache.walk.forget_from(keep);
-        let have: std::collections::HashSet<&TVarName> =
-            cache.layers.iter().flat_map(|l| l.roots.iter()).collect();
-        let new: Vec<TVarName> = roots
-            .iter()
-            .filter(|r| !have.contains(r))
-            .cloned()
-            .collect();
-        if !new.is_empty() {
-            cache.walk.set_level(keep);
-            let mut reach = crate::types::subst::Reach::default();
-            for v in &new {
-                self.main_subst
-                    .reach_in(&Type::Var(v.clone()), &mut reach, &mut cache.walk);
-            }
-            cache.layers.push(EnvReachLayer { roots: new, reach });
-        }
-        cache.mark = Some(self.main_subst.stamp());
-    }
-
-    /// The type and presence variables generalisation must leave alone.
-    ///
-    /// This is the textbook `ftv(S Γ)` — the environment's free variables
-    /// *after* applying the current substitution — plus two extensions:
-    ///
-    /// * **Named-type bodies.** Free-variable functions stop at
-    ///   `Named(id, …)`, but a recursive or nominal type's body can mention
-    ///   variables other than its parameters, and instantiating a scheme
-    ///   can't copy those (the body is shared). Every such variable reachable
-    ///   from the environment *or from `ty`* is kept monomorphic.
-    /// * **Functional dependencies of pending constraints.** A variable
-    ///   determined by fixed variables is fixed too. For
-    ///   `Indexable(container, index, element)` the container determines the
-    ///   other two — `NAMES[i]` with `NAMES` still an environment
-    ///   placeholder fixes the element — but a fixed *index* alone fixes
-    ///   nothing (`o[KEY]` stays polymorphic in `o`). `Plus` has a single
-    ///   argument, so it never propagates. A predicate that mixes fixed and
-    ///   generalised variables goes into the scheme as usual (HM(X)).
-    ///
-    /// Callers pass `env.free()` of the unsubstituted environment. A
-    /// variable in it may since have been bound to a type mentioning other
-    /// variables — e.g. the placeholder `infer_stmt_list` pre-binds for a
-    /// top-level `const` that a hoisted function uses before the `const`
-    /// is inferred. Quantifying those would let the function's scheme
-    /// disagree with the `const`'s eventual type (and, once the `const` is
-    /// inferred, corrupt it).
-    pub(in crate::infer) fn env_fixed_vars(
-        &mut self,
-        env_free: &crate::infer::EnvFree,
-        ty: &Type,
-    ) -> (
-        std::collections::HashSet<TVarName>,
-        std::collections::HashSet<crate::types::PVarName>,
-    ) {
-        use std::collections::HashSet;
-        let mut vars: HashSet<TVarName> = HashSet::new();
-        let mut pvars: HashSet<crate::types::PVarName> = env_free.pvars.clone();
-        let mut named: Vec<TypeId> = env_free.named.iter().copied().collect();
-        // Bindings reached outside the environment count as in it.
-        let mut env_vars: Vec<TVarName> = env_free.vars.iter().cloned().collect();
-        for id in &self.escaped_locals {
-            if let Some(scheme) = self.local_types.get(id) {
-                env_vars.extend(scheme.free_vars());
-                pvars.extend(scheme.free_pvars());
-                named.extend(scheme.body.ty.named_ids());
-            }
-        }
-        // What the environment's variables reach through the
-        // substitution (without building their flattened types, which can
-        // be far larger than the substitution: see `Subst::reach`).
-        // One walk for them all: they share most of what they reach (a
-        // module's bindings, its imports), and only the union is wanted.
-        // (In order of id, so the walk is the same each time; what it
-        // finds doesn't depend on the order: see `Subst::reach`.)
-        env_vars.sort_by_key(|v| (v.is_flex(), v.id()));
-        env_vars.dedup();
-        let mut cache = std::mem::take(&mut self.env_reach);
-        self.update_env_reach(&mut cache, &env_vars);
-        vars.extend(env_vars.iter().cloned());
-        let mut reach = crate::types::subst::Reach::default();
-        for layer in &cache.layers {
-            reach.vars.extend(layer.reach.vars.iter().cloned());
-            reach.pvars.extend(layer.reach.pvars.iter().cloned());
-            reach.named.extend(layer.reach.named.iter().copied());
-        }
-        // Presence variables bound in the substitution resolve too.
-        let bound_pvars: Vec<crate::types::PVarName> = pvars.iter().cloned().collect();
-        for p in bound_pvars {
-            if let Some(crate::types::Presence::Var(q)) = self.main_subst.get_presence(&p).cloned()
-            {
-                pvars.insert(q);
-            }
-        }
-        // Variables inside named-type bodies reachable from the environment,
-        // from `ty` itself, or from a pending constraint (which
-        // `generalize` may take into the scheme and quantify the
-        // variables of: one that also sits in a shared body would then
-        // come apart from it in each instance).
-        // (Through the type's bindings: it may be a scheme's, not
-        // written out.)
-        {
-            let mut reach = crate::types::subst::Reach::default();
-            self.main_subst.reach(ty, &mut reach);
-            named.extend(reach.named);
-        }
-        // Each pending constraint's types' reaches, found once (for
-        // these named types and for the functional dependencies below).
-        let reaches = self.pending_constraint_reaches();
-        let preds: Vec<(ClassName, &[crate::types::subst::Reach])> = self
-            .pending_constraints
-            .iter()
-            .zip(reaches.iter())
-            .map(|(c, r)| (c.pred.class, r.as_slice()))
-            .collect();
-        for (_, reaches) in &preds {
-            for r in reaches.iter() {
-                named.extend(r.named.iter().copied());
-            }
-        }
-        vars.extend(reach.vars);
-        pvars.extend(reach.pvars);
-        // A generic class the environment reaches may be one its group
-        // made, written without arguments (`complete_class_args`): there
-        // it is at its parameters, which the environment then fixes.
-        // (Elsewhere the parameters are only the class's own.)
-        for id in &reach.named {
-            if let Some(params) = self.class_params.get(id) {
-                vars.extend(params.iter().cloned());
-            }
-        }
-        named.extend(reach.named);
-        let mut seen: HashSet<TypeId> = HashSet::new();
-        // The bodies are gone through as one walk: they share much of what
-        // they reach (an object's methods' recursive types each reach the
-        // object), and only the union of what they reach is wanted. A
-        // walk per body went through the shared part once per body, at
-        // every generalisation.
-        // (Above the environment's layers: the bodies mostly reach what
-        // the environment does. Forgotten after, as they aren't the
-        // environment.)
-        let top = cache.layers.len();
-        let mut walk = std::mem::take(&mut cache.walk);
-        walk.set_level(top);
-        // (In order of id, so the walk is the same each time.)
-        let mut named: std::collections::BinaryHeap<std::cmp::Reverse<TypeId>> =
-            named.into_iter().map(std::cmp::Reverse).collect();
-        while let Some(std::cmp::Reverse(id)) = named.pop() {
-            if !seen.insert(id) || self.closed_named.contains(&id) {
-                continue;
-            }
-            let Some(def) = self.named_types.get(&id) else {
-                continue;
-            };
-            let params: HashSet<TVarName> = def.params.iter().cloned().collect();
-            // What the body reaches through the substitution, found
-            // without writing it out (a body holding element types is
-            // exponentially larger as a tree: see `Subst::reach`).
-            let mut body = crate::types::subst::Reach::default();
-            // A body with parameters has a walk of its own: what it
-            // reaches is less its parameters, so what it shares with
-            // another body can't be left to that one's walk.
-            let complete = if params.is_empty() {
-                self.main_subst.reach_in(&def.body, &mut body, &mut walk);
-                !walk.skipped
-            } else {
-                self.main_subst.reach(&def.body, &mut body);
-                true
-            };
-            let free: Vec<TVarName> = body
-                .vars
-                .into_iter()
-                .filter(|v| !params.contains(v))
-                .collect();
-            let free_pvars = body.pvars;
-            let inner: Vec<TypeId> = body.named.into_iter().filter(|n| *n != id).collect();
-            // Only its parameters, and named types that are closed too: no
-            // substitution reaches inside it again. (Known only when its
-            // walk went through everything the body reaches.)
-            if complete
-                && free.is_empty()
-                && free_pvars.is_empty()
-                && inner.iter().all(|n| self.closed_named.contains(n))
-            {
-                self.closed_named.insert(id);
-                self.closed_log.push(id);
-            }
-            vars.extend(free);
-            pvars.extend(free_pvars);
-            named.extend(inner.into_iter().map(std::cmp::Reverse));
-        }
-        walk.forget_from(top);
-        cache.walk = walk;
-        self.env_reach = cache;
-        #[cfg(debug_assertions)]
-        self.debug_check_env_reach(env_free, ty, &env_vars, &vars, &pvars);
-        // Close over the pending constraints' functional dependencies:
-        // each type's free variables through the substitution (`reach`,
-        // not a flattened copy of it).
-        loop {
-            let mut changed = false;
-            for (class, types) in &preds {
-                let determined = fd_determined(*class, types, |v| vars.contains(v));
-                let mut add_vars = Vec::new();
-                let mut add_pvars = Vec::new();
-                for r in determined {
-                    add_vars.extend(r.vars.iter().cloned());
-                    add_pvars.extend(r.pvars.iter().cloned());
-                }
-                for v in add_vars {
-                    changed |= vars.insert(v);
-                }
-                for p in add_pvars {
-                    changed |= pvars.insert(p);
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        (vars, pvars)
-    }
-
     /// Debug-build invariant for [`Self::generalize`], derived independently
-    /// of [`Self::env_fixed_vars`] and of levels: no quantified variable is
+    /// of levels: no quantified variable is
     /// bound, and none is reachable from the environment through the
     /// substitution (read via `main_subst`, the other mirror of the
     /// substitution).
     #[cfg(debug_assertions)]
-    fn debug_check_generalisation(
-        &mut self,
-        env_free: &crate::infer::EnvFree,
-        gen_vars: &[TVarName],
-    ) {
+    fn debug_check_generalisation(&mut self, env: &crate::infer::TypeEnv, gen_vars: &[TVarName]) {
+        let env_free = env.free();
         // What the environment's variables reach through the
         // substitution, found as a graph (`reach`, one walk for all): not
         // written out, which for types mentioning large types in many
@@ -4571,131 +4175,6 @@ fn collect_literal_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A recursive type's body found to have no free variable under a
-    /// speculative binding has one again once the binding is undone: the
-    /// environment that reaches the type fixes it then.
-    #[test]
-    fn a_body_found_closed_while_speculating_is_reopened_on_restore() {
-        let mut state = InferState::new();
-        let alpha = state.fresh_flex();
-        let id = state.fresh_type_id();
-        let body = Type::Row(crate::types::RowType::closed(
-            [(
-                crate::types::PropName("x".to_string()),
-                Type::Var(alpha.clone()),
-            )]
-            .into_iter()
-            .collect(),
-        ));
-        state.register_named_type(TypeDef::recursive(id, vec![], body));
-        let env = crate::infer::EnvFree {
-            named: [id].into_iter().collect(),
-            ..Default::default()
-        };
-        assert!(state
-            .env_fixed_vars(&env, &Type::Undefined)
-            .0
-            .contains(&alpha));
-
-        let snap = state.snapshot_inference();
-        state
-            .extend_subst(Span::default(), alpha.clone(), Type::Number)
-            .expect("binds");
-        assert!(!state
-            .env_fixed_vars(&env, &Type::Undefined)
-            .0
-            .contains(&alpha));
-        state.restore_snapshot(snap);
-
-        assert!(
-            state
-                .env_fixed_vars(&env, &Type::Undefined)
-                .0
-                .contains(&alpha),
-            "the body reaches `alpha` again"
-        );
-    }
-
-    /// A body found closed is found again once a binding it went through
-    /// is replaced (`rebind_var`), or the body itself redefined: either
-    /// may give it a variable.
-    #[test]
-    fn a_body_found_closed_is_reopened_by_a_rebinding_or_a_redefinition() {
-        let mut state = InferState::new();
-        let alpha = state.fresh_flex();
-        let beta = state.fresh_flex();
-        let gamma = state.fresh_flex();
-        let id = state.fresh_type_id();
-        let body_of = |v: &TVarName| {
-            Type::Row(crate::types::RowType::closed(
-                [(
-                    crate::types::PropName("x".to_string()),
-                    Type::Var(v.clone()),
-                )]
-                .into_iter()
-                .collect(),
-            ))
-        };
-        state.register_named_type(TypeDef::recursive(id, vec![], body_of(&alpha)));
-        state
-            .extend_subst(Span::default(), alpha.clone(), Type::Number)
-            .expect("binds");
-        let env = crate::infer::EnvFree {
-            named: [id].into_iter().collect(),
-            ..Default::default()
-        };
-        let fixed = |state: &mut InferState| state.env_fixed_vars(&env, &Type::Undefined).0;
-        assert!(fixed(&mut state).is_empty(), "the body is closed");
-
-        state.rebind_var(alpha.clone(), Type::Var(beta.clone()));
-        assert!(fixed(&mut state).contains(&beta), "the body reaches `beta`");
-
-        state.register_named_type(TypeDef::recursive(id, vec![], body_of(&gamma)));
-        assert!(
-            fixed(&mut state).contains(&gamma),
-            "the redefined body reaches `gamma`"
-        );
-    }
-
-    /// A binding that closes a cycle through bindings the environment's
-    /// fixed variables were found through before is gone through again
-    /// whole: a cycle's bound variables are all reached, wherever a walk
-    /// enters it (`Subst::reach`), so they are as a fresh walk finds them.
-    #[test]
-    fn a_binding_closing_a_cycle_keeps_the_envs_fixed_variables() {
-        let mut state = InferState::new();
-        let a = state.fresh_flex();
-        let b = state.fresh_flex();
-        let row = |k: &str, v: &TVarName| {
-            Type::Row(crate::types::RowType::closed(
-                [(crate::types::PropName(k.to_string()), Type::Var(v.clone()))]
-                    .into_iter()
-                    .collect(),
-            ))
-        };
-        state
-            .extend_subst(Span::default(), a.clone(), row("f", &b))
-            .expect("binds");
-        let env = crate::infer::EnvFree {
-            vars: [a.clone()].into_iter().collect(),
-            ..Default::default()
-        };
-        let before = state.env_fixed_vars(&env, &Type::Undefined).0;
-        assert!(before.contains(&b), "{before:?}");
-
-        // (Written to the substitution alone: the cycles of bindings a
-        // program makes, among rows' tails, the union-find mirror keeps
-        // apart.)
-        state.main_subst.insert(b.clone(), row("g", &a));
-        let mut fresh = crate::types::subst::Reach::default();
-        state.main_subst.reach(&Type::Var(a.clone()), &mut fresh);
-        let after = state.env_fixed_vars(&env, &Type::Undefined).0;
-        assert!(fresh.vars.contains(&a) && fresh.vars.contains(&b));
-        for v in &fresh.vars {
-            assert!(after.contains(v), "{v:?} is reached");
-        }
-    }
 
     /// A pending constraint's cached reach is found again when a binding
     /// it went through is replaced (`rebind_var`).
