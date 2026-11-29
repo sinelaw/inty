@@ -1711,7 +1711,7 @@ fn eval_block(
     // closure defined earlier in the block see assignments to names
     // declared later in the same block.
     let mut block_env = env.clone();
-    let mut already_bound = std::collections::HashSet::new();
+    let mut already_bound = crate::fxhash::HashSet::default();
     for s in body {
         for name in declared_names(s) {
             if already_bound.insert(name.to_string()) {

@@ -83,7 +83,7 @@ pub fn program_env(
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf()
     };
-    let mut visiting = std::collections::HashSet::new();
+    let mut visiting = crate::fxhash::HashSet::default();
     match language {
         Language::JavaScript => Ok(match path {
             Some(path) => {

@@ -21,7 +21,7 @@
 //! Cycle handling: import cycles are rejected with a clear
 //! diagnostic in v1.
 
-use std::collections::{HashMap, HashSet};
+use inty::fxhash::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use inty::ast::{ExportDecl, ImportSpecifier, Program, Stmt};
@@ -93,7 +93,7 @@ pub fn bundle(entry: &Path) -> Result<BundleOutput, BundleError> {
     })?;
 
     let mut graph = graph::ModuleGraph::default();
-    let mut visiting: HashSet<PathBuf> = HashSet::new();
+    let mut visiting: HashSet<PathBuf> = HashSet::default();
     load_module(&canonical_entry, &mut graph, &mut visiting)?;
 
     let order = graph.dependency_order(&canonical_entry);
@@ -137,7 +137,7 @@ fn load_module(
 
     let imports = collect_imports(&program);
     let mut resolved_imports: Vec<(String, PathBuf)> = Vec::new();
-    let mut export_resolutions: HashMap<String, PathBuf> = HashMap::new();
+    let mut export_resolutions: HashMap<String, PathBuf> = HashMap::default();
 
     for spec in imports {
         if !spec.starts_with('.') && !spec.starts_with('/') {

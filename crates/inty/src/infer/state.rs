@@ -6,7 +6,7 @@
 //! - Named recursive type definitions
 //! - Pending type class constraints
 
-use std::collections::HashMap;
+use crate::fxhash::HashMap;
 
 use super::var_table::{TrailMark, VarTable};
 use super::InferResult;
@@ -240,7 +240,7 @@ pub struct InferState {
     pub(crate) last_member_receiver: Option<Type>,
     /// The rigid variables `catch (e)` gives a caught exception, for the
     /// diagnostic when one is used at a concrete type.
-    pub(crate) caught_exceptions: std::collections::HashSet<crate::types::TVarId>,
+    pub(crate) caught_exceptions: crate::fxhash::HashSet<crate::types::TVarId>,
     /// Whether member reads record `last_member_receiver` and
     /// `last_index_container` (while a store's target is checked).
     pub(crate) recording_member_receiver: bool,
@@ -274,7 +274,7 @@ pub struct InferState {
 
     /// Synthesised type of every expression, keyed by the expression's
     /// `(span.start, span.end)`. `None` (the default) records nothing;
-    /// set it to `Some(HashMap::new())` before inference to opt in.
+    /// set it to `Some(HashMap::default())` before inference to opt in.
     /// Types are stored unsubstituted — read them through
     /// [`Self::flatten_type`] after inference completes. Used by code
     /// generators that need a type for every node, not just bindings.
@@ -373,7 +373,7 @@ pub struct InferState {
     /// Modules that failed this run, by canonical path: reported once,
     /// and not checked again by a later importer (see
     /// `modules::resolve_imports`).
-    pub failed_modules: std::collections::HashSet<std::path::PathBuf>,
+    pub failed_modules: crate::fxhash::HashSet<std::path::PathBuf>,
     /// The environment each project's libs were loaded into this run, by
     /// its canonical `inty.json` path (see `modules::with_project_libs`).
     pub project_libs: HashMap<std::path::PathBuf, crate::infer::TypeEnv>,
@@ -400,7 +400,7 @@ pub struct InferState {
     /// When a function decl in this set is generalised, its inferred
     /// return row is wrapped in a fresh brand. Empty unless a frontend
     /// emits nominal classes.
-    pub class_brand_names: std::collections::HashSet<String>,
+    pub class_brand_names: crate::fxhash::HashSet<String>,
 
     /// Brand ids minted for each nominal class, keyed by class name.
     /// Populated as factories are branded; lets `isinstance`-style
@@ -410,7 +410,7 @@ pub struct InferState {
     /// The `switch` statements that always take some case: those with a
     /// `default`, and those whose cases cover every value of a finite
     /// discriminant. `definitely_returns` reads it once a body is inferred.
-    pub exhaustive_switches: std::collections::HashSet<crate::span::Span>,
+    pub exhaustive_switches: crate::fxhash::HashSet<crate::span::Span>,
     /// Set just before a member of an object literal or class (a method,
     /// a getter, a field holding a function literal) is inferred, and taken
     /// by that function's body: what never completes there returns `never`,
@@ -425,7 +425,7 @@ pub struct InferState {
     pub(crate) annotated_method: bool,
     /// The spans of the factory functions `class` declarations lowered to
     /// (`Program::class_decls`): typed where they stand, not hoisted.
-    pub class_decls: std::collections::HashSet<crate::span::Span>,
+    pub class_decls: crate::fxhash::HashSet<crate::span::Span>,
     /// Brand ids allocated for a program's classes before its aliases
     /// are parsed (see `infer_program_with_env`), taken by the class's
     /// factory when it is branded.
@@ -442,7 +442,7 @@ pub struct InferState {
     pub(in crate::infer) calls_waiting_this: Vec<Type>,
     /// The classes whose type is still their instance being inferred (not
     /// branded yet; see `provisional_class_type`).
-    pub(in crate::infer) provisional_classes: std::collections::HashSet<TypeId>,
+    pub(in crate::infer) provisional_classes: crate::fxhash::HashSet<TypeId>,
     /// Each generic class's parameters: what its type without arguments
     /// is, as its group made it before it was branded (the group's one
     /// instance of it; see `complete_class_args`).
@@ -491,7 +491,7 @@ pub struct InferState {
     /// The bindings that are declarations without a value (`const X;`
     /// under an annotation, an external `class X;`): the only bases an
     /// external class may extend.
-    pub(in crate::infer) ambient: std::collections::HashSet<crate::infer::env::Key>,
+    pub(in crate::infer) ambient: crate::fxhash::HashSet<crate::infer::env::Key>,
     /// The element type of each generator whose body is being inferred,
     /// innermost last: what a `yield` in it gives (see
     /// [`crate::types::GENERATOR`]).
@@ -513,7 +513,7 @@ pub struct InferState {
     /// Bindings some read found only in `local_types`. The environment
     /// doesn't show them to generalisation, so their variables are held
     /// fixed there explicitly.
-    pub(in crate::infer) escaped_locals: std::collections::HashSet<crate::ast::resolve::BindingId>,
+    pub(in crate::infer) escaped_locals: crate::fxhash::HashSet<crate::ast::resolve::BindingId>,
     /// Where each binding was first declared. Another declaration of the
     /// same binding (`var x` twice, `for (var x of …)`, a Lua `function
     /// f` assigning a local) must agree with it: one binding, one type.
@@ -594,7 +594,7 @@ pub struct InferState {
     /// this a type that mentions them in many places (an element's row:
     /// each of its handlers' events mentions the element) is compared
     /// again at each, which is exponential in how deeply such types nest.
-    pub(in crate::infer) unify_bound_pairs: std::collections::HashSet<(TVarId, TVarId)>,
+    pub(in crate::infer) unify_bound_pairs: crate::fxhash::HashSet<(TVarId, TVarId)>,
     /// The unfoldings of a named type (against another, or a row) that
     /// the outermost [`Self::unify`] under way has unified, by the (first)
     /// named type's id: met again, in another branch of the same types,
@@ -733,27 +733,27 @@ impl InferState {
             pvar_source: 0,
             main_subst: Subst::with_trail(),
             var_table: VarTable::new(),
-            named_types: HashMap::new(),
+            named_types: HashMap::default(),
             type_id_source: 0,
-            type_classes: HashMap::new(),
+            type_classes: HashMap::default(),
             pending_constraints: Vec::new(),
             last_index_container: None,
             last_member_receiver: None,
-            caught_exceptions: std::collections::HashSet::new(),
+            caught_exceptions: crate::fxhash::HashSet::default(),
             recording_member_receiver: false,
             imported_roots: Default::default(),
             constraint_reaches: Default::default(),
-            unrolled: HashMap::new(),
+            unrolled: HashMap::default(),
             unrolled_log: Vec::new(),
-            decl_types: HashMap::new(),
-            decl_schemes: HashMap::new(),
+            decl_types: HashMap::default(),
+            decl_schemes: HashMap::default(),
             expr_types: None,
             instantiations: None,
-            type_origins: HashMap::new(),
+            type_origins: HashMap::default(),
             method_origin_vars: Vec::new(),
-            rec_origins: HashMap::new(),
+            rec_origins: HashMap::default(),
             row_field_origins: Vec::new(),
-            literal_fields: HashMap::new(),
+            literal_fields: HashMap::default(),
             warnings: Vec::new(),
             errors: Vec::new(),
             env_after_errors: None,
@@ -762,28 +762,28 @@ impl InferState {
             sources: Default::default(),
             module_depth: 0,
             quiet: 0,
-            module_cache: HashMap::new(),
-            failed_modules: std::collections::HashSet::new(),
-            project_libs: HashMap::new(),
+            module_cache: HashMap::default(),
+            failed_modules: crate::fxhash::HashSet::default(),
+            project_libs: HashMap::default(),
             timings: None,
             module_timings: Vec::new(),
             stmt_list_depth: 0,
             timing_nested: std::time::Duration::ZERO,
             config,
-            type_aliases: HashMap::new(),
-            stdlib_aliases: HashMap::new(),
-            class_brand_names: std::collections::HashSet::new(),
-            class_brand_ids: HashMap::new(),
-            exhaustive_switches: std::collections::HashSet::new(),
+            type_aliases: HashMap::default(),
+            stdlib_aliases: HashMap::default(),
+            class_brand_names: crate::fxhash::HashSet::default(),
+            class_brand_ids: HashMap::default(),
+            exhaustive_switches: crate::fxhash::HashSet::default(),
             member_function: false,
             annotated_method: false,
-            class_decls: std::collections::HashSet::new(),
-            reserved_class_ids: HashMap::new(),
-            class_instances: HashMap::new(),
+            class_decls: crate::fxhash::HashSet::default(),
+            reserved_class_ids: HashMap::default(),
+            class_instances: HashMap::default(),
             calls_waiting_this: Vec::new(),
-            provisional_classes: std::collections::HashSet::new(),
-            class_params: HashMap::new(),
-            class_records: HashMap::new(),
+            provisional_classes: crate::fxhash::HashSet::default(),
+            class_params: HashMap::default(),
+            class_records: HashMap::default(),
             promise_results: Vec::new(),
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),
@@ -791,13 +791,13 @@ impl InferState {
             pending_async_returns: Vec::new(),
             pending_optional_params: Vec::new(),
             resolution: Default::default(),
-            local_types: HashMap::new(),
-            forward_locals: HashMap::new(),
-            ambient: std::collections::HashSet::new(),
+            local_types: HashMap::default(),
+            forward_locals: HashMap::default(),
+            ambient: crate::fxhash::HashSet::default(),
             generator_elements: Vec::new(),
             this_member_args: Vec::new(),
             escaped_locals: Default::default(),
-            local_decl_spans: HashMap::new(),
+            local_decl_spans: HashMap::default(),
             annotation_env: None,
             current_annotation_span: None,
             return_value_stack: Vec::new(),
@@ -809,11 +809,11 @@ impl InferState {
             unify_depth: 0,
             max_unify_depth: 0,
             unify_path: Vec::new(),
-            unify_bound_pairs: std::collections::HashSet::new(),
-            unify_unfolded: HashMap::new(),
+            unify_bound_pairs: crate::fxhash::HashSet::default(),
+            unify_unfolded: HashMap::default(),
             unified_bound_pairs: Vec::new(),
             unify_inexact: false,
-            assigned_values: HashMap::new(),
+            assigned_values: HashMap::default(),
         }
     }
 
@@ -2882,7 +2882,7 @@ impl InferState {
     pub(crate) fn settle_detached(&mut self, fixed: Option<&super::levels::GenFixed>) -> bool {
         let mut pinned = false;
         let mut keep = Vec::new();
-        let methods: std::collections::HashSet<crate::types::TVarId> = self
+        let methods: crate::fxhash::HashSet<crate::types::TVarId> = self
             .method_this_vars
             .clone()
             .into_iter()
@@ -2932,11 +2932,11 @@ impl InferState {
     /// method. Whether anything was decided.
     pub(crate) fn settle_receivers(
         &mut self,
-        reached: Option<&std::collections::HashSet<TVarName>>,
+        reached: Option<&crate::fxhash::HashSet<TVarName>>,
     ) -> bool {
         let mut decided = false;
         let mut keep = Vec::new();
-        let methods: std::collections::HashSet<crate::types::TVarId> = self
+        let methods: crate::fxhash::HashSet<crate::types::TVarId> = self
             .method_this_vars
             .clone()
             .into_iter()
@@ -3020,10 +3020,10 @@ impl InferState {
     pub(crate) fn settle_optional_params(
         &mut self,
         done: bool,
-    ) -> std::collections::HashSet<crate::types::PVarName> {
+    ) -> crate::fxhash::HashSet<crate::types::PVarName> {
         use crate::types::Presence;
         let mut keep = Vec::new();
-        let mut open = std::collections::HashSet::new();
+        let mut open = crate::fxhash::HashSet::default();
         for (v, passed, span) in std::mem::take(&mut self.pending_optional_params) {
             let wanted = if passed { Presence::Pre } else { Presence::Abs };
             match self.main_subst.resolve_presence(&Presence::Var(v.clone())) {
@@ -3074,7 +3074,7 @@ impl InferState {
         if !self.pending_receivers.is_empty() {
             // The variables generalising would quantify: the type's, and
             // those of the constraints it may carry.
-            let mut reached: std::collections::HashSet<TVarName> =
+            let mut reached: crate::fxhash::HashSet<TVarName> =
                 self.deep_reach(&[ty], level).vars.into_iter().collect();
             for r in self
                 .pending_constraint_reaches()
@@ -3173,7 +3173,7 @@ impl InferState {
             }
         }
         let deep = self.deep_reach(&[&ty], level);
-        let mut ty_vars: std::collections::HashSet<TVarName> = deep.vars.into_iter().collect();
+        let mut ty_vars: crate::fxhash::HashSet<TVarName> = deep.vars.into_iter().collect();
         ty_vars.extend(extra.iter().cloned());
         let pvars = deep.pvars;
 
@@ -3215,9 +3215,8 @@ impl InferState {
             // type doesn't mention (the result of an unused `s.length`, or
             // of an `xs[i]`) must not be shared by every instantiation.
             // Quantifying one can pull in further predicates, so iterate.
-            let mut gen_var_set: std::collections::HashSet<_> = gen_vars.iter().cloned().collect();
-            let mut gen_pvar_set: std::collections::HashSet<_> =
-                gen_pvars.iter().cloned().collect();
+            let mut gen_var_set: crate::fxhash::HashSet<_> = gen_vars.iter().cloned().collect();
+            let mut gen_pvar_set: crate::fxhash::HashSet<_> = gen_pvars.iter().cloned().collect();
             let mut scheme_preds = Vec::new();
             // Each constraint's variables through the substitution
             // (`reach`: a flattened copy can be far larger), found once:
@@ -3336,7 +3335,7 @@ impl InferState {
             // what it would be with it, so a variable still to be decided
             // elsewhere (an enclosing function's `return`s) is still
             // checked when it is.
-            let mut reached: std::collections::HashSet<TVarName> =
+            let mut reached: crate::fxhash::HashSet<TVarName> =
                 self.deep_reach(&[&ty], level).vars.into_iter().collect();
             reached.extend(extra.iter().cloned());
             // (And what the environment fixes, which it reaches.)
@@ -3401,7 +3400,7 @@ impl InferState {
     pub fn reachable_vars(
         &mut self,
         env: &crate::infer::TypeEnv,
-    ) -> std::collections::HashSet<TVarName> {
+    ) -> crate::fxhash::HashSet<TVarName> {
         self.vars_reached_from(&env.free())
     }
 
@@ -3414,7 +3413,7 @@ impl InferState {
     pub fn importer_reachable_vars(
         &mut self,
         env: &crate::infer::TypeEnv,
-    ) -> std::collections::HashSet<TVarName> {
+    ) -> crate::fxhash::HashSet<TVarName> {
         let free = env.free();
         self.imported_roots.vars.extend(free.vars);
         self.imported_roots.pvars.extend(free.pvars);
@@ -3432,7 +3431,7 @@ impl InferState {
     fn vars_reached_from(
         &mut self,
         roots: &crate::infer::EnvFree,
-    ) -> std::collections::HashSet<TVarName> {
+    ) -> crate::fxhash::HashSet<TVarName> {
         use crate::types::subst::{Reach, ReachWalk};
         // One walk for the roots and the bodies without parameters: they
         // share much of what they reach (a module's types, the DOM's),
@@ -3455,8 +3454,8 @@ impl InferState {
                 .reach_in(&Type::Var(v.clone()), &mut reach, &mut walk);
         }
         let mut named: Vec<TypeId> = roots.named.iter().copied().collect();
-        let mut seen: std::collections::HashSet<TypeId> = std::collections::HashSet::new();
-        let mut found: std::collections::HashSet<TVarName> = std::collections::HashSet::new();
+        let mut seen: crate::fxhash::HashSet<TypeId> = crate::fxhash::HashSet::default();
+        let mut found: crate::fxhash::HashSet<TVarName> = crate::fxhash::HashSet::default();
         // A generic class the roots reach through the substitution may be
         // one its group made, written without arguments
         // (`complete_class_args`): there it is at its parameters. (A
@@ -3482,7 +3481,7 @@ impl InferState {
             } else {
                 // (A parameter by its class's root: a class's body, a
                 // graph, may hold a variable linked to one.)
-                let params: std::collections::HashSet<TVarName> =
+                let params: crate::fxhash::HashSet<TVarName> =
                     def.params.iter().map(|p| self.root_name(p)).collect();
                 let mut body = Reach::default();
                 self.main_subst.reach(&def.body, &mut body);
@@ -3543,7 +3542,7 @@ impl InferState {
         // reached free that has been bound since is replaced by what its
         // binding reaches. A binding replaced, or one undone that they
         // went through, and they are found afresh.
-        let mut kept: HashMap<u64, Arc<Vec<Reach>>> = HashMap::new();
+        let mut kept: HashMap<u64, Arc<Vec<Reach>>> = HashMap::default();
         if let Some(c) = old.take() {
             if let Some(writes) = self.main_subst.writes_since(c.stamp) {
                 let mut bound: Vec<TVarName> = Vec::new();
@@ -3580,11 +3579,11 @@ impl InferState {
                         })
                 };
                 if !afresh {
-                    let mut of_var: HashMap<TVarName, Reach> = HashMap::new();
-                    let mut of_pvar: HashMap<crate::types::PVarName, Reach> = HashMap::new();
+                    let mut of_var: HashMap<TVarName, Reach> = HashMap::default();
+                    let mut of_pvar: HashMap<crate::types::PVarName, Reach> = HashMap::default();
                     let reaches = Arc::try_unwrap(c.reaches).unwrap_or_else(|a| (*a).clone());
-                    let bound_set: std::collections::HashSet<&TVarName> = bound.iter().collect();
-                    let pbound_set: std::collections::HashSet<&crate::types::PVarName> =
+                    let bound_set: crate::fxhash::HashSet<&TVarName> = bound.iter().collect();
+                    let pbound_set: crate::fxhash::HashSet<&crate::types::PVarName> =
                         pbound.iter().collect();
                     // The variables of `r` bound since (of the smaller side).
                     let hit = |r: &Reach| -> Vec<TVarName> {
@@ -3695,14 +3694,13 @@ impl InferState {
         // (The free variables: a binding replaced by a link to an equal
         // type reaches the same ones, though not always through the same
         // named types or bound variables.)
-        let free =
-            |vs: &std::collections::HashSet<TVarName>| -> std::collections::HashSet<TVarName> {
-                vs.iter()
-                    .filter(|v| !self.main_subst.contains(v))
-                    .cloned()
-                    .collect()
-            };
-        let pfree = |ps: &std::collections::HashSet<crate::types::PVarName>| -> std::collections::HashSet<crate::types::PVarName> {
+        let free = |vs: &crate::fxhash::HashSet<TVarName>| -> crate::fxhash::HashSet<TVarName> {
+            vs.iter()
+                .filter(|v| !self.main_subst.contains(v))
+                .cloned()
+                .collect()
+        };
+        let pfree = |ps: &crate::fxhash::HashSet<crate::types::PVarName>| -> crate::fxhash::HashSet<crate::types::PVarName> {
             ps.iter().filter(|p| !self.main_subst.contains_presence(p)).cloned().collect()
         };
         for (c, rs) in self.pending_constraints.iter().zip(reaches) {
@@ -3728,7 +3726,7 @@ impl InferState {
     /// those), all found as a graph, not written out.
     #[cfg(debug_assertions)]
     fn debug_check_generalisation(&mut self, env: &crate::infer::TypeEnv, gen_vars: &[TVarName]) {
-        let reached: std::collections::HashSet<TVarName> = self
+        let reached: crate::fxhash::HashSet<TVarName> = self
             .vars_reached_from(&env.free())
             .iter()
             .map(|v| self.root_name(v))
@@ -3755,16 +3753,12 @@ impl InferState {
     /// row, reached again through each of its event handlers' events) was
     /// expanded into a tree exponentially larger than itself.
     pub fn occurs_in(&self, var: TVarId, ty: &Type) -> bool {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::fxhash::HashSet::default();
         self.occurs_in_impl(var, ty, &mut seen)
     }
 
     /// The type a variable is bound to, if it is bound and not yet seen.
-    fn bound_unseen(
-        &self,
-        id: TVarId,
-        seen: &mut std::collections::HashSet<TVarId>,
-    ) -> Option<&Type> {
+    fn bound_unseen(&self, id: TVarId, seen: &mut crate::fxhash::HashSet<TVarId>) -> Option<&Type> {
         let bound = self.main_subst.get(&TVarName::Flex(id))?;
         seen.insert(id).then_some(bound)
     }
@@ -3773,7 +3767,7 @@ impl InferState {
         &self,
         var: TVarId,
         ty: &Type,
-        seen: &mut std::collections::HashSet<TVarId>,
+        seen: &mut crate::fxhash::HashSet<TVarId>,
     ) -> bool {
         match ty {
             Type::Number
@@ -3888,8 +3882,8 @@ impl InferState {
         ty: &Type,
         each: &mut dyn FnMut(&crate::types::RowType),
     ) -> bool {
-        let mut seen_vars = std::collections::HashSet::new();
-        let mut seen_named = std::collections::HashSet::new();
+        let mut seen_vars = crate::fxhash::HashSet::default();
+        let mut seen_named = crate::fxhash::HashSet::default();
         let mut unrolled: Type;
         let mut cur = ty;
         loop {
@@ -3931,8 +3925,8 @@ impl InferState {
         // A variable's type is looked at once outside a row and once
         // inside one (where finding `var` means more).
         let mut seen = [
-            std::collections::HashSet::new(),
-            std::collections::HashSet::new(),
+            crate::fxhash::HashSet::default(),
+            crate::fxhash::HashSet::default(),
         ];
         self.is_inside_row_type_impl(var, ty, false, &mut seen)
     }
@@ -3942,7 +3936,7 @@ impl InferState {
         var: TVarId,
         ty: &Type,
         in_row: bool,
-        seen: &mut [std::collections::HashSet<TVarId>; 2],
+        seen: &mut [crate::fxhash::HashSet<TVarId>; 2],
     ) -> bool {
         match ty {
             Type::Row(row) => {
@@ -4273,7 +4267,7 @@ mod tests {
             .extend_subst(Span::default(), x.clone(), row(&y))
             .expect("binds");
         state.add_constraint(TypePred::testable(Type::Var(x.clone())), Span::default());
-        let reached = |state: &InferState| -> std::collections::HashSet<TVarName> {
+        let reached = |state: &InferState| -> crate::fxhash::HashSet<TVarName> {
             state
                 .pending_constraint_reaches()
                 .iter()

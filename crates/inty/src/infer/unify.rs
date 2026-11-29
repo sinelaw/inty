@@ -300,13 +300,13 @@ impl InferState {
     /// A walk too long to finish answers yes, which keeps the two apart.
     fn reaches_var(&mut self, from: TVarId, to: TVarId) -> bool {
         const BUDGET: usize = 200_000;
-        let mut seen: std::collections::HashSet<TVarId> = std::collections::HashSet::new();
+        let mut seen: crate::fxhash::HashSet<TVarId> = crate::fxhash::HashSet::default();
         let mut stack: Vec<std::sync::Arc<Type>> = Vec::new();
         let mut steps = 0usize;
         let push_var = |state: &mut Self,
                         id: TVarId,
                         stack: &mut Vec<std::sync::Arc<Type>>,
-                        seen: &mut std::collections::HashSet<TVarId>|
+                        seen: &mut crate::fxhash::HashSet<TVarId>|
          -> bool {
             let Some(root) = state.var_table.find_if_present(id) else {
                 return false;
@@ -1357,15 +1357,16 @@ impl InferState {
             self.display_form(&mut tidy, t2),
         );
         if let Some(field) = focus {
-            let mut ctx = self.diagnostic_printer([field.to_string()].into());
+            let mut ctx =
+                self.diagnostic_printer(crate::fxhash::HashSet::from_iter([field.to_string()]));
             return (ctx.format_type(&a), ctx.format_type(&b));
         }
         // The fields a mismatch of two records is about: those both have,
         // with different types; else those the smaller has and the larger
         // lacks.
-        let focus: std::collections::HashSet<String> = match (&a, &b) {
+        let focus: crate::fxhash::HashSet<String> = match (&a, &b) {
             (Type::Row(r1), Type::Row(r2)) => {
-                let differing: std::collections::HashSet<String> = r1
+                let differing: crate::fxhash::HashSet<String> = r1
                     .props
                     .iter()
                     .filter(|(k, e)| r2.props.get(*k).is_some_and(|e2| e2.ty != e.ty))
@@ -1412,7 +1413,7 @@ impl InferState {
     /// of more than eight fields trimmed to `focus`.
     fn diagnostic_printer(
         &self,
-        focus: std::collections::HashSet<String>,
+        focus: crate::fxhash::HashSet<String>,
     ) -> crate::types::PrettyContext {
         self.printer().trimming_rows(8, focus)
     }
@@ -1887,7 +1888,7 @@ impl InferState {
                 let (ShownType::Type(w), ShownType::Type(wo)) = (&*with, &*without) else {
                     return;
                 };
-                let focus: std::collections::HashSet<String> = [field.clone()].into();
+                let focus = crate::fxhash::HashSet::from_iter([field.clone()]);
                 let mut tidy = crate::types::TidyEnv::new();
                 let w = self.display_form(&mut tidy, w);
                 let wo = self.display_form(&mut tidy, wo);

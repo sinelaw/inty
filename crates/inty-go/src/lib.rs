@@ -43,7 +43,7 @@ mod kinds;
 mod loops;
 mod types;
 
-use std::collections::HashMap;
+use inty::fxhash::HashMap;
 
 use inty::error::{IntyError, ParseError};
 use inty::span::Span;
@@ -72,7 +72,7 @@ pub fn compile(source: &str) -> std::result::Result<GoOutput, Vec<IntyError>> {
         // `node:process`), whose declarations are embedded in inty; the
         // emitter lowers their uses to Go. Anything else is reported by
         // the emitter as unsupported.
-        let mut visiting = std::collections::HashSet::new();
+        let mut visiting = inty::fxhash::HashSet::default();
         // (An import that fails is collected, with the program's errors.)
         let env = inty::modules::resolve_imports(
             &mut state,
@@ -83,8 +83,8 @@ pub fn compile(source: &str) -> std::result::Result<GoOutput, Vec<IntyError>> {
         );
         // Record only for the user program, not the stdlib and built-ins
         // loaded above.
-        state.expr_types = Some(HashMap::new());
-        state.instantiations = Some(HashMap::new());
+        state.expr_types = Some(HashMap::default());
+        state.instantiations = Some(HashMap::default());
         let result = state.infer_program_with_env(&env, &program);
         let mut errors: Vec<IntyError> = state.take_errors();
         // An `Err` result is the head of `errors`.

@@ -29,7 +29,7 @@
 //! binding was initialised since its last walk, so the pass is linear in
 //! practice.
 
-use std::collections::{HashMap, HashSet};
+use crate::fxhash::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::{
@@ -65,7 +65,7 @@ impl TdzViolation {
 pub fn check_program(stmts: &[Stmt]) -> Vec<TdzViolation> {
     let mut w = Walker::default();
     w.frames.push(Frame {
-        bindings: HashMap::new(),
+        bindings: HashMap::default(),
         is_function: true,
     });
     w.walk_stmts(stmts, &[0], false);
@@ -167,7 +167,7 @@ impl<'a> Walker<'a> {
 
     fn new_frame(&mut self, is_function: bool) -> usize {
         self.frames.push(Frame {
-            bindings: HashMap::new(),
+            bindings: HashMap::default(),
             is_function,
         });
         self.frames.len() - 1

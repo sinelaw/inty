@@ -223,8 +223,8 @@ impl Analysis {
             }
         }
 
-        let mut made_up = std::collections::HashSet::new();
-        let mut literals = std::collections::HashSet::new();
+        let mut made_up = inty::fxhash::HashSet::default();
+        let mut literals = inty::fxhash::HashSet::default();
         each_expr(&self.program.as_ref()?.statements, &mut |e| match e {
             Expr::Ident { name, span } => {
                 if self.text.get(span.start..span.end) != Some(name.as_str()) {
@@ -462,7 +462,7 @@ impl Presentation {
         // A binding is its first scope's: a front end can lower one
         // source statement to several whose spans overlap (a Python
         // tuple assignment).
-        let mut claimed = std::collections::HashSet::new();
+        let mut claimed = inty::fxhash::HashSet::default();
         let scopes = program
             .statements
             .iter()
@@ -491,7 +491,7 @@ impl Scope {
         analysis: &Analysis,
         state: &InferState,
         span: Span,
-        claimed: &mut std::collections::HashSet<(usize, usize)>,
+        claimed: &mut inty::fxhash::HashSet<(usize, usize)>,
     ) -> Scope {
         use crate::resolver::DefKind;
         let text = analysis.text.as_str();

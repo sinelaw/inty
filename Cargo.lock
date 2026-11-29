@@ -343,6 +343,7 @@ dependencies = [
  "ariadne",
  "im",
  "proptest",
+ "rustc-hash",
  "serde",
  "serde_json",
  "thiserror",

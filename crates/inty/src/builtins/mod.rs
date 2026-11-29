@@ -879,7 +879,7 @@ impl InferState {
     /// Its error is rendered (`render_error`).
     pub fn resolve_constraints_keeping(
         &mut self,
-        keep: &std::collections::HashSet<TVarName>,
+        keep: &crate::fxhash::HashSet<TVarName>,
     ) -> Result<(), IntyError> {
         self.resolve_constraints_unrendered(keep)
             .map_err(|e| self.render_error(e))
@@ -887,7 +887,7 @@ impl InferState {
 
     fn resolve_constraints_unrendered(
         &mut self,
-        keep: &std::collections::HashSet<TVarName>,
+        keep: &crate::fxhash::HashSet<TVarName>,
     ) -> Result<(), IntyError> {
         self.constraint_removals += 1;
         // Resolving one constraint can make another's container concrete
@@ -1160,7 +1160,27 @@ impl InferState {
         ) && pred.types.first().is_some_and(|c| {
             // Only the head matters: follow the variable's bindings (a
             // whole substitution, applied to each pending constraint at
-            // each call, was most of a large program's checking time).
+            // each call, was most of a large program's checking time),
+            // through the union-find table that mirrors the substitution
+            // (an array read a step: this runs for every pending
+            // constraint after every call, `simplify_has_props`).
+            let mut head = c;
+            for _ in 0..64 {
+                match head {
+                    Type::Var(TVarName::Flex(id)) => {
+                        match self.var_table.root_of(*id) {
+                            Some(root) => match self.var_table.bound(root) {
+                                Some(t) => head = t,
+                                None => return true,
+                            },
+                            // A variable the table never allocated: through
+                            // the substitution, below.
+                            None => break,
+                        }
+                    }
+                    _ => return false,
+                }
+            }
             let mut head = c;
             for _ in 0..64 {
                 match head {
@@ -1930,7 +1950,7 @@ mod tests {
             Span::new(0, 0),
         );
         state
-            .resolve_constraints_keeping(&std::collections::HashSet::new())
+            .resolve_constraints_keeping(&crate::fxhash::HashSet::default())
             .expect("the read is defaulted");
         let method = Type::Row(crate::types::RowType::closed_entries(
             std::collections::BTreeMap::from([(

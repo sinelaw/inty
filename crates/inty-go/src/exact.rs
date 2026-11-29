@@ -32,14 +32,14 @@
 //!
 //! It is a conservative, syntactic check: what it misses stays a float.
 
-use std::collections::HashSet;
+use inty::fxhash::HashSet;
 
 use inty::ast::*;
 use inty::span::Span;
 
 /// The spans of the exact divisions of `program`.
 pub fn exact_divisions(program: &Program) -> HashSet<(usize, usize)> {
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     for s in &program.statements {
         find_stmt(s, &mut out);
     }

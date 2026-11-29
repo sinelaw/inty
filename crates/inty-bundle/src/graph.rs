@@ -3,7 +3,7 @@
 //! resolved import targets for each module so the emitter can do
 //! its work without re-touching the disk.
 
-use std::collections::HashMap;
+use inty::fxhash::HashMap;
 use std::path::{Path, PathBuf};
 
 use inty::ast::Program;
@@ -53,7 +53,7 @@ impl ModuleGraph {
     /// before recursing.
     pub fn dependency_order(&self, entry: &Path) -> Vec<PathBuf> {
         let mut order: Vec<PathBuf> = Vec::new();
-        let mut visited: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        let mut visited: inty::fxhash::HashSet<PathBuf> = inty::fxhash::HashSet::default();
         self.visit(entry, &mut visited, &mut order);
         order
     }
@@ -61,7 +61,7 @@ impl ModuleGraph {
     fn visit(
         &self,
         node: &Path,
-        visited: &mut std::collections::HashSet<PathBuf>,
+        visited: &mut inty::fxhash::HashSet<PathBuf>,
         order: &mut Vec<PathBuf>,
     ) {
         if !visited.insert(node.to_path_buf()) {

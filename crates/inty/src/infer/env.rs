@@ -20,7 +20,7 @@
 //!
 //! Adding policy here belongs in `crate::infer::InferConfig` (phase 6).
 
-use std::collections::HashSet;
+use crate::fxhash::HashSet;
 use std::sync::{Arc, OnceLock};
 
 use crate::ast::resolve::BindingId;
@@ -383,7 +383,7 @@ impl TypeEnv {
 
     /// Get all free type variables in the environment.
     pub fn free_vars(&self) -> HashSet<TVarName> {
-        let mut vars = HashSet::new();
+        let mut vars = HashSet::default();
         for e in self.bindings.values() {
             vars.extend(e.free().vars.iter().cloned());
         }

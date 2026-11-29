@@ -19,9 +19,9 @@ use crate::ast::{
     AssignOp, BinOp, ChainSegment, ExportDecl, ExportFromKind, Expr, ForInit, ImportSpecifier,
     Literal, Param, Program, PropDef, PropKey, Stmt, UnaryOp, VarDeclarator, VarKind,
 };
+use crate::fxhash::HashMap;
 use crate::span::Span;
 use crate::types::{LitValue, Nothing, Presence, RowTail, TVarName, Type};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Why a program isn't in the model's fragment.
@@ -52,7 +52,7 @@ pub fn lower_program(program: &Program) -> Lowered {
 pub fn lower_entry(path: &Path) -> Lowered {
     let mut loader = Loader {
         modules: Vec::new(),
-        index: HashMap::new(),
+        index: HashMap::default(),
     };
     loader.load(path)?;
     lower_modules(loader.modules)
@@ -168,7 +168,7 @@ fn read_module(
         stmts: Vec::new(),
         imports: Vec::new(),
         exports: Vec::new(),
-        table: HashMap::new(),
+        table: HashMap::default(),
     };
     for s in &program.statements {
         match s {
@@ -344,7 +344,7 @@ fn lower_modules(modules: Vec<Module>) -> Lowered {
         assigned: Vec::new(),
         var_ok: true,
         iteration: Vec::new(),
-        groups: HashMap::new(),
+        groups: HashMap::default(),
         modules,
         module: 0,
         this_users: Vec::new(),

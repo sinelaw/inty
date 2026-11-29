@@ -20,14 +20,14 @@ pub fn print_stmt(stmt: &Stmt) -> String {
 
 /// Pretty print a program to JavaScript source.
 pub fn print_program(program: &Program) -> String {
-    print_program_with(program, std::collections::HashMap::new())
+    print_program_with(program, crate::fxhash::HashMap::default())
 }
 
 thread_local! {
     /// Text printed for a declaration in place of its AST, keyed by its
     /// span: a class as written (a `class` is lowered to a function).
-    static AS_WRITTEN: std::cell::RefCell<std::collections::HashMap<Span, String>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static AS_WRITTEN: std::cell::RefCell<crate::fxhash::HashMap<Span, String>> =
+        std::cell::RefCell::new(crate::fxhash::HashMap::default());
 }
 
 /// The declaration at `span` as written, when it is to be printed so.
@@ -40,10 +40,10 @@ fn as_written(span: Span) -> Option<String> {
 /// [`crate::infer::decorate_with_classes`]).
 pub fn print_program_with(
     program: &Program,
-    as_written: std::collections::HashMap<Span, String>,
+    as_written: crate::fxhash::HashMap<Span, String>,
 ) -> String {
     /// Puts back the texts in place before, however printing ends.
-    struct Restore(Option<std::collections::HashMap<Span, String>>);
+    struct Restore(Option<crate::fxhash::HashMap<Span, String>>);
     impl Drop for Restore {
         fn drop(&mut self) {
             if let Some(previous) = self.0.take() {

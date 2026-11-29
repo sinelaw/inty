@@ -22,7 +22,7 @@
 //! aborting the whole check where reasonable (see the per-call notes);
 //! a genuinely missing module is still an error.
 
-use std::collections::HashSet;
+use crate::fxhash::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::ast::{ImportSpecifier, Program, Stmt};
@@ -64,7 +64,7 @@ pub fn resolve_python_imports(
     // Memoise loaded modules by canonical path: typeshed aggregators
     // re-export each other widely, so without a cache the same big stubs
     // would be re-read and re-checked combinatorially.
-    let mut cache: ModuleCache = std::collections::HashMap::new();
+    let mut cache: ModuleCache = crate::fxhash::HashMap::default();
     resolve_inner(
         state,
         env,
@@ -77,7 +77,7 @@ pub fn resolve_python_imports(
 }
 
 /// A module's public exports, keyed by canonical path.
-type ModuleCache = std::collections::HashMap<PathBuf, Exports>;
+type ModuleCache = crate::fxhash::HashMap<PathBuf, Exports>;
 
 #[allow(clippy::too_many_arguments)]
 fn resolve_inner(

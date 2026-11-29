@@ -799,7 +799,7 @@ fn inlay_hints_use_consistent_letters_per_function() {
     let hints: Option<Vec<InlayHint>> = expect_response(&client, 83);
     let hints = hints.expect("inlay hints present");
 
-    let by_pos: std::collections::HashMap<(u32, u32), String> = hints
+    let by_pos: inty::fxhash::HashMap<(u32, u32), String> = hints
         .iter()
         .map(|h| {
             let label = match &h.label {

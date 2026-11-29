@@ -2,7 +2,7 @@
 //! tests. Nothing here touches proptest or the type checker — it's all
 //! pure AST manipulation.
 
-use std::collections::HashSet;
+use inty::fxhash::HashSet;
 
 use inty::ast::*;
 use inty::span::Span;
@@ -64,7 +64,7 @@ pub fn num_lit(n: f64) -> Expr {
 // -------------------------------------------------------------------------
 
 pub fn names_in(program: &Program) -> HashSet<String> {
-    let mut names = HashSet::new();
+    let mut names = HashSet::default();
     for stmt in &program.statements {
         names_in_stmt(stmt, &mut names);
     }
@@ -251,7 +251,7 @@ pub fn names_in_expr(expr: &Expr, out: &mut HashSet<String>) {
 // -------------------------------------------------------------------------
 
 pub fn bound_names_in_stmt(stmt: &Stmt) -> HashSet<String> {
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     match stmt {
         Stmt::Var { declarations, .. } => {
             for d in declarations {
@@ -267,7 +267,7 @@ pub fn bound_names_in_stmt(stmt: &Stmt) -> HashSet<String> {
 }
 
 pub fn referenced_names_in_stmt(stmt: &Stmt) -> HashSet<String> {
-    let mut all = HashSet::new();
+    let mut all = HashSet::default();
     names_in_stmt(stmt, &mut all);
     let bound = bound_names_in_stmt(stmt);
     all.difference(&bound).cloned().collect()

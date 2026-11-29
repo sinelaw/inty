@@ -23,9 +23,9 @@ pub struct Decorator<'a> {
     source: Option<&'a str>,
     /// Each class's text, keyed by its declaration's span: its source with
     /// an annotation above each method.
-    classes: std::collections::HashMap<Span, String>,
+    classes: crate::fxhash::HashMap<Span, String>,
     /// The spans of the program's class declarations.
-    class_decls: std::collections::HashSet<Span>,
+    class_decls: crate::fxhash::HashSet<Span>,
 }
 
 impl<'a> Decorator<'a> {
@@ -33,8 +33,8 @@ impl<'a> Decorator<'a> {
         Self {
             state,
             source: None,
-            classes: std::collections::HashMap::new(),
-            class_decls: std::collections::HashSet::new(),
+            classes: crate::fxhash::HashMap::default(),
+            class_decls: crate::fxhash::HashSet::default(),
         }
     }
 
@@ -949,8 +949,8 @@ impl Decorator<'_> {
 /// that occurs nowhere else in `ty` or `preds` (a function's that doesn't
 /// use `this`, which an annotation doesn't write).
 fn unused_this_dropped(ty: &Type, preds: &[TypePred]) -> Type {
-    let mut counts: std::collections::HashMap<crate::types::TVarName, usize> =
-        std::collections::HashMap::new();
+    let mut counts: crate::fxhash::HashMap<crate::types::TVarName, usize> =
+        crate::fxhash::HashMap::default();
     count_vars(ty, &mut counts);
     for p in preds {
         for t in &p.types {
@@ -961,7 +961,7 @@ fn unused_this_dropped(ty: &Type, preds: &[TypePred]) -> Type {
 }
 
 /// How many times each variable occurs in `ty`.
-fn count_vars(ty: &Type, counts: &mut std::collections::HashMap<crate::types::TVarName, usize>) {
+fn count_vars(ty: &Type, counts: &mut crate::fxhash::HashMap<crate::types::TVarName, usize>) {
     match ty {
         Type::Var(v) => *counts.entry(v.clone()).or_default() += 1,
         Type::Func {
@@ -999,7 +999,7 @@ fn count_vars(ty: &Type, counts: &mut std::collections::HashMap<crate::types::TV
     }
 }
 
-fn drop_this(ty: &Type, counts: &std::collections::HashMap<crate::types::TVarName, usize>) -> Type {
+fn drop_this(ty: &Type, counts: &crate::fxhash::HashMap<crate::types::TVarName, usize>) -> Type {
     let go = |t: &Type| drop_this(t, counts);
     match ty {
         Type::Func {
@@ -1096,7 +1096,7 @@ pub fn decorate_with_classes(
     env: &TypeEnv,
     state: &InferState,
     source: &str,
-) -> (Program, std::collections::HashMap<Span, String>) {
+) -> (Program, crate::fxhash::HashMap<Span, String>) {
     let mut decorator = Decorator::new(state);
     decorator.source = Some(source);
     let decorated = decorator.decorate_program(program, env);

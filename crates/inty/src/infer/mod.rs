@@ -424,7 +424,7 @@ impl InferState {
         // Dependency order: alias `i` depends on the structural aliases
         // of this batch its body names. (A nominal alias is referenced by
         // id, so nothing waits for its body.)
-        let index: std::collections::HashMap<&str, usize> = aliases
+        let index: crate::fxhash::HashMap<&str, usize> = aliases
             .iter()
             .enumerate()
             .map(|(i, a)| (a.name.as_str(), i))
@@ -639,7 +639,7 @@ impl InferState {
                 .map(|d| [d.rec_id, d.nominal_id])
                 .unwrap_or_default()
         };
-        let in_group: std::collections::HashMap<crate::types::TypeId, usize> = aliases
+        let in_group: crate::fxhash::HashMap<crate::types::TypeId, usize> = aliases
             .iter()
             .enumerate()
             .flat_map(|(i, a)| ids_of(self, a).into_iter().flatten().map(move |id| (id, i)))
@@ -911,7 +911,7 @@ impl InferState {
         // standard JS semantics for const. Synthesised destructuring
         // temps (`$destr$N`) are skipped — they're uniquely generated
         // per pattern and can't collide.
-        let mut const_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut const_names: crate::fxhash::HashSet<String> = crate::fxhash::HashSet::default();
 
         // Pre-pass: hoist top-level `var` / `let` / `const` names so
         // hoisted function declarations (Pass 2 below) can reference
@@ -932,10 +932,10 @@ impl InferState {
         // This is what TypeScript / Flow do for typing purposes —
         // TDZ violations remain runtime-only and are not enforced
         // here.
-        let mut hoisted_data: std::collections::HashMap<env::Key, (String, Type)> =
-            std::collections::HashMap::new();
+        let mut hoisted_data: crate::fxhash::HashMap<env::Key, (String, Type)> =
+            crate::fxhash::HashMap::default();
         let collect_hoists =
-            |hoisted_data: &mut std::collections::HashMap<env::Key, (String, Type)>,
+            |hoisted_data: &mut crate::fxhash::HashMap<env::Key, (String, Type)>,
              state: &mut Self,
              declarations: &[VarDeclarator]| {
                 for decl in declarations {
@@ -1014,12 +1014,12 @@ impl InferState {
         // latest at the end of the scope. Groups referenced before the
         // declarations they read fall back to the placeholders, as
         // before.
-        let group_free: Vec<std::collections::HashSet<String>> = scc_groups
+        let group_free: Vec<crate::fxhash::HashSet<String>> = scc_groups
             .iter()
             .map(|g| crate::infer::features::functions::group_free_names(stmts, g))
             .collect();
-        let mut group_of_name: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
+        let mut group_of_name: crate::fxhash::HashMap<String, usize> =
+            crate::fxhash::HashMap::default();
         for (gi, g) in scc_groups.iter().enumerate() {
             for &i in g {
                 if let Some((name, ..)) =
@@ -1032,7 +1032,7 @@ impl InferState {
         // A declaration whose annotation names a class of this scope
         // (`/** function f(c: Counter) => … */`) needs the class's type:
         // it depends on the class's group as on a function it calls.
-        let class_names: std::collections::HashSet<&str> = scc_groups
+        let class_names: crate::fxhash::HashSet<&str> = scc_groups
             .iter()
             .flatten()
             .filter(|&&i| is_function_like_decl(&stmts[i]) && self.typed_in_place(&stmts[i]))
@@ -1045,7 +1045,7 @@ impl InferState {
                 .filter(|w| class_names.contains(w.as_str()))
                 .collect()
         };
-        let group_free: Vec<std::collections::HashSet<String>> = group_free
+        let group_free: Vec<crate::fxhash::HashSet<String>> = group_free
             .into_iter()
             .zip(&scc_groups)
             .map(|(mut free, g)| {
@@ -1074,8 +1074,8 @@ impl InferState {
         // a(x) {…}`): the later declaration is the binding.
         let mut superseded_by: Vec<Vec<usize>> = vec![Vec::new(); scc_groups.len()];
         {
-            let mut decls: std::collections::HashMap<&str, Vec<(usize, usize)>> =
-                std::collections::HashMap::new();
+            let mut decls: crate::fxhash::HashMap<&str, Vec<(usize, usize)>> =
+                crate::fxhash::HashMap::default();
             for (gi, group) in scc_groups.iter().enumerate() {
                 for &i in group {
                     if let Some((name, ..)) =
@@ -1096,8 +1096,8 @@ impl InferState {
             }
         }
         // Names still waiting for their declaration statement (Pass 3).
-        let mut pending_decls: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
+        let mut pending_decls: crate::fxhash::HashMap<String, usize> =
+            crate::fxhash::HashMap::default();
         for (name, _) in hoisted_data.values() {
             *pending_decls.entry(name.clone()).or_insert(0) += 1;
         }
@@ -1409,10 +1409,10 @@ impl InferState {
         current_env: &mut TypeEnv,
         stmts: &[Stmt],
         scc_groups: &[Vec<usize>],
-        group_free: &[std::collections::HashSet<String>],
+        group_free: &[crate::fxhash::HashSet<String>],
         group_deps: &[Vec<usize>],
         superseded_by: &[Vec<usize>],
-        pending_decls: &std::collections::HashMap<String, usize>,
+        pending_decls: &crate::fxhash::HashMap<String, usize>,
         group_done: &mut [bool],
         reached: usize,
     ) {
@@ -1482,7 +1482,7 @@ impl InferState {
         // declaration: if that one's group was inferred first (it was
         // ready sooner), this group's binding of the name mustn't
         // replace it.
-        let later_names: std::collections::HashSet<&str> = superseded_by[gi]
+        let later_names: crate::fxhash::HashSet<&str> = superseded_by[gi]
             .iter()
             .filter(|&&gj| group_done[gj])
             .flat_map(|&gj| scc_groups[gj].iter())

@@ -64,7 +64,7 @@ fn program_type(src: &str) -> Option<String> {
     let resolved = state.apply_subst(&ty);
     // Render brands by their declared name (a bare context prints them
     // anonymously as `μ<id>`).
-    let names: std::collections::HashMap<_, _> = state
+    let names: inty::fxhash::HashMap<_, _> = state
         .named_types
         .iter()
         .filter_map(|(id, d)| {

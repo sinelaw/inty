@@ -14,7 +14,8 @@
 //! returns `{fields + methods}`); nominal branding of imported classes is
 //! deferred.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::fxhash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 
 use super::lexer::{tokenize, Tok};
 use crate::error::Result;
@@ -55,8 +56,8 @@ pub fn read_stub(state: &mut InferState, source: &str) -> Result<StubModule> {
         pos: 0,
         state,
         reexports: Vec::new(),
-        type_vars: HashSet::new(),
-        scope: HashMap::new(),
+        type_vars: HashSet::default(),
+        scope: HashMap::default(),
         env: crate::infer::TypeEnv::empty(),
     };
     let exports = reader.module();

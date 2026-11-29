@@ -293,11 +293,12 @@ fn zonk_with_visited(
         ),
         Type::Module(m) => Type::Module(ModuleType {
             source: m.source.clone(),
-            exports: m
-                .exports
-                .iter()
-                .map(|(k, scheme)| (k.clone(), zonk_scheme(table, subst, scheme)))
-                .collect(),
+            exports: std::sync::Arc::new(
+                m.exports
+                    .iter()
+                    .map(|(k, scheme)| (k.clone(), zonk_scheme(table, subst, scheme)))
+                    .collect(),
+            ),
         }),
     }
 }
@@ -507,11 +508,12 @@ fn zonk_filtered(table: &mut VarTable, subst: &Subst, ty: &Type, quantified: &[T
             source: m.source.clone(),
             // Don't recurse into inner schemes here: they have their
             // own quantifier set. Zonk them fresh.
-            exports: m
-                .exports
-                .iter()
-                .map(|(k, s)| (k.clone(), zonk_scheme(table, subst, s)))
-                .collect(),
+            exports: std::sync::Arc::new(
+                m.exports
+                    .iter()
+                    .map(|(k, s)| (k.clone(), zonk_scheme(table, subst, s)))
+                    .collect(),
+            ),
         }),
     }
 }

@@ -125,7 +125,7 @@ pub struct VarTable {
     /// a bound variable's (`Resolution::Bound`). A body is reached from
     /// every type mentioning its name, so its variables are only as
     /// generalisable as the shallowest of those.
-    named_levels: std::collections::HashMap<TypeId, Level>,
+    named_levels: crate::fxhash::HashMap<TypeId, Level>,
     /// Current binder-nesting level. Bumped on entry to a let-RHS
     /// being inferred for generalization; restored on exit. Read by
     /// [`VarTable::fresh`] so each new variable carries the depth at

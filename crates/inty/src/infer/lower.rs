@@ -7,7 +7,7 @@
 //! annotation handling routes through here, so the rules live in one
 //! place rather than being duplicated per surface syntax.
 
-use std::collections::HashMap;
+use crate::fxhash::HashMap;
 
 use crate::error::{IntyError, TypeError};
 use crate::span::Span;
@@ -26,7 +26,7 @@ impl InferState {
     /// class), use [`InferState::lower_type_ast_scoped`] with a scope you
     /// thread across the calls.
     pub fn lower_type_ast(&mut self, ast: &TypeAst) -> Type {
-        let mut scope = HashMap::new();
+        let mut scope = HashMap::default();
         self.lower_type_ast_scoped(ast, &mut scope)
     }
 
@@ -55,7 +55,7 @@ impl InferState {
     /// `lower_type_ast` is used and class refs fall back to opaque.
     pub fn lower_type_ast_in_env(&mut self, ast: &TypeAst, env: &TypeEnv) -> Type {
         let saved = self.annotation_env.replace(env.clone());
-        let mut scope = HashMap::new();
+        let mut scope = HashMap::default();
         let ty = self.lower_type_ast_scoped(ast, &mut scope);
         self.annotation_env = saved;
         ty
@@ -159,7 +159,7 @@ impl InferState {
                     // Structural alias: inline its body with the type
                     // arguments substituted for the alias parameters.
                     Some(def) => {
-                        let subst: std::collections::HashMap<u32, Type> =
+                        let subst: crate::fxhash::HashMap<u32, Type> =
                             def.params.iter().cloned().zip(lowered_args).collect();
                         super::type_parser::substitute_alias_body(&def.body, &subst, &mut || {
                             self.fresh_pvar()

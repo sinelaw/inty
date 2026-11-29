@@ -6,7 +6,8 @@
 //! - Equi-recursive types for self-referential structures
 //! - Type classes for overloaded operators
 
-use std::collections::{BTreeMap, HashSet};
+use crate::fxhash::HashSet;
+use std::collections::BTreeMap;
 
 /// Unique identifier for type variables.
 pub type TVarId = u32;
@@ -513,7 +514,7 @@ impl TypePred {
 
     /// Get the free type variables in this predicate.
     pub fn free_vars(&self) -> HashSet<TVarName> {
-        let mut vars = HashSet::new();
+        let mut vars = HashSet::default();
         for ty in &self.types {
             vars.extend(ty.free_vars());
         }
@@ -1042,8 +1043,11 @@ pub struct ModuleType {
     pub source: String,
     /// Exported name → scheme of the underlying local binding. Stored as
     /// schemes (not types) so each `ns.foo` access can re-instantiate
-    /// polymorphic exports independently.
-    pub exports: BTreeMap<String, TypeScheme>,
+    /// polymorphic exports independently. Shared: a namespace's type is
+    /// copied wherever its binding's is (each read, each unification
+    /// through it), and copying every export's scheme each time was a
+    /// twentieth of checking a large program.
+    pub exports: std::sync::Arc<BTreeMap<String, TypeScheme>>,
 }
 
 impl ModuleType {
@@ -1057,7 +1061,7 @@ impl ModuleType {
     ) -> Self {
         ModuleType {
             source: source.into(),
-            exports: exports.into_iter().collect(),
+            exports: std::sync::Arc::new(exports.into_iter().collect()),
         }
     }
 }
@@ -1371,7 +1375,7 @@ impl Type {
     pub fn module(source: impl Into<String>, exports: BTreeMap<String, TypeScheme>) -> Self {
         Type::Module(ModuleType {
             source: source.into(),
-            exports,
+            exports: std::sync::Arc::new(exports),
         })
     }
 
@@ -1747,7 +1751,7 @@ impl Type {
 
     /// Collect all free type variables in this type.
     pub fn free_vars(&self) -> HashSet<TVarName> {
-        let mut vars = HashSet::new();
+        let mut vars = HashSet::default();
         self.collect_free_vars(&mut vars);
         vars
     }
@@ -1756,7 +1760,7 @@ impl Type {
     /// same shape as `free_vars` but reports `PVarName`s carried by
     /// row field-entry presences.
     pub fn free_pvars(&self) -> HashSet<PVarName> {
-        let mut pvars = HashSet::new();
+        let mut pvars = HashSet::default();
         self.collect_free_pvars(&mut pvars);
         pvars
     }
@@ -1767,7 +1771,7 @@ impl Type {
     /// either, so generalisation uses this to find the variables hidden
     /// there.
     pub fn named_ids(&self) -> HashSet<TypeId> {
-        let mut ids = HashSet::new();
+        let mut ids = HashSet::default();
         self.collect_named_ids(&mut ids);
         ids
     }
@@ -1881,7 +1885,7 @@ impl Type {
             }
             Type::Module(m) => {
                 for scheme in m.exports.values() {
-                    let mut inner = HashSet::new();
+                    let mut inner = HashSet::default();
                     scheme.body.ty.collect_free_pvars(&mut inner);
                     for pred in &scheme.body.preds {
                         for ty in &pred.types {
@@ -2016,7 +2020,7 @@ impl Type {
                 // *not* free at the module level; only what survives in
                 // the body after subtracting the scheme's binders is.
                 for scheme in m.exports.values() {
-                    let mut inner = HashSet::new();
+                    let mut inner = HashSet::default();
                     scheme.body.ty.collect_free_vars(&mut inner);
                     for pred in &scheme.body.preds {
                         for ty in &pred.types {

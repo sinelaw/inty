@@ -15,7 +15,8 @@
 //! name to another, and transformations that inject temps declare
 //! those in `p_only` / `q_only` so they're excluded.
 
-use std::collections::{BTreeMap, HashSet};
+use inty::fxhash::HashSet;
+use std::collections::BTreeMap;
 
 use inty::ast::pretty::print_program;
 use inty::ast::Program;

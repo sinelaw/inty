@@ -41,7 +41,7 @@
 //! Occurrences are keyed by their span and name, and a key two bindings
 //! share (synthesised code) resolves to neither.
 
-use std::collections::HashMap;
+use crate::fxhash::HashMap;
 
 use super::{
     CatchClause, ChainSegment, ExportDecl, Expr, ForInLhs, ForInit, Param, PropDef, SourceLanguage,
@@ -261,7 +261,7 @@ impl Walker {
     fn enter_fn(&mut self, kind: ScopeKind, hoisted: bool) {
         self.scopes.push(Scope {
             kind,
-            names: HashMap::new(),
+            names: HashMap::default(),
         });
         if kind == ScopeKind::Function {
             self.loops.push(0);

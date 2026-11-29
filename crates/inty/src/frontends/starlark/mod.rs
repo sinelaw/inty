@@ -40,7 +40,7 @@
 //! and `BUCK` files are left out until inty has declarations for the
 //! native rules they call as bare globals.
 
-use std::collections::{HashMap, HashSet};
+use crate::fxhash::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::ast::{ImportSpecifier, Program, Stmt};

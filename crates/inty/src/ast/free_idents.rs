@@ -46,7 +46,7 @@
 //! nested function boundaries); other forms are collected only from
 //! the immediate block.
 
-use std::collections::{HashMap, HashSet};
+use crate::fxhash::{HashMap, HashSet};
 
 use super::{
     CatchClause, ChainSegment, ExportDecl, Expr, ForInLhs, ForInit, ImportSpecifier, Param,
@@ -161,8 +161,8 @@ impl State {
     fn new() -> Self {
         State {
             scopes: Vec::new(),
-            free: HashSet::new(),
-            counts: HashMap::new(),
+            free: HashSet::default(),
+            counts: HashMap::default(),
             first_this: None,
         }
     }
@@ -170,14 +170,14 @@ impl State {
     fn enter_function(&mut self) {
         self.scopes.push(Scope {
             kind: ScopeKind::Function,
-            names: HashSet::new(),
+            names: HashSet::default(),
         });
     }
 
     fn enter_block(&mut self) {
         self.scopes.push(Scope {
             kind: ScopeKind::Block,
-            names: HashSet::new(),
+            names: HashSet::default(),
         });
     }
 

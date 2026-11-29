@@ -27,7 +27,7 @@
 //! may be cached in a loop with calls too, when its binding is never
 //! reassigned anywhere (the resolver's "stable").
 
-use std::collections::{HashMap, HashSet};
+use inty::fxhash::{HashMap, HashSet};
 
 use inty::ast::{
     AssignOp, ChainSegment, Expr, ForInLhs, ForInit, PropDef, Stmt, UnaryOp, VarDeclarator,
@@ -343,7 +343,7 @@ impl LoopScan {
         stable: impl Fn(&str, Span) -> bool,
     ) -> Vec<String> {
         let mut out = Vec::new();
-        let mut growable: HashMap<K, Vec<(String, bool)>> = HashMap::new();
+        let mut growable: HashMap<K, Vec<(String, bool)>> = HashMap::default();
         let mut names: Vec<&String> = self.uses.keys().collect();
         names.sort();
         for name in names {

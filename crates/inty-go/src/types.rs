@@ -16,7 +16,8 @@
 //! Equi-recursive (`Named`) types get a struct keyed by their id so the
 //! Go type can refer to itself through a pointer.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use inty::fxhash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 
 use inty::infer::InferState;
 use inty::span::Span;
