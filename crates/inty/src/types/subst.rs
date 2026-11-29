@@ -495,6 +495,20 @@ impl Subst {
     /// Resolve a presence chain through the substitution. Returns the
     /// presence concrete or the first unbound variable.
     pub fn resolve_presence(&self, pres: &Presence) -> Presence {
+        // A chain is a step or two: followed without a visited set (which
+        // cost an allocation a call, and this is called for every field of
+        // every row unified). One longer, or a cycle, is followed again
+        // below with one, from the start: the same result.
+        let mut current = pres;
+        for _ in 0..32 {
+            match current {
+                Presence::Pre | Presence::Abs => return current.clone(),
+                Presence::Var(v) => match self.presences.get(v) {
+                    Some(next) => current = next,
+                    None => return current.clone(),
+                },
+            }
+        }
         let mut current = pres.clone();
         let mut visited: HashSet<PVarName> = HashSet::default();
         loop {
