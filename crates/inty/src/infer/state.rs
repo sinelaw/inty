@@ -182,6 +182,33 @@ struct ConstraintReaches {
     /// The constraints it was found for, each with its types' reaches.
     ids: Vec<u64>,
     reaches: std::sync::Arc<Vec<std::sync::Arc<Vec<crate::types::subst::Reach>>>>,
+    /// What is kept to bring it up to date.
+    index: ReachIndex,
+}
+
+/// The constraints' reaches kept by [`InferState::pending_constraint_reaches`]
+/// (by constraint id: some may have left the pool since), with, for each
+/// free variable and presence in one, the constraints whose reaches hold
+/// it: when it is bound, only theirs change.
+#[derive(Debug, Default)]
+struct ReachIndex {
+    by_id: HashMap<u64, std::sync::Arc<Vec<crate::types::subst::Reach>>>,
+    watch: HashMap<TVarName, Vec<u64>>,
+    pwatch: HashMap<crate::types::PVarName, Vec<u64>>,
+}
+
+impl ReachIndex {
+    /// Constraint `id`'s reaches, `rs`, watched.
+    fn watch_all(&mut self, id: u64, rs: &[crate::types::subst::Reach]) {
+        for r in rs {
+            for v in &r.vars {
+                self.watch.entry(v.clone()).or_default().push(id);
+            }
+            for p in &r.pvars {
+                self.pwatch.entry(p.clone()).or_default().push(id);
+            }
+        }
+    }
 }
 
 /// The index of [`InferState::unroll_named`]'s memo: the named type, and
@@ -3863,7 +3890,7 @@ impl InferState {
                     .zip(&self.pending_constraints)
                     .all(|(id, p)| *id == p.id)
         };
-        let mut old = self.constraint_reaches.borrow_mut().take();
+        let old = self.constraint_reaches.borrow_mut().take();
         if let Some(c) = &old {
             if c.version == version && same_preds(c) {
                 let reaches = c.reaches.clone();
@@ -3873,12 +3900,14 @@ impl InferState {
                 return reaches;
             }
         }
-        // Bring the reaches found before up to date: a variable one
-        // reached free that has been bound since is replaced by what its
-        // binding reaches. A binding replaced, or one undone that they
-        // went through, and they are found afresh.
-        let mut kept: HashMap<u64, Arc<Vec<Reach>>> = HashMap::default();
-        if let Some(c) = old.take() {
+        // Bring the reaches kept up to date: a variable one reached free
+        // that has been bound since is replaced by what its binding
+        // reaches (only the constraints watching it are looked at). A
+        // binding replaced, and the reaches that may have gone through it
+        // are found afresh; a presence's replaced, or one undone that they
+        // went through, and all are.
+        let mut index = ReachIndex::default();
+        if let Some(c) = old {
             if let Some(writes) = self.main_subst.writes_since(c.stamp) {
                 let mut bound: Vec<TVarName> = Vec::new();
                 let mut pbound: Vec<crate::types::PVarName> = Vec::new();
@@ -3898,113 +3927,193 @@ impl InferState {
                         }
                     }
                 }
-                // The constraints whose types may reach a replaced binding
-                // (`Subst::may_reach`: no constraint it says can't reach
-                // one ever could, as its index keeps what was undone).
-                let types_of: HashMap<u64, &[Type]> = self
-                    .pending_constraints
-                    .iter()
-                    .map(|c| (c.id, c.pred.types.as_slice()))
-                    .collect();
-                let through_rebound = |id: &u64| {
-                    !rebound.is_empty()
-                        && types_of.get(id).is_none_or(|ts| {
-                            ts.iter()
-                                .any(|t| rebound.iter().any(|x| self.main_subst.may_reach(x, t)))
-                        })
-                };
                 if !afresh {
+                    drop(c.reaches);
+                    index = c.index;
+                    // The constraints whose types may reach a replaced
+                    // binding (`Subst::may_reach`: no constraint it says
+                    // can't reach one ever could, as its index keeps what
+                    // was undone), and those no longer pending, are let go.
+                    if !rebound.is_empty() {
+                        let types_of: HashMap<u64, &[Type]> = self
+                            .pending_constraints
+                            .iter()
+                            .map(|c| (c.id, c.pred.types.as_slice()))
+                            .collect();
+                        index.by_id.retain(|id, _| {
+                            types_of.get(id).is_some_and(|ts| {
+                                !ts.iter().any(|t| {
+                                    rebound.iter().any(|x| self.main_subst.may_reach(x, t))
+                                })
+                            })
+                        });
+                    }
+                    // Each constraint watching one, with the ones it watched.
+                    type Bound = (Vec<TVarName>, Vec<crate::types::PVarName>);
+                    let mut touched: HashMap<u64, Bound> = HashMap::default();
+                    for v in bound {
+                        for id in index.watch.remove(&v).unwrap_or_default() {
+                            touched.entry(id).or_default().0.push(v.clone());
+                        }
+                    }
+                    for p in pbound {
+                        for id in index.pwatch.remove(&p).unwrap_or_default() {
+                            touched.entry(id).or_default().1.push(p.clone());
+                        }
+                    }
+                    let mut touched: Vec<(u64, Bound)> = touched.into_iter().collect();
+                    touched.sort_unstable_by_key(|(id, _)| *id);
+                    // What each variable bound since reaches, found once.
                     let mut of_var: HashMap<TVarName, Reach> = HashMap::default();
                     let mut of_pvar: HashMap<crate::types::PVarName, Reach> = HashMap::default();
-                    let reaches = Arc::try_unwrap(c.reaches).unwrap_or_else(|a| (*a).clone());
-                    let bound_set: crate::fxhash::HashSet<&TVarName> = bound.iter().collect();
-                    let pbound_set: crate::fxhash::HashSet<&crate::types::PVarName> =
-                        pbound.iter().collect();
-                    // The variables of `r` bound since (of the smaller side).
-                    let hit = |r: &Reach| -> Vec<TVarName> {
-                        if r.vars.len() <= bound_set.len() {
-                            r.vars
-                                .iter()
-                                .filter(|v| bound_set.contains(v))
-                                .cloned()
-                                .collect()
-                        } else {
-                            bound
-                                .iter()
-                                .filter(|v| r.vars.contains(*v))
-                                .cloned()
-                                .collect()
+                    // What a binding to a row reaches, by the row's fields
+                    // (their map's identity: one map for rows with the same
+                    // fields) and tail: variables bound to copies of one
+                    // type (each method's `this`, bound to the instance's
+                    // row) reach the same, found once. (The substitution
+                    // doesn't change while these are found; the map is kept
+                    // so that its identity isn't another's.)
+                    let mut of_row: HashMap<
+                        (usize, Option<TVarName>),
+                        (crate::types::Props, Reach),
+                    > = HashMap::default();
+                    let mut of_var_reach = |v: &TVarName| -> Reach {
+                        if let Some(a) = of_var.get(v) {
+                            return a.clone();
                         }
+                        let find = || {
+                            let mut a = Reach::default();
+                            self.main_subst.reach(&Type::Var(v.clone()), &mut a);
+                            a
+                        };
+                        let row = match self.main_subst.get(v) {
+                            Some(Type::Row(row)) => match &row.tail {
+                                RowTail::Closed => Some((row, None)),
+                                RowTail::Open(t) => Some((row, Some(t.clone()))),
+                                RowTail::Recursive(..) => None,
+                            },
+                            _ => None,
+                        };
+                        let a = match row {
+                            None => find(),
+                            Some((row, tail)) => {
+                                let key = (row.props.identity(), tail);
+                                match of_row.get(&key) {
+                                    Some((_, a)) => {
+                                        #[cfg(debug_assertions)]
+                                        {
+                                            let b = find();
+                                            assert!(
+                                                a.vars == b.vars
+                                                    && a.pvars == b.pvars
+                                                    && a.named == b.named,
+                                                "{v:?}: a binding to the same row reaches the same"
+                                            );
+                                        }
+                                        a.clone()
+                                    }
+                                    None => {
+                                        let a = find();
+                                        of_row.insert(key, (row.props.clone(), a.clone()));
+                                        a
+                                    }
+                                }
+                            }
+                        };
+                        of_var.insert(v.clone(), a.clone());
+                        a
                     };
-                    let phit = |r: &Reach| -> Vec<crate::types::PVarName> {
-                        if r.pvars.len() <= pbound_set.len() {
-                            r.pvars
-                                .iter()
-                                .filter(|p| pbound_set.contains(p))
-                                .cloned()
-                                .collect()
-                        } else {
-                            pbound
+                    for (id, (vs, ps)) in touched {
+                        let Some(rs) = index.by_id.get_mut(&id) else {
+                            continue;
+                        };
+                        let mut new_vars: Vec<TVarName> = Vec::new();
+                        let mut new_pvars: Vec<crate::types::PVarName> = Vec::new();
+                        for r in Arc::make_mut(rs) {
+                            let hit: Vec<TVarName> =
+                                vs.iter().filter(|v| r.vars.contains(*v)).cloned().collect();
+                            for v in hit {
+                                r.vars.remove(&v);
+                                let add = of_var_reach(&v);
+                                for w in add.vars {
+                                    if r.vars.insert(w.clone()) {
+                                        new_vars.push(w);
+                                    }
+                                }
+                                for p in add.pvars {
+                                    if r.pvars.insert(p.clone()) {
+                                        new_pvars.push(p);
+                                    }
+                                }
+                                r.named.extend(add.named);
+                            }
+                            let phit: Vec<crate::types::PVarName> = ps
                                 .iter()
                                 .filter(|p| r.pvars.contains(*p))
                                 .cloned()
-                                .collect()
-                        }
-                    };
-                    for (id, mut rs) in c.ids.into_iter().zip(reaches) {
-                        if through_rebound(&id) {
-                            continue;
-                        }
-                        let touched = rs.iter().any(|r| !hit(r).is_empty() || !phit(r).is_empty());
-                        if touched {
-                            for r in Arc::make_mut(&mut rs) {
-                                for v in hit(r) {
-                                    r.vars.remove(&v);
-                                    let add = of_var.entry(v.clone()).or_insert_with(|| {
-                                        let mut a = Reach::default();
-                                        self.main_subst.reach(&Type::Var(v.clone()), &mut a);
-                                        a
-                                    });
-                                    r.vars.extend(add.vars.iter().cloned());
-                                    r.pvars.extend(add.pvars.iter().cloned());
-                                    r.named.extend(add.named.iter().copied());
-                                }
-                                for p in phit(r) {
-                                    r.pvars.remove(&p);
-                                    let add = of_pvar.entry(p.clone()).or_insert_with(|| {
-                                        let mut a = Reach::default();
-                                        self.main_subst.reach_presence_var(&p, &mut a);
-                                        a
-                                    });
-                                    r.pvars.extend(add.pvars.iter().cloned());
+                                .collect();
+                            for p in phit {
+                                r.pvars.remove(&p);
+                                let add = of_pvar.entry(p.clone()).or_insert_with(|| {
+                                    let mut a = Reach::default();
+                                    self.main_subst.reach_presence_var(&p, &mut a);
+                                    a
+                                });
+                                for q in add.pvars.iter() {
+                                    if r.pvars.insert(q.clone()) {
+                                        new_pvars.push(q.clone());
+                                    }
                                 }
                             }
                         }
-                        kept.insert(id, rs);
+                        for w in new_vars {
+                            index.watch.entry(w).or_default().push(id);
+                        }
+                        for q in new_pvars {
+                            index.pwatch.entry(q).or_default().push(id);
+                        }
                     }
                 }
             }
         }
-        // Each constraint's: the one found before for it, or found now.
+        // Each constraint's: the one kept for it, or found now.
         let mut ids = Vec::with_capacity(self.pending_constraints.len());
         let mut reaches = Vec::with_capacity(self.pending_constraints.len());
         for c in &self.pending_constraints {
-            let rs = match kept.get(&c.id) {
+            let rs = match index.by_id.get(&c.id) {
                 Some(rs) => rs.clone(),
-                None => Arc::new(
-                    c.pred
-                        .types
-                        .iter()
-                        .map(|t| {
-                            let mut r = Reach::default();
-                            self.main_subst.reach(t, &mut r);
-                            r
-                        })
-                        .collect(),
-                ),
+                None => {
+                    let rs: Arc<Vec<Reach>> = Arc::new(
+                        c.pred
+                            .types
+                            .iter()
+                            .map(|t| {
+                                let mut r = Reach::default();
+                                self.main_subst.reach(t, &mut r);
+                                r
+                            })
+                            .collect(),
+                    );
+                    index.watch_all(c.id, &rs);
+                    index.by_id.insert(c.id, rs.clone());
+                    rs
+                }
             };
             ids.push(c.id);
             reaches.push(rs);
+        }
+        // Those no longer pending let go, once they are as many as those
+        // that are (and what watches them with them).
+        if index.by_id.len() > 2 * ids.len() + 64 {
+            let live: crate::fxhash::HashSet<u64> = ids.iter().copied().collect();
+            let mut by_id = std::mem::take(&mut index.by_id);
+            by_id.retain(|id, _| live.contains(id));
+            index.watch.clear();
+            index.pwatch.clear();
+            for (id, rs) in &by_id {
+                index.watch_all(*id, rs);
+            }
+            index.by_id = by_id;
         }
         let reaches = Arc::new(reaches);
         *self.constraint_reaches.borrow_mut() = Some(ConstraintReaches {
@@ -4012,6 +4121,7 @@ impl InferState {
             version,
             ids,
             reaches: reaches.clone(),
+            index,
         });
         #[cfg(debug_assertions)]
         self.debug_check_constraint_reaches(&reaches);
