@@ -1790,7 +1790,7 @@ impl InferState {
                 };
                 let mut row = row.clone();
                 let entry = row.props[&key].with_ty(filled);
-                row.props.insert(key, entry);
+                row.props.edit(|props| props.insert(key, entry));
                 Type::Row(row)
             }
             _ => head,
@@ -1864,7 +1864,8 @@ impl InferState {
                 return None;
             };
             let mut changed = false;
-            for (k, entry) in row.props.iter_mut() {
+            let mut props = row.props.take_map();
+            for (k, entry) in props.iter_mut() {
                 let Presence::Var(v) = state.main_subst.resolve_presence(&entry.presence) else {
                     continue;
                 };
@@ -1877,6 +1878,7 @@ impl InferState {
                 };
                 changed = true;
             }
+            row.props = props.into();
             changed.then_some(Type::Row(row))
         };
         match self.zonk_head(expected) {
@@ -2491,7 +2493,7 @@ impl InferState {
         };
         let call = self.zonk_head(&entry.ty);
         let mut props = row.props.clone();
-        props.insert(call_key, entry.with_ty(call));
+        props.edit(|props| props.insert(call_key, entry.with_ty(call)));
         Type::Row(RowType {
             props,
             tail: row.tail.clone(),
@@ -2528,14 +2530,16 @@ impl InferState {
             return ty.clone();
         }
         let mut props = row.props.clone();
-        props.insert(
-            call_key,
-            entry.with_ty(Type::Func {
-                this_type: this_type.clone(),
-                params: params.clone(),
-                ret: Box::new(record),
-            }),
-        );
+        props.edit(|props| {
+            props.insert(
+                call_key,
+                entry.with_ty(Type::Func {
+                    this_type: this_type.clone(),
+                    params: params.clone(),
+                    ret: Box::new(record),
+                }),
+            )
+        });
         Type::Row(RowType {
             props,
             tail: row.tail.clone(),
@@ -2671,7 +2675,7 @@ impl InferState {
         };
 
         let mut new_props = row.props.clone();
-        new_props.insert(call_key, call_entry.with_ty(branded_func));
+        new_props.edit(|props| props.insert(call_key, call_entry.with_ty(branded_func)));
         Type::Row(RowType {
             props: new_props,
             tail: row.tail.clone(),

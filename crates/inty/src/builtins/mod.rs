@@ -97,11 +97,13 @@ fn with_receiver(ty: Type, receiver: Type) -> Type {
         // A callable row: its call signature.
         Type::Row(mut row) => {
             let key = PropName(CALLABLE_KEY.to_string());
-            if let Some(entry) = row.props.remove(&key) {
-                let mut entry = entry;
-                entry.ty = with_receiver(entry.ty, receiver);
-                row.props.insert(key, entry);
-            }
+            row.props.edit(|props| {
+                if let Some(entry) = props.remove(&key) {
+                    let mut entry = entry;
+                    entry.ty = with_receiver(entry.ty, receiver);
+                    props.insert(key, entry);
+                }
+            });
             Type::Row(row)
         }
         other => other,

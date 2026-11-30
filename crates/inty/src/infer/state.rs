@@ -4320,9 +4320,11 @@ fn with_callable_arity(ty: &Type, n: usize) -> Type {
         Type::Row(row) => {
             let mut row = row.clone();
             let key = crate::types::PropName(crate::types::CALLABLE_KEY.to_string());
-            if let Some(e) = row.props.get_mut(&key) {
-                e.ty = with_callable_arity(&e.ty, n);
-            }
+            row.props.edit(|props| {
+                if let Some(e) = props.get_mut(&key) {
+                    e.ty = with_callable_arity(&e.ty, n);
+                }
+            });
             Type::Row(row)
         }
         _ => ty.clone(),
@@ -4340,9 +4342,11 @@ fn with_callable_this(ty: &Type, this: Type) -> Type {
         Type::Row(row) => {
             let mut row = row.clone();
             let key = crate::types::PropName(crate::types::CALLABLE_KEY.to_string());
-            if let Some(e) = row.props.get_mut(&key) {
-                e.ty = with_callable_this(&e.ty, this);
-            }
+            row.props.edit(|props| {
+                if let Some(e) = props.get_mut(&key) {
+                    e.ty = with_callable_this(&e.ty, this);
+                }
+            });
             Type::Row(row)
         }
         _ => ty.clone(),

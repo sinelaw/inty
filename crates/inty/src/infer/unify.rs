@@ -1155,6 +1155,11 @@ impl InferState {
     /// [`Self::unify_rows`] for rows whose tails are free, closed, bound to
     /// a type that isn't a row, or the same.
     fn unify_flat_rows(&mut self, span: Span, r1: &RowType, r2: &RowType) -> UnifyResult<()> {
+        // The same fields (one shared map) and the same tail: the same
+        // row, which unifies with itself binding nothing.
+        if r1.props.identity() == r2.props.identity() && r1.tail == r2.tail {
+            return Ok(());
+        }
         // Both rows' fields, in name order: a merge of the two (sorted)
         // maps, which visits each name once, as a sorted list of both
         // rows' names did, without copying the names or looking each up.
@@ -1454,9 +1459,11 @@ impl InferState {
                 }
                 _ => break,
             };
-            for (k, e) in rest.props {
-                row.props.entry(k).or_insert(e);
-            }
+            row.props.edit(|props| {
+                for (k, e) in rest.props.iter() {
+                    props.entry(k.clone()).or_insert_with(|| e.clone());
+                }
+            });
             row.tail = rest.tail;
         }
         row

@@ -492,14 +492,18 @@ fn resolve_shallow(
                 let Type::Row(rest) = resolve_head(subst, &Type::Var(var.clone())) else {
                     break;
                 };
-                for (k, e) in rest.props {
-                    row.props.entry(k).or_insert(e);
-                }
+                row.props.edit(|props| {
+                    for (k, e) in rest.props.iter() {
+                        props.entry(k.clone()).or_insert_with(|| e.clone());
+                    }
+                });
                 row.tail = rest.tail;
             }
-            if let Some(entry) = row.props.get_mut(&steps[0]) {
-                entry.ty = resolve_shallow(subst, &entry.ty, &steps[1..], depth + 1);
-            }
+            row.props.edit(|props| {
+                if let Some(entry) = props.get_mut(&steps[0]) {
+                    entry.ty = resolve_shallow(subst, &entry.ty, &steps[1..], depth + 1);
+                }
+            });
             Type::Row(row)
         }
         t => t,

@@ -1633,9 +1633,11 @@ pub(crate) fn set_callable_this(ty: &mut Type, this: Type) {
         Type::Func { this_type, .. } => *this_type = Some(Box::new(this)),
         Type::Row(row) => {
             let key = crate::types::PropName(crate::types::CALLABLE_KEY.to_string());
-            if let Some(entry) = row.props.get_mut(&key) {
-                set_callable_this(&mut entry.ty, this);
-            }
+            row.props.edit(|props| {
+                if let Some(entry) = props.get_mut(&key) {
+                    set_callable_this(&mut entry.ty, this);
+                }
+            });
         }
         _ => {}
     }

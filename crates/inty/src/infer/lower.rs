@@ -312,14 +312,16 @@ pub(crate) fn annotation_this(ty: &Type, this: &Type) -> Type {
             // A member uses no `this` unless it says; the row's call
             // signature is called with what the type itself is.
             let mut out = row.clone();
-            for (name, entry) in out.props.iter_mut() {
-                let member_this = if name.0 == CALLABLE_KEY {
-                    this.clone()
-                } else {
-                    none.clone()
-                };
-                entry.ty = annotation_this(&entry.ty, &member_this);
-            }
+            out.props.edit(|props| {
+                for (name, entry) in props.iter_mut() {
+                    let member_this = if name.0 == CALLABLE_KEY {
+                        this.clone()
+                    } else {
+                        none.clone()
+                    };
+                    entry.ty = annotation_this(&entry.ty, &member_this);
+                }
+            });
             Type::Row(out)
         }
         Type::Array(t) => Type::Array(Box::new(annotation_this(t, &none))),
@@ -385,9 +387,11 @@ fn declared_this(ty: &Type, given: bool, this: &Type) -> Type {
         }
         Type::Row(row) if given => {
             let mut out = row.clone();
-            for entry in out.props.values_mut() {
-                entry.ty = declared_this(&entry.ty, true, &u);
-            }
+            out.props.edit(|props| {
+                for entry in props.values_mut() {
+                    entry.ty = declared_this(&entry.ty, true, &u);
+                }
+            });
             Type::Row(out)
         }
         // A function it is given may be a callable row, whose call is
@@ -398,12 +402,13 @@ fn declared_this(ty: &Type, given: bool, this: &Type) -> Type {
         // calls a method of what it is given.
         Type::Row(row) => {
             let mut out = row.clone();
-            if let Some(entry) = out
-                .props
-                .get_mut(&crate::types::PropName(CALLABLE_KEY.to_string()))
-            {
-                entry.ty = declared_this(&entry.ty, false, this);
-            }
+            out.props.edit(|props| {
+                if let Some(entry) =
+                    props.get_mut(&crate::types::PropName(CALLABLE_KEY.to_string()))
+                {
+                    entry.ty = declared_this(&entry.ty, false, this);
+                }
+            });
             Type::Row(out)
         }
         Type::Array(t) => Type::Array(Box::new(declared_this(t, given, &u))),

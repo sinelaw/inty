@@ -1023,9 +1023,11 @@ fn drop_this(ty: &Type, counts: &crate::fxhash::HashMap<crate::types::TVarName, 
         },
         Type::Row(row) => {
             let mut row = row.clone();
-            for e in row.props.values_mut() {
-                e.ty = go(&e.ty);
-            }
+            row.props.edit(|props| {
+                for e in props.values_mut() {
+                    e.ty = go(&e.ty);
+                }
+            });
             Type::Row(row)
         }
         Type::Array(t) => Type::Array(Box::new(go(t))),
