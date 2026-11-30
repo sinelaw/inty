@@ -604,40 +604,6 @@ pub struct InferState {
     /// paths is unrolled and compared again along each: fresh's `App`
     /// config against its `Orchestrator`, 200,000 times.)
     pub(in crate::infer) unify_unfolded: HashMap<TypeId, Vec<UnfoldAssumption>>,
-    /// Pairs of rows a unification has unified, by the identity of their
-    /// fields (the shared map) and their tails, across unifications: met
-    /// again, one is taken as unified without comparing its fields again,
-    /// as union-find unification links what it has unified (Huet). Sound
-    /// while nothing is taken back: a unification that succeeded left
-    /// its bindings, and more bindings keep two types that unified
-    /// unifying, without binding anything (unification is idempotent).
-    /// So the pairs hold while the substitution has retracted nothing
-    /// (`Subst::retracted`) and no named type's body, class
-    /// parameters or provisional class has changed (`named_epoch`): when
-    /// either moves, they are forgotten (`unified_rows_epoch`). Each
-    /// keeps both maps alive, so an address isn't reused for another
-    /// map; and whether the unification that made it was exact, which a
-    /// pair met again is as to linking (`unify_inexact`). (On fresh's web
-    /// client, 61% of all the fields unification compared were of a pair
-    /// of rows unified before.)
-    pub(in crate::infer) unified_rows: HashMap<RowPair, UnifiedRows>,
-    /// `(Subst::retracted, named_epoch)` when [`Self::unified_rows`] was
-    /// last valid.
-    pub(in crate::infer) unified_rows_epoch: (u64, u64),
-    /// The pairs of [`Self::unified_rows`] in the order they were found,
-    /// to take back those a speculative attempt found when it is undone
-    /// (`restore_snapshot`), as the substitution's writes are.
-    pub(in crate::infer) unified_rows_log: Vec<RowPair>,
-    /// Moves each time [`Self::unified_rows`] is forgotten whole.
-    pub(in crate::infer) unified_rows_generation: u64,
-    /// The row pairs the outermost unification under way has unified:
-    /// committed to [`Self::unified_rows`] when it succeeds, if nothing
-    /// was taken back meanwhile (they are forgotten with the rest then).
-    pub(in crate::infer) unified_rows_pending: Vec<(RowPair, UnifiedRows)>,
-    /// Moves when what unifying a named type does may change: a body
-    /// replaced, a class made or no longer provisional, a class's
-    /// parameters set, a snapshot restored.
-    pub(in crate::infer) named_epoch: u64,
     /// The pairs of [`Self::unify_bound_pairs`] the outermost
     /// unification under way has unified: linked when it succeeds
     /// (`link_bound`).
@@ -674,19 +640,6 @@ pub(in crate::infer) enum UnfoldAssumption {
     VarNamed(TVarId, TypeId, Vec<Type>),
 }
 
-/// A pair of rows by identity: each row's field map (by address) and
-/// its tail (`None`: closed). Rows with a recursive tail aren't kept.
-pub(in crate::infer) type RowPair = (usize, Option<TVarName>, usize, Option<TVarName>);
-
-/// What [`InferState::unified_rows`] keeps of a pair: both field maps
-/// (alive, so their addresses aren't reused) and whether the unification
-/// that unified them was exact.
-#[derive(Clone)]
-pub(in crate::infer) struct UnifiedRows {
-    pub(in crate::infer) _fields: (crate::types::Props, crate::types::Props),
-    pub(in crate::infer) exact: bool,
-}
-
 impl UnfoldAssumption {
     /// The (first) named type's id: what [`InferState::unify_unfolded`]
     /// files it under.
@@ -713,10 +666,6 @@ pub(crate) struct InferSnapshot {
     pub(crate) trail: TrailMark,
     /// How many unrollings `unrolled_log` held.
     pub(crate) unrolled: usize,
-    /// [`InferState::unified_rows`] at the snapshot: whether it was valid
-    /// then, its generation, how many pairs it and the pending list held,
-    /// and the named types' epoch.
-    pub(crate) unified_rows: (bool, u64, usize, usize, u64),
 }
 
 /// A parsed generic type alias. Treated as not-nominal: applying
@@ -862,12 +811,6 @@ impl InferState {
             unify_path: Vec::new(),
             unify_bound_pairs: crate::fxhash::HashSet::default(),
             unify_unfolded: HashMap::default(),
-            unified_rows: HashMap::default(),
-            unified_rows_epoch: (0, 0),
-            unified_rows_log: Vec::new(),
-            unified_rows_generation: 0,
-            unified_rows_pending: Vec::new(),
-            named_epoch: 0,
             unified_bound_pairs: Vec::new(),
             unify_inexact: false,
             assigned_values: HashMap::default(),
@@ -1509,13 +1452,6 @@ impl InferState {
             constraint_removals: self.constraint_removals,
             trail: self.var_table.snapshot(),
             unrolled: self.unrolled_log.len(),
-            unified_rows: (
-                self.unified_rows_epoch == (self.main_subst.retracted(), self.named_epoch),
-                self.unified_rows_generation,
-                self.unified_rows_log.len(),
-                self.unified_rows_pending.len(),
-                self.named_epoch,
-            ),
         }
     }
 
@@ -1548,25 +1484,6 @@ impl InferState {
         // A pair unified in what was undone isn't unified any more.
         self.unify_bound_pairs.clear();
         self.unify_unfolded.clear();
-        // Nor is a row pair the attempt found; those found before still
-        // are (the substitution is as it was then), unless something
-        // else was taken back or changed meanwhile: then all are
-        // forgotten.
-        let (valid, generation, log, pending, named_epoch) = snap.unified_rows;
-        let now = (self.main_subst.retracted(), self.named_epoch);
-        if valid && generation == self.unified_rows_generation && named_epoch == self.named_epoch {
-            while self.unified_rows_log.len() > log {
-                let pair = self.unified_rows_log.pop().expect("a logged pair");
-                self.unified_rows.remove(&pair);
-            }
-            self.unified_rows_pending.truncate(pending);
-        } else {
-            self.unified_rows.clear();
-            self.unified_rows_log.clear();
-            self.unified_rows_pending.clear();
-            self.unified_rows_generation += 1;
-        }
-        self.unified_rows_epoch = now;
         self.unified_bound_pairs.clear();
         self.unify_inexact = false;
         // Post-restore probe (debug only): the var_table and
@@ -2626,9 +2543,7 @@ impl InferState {
     /// Register a named type definition.
     pub fn register_named_type(&mut self, def: TypeDef) {
         let id = def.id;
-        if self.named_types.insert(id, def).is_some() {
-            self.named_epoch += 1;
-        }
+        self.named_types.insert(id, def);
         // Its body's variables are at its level (a redefined type keeps
         // its own; one defined afresh gets the current level).
         self.lower_named_body(id, None);
@@ -2649,7 +2564,6 @@ impl InferState {
         if !self.named_types.contains_key(&id) {
             let instance = Type::Row(crate::types::RowType::empty_open(self.fresh_flex()));
             self.provisional_classes.insert(id);
-            self.named_epoch += 1;
             self.register_named_type(TypeDef::nominal(id, name, Vec::new(), instance));
         }
         self.provisional_classes.contains(&id).then_some(id)

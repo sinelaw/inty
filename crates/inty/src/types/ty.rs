@@ -637,13 +637,6 @@ pub enum RowTail {
 pub struct Props(std::sync::Arc<BTreeMap<PropName, FieldEntry>>);
 
 impl Props {
-    /// The map's identity: its address, shared by every copy of these
-    /// props (they are copied by reference) and by no other map while
-    /// one of them is alive.
-    pub fn identity(&self) -> usize {
-        std::sync::Arc::as_ptr(&self.0) as usize
-    }
-
     pub fn new() -> Self {
         Props::default()
     }
