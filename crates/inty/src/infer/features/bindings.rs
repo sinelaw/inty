@@ -971,9 +971,11 @@ impl InferState {
                 "an external class's members must be an object type".to_string(),
             ));
         };
-        for (k, v) in own.props {
-            instance.props.insert(k, v);
-        }
+        instance.props.edit(|props| {
+            for (k, v) in own.props.iter() {
+                props.insert(k.clone(), v.clone());
+            }
+        });
         instance.tail = own.tail;
         let ctor = Type::Func {
             this_type: Some(Box::new(Type::NewTarget)),
@@ -988,9 +990,11 @@ impl InferState {
         Ok(match ctor_ty {
             Type::Row(mut row) => {
                 let key = PropName(crate::types::CALLABLE_KEY.to_string());
-                if let Some(entry) = row.props.get_mut(&key) {
-                    entry.ty = ctor;
-                }
+                row.props.edit(|props| {
+                    if let Some(entry) = props.get_mut(&key) {
+                        entry.ty = ctor;
+                    }
+                });
                 Type::Row(row)
             }
             _ => ctor,
@@ -1001,24 +1005,31 @@ impl InferState {
 /// Mark the function-typed members of an external class's instances (the
 /// result of its constructor type) as prototype methods.
 fn prototype_methods(ctor: &mut Type) {
-    let call = match ctor {
-        Type::Row(row) => row
-            .props
-            .get_mut(&PropName(crate::types::CALLABLE_KEY.to_string()))
-            .map(|e| &mut e.ty),
-        Type::Func { .. } => Some(ctor),
-        _ => None,
-    };
-    let Some(Type::Func { ret, .. }) = call else {
+    match ctor {
+        Type::Row(row) => row.props.edit(|props| {
+            if let Some(e) = props.get_mut(&PropName(crate::types::CALLABLE_KEY.to_string())) {
+                prototype_methods_of(&mut e.ty);
+            }
+        }),
+        Type::Func { .. } => prototype_methods_of(ctor),
+        _ => {}
+    }
+}
+
+/// [`prototype_methods`] of a constructor's function type.
+fn prototype_methods_of(call: &mut Type) {
+    let Type::Func { ret, .. } = call else {
         return;
     };
     let Type::Row(instance) = ret.as_mut() else {
         return;
     };
-    for entry in instance.props.values_mut() {
-        if super::functions::extract_callable(&entry.ty).is_some() {
-            entry.own = crate::types::Presence::Abs;
-            entry.writable = crate::types::Presence::Abs;
+    instance.props.edit(|props| {
+        for entry in props.values_mut() {
+            if super::functions::extract_callable(&entry.ty).is_some() {
+                entry.own = crate::types::Presence::Abs;
+                entry.writable = crate::types::Presence::Abs;
+            }
         }
-    }
+    });
 }

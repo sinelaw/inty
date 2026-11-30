@@ -737,7 +737,7 @@ impl InferState {
         // in a cycle.
         merged
             .props
-            .remove(&PropName(crate::types::CALLABLE_KEY.to_string()));
+            .edit(|props| props.remove(&PropName(crate::types::CALLABLE_KEY.to_string())));
         let merged = match merged.tail {
             RowTail::Open(var) => RowType::open_entries(merged.props, var),
             _ => RowType::closed_entries(merged.props),
@@ -773,7 +773,7 @@ impl InferState {
         let spread = self.row_view(spread);
         let mut spread = self.extend_row_with(span, spread, std::iter::once(callable.clone()))?;
         let operand = Type::Row(spread.clone());
-        let call_entry = spread.props.remove(&callable);
+        let call_entry = spread.props.edit(|props| props.remove(&callable));
         if let Some(call) = &call_entry {
             if self
                 .unify_presence(span, &call.presence, &Presence::Abs)
@@ -803,6 +803,7 @@ impl InferState {
             (RowTail::Open(a), _) | (_, RowTail::Open(a)) => RowTail::Open(a),
             _ => RowTail::Closed,
         };
+        let mut merged_props = so_far.props.take_map();
         for (k, v) in spread.props {
             // What the spread copies of the operand's property: an own one
             // (a getter's value too) as a field that holds a value; a
@@ -823,7 +824,7 @@ impl InferState {
                 writable: Presence::Pre,
                 own: Presence::Pre,
             };
-            let merged = match so_far.props.remove(&k) {
+            let merged = match merged_props.remove(&k) {
                 None => copy,
                 Some(e) => {
                     let ep = self.main_subst.resolve_presence(&e.presence);
@@ -843,20 +844,20 @@ impl InferState {
                     }
                 }
             };
-            so_far.props.insert(k, merged);
+            merged_props.insert(k, merged);
         }
         // An open result shares a tail with the operand, whose call
         // signature was just made absent: the result's is absent too, as
         // the same entry, so that `x = {...x}` unifies the two rows
         // without a cycle through the tail.
         if let (RowTail::Open(_), Some(call)) = (&tail, call_entry) {
-            so_far.props.entry(callable).or_insert(FieldEntry {
+            merged_props.entry(callable).or_insert(FieldEntry {
                 presence: Presence::Abs,
                 ..call
             });
         }
         Ok(RowType {
-            props: so_far.props,
+            props: merged_props.into(),
             tail,
         })
     }
@@ -959,9 +960,11 @@ impl InferState {
         while let RowTail::Open(v) = row.tail.clone() {
             match self.zonk_head(&Type::Var(v.clone())) {
                 Type::Row(rest) => {
-                    for (k, e) in rest.props {
-                        row.props.entry(k).or_insert(e);
-                    }
+                    row.props.edit(|props| {
+                        for (k, e) in rest.props.iter() {
+                            props.entry(k.clone()).or_insert_with(|| e.clone());
+                        }
+                    });
                     row.tail = rest.tail;
                 }
                 Type::Var(w) if w != v => row.tail = RowTail::Open(w),
@@ -1288,9 +1291,11 @@ impl InferState {
         let source_ty = self.infer_expr(env, source)?;
         let row = self.coerce_to_row(&source_ty, span)?;
         let mut new_props = row.props.clone();
-        for key in excluded {
-            new_props.remove(&PropName(key.clone()));
-        }
+        new_props.edit(|props| {
+            for key in excluded {
+                props.remove(&PropName(key.clone()));
+            }
+        });
         let new_row = RowType {
             props: new_props,
             tail: row.tail,

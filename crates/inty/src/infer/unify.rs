@@ -13,7 +13,7 @@ use crate::types::{
     FieldEntry, PropName, RowTail, RowType, Subst, TVarId, TVarName, Type, TypeDef,
 };
 
-use super::state::{InferState, UnfoldAssumption};
+use super::state::{InferState, PairFrame, PairStatus, PairWait, UnfoldAssumption};
 
 /// Result type for unification.
 pub type UnifyResult<T> = Result<T, IntyError>;
@@ -89,7 +89,7 @@ impl InferState {
         match (&*z1, &*z2) {
             (Type::ArrowThis, Type::ArrowThis) => Ok(()),
             (Type::ArrowThis, Type::Error) | (Type::Error, Type::ArrowThis) => {
-                self.unify_inexact = true;
+                self.note_inexact();
                 Ok(())
             }
             (Type::ArrowThis, Type::NewTarget) | (Type::NewTarget, Type::ArrowThis) => {
@@ -124,6 +124,7 @@ impl InferState {
         let pair = self.bound_pair(t1, t2);
         if let Some(pair) = pair {
             if !self.unify_bound_pairs.insert(pair) {
+                self.met_pair_again(pair);
                 return Ok(());
             }
         }
@@ -131,6 +132,7 @@ impl InferState {
         // two nodes, whatever the variable's type looks like by then.
         if let Some(goal) = self.var_named_goal(t1, t2) {
             if self.unfold_assumptions.contains(&goal) {
+                self.assume(PairWait::Everything);
                 return Ok(());
             }
             // (Not two variables: no `pair`.)
@@ -217,6 +219,9 @@ impl InferState {
         // large row with itself field by field.
         if let (super::zonk::Head::Shared(a), super::zonk::Head::Shared(b)) = (&t1, &t2) {
             if std::sync::Arc::ptr_eq(a, b) {
+                if let Some(pair) = pair {
+                    self.pair_status.insert(pair, PairStatus::Exact);
+                }
                 return Ok(());
             }
         }
@@ -233,34 +238,141 @@ impl InferState {
         }
         self.unify_depth += 1;
         self.max_unify_depth = self.max_unify_depth.max(self.unify_depth);
+        if let Some(pair) = pair {
+            self.pair_frame_index.insert(pair, self.pair_frames.len());
+            self.pair_frames.push(PairFrame {
+                pair,
+                mark: self.inexact_events,
+                waits: PairWait::Nothing,
+                deferred: Vec::new(),
+            });
+        }
         let result = self.unify_impl(span, &t1, &t2);
         self.unify_depth -= 1;
-        match (&result, pair) {
-            (Err(_), Some(pair)) => {
-                // Not unified: a caller that recovers may meet it again.
-                self.unify_bound_pairs.remove(&pair);
-            }
-            (Ok(()), Some(pair)) => self.unified_bound_pairs.push(pair),
-            _ => {}
+        if let Some(pair) = pair {
+            self.finish_pair(pair, result.is_ok());
         }
         if self.unify_depth == 0 {
             self.unify_bound_pairs.clear();
             self.unify_unfolded.clear();
+            self.pair_status.clear();
             let unified = std::mem::take(&mut self.unified_bound_pairs);
+            let if_all_exact = std::mem::take(&mut self.links_if_all_exact);
             // Linking is sound only when unifying showed the two types
             // equal: an arm that accepts types that differ (an `Error`
             // absorbing anything, a function that says no `this` against
             // one that does, an array against `{length}`, a brand against
             // an open row) would make one variable lose what its type
-            // says. Then nothing is linked.
+            // says. Each pair is told apart (`finish_pair`): one whose own
+            // comparison, and what it assumed, saw no such arm is linked;
+            // one that assumed a named type's unfolding, only if no arm
+            // fired anywhere.
             let exact = !std::mem::take(&mut self.unify_inexact);
-            if result.is_ok() && exact {
+            if result.is_ok() {
                 for (a, b) in unified {
                     self.link_bound(a, b);
+                }
+                if exact {
+                    for (a, b) in if_all_exact {
+                        self.link_bound(a, b);
+                    }
                 }
             }
         }
         result
+    }
+
+    /// An arm accepting two types that aren't equal fired: no pair under
+    /// way is exact.
+    fn note_inexact(&mut self) {
+        self.unify_inexact = true;
+        self.inexact_events += 1;
+    }
+
+    /// The pair being compared (innermost) assumes `wait` too.
+    fn assume(&mut self, wait: PairWait) {
+        let top = self.pair_frames.len();
+        if let Some(frame) = self.pair_frames.last_mut() {
+            // (Met again while it is compared: its own cycle.)
+            if wait != PairWait::Frame(top - 1) {
+                frame.waits = frame.waits.and(wait);
+            }
+        }
+    }
+
+    /// A pair of bound variables met again in the outermost unification:
+    /// taken as unified, it is exact as that pair turns out to be.
+    fn met_pair_again(&mut self, pair: (TVarId, TVarId)) {
+        if let Some(&at) = self.pair_frame_index.get(&pair) {
+            self.assume(PairWait::Frame(at));
+            return;
+        }
+        match self.pair_status.get(&pair).copied() {
+            Some(PairStatus::Exact) => {}
+            Some(PairStatus::Inexact) => self.note_inexact(),
+            Some(PairStatus::Waiting(at)) if at < self.pair_frames.len() => {
+                self.assume(PairWait::Frame(at))
+            }
+            // Not known (forgotten by an attempt undone): as everything.
+            _ => self.assume(PairWait::Everything),
+        }
+    }
+
+    /// End the comparison of `pair`, the innermost under way: decide
+    /// whether it is exact, or what that waits on, and pass what it
+    /// assumed to the pair enclosing it.
+    fn finish_pair(&mut self, pair: (TVarId, TVarId), unified: bool) {
+        let frame = self.pair_frames.pop().expect("a pair under way");
+        debug_assert_eq!(frame.pair, pair, "pairs finish innermost first");
+        self.pair_frame_index.remove(&pair);
+        let here = self.pair_frames.len();
+        if !unified {
+            // Not unified: a caller that recovers may meet it again. What
+            // assumed it equal isn't exact.
+            self.unify_bound_pairs.remove(&pair);
+            self.pair_status.remove(&pair);
+            for p in frame.deferred {
+                self.pair_status.insert(p, PairStatus::Inexact);
+            }
+            return;
+        }
+        let mut pairs = frame.deferred;
+        pairs.push(pair);
+        if self.inexact_events != frame.mark {
+            for p in pairs {
+                self.pair_status.insert(p, PairStatus::Inexact);
+            }
+            return;
+        }
+        // What it assumed, its encloser assumes too (its comparison
+        // includes this one's), unless it was the encloser itself.
+        let enclosing_waits = match frame.waits {
+            PairWait::Frame(at) if at + 1 == here => PairWait::Nothing,
+            wait => wait,
+        };
+        if let Some(encloser) = self.pair_frames.last_mut() {
+            encloser.waits = encloser.waits.and(enclosing_waits);
+        }
+        match frame.waits {
+            PairWait::Nothing => {
+                for p in pairs {
+                    self.pair_status.insert(p, PairStatus::Exact);
+                    self.unified_bound_pairs.push(p);
+                }
+            }
+            PairWait::Everything => {
+                for p in pairs {
+                    self.pair_status.insert(p, PairStatus::IfAllExact);
+                    self.links_if_all_exact.push(p);
+                }
+            }
+            PairWait::Frame(at) => {
+                for p in &pairs {
+                    self.pair_status.insert(*p, PairStatus::Waiting(at));
+                }
+                self.pair_frames[at].deferred.extend(pairs);
+            }
+        }
     }
 
     /// Make two variables bound to types the unification has just shown
@@ -280,6 +392,18 @@ impl InferState {
         };
         if ra == rb || self.var_table.bound(ra).is_none() || self.var_table.bound(rb).is_none() {
             return;
+        }
+        #[cfg(debug_assertions)]
+        {
+            let mut check = EqualCheck::default();
+            let (ta, tb) = (Type::Var(TVarName::Flex(ra)), Type::Var(TVarName::Flex(rb)));
+            if check.equal(self, &ta, &tb) == Some(false) {
+                panic!(
+                    "linking two types that aren't equal: {:?} and {:?}",
+                    self.main_subst.flatten(&ta),
+                    self.main_subst.flatten(&tb)
+                );
+            }
         }
         // A link closing a cycle the types don't already go through
         // a recursive type for would make `b`'s type mention itself
@@ -388,7 +512,7 @@ impl InferState {
             // (`c ? errorValue : undefined` is `Undefined | α`, then
             // `x && x.f === 1` made `α` a `Boolean`).
             (Type::Error, t) | (t, Type::Error) => {
-                self.unify_inexact = true;
+                self.note_inexact();
                 self.absorb_error(span, t);
                 Ok(())
             }
@@ -498,7 +622,7 @@ impl InferState {
                 match (this1, this2) {
                     (None, None) => {} // Both static, nothing to unify
                     (None, Some(_)) | (Some(_), None) => {
-                        self.unify_inexact = true;
+                        self.note_inexact();
                         // One is static - compatible with any this
                     }
                     (Some(this_a), Some(this_b)) => {
@@ -531,6 +655,14 @@ impl InferState {
                 for i in 0..n {
                     match (params1.get(i), params2.get(i)) {
                         (Some(p1), Some(p2)) => {
+                            // Parameters named differently are compatible
+                            // (a name is call-resolution metadata, not
+                            // part of the type), but not the same: a
+                            // binding linked to the other would lose the
+                            // names a keyword argument is looked up by.
+                            if p1.name != p2.name {
+                                self.note_inexact();
+                            }
                             self.unify_presence(span, &p1.presence, &p2.presence)
                                 .map_err(arity)?;
                             self.unify(span, &p1.ty, &p2.ty)?;
@@ -562,7 +694,7 @@ impl InferState {
 
             // Array with row type - arrays have structural properties like `length`
             (Type::Array(elem), Type::Row(row)) | (Type::Row(row), Type::Array(elem)) => {
-                self.unify_inexact = true;
+                self.note_inexact();
                 self.unify_array_with_row(span, elem, row)
             }
 
@@ -627,6 +759,7 @@ impl InferState {
                     UnfoldAssumption::NamedPair(*id2, a2, *id1, a1)
                 };
                 if self.unfold_assumptions.contains(&assumption) || self.unfolded(&assumption) {
+                    self.assume(PairWait::Everything);
                     return Ok(());
                 }
                 self.unfold_assumptions.push(assumption);
@@ -684,12 +817,13 @@ impl InferState {
                     let provisional = self.provisional_classes.contains(id);
                     if let Type::Row(row) = other {
                         if provisional || matches!(row.tail, RowTail::Open(_)) {
-                            self.unify_inexact = true;
+                            self.note_inexact();
                             let assumption =
                                 UnfoldAssumption::NamedRow(*id, args.clone(), other.clone());
                             if self.unfold_assumptions.contains(&assumption)
                                 || self.unfolded(&assumption)
                             {
+                                self.assume(PairWait::Everything);
                                 return Ok(());
                             }
                             if let Some(unrolled) = self.unroll_named(*id, args) {
@@ -707,6 +841,7 @@ impl InferState {
                     // unroll forever against a row that mentions it.
                     let assumption = UnfoldAssumption::NamedRow(*id, args.clone(), other.clone());
                     if self.unfold_assumptions.contains(&assumption) || self.unfolded(&assumption) {
+                        self.assume(PairWait::Everything);
                         return Ok(());
                     }
                     self.unfold_assumptions.push(assumption);
@@ -1028,6 +1163,11 @@ impl InferState {
     /// [`Self::unify_rows`] for rows whose tails are free, closed, bound to
     /// a type that isn't a row, or the same.
     fn unify_flat_rows(&mut self, span: Span, r1: &RowType, r2: &RowType) -> UnifyResult<()> {
+        // The same fields (one shared map) and the same tail: the same
+        // row, which unifies with itself binding nothing.
+        if r1.props.identity() == r2.props.identity() && r1.tail == r2.tail {
+            return Ok(());
+        }
         // Both rows' fields, in name order: a merge of the two (sorted)
         // maps, which visits each name once, as a sorted list of both
         // rows' names did, without copying the names or looking each up.
@@ -1067,61 +1207,29 @@ impl InferState {
         //                     if r2 is open  -> the field flows into r2's
         //                     tail with its current presence.
         //   only on r2:       symmetric.
-        while let Some((prop, e1, e2)) = next_field() {
-            match (e1, e2) {
-                (Some(e1), Some(e2)) => {
-                    if self
-                        .unify_presence(span, &e1.presence, &e2.presence)
-                        .is_err()
-                    {
-                        return Err(self.field_presence_error(span, prop, r1, r2));
-                    }
-                    self.unify_path.push(prop.0.clone());
-                    // (Whether it is assigned or read only is the member's.)
-                    let unified = self
-                        .unify_field_flags(span, prop, e1, e2)
-                        .and_then(|()| self.unify(span, &e1.ty, &e2.ty));
-                    let unified = unified.map_err(|e| self.at_member(e, &e1.ty, &e2.ty));
-                    self.unify_path.pop();
-                    unified?;
-                }
-                (Some(e1), None) => match &r2.tail {
-                    RowTail::Closed => {
-                        // Field absent from r2 with no tail. To unify,
-                        // r1's presence must commit to Abs.
-                        if self
-                            .unify_presence(span, &e1.presence, &crate::types::Presence::Abs)
-                            .is_err()
-                        {
-                            return Err(TypeError::PropertyNotFound {
-                                prop: prop.0.clone(),
-                                obj_type: self.show(&Type::Row(r2.clone())),
-                                span,
-                            }
-                            .into());
-                        }
-                    }
-                    RowTail::Open(_) | RowTail::Recursive(_, _) => {
-                        // Handled by the tail-extension below.
-                    }
-                },
-                (None, Some(e2)) => match &r1.tail {
-                    RowTail::Closed => {
-                        if self
-                            .unify_presence(span, &e2.presence, &crate::types::Presence::Abs)
-                            .is_err()
-                        {
-                            return Err(TypeError::PropertyNotFound {
-                                prop: prop.0.clone(),
-                                obj_type: self.show(&Type::Row(r1.clone())),
-                                span,
-                            }
-                            .into());
-                        }
-                    }
-                    RowTail::Open(_) | RowTail::Recursive(_, _) => {}
-                },
-                (None, None) => unreachable!(),
+        // A field only one row lists needs work here only when the other
+        // row is closed (else that row's tail takes it, below). So when a
+        // row is open, the fields only the other lists need none: only
+        // the open row's own fields are visited, each looked up in the
+        // other, when they are far fewer (`{m: t | ρ}` against a class's
+        // instance, at each `x.m()`). The same fields, in the same order,
+        // as the merge of both.
+        let open1 = !matches!(r1.tail, RowTail::Closed);
+        let open2 = !matches!(r2.tail, RowTail::Closed);
+        let few = |a: &RowType, b: &RowType| a.props.len() * 4 < b.props.len();
+        let visit_r1 = open1 && few(r1, r2);
+        let visit_r2 = !visit_r1 && open2 && few(r2, r1);
+        if visit_r1 {
+            for (prop, e1) in r1.props.iter() {
+                self.unify_field_pair(span, r1, r2, prop, Some(e1), r2.props.get(prop))?;
+            }
+        } else if visit_r2 {
+            for (prop, e2) in r2.props.iter() {
+                self.unify_field_pair(span, r1, r2, prop, r1.props.get(prop), Some(e2))?;
+            }
+        } else {
+            while let Some((prop, e1, e2)) = next_field() {
+                self.unify_field_pair(span, r1, r2, prop, e1, e2)?;
             }
         }
 
@@ -1142,12 +1250,7 @@ impl InferState {
 
             (RowTail::Open(TVarName::Flex(id)), RowTail::Closed) => {
                 // Bind the row variable to an empty row
-                let extra_props: BTreeMap<PropName, FieldEntry> = r2
-                    .props
-                    .iter()
-                    .filter(|(k, _)| !r1.props.contains_key(*k))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
+                let extra_props = self.row_remainder(r2, r1);
 
                 if extra_props.is_empty() {
                     self.extend_subst(
@@ -1166,12 +1269,7 @@ impl InferState {
 
             (RowTail::Closed, RowTail::Open(TVarName::Flex(id))) => {
                 // Symmetric case
-                let extra_props: BTreeMap<PropName, FieldEntry> = r1
-                    .props
-                    .iter()
-                    .filter(|(k, _)| !r2.props.contains_key(*k))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
+                let extra_props = self.row_remainder(r1, r2);
 
                 if extra_props.is_empty() {
                     self.extend_subst(
@@ -1232,6 +1330,116 @@ impl InferState {
         }
     }
 
+    /// One field of [`Self::unify_flat_rows`]: `prop` as `r1` (`e1`) and
+    /// `r2` (`e2`) list it.
+    fn unify_field_pair(
+        &mut self,
+        span: Span,
+        r1: &RowType,
+        r2: &RowType,
+        prop: &PropName,
+        e1: Option<&FieldEntry>,
+        e2: Option<&FieldEntry>,
+    ) -> UnifyResult<()> {
+        match (e1, e2) {
+            (Some(e1), Some(e2)) => {
+                if self
+                    .unify_presence(span, &e1.presence, &e2.presence)
+                    .is_err()
+                {
+                    return Err(self.field_presence_error(span, prop, r1, r2));
+                }
+                self.unify_path.push(prop.0.clone());
+                // (Whether it is assigned or read only is the member's.)
+                let unified = self
+                    .unify_field_flags(span, prop, e1, e2)
+                    .and_then(|()| self.unify(span, &e1.ty, &e2.ty));
+                let unified = unified.map_err(|e| self.at_member(e, &e1.ty, &e2.ty));
+                self.unify_path.pop();
+                unified?;
+            }
+            (Some(e1), None) => match &r2.tail {
+                RowTail::Closed => {
+                    // Field absent from r2 with no tail. To unify,
+                    // r1's presence must commit to Abs.
+                    if self
+                        .unify_presence(span, &e1.presence, &crate::types::Presence::Abs)
+                        .is_err()
+                    {
+                        return Err(TypeError::PropertyNotFound {
+                            prop: prop.0.clone(),
+                            obj_type: self.show(&Type::Row(r2.clone())),
+                            span,
+                        }
+                        .into());
+                    }
+                }
+                RowTail::Open(_) | RowTail::Recursive(_, _) => {
+                    // Handled by the tail-extension below.
+                }
+            },
+            (None, Some(e2)) => match &r1.tail {
+                RowTail::Closed => {
+                    if self
+                        .unify_presence(span, &e2.presence, &crate::types::Presence::Abs)
+                        .is_err()
+                    {
+                        return Err(TypeError::PropertyNotFound {
+                            prop: prop.0.clone(),
+                            obj_type: self.show(&Type::Row(r1.clone())),
+                            span,
+                        }
+                        .into());
+                    }
+                }
+                RowTail::Open(_) | RowTail::Recursive(_, _) => {}
+            },
+            (None, None) => unreachable!(),
+        }
+        Ok(())
+    }
+
+    /// `big`'s fields less those `small` lists too: what `small`'s open
+    /// tail takes when the two meet. Shared, not copied: the whole map
+    /// when they have no label in common, else the remainder kept for
+    /// `big`'s map and those labels (`row_remainders`), as each `x.m()`
+    /// of a class meets its instance with the same few labels. (A small
+    /// `big` is copied, as cheap as the lookup.)
+    fn row_remainder(&mut self, big: &RowType, small: &RowType) -> crate::types::Props {
+        const SHARED_FROM: usize = 16;
+        let labels: Vec<PropName> = small
+            .props
+            .keys()
+            .filter(|k| big.props.contains_key(*k))
+            .cloned()
+            .collect();
+        if labels.is_empty() {
+            return big.props.clone();
+        }
+        let rest = || -> BTreeMap<PropName, FieldEntry> {
+            big.props
+                .iter()
+                .filter(|(k, _)| !small.props.contains_key(*k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        if big.props.len() < SHARED_FROM {
+            return rest().into();
+        }
+        let key = (big.props.identity(), labels);
+        if let Some((_, rest)) = self.row_remainders.get(&key) {
+            return rest.clone();
+        }
+        // (Bounded: forgotten whole past a size, found again as needed.)
+        if self.row_remainders.len() >= 16_384 {
+            self.row_remainders.clear();
+        }
+        let made: crate::types::Props = rest().into();
+        self.row_remainders
+            .insert(key, (big.props.clone(), made.clone()));
+        made
+    }
+
     /// Whether `row`'s tail is a variable bound to a type (the row
     /// continues there).
     fn tail_is_bound(&mut self, row: &RowType) -> bool {
@@ -1259,9 +1467,11 @@ impl InferState {
                 }
                 _ => break,
             };
-            for (k, e) in rest.props {
-                row.props.entry(k).or_insert(e);
-            }
+            row.props.edit(|props| {
+                for (k, e) in rest.props.iter() {
+                    props.entry(k.clone()).or_insert_with(|| e.clone());
+                }
+            });
             row.tail = rest.tail;
         }
         row
@@ -1278,19 +1488,8 @@ impl InferState {
         root2: TVarId,
     ) -> UnifyResult<()> {
         // Calculate extra properties for each side
-        let extra1: BTreeMap<PropName, FieldEntry> = r2
-            .props
-            .iter()
-            .filter(|(k, _)| !r1.props.contains_key(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-
-        let extra2: BTreeMap<PropName, FieldEntry> = r1
-            .props
-            .iter()
-            .filter(|(k, _)| !r2.props.contains_key(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let extra1 = self.row_remainder(r2, r1);
+        let extra2 = self.row_remainder(r1, r2);
 
         // Fast path: when both rows have the same prop set
         // (extras both empty), the standard Rémy fresh-tail
@@ -1931,6 +2130,216 @@ impl InferState {
             TypeError::RequiredBy { inner, .. } => self.render_type_error(inner),
             _ => {}
         }
+    }
+}
+
+/// Debug builds: whether two types are equal, exactly, through the
+/// substitution (`link_bound` links only such): variables by their
+/// class's root, a pair of bound variables or of named-type unrollings
+/// met again taken as equal (coinduction), rows field by field through
+/// their bound tails. `None` past a budget of work.
+#[cfg(debug_assertions)]
+#[derive(Default)]
+struct EqualCheck {
+    seen: crate::fxhash::HashSet<(TVarId, TVarId)>,
+    unrolled: Vec<(Type, Type)>,
+    steps: usize,
+    depth: usize,
+}
+
+#[cfg(debug_assertions)]
+impl EqualCheck {
+    const BUDGET: usize = 50_000;
+    const DEPTH: usize = 200;
+
+    fn equal(&mut self, state: &mut InferState, a: &Type, b: &Type) -> Option<bool> {
+        self.steps += 1;
+        if self.steps > Self::BUDGET || self.depth > Self::DEPTH {
+            return None;
+        }
+        self.depth += 1;
+        let result = self.equal_inner(state, a, b);
+        self.depth -= 1;
+        result
+    }
+
+    fn equal_inner(&mut self, state: &mut InferState, a: &Type, b: &Type) -> Option<bool> {
+        if let (Type::Var(TVarName::Flex(x)), Type::Var(TVarName::Flex(y))) = (a, b) {
+            let (x, y) = (
+                state.var_table.find_if_present(*x).unwrap_or(*x),
+                state.var_table.find_if_present(*y).unwrap_or(*y),
+            );
+            if x == y || !self.seen.insert((x.min(y), x.max(y))) {
+                return Some(true);
+            }
+        }
+        let a = state.zonk_head(a);
+        let b = state.zonk_head(b);
+        match (&a, &b) {
+            (Type::Var(x), Type::Var(y)) => Some(state.root_name(x) == state.root_name(y)),
+            (Type::Named(i, xs), Type::Named(j, ys)) if i == j && xs.len() == ys.len() => {
+                self.all(state, xs.iter().zip(ys.iter()))
+            }
+            (Type::Named(id, args), other) | (other, Type::Named(id, args))
+                if !state.is_nominal_type(*id) =>
+            {
+                let key = (Type::Named(*id, args.clone()), other.clone());
+                if self.unrolled.contains(&key) {
+                    return Some(true);
+                }
+                self.unrolled.push(key);
+                let unrolled = state.unroll_named_literal(*id, args)?;
+                self.equal(state, &unrolled, other)
+            }
+            (Type::Row(r1), Type::Row(r2)) => {
+                let r1 = self.flat(state, r1.clone())?;
+                let r2 = self.flat(state, r2.clone())?;
+                if r1.props.len() != r2.props.len() || !r1.props.keys().eq(r2.props.keys()) {
+                    return Some(false);
+                }
+                let tails = match (&r1.tail, &r2.tail) {
+                    (RowTail::Closed, RowTail::Closed) => true,
+                    (RowTail::Open(x), RowTail::Open(y)) => {
+                        state.root_name(x) == state.root_name(y)
+                    }
+                    (RowTail::Recursive(i, xs), RowTail::Recursive(j, ys)) => {
+                        i == j
+                            && xs.len() == ys.len()
+                            && self.all(state, xs.iter().zip(ys.iter()))?
+                    }
+                    _ => false,
+                };
+                if !tails {
+                    return Some(false);
+                }
+                for (e1, e2) in r1.props.values().zip(r2.props.values()) {
+                    // (Each of a field's presences: whether it is there,
+                    // takes stores, is the object's own.)
+                    for (p1, p2) in e1.presences().into_iter().zip(e2.presences()) {
+                        if state.main_subst.resolve_presence(p1)
+                            != state.main_subst.resolve_presence(p2)
+                        {
+                            return Some(false);
+                        }
+                    }
+                    if !self.equal(state, &e1.ty, &e2.ty)? {
+                        return Some(false);
+                    }
+                }
+                Some(true)
+            }
+            (
+                Type::Func {
+                    this_type: t1,
+                    params: ps1,
+                    ret: r1,
+                },
+                Type::Func {
+                    this_type: t2,
+                    params: ps2,
+                    ret: r2,
+                },
+            ) => {
+                if ps1.len() != ps2.len() {
+                    return Some(false);
+                }
+                match (t1, t2) {
+                    (Some(t1), Some(t2)) => {
+                        if !self.equal(state, t1, t2)? {
+                            return Some(false);
+                        }
+                    }
+                    (None, None) => {}
+                    _ => return Some(false),
+                }
+                for (p1, p2) in ps1.iter().zip(ps2.iter()) {
+                    let q1 = state.main_subst.resolve_presence(&p1.presence);
+                    let q2 = state.main_subst.resolve_presence(&p2.presence);
+                    // (A parameter's name too: what a keyword argument
+                    // is looked up by, which a link keeps only one of.)
+                    if q1 != q2 || p1.name != p2.name || !self.equal(state, &p1.ty, &p2.ty)? {
+                        return Some(false);
+                    }
+                }
+                self.equal(state, r1, r2)
+            }
+            (Type::Array(x), Type::Array(y))
+            | (Type::Promise(x), Type::Promise(y))
+            | (Type::Map(x), Type::Map(y)) => self.equal(state, x, y),
+            (Type::Maybe(z1, x), Type::Maybe(z2, y)) => {
+                if z1 != z2 {
+                    return Some(false);
+                }
+                self.equal(state, x, y)
+            }
+            (Type::Tuple(xs), Type::Tuple(ys)) | (Type::Union(xs), Type::Union(ys)) => {
+                if xs.len() != ys.len() {
+                    return Some(false);
+                }
+                self.all(state, xs.iter().zip(ys.iter()))
+            }
+            (Type::Module(m1), Type::Module(m2)) => Some(m1.source == m2.source),
+            (x, y) => Some(x == y),
+        }
+    }
+
+    /// `row` with the fields its tail is bound to, through rows and
+    /// recursive types' unrollings (each merged as `flat_row` merges a
+    /// row), to a tail that is free or closed; `None` for one bound to
+    /// anything else.
+    fn flat(&mut self, state: &mut InferState, mut row: RowType) -> Option<RowType> {
+        for _ in 0..256 {
+            let RowTail::Open(TVarName::Flex(v)) = row.tail.clone() else {
+                return Some(row);
+            };
+            let mut rest = state.zonk_head(&Type::Var(TVarName::Flex(v)));
+            for _ in 0..64 {
+                match rest {
+                    Type::Named(id, args) if !state.is_nominal_type(id) => {
+                        rest = state.unroll_named_literal(id, &args)?;
+                    }
+                    other => {
+                        rest = other;
+                        break;
+                    }
+                }
+            }
+            match rest {
+                Type::Row(rest) => {
+                    let mut props = (*row.props).clone();
+                    for (k, e) in rest.props.iter() {
+                        props.entry(k.clone()).or_insert_with(|| e.clone());
+                    }
+                    row = RowType {
+                        props: props.into(),
+                        tail: rest.tail.clone(),
+                    };
+                }
+                Type::Var(TVarName::Flex(w)) if w != v => {
+                    row.tail = RowTail::Open(TVarName::Flex(w));
+                    let root = state.var_table.find_if_present(w).unwrap_or(w);
+                    if state.var_table.bound(root).is_none() {
+                        return Some(row);
+                    }
+                }
+                Type::Var(_) => return Some(row),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn all<'t>(
+        &mut self,
+        state: &mut InferState,
+        pairs: impl Iterator<Item = (&'t Type, &'t Type)>,
+    ) -> Option<bool> {
+        for (x, y) in pairs {
+            if !self.equal(state, x, y)? {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 }
 

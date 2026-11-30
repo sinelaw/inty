@@ -633,10 +633,25 @@ pub enum RowTail {
 /// (each binding read out of the substitution, each unification's rows),
 /// and a record with many fields (an object's methods) was copied whole
 /// each time.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Props(std::sync::Arc<BTreeMap<PropName, FieldEntry>>);
 
+/// No fields: the one empty map (`intern_props`), as every other map is
+/// shared with an equal one.
+impl Default for Props {
+    fn default() -> Self {
+        Props(intern_props(BTreeMap::new()))
+    }
+}
+
 impl Props {
+    /// The map's identity: its address, shared by every copy of these
+    /// props (they are copied by reference) and by no other map while
+    /// one of them is alive.
+    pub fn identity(&self) -> usize {
+        std::sync::Arc::as_ptr(&self.0) as usize
+    }
+
     pub fn new() -> Self {
         Props::default()
     }
@@ -654,9 +669,24 @@ impl std::ops::Deref for Props {
     }
 }
 
-impl std::ops::DerefMut for Props {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        std::sync::Arc::make_mut(&mut self.0)
+impl Props {
+    /// Change the fields with `f`, then share the result with an equal
+    /// map if there is one (`intern_props`). The only way to change a
+    /// map: one changed in place would be left out of the sharing, and
+    /// so would every row whose fields hold it.
+    /// The map, to change and make props of again (`Props::from`, which
+    /// shares it with an equal one): this is left empty.
+    pub fn take_map(&mut self) -> BTreeMap<PropName, FieldEntry> {
+        let map = std::mem::take(&mut self.0);
+        std::sync::Arc::try_unwrap(map).unwrap_or_else(|shared| (*shared).clone())
+    }
+
+    pub fn edit<R>(&mut self, f: impl FnOnce(&mut BTreeMap<PropName, FieldEntry>) -> R) -> R {
+        let mut map = std::mem::take(&mut self.0);
+        let result = f(std::sync::Arc::make_mut(&mut map));
+        let map = std::sync::Arc::try_unwrap(map).unwrap_or_else(|shared| (*shared).clone());
+        self.0 = intern_props(map);
+        result
     }
 }
 
@@ -668,13 +698,224 @@ impl std::fmt::Debug for Props {
 
 impl From<BTreeMap<PropName, FieldEntry>> for Props {
     fn from(map: BTreeMap<PropName, FieldEntry>) -> Self {
-        Props(std::sync::Arc::new(map))
+        Props(intern_props(map))
     }
 }
 
 impl FromIterator<(PropName, FieldEntry)> for Props {
     fn from_iter<I: IntoIterator<Item = (PropName, FieldEntry)>>(iter: I) -> Self {
-        Props(std::sync::Arc::new(iter.into_iter().collect()))
+        Props::from(iter.into_iter().collect::<BTreeMap<_, _>>())
+    }
+}
+
+type PropMap = BTreeMap<PropName, FieldEntry>;
+
+/// The interned maps by hash, and how many were made (`INTERNED_PROPS`).
+type InternedProps = (
+    crate::fxhash::HashMap<u64, Vec<std::sync::Weak<PropMap>>>,
+    usize,
+);
+
+thread_local! {
+    /// Every field map made, by a hash of its contents (`hash_props`),
+    /// weakly: a map equal to one already alive is that one
+    /// (hash-consing). Two rows with the same fields then share one
+    /// map, which unifying them, or anything that compares rows, finds
+    /// at once (`Props::identity`): fresh's web client compared 89,471
+    /// pairs of closed rows equal field by field but held apart.
+    static INTERNED_PROPS: std::cell::RefCell<InternedProps> =
+        std::cell::RefCell::new(Default::default());
+}
+
+/// `map`, shared with an equal one already made if there is one
+/// (`INTERNED_PROPS`). An equal map is found by its hash and checked
+/// equal in full: one changed in place since (`DerefMut`, when nothing
+/// else held it) or a hash shared by chance is only not found.
+fn intern_props(map: PropMap) -> std::sync::Arc<PropMap> {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    map.len().hash(&mut h);
+    for (k, e) in &map {
+        k.hash(&mut h);
+        hash_presence(&e.presence, &mut h);
+        hash_presence(&e.writable, &mut h);
+        hash_presence(&e.own, &mut h);
+        hash_type(&e.ty, &mut h);
+    }
+    let key = h.finish();
+    INTERNED_PROPS.with(|table| {
+        let mut table = table.borrow_mut();
+        let (maps, made) = &mut *table;
+        let bucket = maps.entry(key).or_default();
+        for weak in bucket.iter() {
+            if let Some(found) = weak.upgrade() {
+                if same_map(&found, &map) {
+                    return found;
+                }
+            }
+        }
+        if bucket.len() >= 4 {
+            bucket.retain(|w| w.strong_count() > 0);
+        }
+        let made_now = std::sync::Arc::new(map);
+        bucket.push(std::sync::Arc::downgrade(&made_now));
+        // Now and then, the entries of maps no longer alive go.
+        *made += 1;
+        if *made % (1 << 16) == 0 {
+            maps.retain(|_, b| {
+                b.retain(|w| w.strong_count() > 0);
+                !b.is_empty()
+            });
+        }
+        made_now
+    })
+}
+
+/// Whether two field maps are the same in everything they hold: equal
+/// as types (`==`), and in what equality leaves out, which sharing one
+/// map for both would lose (a parameter's name, for keyword arguments;
+/// a namespace's export schemes' constraints' origins).
+fn same_map(a: &PropMap, b: &PropMap) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|((k1, e1), (k2, e2))| {
+            k1 == k2
+                && e1.presence == e2.presence
+                && e1.writable == e2.writable
+                && e1.own == e2.own
+                && same_type(&e1.ty, &e2.ty)
+        })
+}
+
+/// [`same_map`] for a type.
+fn same_type(a: &Type, b: &Type) -> bool {
+    match (a, b) {
+        (Type::Row(r1), Type::Row(r2)) => {
+            (r1.props.identity() == r2.props.identity() || same_map(&r1.props, &r2.props))
+                && match (&r1.tail, &r2.tail) {
+                    (RowTail::Recursive(i, xs), RowTail::Recursive(j, ys)) => {
+                        i == j
+                            && xs.len() == ys.len()
+                            && xs.iter().zip(ys).all(|(x, y)| same_type(x, y))
+                    }
+                    (t1, t2) => t1 == t2,
+                }
+        }
+        (
+            Type::Func {
+                this_type: t1,
+                params: p1,
+                ret: r1,
+            },
+            Type::Func {
+                this_type: t2,
+                params: p2,
+                ret: r2,
+            },
+        ) => {
+            match (t1, t2) {
+                (Some(t1), Some(t2)) => {
+                    if !same_type(t1, t2) {
+                        return false;
+                    }
+                }
+                (None, None) => {}
+                _ => return false,
+            }
+            p1.len() == p2.len()
+                && p1.iter().zip(p2).all(|(x, y)| {
+                    x.name == y.name && x.presence == y.presence && same_type(&x.ty, &y.ty)
+                })
+                && same_type(r1, r2)
+        }
+        (Type::Array(x), Type::Array(y))
+        | (Type::Promise(x), Type::Promise(y))
+        | (Type::Map(x), Type::Map(y)) => same_type(x, y),
+        (Type::Maybe(z1, x), Type::Maybe(z2, y)) => z1 == z2 && same_type(x, y),
+        (Type::Tuple(xs), Type::Tuple(ys)) | (Type::Union(xs), Type::Union(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same_type(x, y))
+        }
+        (Type::Named(i, xs), Type::Named(j, ys)) => {
+            i == j && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same_type(x, y))
+        }
+        (Type::Module(m1), Type::Module(m2)) => {
+            m1.source == m2.source && std::sync::Arc::ptr_eq(&m1.exports, &m2.exports)
+        }
+        (x, y) => x == y,
+    }
+}
+
+fn hash_presence(p: &Presence, h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    match p {
+        Presence::Pre => 0u8.hash(h),
+        Presence::Abs => 1u8.hash(h),
+        Presence::Var(v) => {
+            2u8.hash(h);
+            v.hash(h)
+        }
+    }
+}
+
+/// A hash of `t` consistent with its equality where it matters for
+/// interning: a row by its field map's identity (interned, an equal map
+/// is the same one) and its tail. (Equal types hashed apart are only
+/// not shared.)
+fn hash_type(t: &Type, h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    std::mem::discriminant(t).hash(h);
+    match t {
+        Type::Var(v) => v.hash(h),
+        Type::Row(r) => {
+            r.props.identity().hash(h);
+            match &r.tail {
+                RowTail::Closed => 0u8.hash(h),
+                RowTail::Open(v) => {
+                    1u8.hash(h);
+                    v.hash(h)
+                }
+                RowTail::Recursive(id, args) => {
+                    2u8.hash(h);
+                    id.hash(h);
+                    for a in args {
+                        hash_type(a, h);
+                    }
+                }
+            }
+        }
+        Type::Func {
+            this_type,
+            params,
+            ret,
+        } => {
+            if let Some(t) = this_type {
+                hash_type(t, h);
+            }
+            params.len().hash(h);
+            for p in params {
+                p.name.hash(h);
+                hash_presence(&p.presence, h);
+                hash_type(&p.ty, h);
+            }
+            hash_type(ret, h);
+        }
+        Type::Array(t) | Type::Promise(t) | Type::Map(t) | Type::Maybe(_, t) => hash_type(t, h),
+        Type::Tuple(ts) | Type::Union(ts) => {
+            ts.len().hash(h);
+            for t in ts {
+                hash_type(t, h);
+            }
+        }
+        Type::Named(id, args) => {
+            id.hash(h);
+            for a in args {
+                hash_type(a, h);
+            }
+        }
+        Type::Literal(LitValue::String(s)) => s.hash(h),
+        Type::Literal(LitValue::Number(n)) => n.to_bits().hash(h),
+        Type::Literal(LitValue::Bool(b)) => b.hash(h),
+        Type::Module(m) => m.source.hash(h),
+        _ => {}
     }
 }
 
