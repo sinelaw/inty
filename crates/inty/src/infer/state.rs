@@ -3384,32 +3384,27 @@ impl InferState {
             // (`reach`: a flattened copy can be far larger), found once:
             // the substitution doesn't change while constraints are taken.
             let reaches = self.pending_constraint_reaches();
-            let mut remaining: Vec<(PendingConstraint, crate::types::subst::Reach)> =
+            let mut remaining: Vec<(PendingConstraint, std::sync::Arc<Vec<_>>)> =
                 std::mem::take(&mut self.pending_constraints)
                     .into_iter()
-                    .zip(reaches.iter())
-                    .map(|(c, rs)| {
-                        let mut r = crate::types::subst::Reach::default();
-                        for t in rs.iter() {
-                            r.vars.extend(t.vars.iter().cloned());
-                            r.pvars.extend(t.pvars.iter().cloned());
-                        }
-                        (c, r)
-                    })
+                    .zip(reaches.iter().cloned())
                     .collect();
-            // (Each variable by its class's root, as the type's are named
-            // by `deep_reach`: the substitution's chains may end at
-            // another member of the class.)
-            for (_, r) in remaining.iter_mut() {
-                r.vars = r.vars.iter().map(|v| self.root_name(v)).collect();
-            }
+            drop(reaches);
             loop {
                 let mut rest = Vec::new();
                 let mut took = false;
                 for (constraint, reach) in remaining {
                     // Whether it mentions a generalised variable, found
-                    // without building its flattened types.
-                    if reach.vars.iter().any(|v| gen_var_set.contains(v)) {
+                    // without building its flattened types. (Each variable
+                    // by its class's root, as the type's are named by
+                    // `deep_reach`: the substitution's chains may end at
+                    // another member of the class.)
+                    let mentions = |state: &Self, gen: &crate::fxhash::HashSet<TVarName>| {
+                        reach.iter().any(|r: &crate::types::subst::Reach| {
+                            r.vars.iter().any(|v| gen.contains(&state.root_name(v)))
+                        })
+                    };
+                    if mentions(self, &gen_var_set) {
                         // As the substitution has it, as the type is: what a
                         // row's bound tail (a `Spread`'s rows) reaches is
                         // quantified through it (`reach`) and copied with it.
@@ -3421,7 +3416,13 @@ impl InferState {
                         // Where the requirement is written, for a failure of
                         // one of its instances at a call.
                         pred.origin.get_or_insert(constraint.span);
-                        for v in reach.vars {
+                        let vars: Vec<TVarName> = reach
+                            .iter()
+                            .flat_map(|r| r.vars.iter().map(|v| self.root_name(v)))
+                            .collect();
+                        let pvars: Vec<crate::types::PVarName> =
+                            reach.iter().flat_map(|r| r.pvars.iter().cloned()).collect();
+                        for v in vars {
                             if v.is_flex()
                                 && self.zonk_head(&Type::Var(v.clone())) == Type::Var(v.clone())
                                 && !fixed.var(self, &v)
@@ -3430,7 +3431,7 @@ impl InferState {
                                 gen_vars.push(v);
                             }
                         }
-                        for p in reach.pvars {
+                        for p in pvars {
                             if p.is_flex()
                                 && !fixed.pvar(self, &p)
                                 && gen_pvar_set.insert(p.clone())
@@ -3545,9 +3546,14 @@ impl InferState {
             #[cfg(debug_assertions)]
             self.debug_check_generalisation(env, &gen_vars);
 
+            // (Equal ones by a key that equal ones share, compared only
+            // within it: a scheme may take hundreds.)
             let mut tidy: Vec<TypePred> = Vec::new();
+            let mut by_key: HashMap<u64, Vec<usize>> = HashMap::default();
             for p in scheme_preds {
-                if !tidy.contains(&p) {
+                let same = by_key.entry(shallow_key(&p)).or_default();
+                if !same.iter().any(|&i| tidy[i] == p) {
+                    same.push(tidy.len());
                     tidy.push(p);
                 }
             }
@@ -4549,6 +4555,28 @@ impl InferState {
 /// which variables are fixed (`fixed`): the reaches of its types that are
 /// fixed once those it depends on are. A generalisation keeps them fixed
 /// with what determines them.
+/// A hash of what `TypePred`'s equality compares, shallowly: its class
+/// and each type's variant, with a variable's name or a named type's id.
+/// Equal predicates have equal keys.
+fn shallow_key(p: &TypePred) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    std::mem::discriminant(&p.class).hash(&mut h);
+    p.types.len().hash(&mut h);
+    for t in &p.types {
+        std::mem::discriminant(t).hash(&mut h);
+        match t {
+            Type::Var(v) => v.hash(&mut h),
+            Type::Named(id, args) => {
+                id.hash(&mut h);
+                args.len().hash(&mut h);
+            }
+            _ => {}
+        }
+    }
+    h.finish()
+}
+
 pub(in crate::infer) fn fd_determined(
     class: ClassName,
     types: &[crate::types::subst::Reach],
