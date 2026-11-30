@@ -655,6 +655,14 @@ impl InferState {
                 for i in 0..n {
                     match (params1.get(i), params2.get(i)) {
                         (Some(p1), Some(p2)) => {
+                            // Parameters named differently are compatible
+                            // (a name is call-resolution metadata, not
+                            // part of the type), but not the same: a
+                            // binding linked to the other would lose the
+                            // names a keyword argument is looked up by.
+                            if p1.name != p2.name {
+                                self.note_inexact();
+                            }
                             self.unify_presence(span, &p1.presence, &p2.presence)
                                 .map_err(arity)?;
                             self.unify(span, &p1.ty, &p2.ty)?;
@@ -2205,9 +2213,16 @@ impl EqualCheck {
                     return Some(false);
                 }
                 for (e1, e2) in r1.props.values().zip(r2.props.values()) {
-                    let p1 = state.main_subst.resolve_presence(&e1.presence);
-                    let p2 = state.main_subst.resolve_presence(&e2.presence);
-                    if p1 != p2 || !self.equal(state, &e1.ty, &e2.ty)? {
+                    // (Each of a field's presences: whether it is there,
+                    // takes stores, is the object's own.)
+                    for (p1, p2) in e1.presences().into_iter().zip(e2.presences()) {
+                        if state.main_subst.resolve_presence(p1)
+                            != state.main_subst.resolve_presence(p2)
+                        {
+                            return Some(false);
+                        }
+                    }
+                    if !self.equal(state, &e1.ty, &e2.ty)? {
                         return Some(false);
                     }
                 }
@@ -2240,7 +2255,9 @@ impl EqualCheck {
                 for (p1, p2) in ps1.iter().zip(ps2.iter()) {
                     let q1 = state.main_subst.resolve_presence(&p1.presence);
                     let q2 = state.main_subst.resolve_presence(&p2.presence);
-                    if q1 != q2 || !self.equal(state, &p1.ty, &p2.ty)? {
+                    // (A parameter's name too: what a keyword argument
+                    // is looked up by, which a link keeps only one of.)
+                    if q1 != q2 || p1.name != p2.name || !self.equal(state, &p1.ty, &p2.ty)? {
                         return Some(false);
                     }
                 }
