@@ -2240,6 +2240,7 @@ impl InferState {
                 continue;
             };
             let body = self.complete_class_args(&self.named_types[&id].body);
+            self.named_changed(id);
             if let Some(def) = self.named_types.get_mut(&id) {
                 def.body = body.clone();
             }
@@ -2623,6 +2624,7 @@ impl InferState {
         // a method of `Pane`) are its one instance there: its parameters.
         if !brand_vars.is_empty() {
             self.class_params.insert(id, brand_vars.clone());
+            self.named_changed(id);
             // Where the class was written without them (its provisional
             // type), they are what it stands for: as fixed as what
             // reached it (its level, lowered by anything shallower that

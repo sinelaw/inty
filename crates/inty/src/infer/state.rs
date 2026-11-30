@@ -627,6 +627,14 @@ pub struct InferState {
     /// Pairs exact as far as the outermost unification is: linked when
     /// it ends exact (as every pair was before pairs were told apart).
     pub(in crate::infer) links_if_all_exact: Vec<(TVarId, TVarId)>,
+    /// Each named type's version: moved when its body or its class's
+    /// parameters change (`named_changed`), so a walk that went through
+    /// it knows (`importer_reach`).
+    pub(in crate::infer) named_versions: HashMap<TypeId, u64>,
+    /// What [`Self::importer_reachable_vars`] found last, kept to be
+    /// extended at the next module's end rather than found afresh from
+    /// every module imported so far (see [`ImporterReach`]).
+    pub(in crate::infer) importer_reach: Option<ImporterReach>,
     /// A row's fields less some labels (`row_remainder`), by the row's
     /// field map (its identity: the map is kept alive alongside) and the
     /// labels: what an open row's tail takes when it meets a large row
@@ -664,6 +672,28 @@ pub(in crate::infer) enum UnfoldAssumption {
     /// node: met again, by whatever type it has been bound to since (a
     /// row extended with fresh tails), it is the same goal.
     VarNamed(TVarId, TypeId, Vec<Type>),
+}
+
+/// The walks of [`InferState::importer_reachable_vars`], kept between
+/// module ends: the roots' (each module's bindings, and escaped locals),
+/// the bodies' without parameters, and each body's with parameters (less
+/// them). The substitution only adds bindings between two module ends
+/// (`writes_since`: none replaced or undone below `stamp`), so what was
+/// reached still is, and a variable reached free since bound is walked
+/// through then (`InferState::advance_reach`).
+#[derive(Default)]
+pub(in crate::infer) struct ImporterReach {
+    stamp: Option<crate::types::subst::SubstStamp>,
+    roots: crate::types::subst::Reach,
+    roots_walk: crate::types::subst::ReachWalk,
+    bodies: crate::types::subst::Reach,
+    bodies_walk: crate::types::subst::ReachWalk,
+    with_params: HashMap<TypeId, (crate::types::subst::Reach, crate::types::subst::ReachWalk)>,
+    root_vars: crate::fxhash::HashSet<TVarName>,
+    escaped: crate::fxhash::HashSet<crate::ast::resolve::BindingId>,
+    /// The named types gone through (bodies) or asked of (class
+    /// parameters), at the version they were then.
+    named: HashMap<TypeId, u64>,
 }
 
 /// A pair of bound variables being unified (`InferState::pair_frames`).
@@ -896,6 +926,8 @@ impl InferState {
             pair_frame_index: HashMap::default(),
             pair_status: HashMap::default(),
             links_if_all_exact: Vec::new(),
+            named_versions: HashMap::default(),
+            importer_reach: None,
             row_remainders: HashMap::default(),
             assigned_values: HashMap::default(),
         }
@@ -2633,7 +2665,9 @@ impl InferState {
     /// Register a named type definition.
     pub fn register_named_type(&mut self, def: TypeDef) {
         let id = def.id;
-        self.named_types.insert(id, def);
+        if self.named_types.insert(id, def).is_some() {
+            self.named_changed(id);
+        }
         // Its body's variables are at its level (a redefined type keeps
         // its own; one defined afresh gets the current level).
         self.lower_named_body(id, None);
@@ -3505,8 +3539,196 @@ impl InferState {
         env: &crate::infer::TypeEnv,
     ) -> crate::fxhash::HashSet<TVarName> {
         self.note_imported_roots(env);
-        let roots = self.imported_roots.clone();
-        self.vars_reached_from(&roots)
+        let found = self.importer_reach();
+        #[cfg(debug_assertions)]
+        {
+            let roots = self.imported_roots.clone();
+            let afresh = self.vars_reached_from(&roots);
+            debug_assert!(
+                found == afresh,
+                "the importers' reach, extended, differs from it found afresh: \
+                 {} only extended, {} only afresh",
+                found.difference(&afresh).count(),
+                afresh.difference(&found).count()
+            );
+        }
+        found
+    }
+
+    /// [`Self::vars_reached_from`] the roots of every module imported so
+    /// far, extended from what it found at the last module's end
+    /// ([`ImporterReach`]): rather than walking every earlier module's
+    /// bindings again at each module's end (quadratic in modules), the
+    /// walks go on from the substitution's writes since. Found afresh
+    /// when a binding was replaced or undone below the last point, or a
+    /// named type gone through changed.
+    fn importer_reach(&mut self) -> crate::fxhash::HashSet<TVarName> {
+        use crate::types::subst::SubstWrite;
+        let mut cache = self.importer_reach.take().unwrap_or_default();
+        // Still valid: nothing taken back since, no named type changed.
+        let valid = cache.stamp.is_some_and(|stamp| {
+            self.main_subst.writes_since(stamp).is_some_and(|writes| {
+                !writes
+                    .iter()
+                    .any(|w| matches!(w, SubstWrite::Rebound(_) | SubstWrite::PresenceRebound(_)))
+            })
+        }) && cache
+            .named
+            .iter()
+            .all(|(id, v)| self.named_versions.get(id).copied().unwrap_or(0) == *v);
+        if !valid {
+            cache = ImporterReach::default();
+        } else if let Some(stamp) = cache.stamp {
+            // What was reached free and has been bound since: walked
+            // through now.
+            let writes: Vec<SubstWrite> = self.main_subst.writes_since(stamp).unwrap_or_default();
+            let mut bound: Vec<TVarName> = Vec::new();
+            let mut pbound: Vec<crate::types::PVarName> = Vec::new();
+            for w in writes {
+                match w {
+                    SubstWrite::Bound(v) => bound.push(v.clone()),
+                    SubstWrite::PresenceBound(p) => pbound.push(p.clone()),
+                    _ => {}
+                }
+            }
+            let root_vars = &cache.root_vars;
+            self.advance_reach(
+                &mut cache.roots,
+                &mut cache.roots_walk,
+                &bound,
+                &pbound,
+                root_vars,
+            );
+            let none = crate::fxhash::HashSet::default();
+            self.advance_reach(
+                &mut cache.bodies,
+                &mut cache.bodies_walk,
+                &bound,
+                &pbound,
+                &none,
+            );
+            for (reach, walk) in cache.with_params.values_mut() {
+                self.advance_reach(reach, walk, &bound, &pbound, &none);
+            }
+        }
+        // New roots: each module's bindings since, and escaped locals.
+        let mut new_roots: Vec<TVarName> = Vec::new();
+        for id in &self.escaped_locals {
+            if cache.escaped.insert(*id) {
+                if let Some(scheme) = self.local_types.get(id) {
+                    new_roots.extend(scheme.free_vars());
+                    self.main_subst.reach_in(
+                        &scheme.body.ty,
+                        &mut cache.roots,
+                        &mut cache.roots_walk,
+                    );
+                }
+            }
+        }
+        new_roots.extend(
+            self.imported_roots
+                .vars
+                .iter()
+                .filter(|v| !cache.root_vars.contains(*v))
+                .cloned(),
+        );
+        for v in new_roots {
+            cache.root_vars.insert(v.clone());
+            cache.roots.vars.insert(v.clone());
+            self.main_subst
+                .reach_in(&Type::Var(v), &mut cache.roots, &mut cache.roots_walk);
+        }
+        // The named types reached, as `vars_reached_from` goes through
+        // them.
+        let mut named: Vec<TypeId> = self.imported_roots.named.iter().copied().collect();
+        named.extend(cache.roots.named.iter().copied());
+        loop {
+            named.extend(cache.bodies.named.iter().copied());
+            for (reach, _) in cache.with_params.values() {
+                named.extend(reach.named.iter().copied());
+            }
+            named.retain(|id| !cache.with_params.contains_key(id) && !cache.named.contains_key(id));
+            named.sort_unstable();
+            named.dedup();
+            if named.is_empty() {
+                break;
+            }
+            for id in std::mem::take(&mut named) {
+                let version = self.named_versions.get(&id).copied().unwrap_or(0);
+                cache.named.insert(id, version);
+                let Some(def) = self.named_types.get(&id) else {
+                    continue;
+                };
+                if def.params.is_empty() {
+                    self.main_subst
+                        .reach_in(&def.body, &mut cache.bodies, &mut cache.bodies_walk);
+                } else {
+                    let mut reach = crate::types::subst::Reach::default();
+                    let mut walk = crate::types::subst::ReachWalk::default();
+                    self.main_subst.reach_in(&def.body, &mut reach, &mut walk);
+                    cache.with_params.insert(id, (reach, walk));
+                }
+            }
+        }
+        // The classes the roots reach, at their parameters (asked of now:
+        // their versions kept).
+        for id in cache.roots.named.iter() {
+            cache
+                .named
+                .entry(*id)
+                .or_insert_with(|| self.named_versions.get(id).copied().unwrap_or(0));
+        }
+        let mut found: crate::fxhash::HashSet<TVarName> = crate::fxhash::HashSet::default();
+        for id in &cache.roots.named {
+            if let Some(params) = self.class_params.get(id) {
+                found.extend(params.iter().cloned());
+            }
+        }
+        for (id, (reach, _)) in &cache.with_params {
+            let Some(def) = self.named_types.get(id) else {
+                continue;
+            };
+            let params: crate::fxhash::HashSet<TVarName> =
+                def.params.iter().map(|p| self.root_name(p)).collect();
+            found.extend(
+                reach
+                    .vars
+                    .iter()
+                    .filter(|v| !params.contains(&self.root_name(v)))
+                    .cloned(),
+            );
+        }
+        found.extend(cache.roots.vars.iter().cloned());
+        found.extend(cache.bodies.vars.iter().cloned());
+        cache.stamp = Some(self.main_subst.stamp());
+        self.importer_reach = Some(cache);
+        self.fd_closure(found)
+    }
+
+    /// `reach`'s variables bound since (`bound`, `pbound`, in the order
+    /// they were): walked through, as a walk from scratch would; one of
+    /// `keep` (a root, counted whether bound or not) stays.
+    fn advance_reach(
+        &self,
+        reach: &mut crate::types::subst::Reach,
+        walk: &mut crate::types::subst::ReachWalk,
+        bound: &[TVarName],
+        pbound: &[crate::types::PVarName],
+        keep: &crate::fxhash::HashSet<TVarName>,
+    ) {
+        for v in bound {
+            if reach.vars.contains(v) {
+                if !keep.contains(v) {
+                    reach.vars.remove(v);
+                }
+                self.main_subst.reach_in(&Type::Var(v.clone()), reach, walk);
+            }
+        }
+        for p in pbound {
+            if reach.pvars.remove(p) {
+                self.main_subst.reach_presence_var(p, reach);
+            }
+        }
     }
 
     /// Count `env`'s bindings among those of the modules imported so far
@@ -3592,6 +3814,15 @@ impl InferState {
             }
         }
         found.extend(reach.vars);
+        self.fd_closure(found)
+    }
+
+    /// `found` with what the pending constraints' functional dependencies
+    /// determine from it (`fd_determined`), to a fixed point.
+    fn fd_closure(
+        &mut self,
+        mut found: crate::fxhash::HashSet<TVarName>,
+    ) -> crate::fxhash::HashSet<TVarName> {
         let reaches = self.pending_constraint_reaches();
         loop {
             let mut changed = false;
@@ -3606,6 +3837,12 @@ impl InferState {
                 return found;
             }
         }
+    }
+
+    /// A named type's body, or its class's parameters, changed: what went
+    /// through it is found again (`named_versions`).
+    pub(in crate::infer) fn named_changed(&mut self, id: TypeId) {
+        *self.named_versions.entry(id).or_insert(0) += 1;
     }
 
     /// What each pending constraint's types reach through the

@@ -698,6 +698,7 @@ impl InferState {
                     def.body = Type::Error;
                 }
                 for id in ids.into_iter().flatten() {
+                    self.named_changed(id);
                     if let Some(named) = self.named_types.get_mut(&id) {
                         named.body = Type::Error;
                     }
