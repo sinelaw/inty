@@ -3609,17 +3609,25 @@ impl InferState {
     fn importer_reach(&mut self) -> crate::fxhash::HashSet<TVarName> {
         use crate::types::subst::SubstWrite;
         let mut cache = self.importer_reach.take().unwrap_or_default();
-        // Still valid: nothing taken back since, no named type changed.
-        let valid = cache.stamp.is_some_and(|stamp| {
-            self.main_subst.writes_since(stamp).is_some_and(|writes| {
-                !writes
-                    .iter()
-                    .any(|w| matches!(w, SubstWrite::Rebound(_) | SubstWrite::PresenceRebound(_)))
+        // Still valid: nothing taken back since, no named type changed,
+        // and no escaped local then or now. (Those are remembered by
+        // `BindingId`, which is only the program's, and a local's scheme
+        // may be replaced after it escaped: what they reach is found
+        // afresh each time. At a module's end there are none: the
+        // importer's own are put back by then.)
+        let valid = cache.escaped.is_empty()
+            && self.escaped_locals.is_empty()
+            && cache.stamp.is_some_and(|stamp| {
+                self.main_subst.writes_since(stamp).is_some_and(|writes| {
+                    !writes.iter().any(|w| {
+                        matches!(w, SubstWrite::Rebound(_) | SubstWrite::PresenceRebound(_))
+                    })
+                })
             })
-        }) && cache
-            .named
-            .iter()
-            .all(|(id, v)| self.named_versions.get(id).copied().unwrap_or(0) == *v);
+            && cache
+                .named
+                .iter()
+                .all(|(id, v)| self.named_versions.get(id).copied().unwrap_or(0) == *v);
         if !valid {
             cache = ImporterReach::default();
         } else if let Some(stamp) = cache.stamp {
