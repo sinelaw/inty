@@ -98,6 +98,10 @@ pub struct PendingConstraint {
     /// Which constraint this is (copies share it), for remembering what
     /// its types reach ([`InferState::pending_constraint_reaches`]).
     id: u64,
+    /// The free root its head was last found waiting on, with the
+    /// generation of `InferState::waiting` it was found in
+    /// (`simplify_has_props`).
+    pub(crate) waits: std::cell::Cell<Option<(crate::types::TVarId, u64)>>,
 }
 
 impl PendingConstraint {
@@ -107,6 +111,7 @@ impl PendingConstraint {
             pred,
             span,
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            waits: std::cell::Cell::new(None),
         }
     }
 }
@@ -278,6 +283,11 @@ pub struct InferState {
     /// [`Self::pending_constraint_reaches`]), with what they were found
     /// for.
     constraint_reaches: std::cell::RefCell<Option<ConstraintReaches>>,
+    /// What the pending constraints' heads were found waiting on
+    /// (`PendingConstraint::waits`) is of this generation, found at this
+    /// mark of the union-find table: the next one if a restore went
+    /// below it since (`simplify_has_props`).
+    pub(crate) waiting: (u64, usize),
     /// Each named type's unrollings (see [`Self::unroll_named`]), by
     /// arguments: a type unrolled at the same arguments is the same type,
     /// so the same copy. Indexed by the type and its first argument's
@@ -878,6 +888,7 @@ impl InferState {
             recording_member_receiver: false,
             imported_roots: Default::default(),
             constraint_reaches: Default::default(),
+            waiting: (0, 0),
             unrolled: HashMap::default(),
             unrolled_log: Vec::new(),
             decl_types: HashMap::default(),

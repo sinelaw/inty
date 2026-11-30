@@ -115,6 +115,9 @@ pub struct VarTable {
     /// inference driver between top-level bindings (see plan § 9
     /// "memory" risk).
     trail: Vec<Undo>,
+    /// The shortest the trail has been since [`Self::watch_mark`] (a
+    /// restore below a mark undid what was found at it).
+    floor: usize,
     /// Each presence variable's level, by id: the level of the
     /// generalisation that may quantify it, as for a type variable's
     /// cell. (What a presence variable is bound to is in the
@@ -665,6 +668,7 @@ impl VarTable {
             target,
             self.trail.len()
         );
+        self.floor = self.floor.min(target);
         while self.trail.len() > target {
             match self.trail.pop().expect("trail not empty") {
                 Undo::Cell(id, prev) => self.cells[id as usize] = prev,
@@ -686,6 +690,32 @@ impl VarTable {
     /// reset between top-level definitions).
     pub fn commit_trail(&mut self) {
         self.trail.clear();
+        self.floor = 0;
+    }
+
+    /// A mark of what the table is now, for [`Self::restored_below`].
+    /// (One reader keeps one: taking a mark forgets the restores since
+    /// the last.)
+    pub fn watch_mark(&mut self) -> usize {
+        self.floor = self.trail.len();
+        self.floor
+    }
+
+    /// Whether a restore since the last [`Self::watch_mark`] went below
+    /// `mark`, undoing what was written before it. Otherwise every cell
+    /// changed since `mark` was written since, and is one a reader
+    /// finds changed (`is_free_root`): nothing undone brings back what
+    /// was before the mark.
+    pub fn restored_below(&self, mark: usize) -> bool {
+        self.floor < mark
+    }
+
+    /// Whether `id` is a root of a class, free.
+    pub fn is_free_root(&self, id: TVarId) -> bool {
+        matches!(
+            self.cells.get(id as usize),
+            Some(Resolution::Unbound { .. })
+        )
     }
 }
 

@@ -1041,13 +1041,37 @@ impl InferState {
     pub(crate) fn simplify_has_props(&mut self) -> Result<(), IntyError> {
         self.constraint_removals += 1;
         loop {
+            // A constraint whose head was found waiting on a free root
+            // still waits while that root is free: it changes only by
+            // being bound or joined to another class (which makes it no
+            // root). Unless a restore undid what the head's class was
+            // found to be (`restored_below`), and all are looked at again.
+            let (mut generation, mark) = self.waiting;
+            if self.var_table.restored_below(mark) {
+                generation += 1;
+            }
+            let waits = |c: &crate::infer::PendingConstraint| -> bool {
+                if let Some((root, g)) = c.waits.get() {
+                    if g == generation && self.var_table.is_free_root(root) {
+                        debug_assert!(self.is_deferred(&c.pred), "{:?} waits", c.pred);
+                        return true;
+                    }
+                }
+                match self.deferred_on(&c.pred) {
+                    Some(root) => {
+                        c.waits.set(root.map(|r| (r, generation)));
+                        true
+                    }
+                    None => false,
+                }
+            };
             let ready: Vec<usize> = (0..self.pending_constraints.len())
                 .filter(|&i| {
-                    let pred = &self.pending_constraints[i].pred;
+                    let c = &self.pending_constraints[i];
                     // (A `Plus` on a known type too: it is decided there,
                     // not carried in a scheme.)
                     matches!(
-                        pred.class,
+                        c.pred.class,
                         ClassName::HasProp
                             | ClassName::Indexable
                             | ClassName::Iterable
@@ -1055,9 +1079,10 @@ impl InferState {
                             | ClassName::Strip
                             | ClassName::Spread
                             | ClassName::Plus
-                    ) && !self.is_deferred(pred)
+                    ) && !waits(c)
                 })
                 .collect();
+            self.waiting = (generation, self.var_table.watch_mark());
             if ready.is_empty() {
                 return Ok(());
             }
@@ -1167,7 +1192,14 @@ impl InferState {
     /// container, a `HasProp`'s receiver, the type an `Inject` or a
     /// `Strip` relates to a sum, a `Plus`'s type) to be known.
     pub(crate) fn is_deferred(&self, pred: &TypePred) -> bool {
-        matches!(
+        self.deferred_on(pred).is_some()
+    }
+
+    /// [`Self::is_deferred`], with the free root of the union-find table
+    /// its head's class is (`None` for one the table doesn't have, or a
+    /// head bound to another variable).
+    pub(crate) fn deferred_on(&self, pred: &TypePred) -> Option<Option<crate::types::TVarId>> {
+        let deferred = matches!(
             pred.class,
             ClassName::Indexable
                 | ClassName::Iterable
@@ -1182,42 +1214,52 @@ impl InferState {
                 | ClassName::FieldWrite
                 | ClassName::IndexWrite
                 | ClassName::Testable
-        ) && pred.types.first().is_some_and(|c| {
-            // Only the head matters: follow the variable's bindings (a
-            // whole substitution, applied to each pending constraint at
-            // each call, was most of a large program's checking time),
-            // through the union-find table that mirrors the substitution
-            // (an array read a step: this runs for every pending
-            // constraint after every call, `simplify_has_props`).
-            let mut head = c;
-            for _ in 0..64 {
-                match head {
-                    Type::Var(TVarName::Flex(id)) => {
-                        match self.var_table.root_of(*id) {
-                            Some(root) => match self.var_table.bound(root) {
-                                Some(t) => head = t,
-                                None => return true,
-                            },
-                            // A variable the table never allocated: through
-                            // the substitution, below.
-                            None => break,
-                        }
+        );
+        if !deferred {
+            return None;
+        }
+        let c = pred.types.first()?;
+        let mut hops = 0;
+        // Only the head matters: follow the variable's bindings (a
+        // whole substitution, applied to each pending constraint at
+        // each call, was most of a large program's checking time),
+        // through the union-find table that mirrors the substitution
+        // (an array read a step: this runs for every pending
+        // constraint after every call, `simplify_has_props`).
+        let mut head = c;
+        for _ in 0..64 {
+            match head {
+                Type::Var(TVarName::Flex(id)) => {
+                    match self.var_table.root_of(*id) {
+                        Some(root) => match self.var_table.bound(root) {
+                            Some(t) => {
+                                head = t;
+                                hops += 1;
+                            }
+                            // (The root, only when the head's own: a
+                            // binding gone through may be replaced,
+                            // `rebind_var`, while the root stays free.)
+                            None => return Some((hops == 0).then_some(root)),
+                        },
+                        // A variable the table never allocated: through
+                        // the substitution, below.
+                        None => break,
                     }
-                    _ => return false,
                 }
+                _ => return None,
             }
-            let mut head = c;
-            for _ in 0..64 {
-                match head {
-                    Type::Var(v @ TVarName::Flex(_)) => match self.main_subst.get(v) {
-                        Some(t) => head = t,
-                        None => return true,
-                    },
-                    _ => return false,
-                }
+        }
+        let mut head = c;
+        for _ in 0..64 {
+            match head {
+                Type::Var(v @ TVarName::Flex(_)) => match self.main_subst.get(v) {
+                    Some(t) => head = t,
+                    None => return Some(None),
+                },
+                _ => return None,
             }
-            matches!(self.apply_subst(c), Type::Var(TVarName::Flex(_)))
-        })
+        }
+        matches!(self.apply_subst(c), Type::Var(TVarName::Flex(_))).then_some(None)
     }
 
     /// Resolve `HasProp(receiver, name, result)` for a known receiver:
