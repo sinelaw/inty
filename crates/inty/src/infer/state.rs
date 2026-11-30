@@ -611,6 +611,22 @@ pub struct InferState {
     /// Whether the outermost unification under way went through an arm
     /// that accepts two types that aren't equal (see `link_bound`).
     pub(in crate::infer) unify_inexact: bool,
+    /// How many times an arm accepting two types that aren't equal has
+    /// fired (`note_inexact`), ever: a pair whose comparison saw it move
+    /// isn't exact. (Never reset: a pair under way reads it at its end.)
+    pub(in crate::infer) inexact_events: u64,
+    /// The pairs of bound variables being unified, outermost first, each
+    /// with what deciding whether it is exact waits on (see
+    /// [`PairFrame`]).
+    pub(in crate::infer) pair_frames: Vec<PairFrame>,
+    /// Where each pair of [`Self::pair_frames`] is on it.
+    pub(in crate::infer) pair_frame_index: HashMap<(TVarId, TVarId), usize>,
+    /// What the outermost unification under way found of each pair it
+    /// finished (see [`PairStatus`]): what a pair met again is.
+    pub(in crate::infer) pair_status: HashMap<(TVarId, TVarId), PairStatus>,
+    /// Pairs exact as far as the outermost unification is: linked when
+    /// it ends exact (as every pair was before pairs were told apart).
+    pub(in crate::infer) links_if_all_exact: Vec<(TVarId, TVarId)>,
     /// The type of the value each plain `x = e` assigned, by where its
     /// `x` is: what narrowing knows about a binding written once
     /// (`resolve::Resolution::sole_write_at`) after that write.
@@ -638,6 +654,58 @@ pub(in crate::infer) enum UnfoldAssumption {
     /// node: met again, by whatever type it has been bound to since (a
     /// row extended with fresh tails), it is the same goal.
     VarNamed(TVarId, TypeId, Vec<Type>),
+}
+
+/// A pair of bound variables being unified (`InferState::pair_frames`).
+#[derive(Clone, Debug)]
+pub(in crate::infer) struct PairFrame {
+    pub(in crate::infer) pair: (TVarId, TVarId),
+    /// `inexact_events` when it began: moved by its end, it isn't exact.
+    pub(in crate::infer) mark: u64,
+    /// What its being exact assumes besides its own comparison.
+    pub(in crate::infer) waits: PairWait,
+    /// Pairs it encloses, exact if the assumptions they made about it
+    /// hold: decided with it.
+    pub(in crate::infer) deferred: Vec<(TVarId, TVarId)>,
+}
+
+/// What a pair's being exact assumes (`PairFrame::waits`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::infer) enum PairWait {
+    /// Nothing: its comparison alone decides.
+    Nothing,
+    /// The pair at this place of `pair_frames`, under way, which it was
+    /// taken to equal when met again (a cycle through it).
+    Frame(usize),
+    /// The whole outermost unification (an assumption about a named
+    /// type's unfolding, which isn't a pair of variables).
+    Everything,
+}
+
+impl PairWait {
+    /// Both assumptions: the outermost pair waited on, or everything.
+    pub(in crate::infer) fn and(self, other: PairWait) -> PairWait {
+        match (self, other) {
+            (PairWait::Everything, _) | (_, PairWait::Everything) => PairWait::Everything,
+            (PairWait::Frame(a), PairWait::Frame(b)) => PairWait::Frame(a.min(b)),
+            (PairWait::Frame(a), PairWait::Nothing) | (PairWait::Nothing, PairWait::Frame(a)) => {
+                PairWait::Frame(a)
+            }
+            (PairWait::Nothing, PairWait::Nothing) => PairWait::Nothing,
+        }
+    }
+}
+
+/// A finished pair, as the outermost unification found it
+/// (`InferState::pair_status`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::infer) enum PairStatus {
+    Exact,
+    Inexact,
+    /// Exact if the pair under way at this place is.
+    Waiting(usize),
+    /// Exact if the whole outermost unification is.
+    IfAllExact,
 }
 
 impl UnfoldAssumption {
@@ -813,6 +881,11 @@ impl InferState {
             unify_unfolded: HashMap::default(),
             unified_bound_pairs: Vec::new(),
             unify_inexact: false,
+            inexact_events: 0,
+            pair_frames: Vec::new(),
+            pair_frame_index: HashMap::default(),
+            pair_status: HashMap::default(),
+            links_if_all_exact: Vec::new(),
             assigned_values: HashMap::default(),
         }
     }
@@ -1485,7 +1558,13 @@ impl InferState {
         self.unify_bound_pairs.clear();
         self.unify_unfolded.clear();
         self.unified_bound_pairs.clear();
-        self.unify_inexact = false;
+        self.pair_status.clear();
+        self.links_if_all_exact.clear();
+        for frame in &mut self.pair_frames {
+            frame.deferred.clear();
+        }
+        // (An inexact arm before the attempt still made what encloses it
+        // inexact: `unify_inexact` and `inexact_events` stay.)
         // Post-restore probe (debug only): the var_table and
         // main_subst should still agree on every key that survives
         // the rollback. Spot-check a handful — full-table sweep
