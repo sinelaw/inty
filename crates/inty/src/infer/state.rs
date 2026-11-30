@@ -627,6 +627,16 @@ pub struct InferState {
     /// Pairs exact as far as the outermost unification is: linked when
     /// it ends exact (as every pair was before pairs were told apart).
     pub(in crate::infer) links_if_all_exact: Vec<(TVarId, TVarId)>,
+    /// A row's fields less some labels (`row_remainder`), by the row's
+    /// field map (its identity: the map is kept alive alongside) and the
+    /// labels: what an open row's tail takes when it meets a large row
+    /// (a class's instance) it lists a few fields of. The same remainder
+    /// is wanted at every such meeting (each `x.m()` of the class), and
+    /// copying hundreds of fields each time was most of their cost.
+    /// Only the two maps' contents decide it, and they don't change (a
+    /// field map is shared, copied on write): nothing invalidates it.
+    pub(in crate::infer) row_remainders:
+        HashMap<(usize, Vec<crate::types::PropName>), (crate::types::Props, crate::types::Props)>,
     /// The type of the value each plain `x = e` assigned, by where its
     /// `x` is: what narrowing knows about a binding written once
     /// (`resolve::Resolution::sole_write_at`) after that write.
@@ -886,6 +896,7 @@ impl InferState {
             pair_frame_index: HashMap::default(),
             pair_status: HashMap::default(),
             links_if_all_exact: Vec::new(),
+            row_remainders: HashMap::default(),
             assigned_values: HashMap::default(),
         }
     }

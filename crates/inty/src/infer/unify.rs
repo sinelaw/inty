@@ -1194,61 +1194,29 @@ impl InferState {
         //                     if r2 is open  -> the field flows into r2's
         //                     tail with its current presence.
         //   only on r2:       symmetric.
-        while let Some((prop, e1, e2)) = next_field() {
-            match (e1, e2) {
-                (Some(e1), Some(e2)) => {
-                    if self
-                        .unify_presence(span, &e1.presence, &e2.presence)
-                        .is_err()
-                    {
-                        return Err(self.field_presence_error(span, prop, r1, r2));
-                    }
-                    self.unify_path.push(prop.0.clone());
-                    // (Whether it is assigned or read only is the member's.)
-                    let unified = self
-                        .unify_field_flags(span, prop, e1, e2)
-                        .and_then(|()| self.unify(span, &e1.ty, &e2.ty));
-                    let unified = unified.map_err(|e| self.at_member(e, &e1.ty, &e2.ty));
-                    self.unify_path.pop();
-                    unified?;
-                }
-                (Some(e1), None) => match &r2.tail {
-                    RowTail::Closed => {
-                        // Field absent from r2 with no tail. To unify,
-                        // r1's presence must commit to Abs.
-                        if self
-                            .unify_presence(span, &e1.presence, &crate::types::Presence::Abs)
-                            .is_err()
-                        {
-                            return Err(TypeError::PropertyNotFound {
-                                prop: prop.0.clone(),
-                                obj_type: self.show(&Type::Row(r2.clone())),
-                                span,
-                            }
-                            .into());
-                        }
-                    }
-                    RowTail::Open(_) | RowTail::Recursive(_, _) => {
-                        // Handled by the tail-extension below.
-                    }
-                },
-                (None, Some(e2)) => match &r1.tail {
-                    RowTail::Closed => {
-                        if self
-                            .unify_presence(span, &e2.presence, &crate::types::Presence::Abs)
-                            .is_err()
-                        {
-                            return Err(TypeError::PropertyNotFound {
-                                prop: prop.0.clone(),
-                                obj_type: self.show(&Type::Row(r1.clone())),
-                                span,
-                            }
-                            .into());
-                        }
-                    }
-                    RowTail::Open(_) | RowTail::Recursive(_, _) => {}
-                },
-                (None, None) => unreachable!(),
+        // A field only one row lists needs work here only when the other
+        // row is closed (else that row's tail takes it, below). So when a
+        // row is open, the fields only the other lists need none: only
+        // the open row's own fields are visited, each looked up in the
+        // other, when they are far fewer (`{m: t | ρ}` against a class's
+        // instance, at each `x.m()`). The same fields, in the same order,
+        // as the merge of both.
+        let open1 = !matches!(r1.tail, RowTail::Closed);
+        let open2 = !matches!(r2.tail, RowTail::Closed);
+        let few = |a: &RowType, b: &RowType| a.props.len() * 4 < b.props.len();
+        let visit_r1 = open1 && few(r1, r2);
+        let visit_r2 = !visit_r1 && open2 && few(r2, r1);
+        if visit_r1 {
+            for (prop, e1) in r1.props.iter() {
+                self.unify_field_pair(span, r1, r2, prop, Some(e1), r2.props.get(prop))?;
+            }
+        } else if visit_r2 {
+            for (prop, e2) in r2.props.iter() {
+                self.unify_field_pair(span, r1, r2, prop, r1.props.get(prop), Some(e2))?;
+            }
+        } else {
+            while let Some((prop, e1, e2)) = next_field() {
+                self.unify_field_pair(span, r1, r2, prop, e1, e2)?;
             }
         }
 
@@ -1269,12 +1237,7 @@ impl InferState {
 
             (RowTail::Open(TVarName::Flex(id)), RowTail::Closed) => {
                 // Bind the row variable to an empty row
-                let extra_props: BTreeMap<PropName, FieldEntry> = r2
-                    .props
-                    .iter()
-                    .filter(|(k, _)| !r1.props.contains_key(*k))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
+                let extra_props = self.row_remainder(r2, r1);
 
                 if extra_props.is_empty() {
                     self.extend_subst(
@@ -1293,12 +1256,7 @@ impl InferState {
 
             (RowTail::Closed, RowTail::Open(TVarName::Flex(id))) => {
                 // Symmetric case
-                let extra_props: BTreeMap<PropName, FieldEntry> = r1
-                    .props
-                    .iter()
-                    .filter(|(k, _)| !r2.props.contains_key(*k))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
+                let extra_props = self.row_remainder(r1, r2);
 
                 if extra_props.is_empty() {
                     self.extend_subst(
@@ -1359,6 +1317,116 @@ impl InferState {
         }
     }
 
+    /// One field of [`Self::unify_flat_rows`]: `prop` as `r1` (`e1`) and
+    /// `r2` (`e2`) list it.
+    fn unify_field_pair(
+        &mut self,
+        span: Span,
+        r1: &RowType,
+        r2: &RowType,
+        prop: &PropName,
+        e1: Option<&FieldEntry>,
+        e2: Option<&FieldEntry>,
+    ) -> UnifyResult<()> {
+        match (e1, e2) {
+            (Some(e1), Some(e2)) => {
+                if self
+                    .unify_presence(span, &e1.presence, &e2.presence)
+                    .is_err()
+                {
+                    return Err(self.field_presence_error(span, prop, r1, r2));
+                }
+                self.unify_path.push(prop.0.clone());
+                // (Whether it is assigned or read only is the member's.)
+                let unified = self
+                    .unify_field_flags(span, prop, e1, e2)
+                    .and_then(|()| self.unify(span, &e1.ty, &e2.ty));
+                let unified = unified.map_err(|e| self.at_member(e, &e1.ty, &e2.ty));
+                self.unify_path.pop();
+                unified?;
+            }
+            (Some(e1), None) => match &r2.tail {
+                RowTail::Closed => {
+                    // Field absent from r2 with no tail. To unify,
+                    // r1's presence must commit to Abs.
+                    if self
+                        .unify_presence(span, &e1.presence, &crate::types::Presence::Abs)
+                        .is_err()
+                    {
+                        return Err(TypeError::PropertyNotFound {
+                            prop: prop.0.clone(),
+                            obj_type: self.show(&Type::Row(r2.clone())),
+                            span,
+                        }
+                        .into());
+                    }
+                }
+                RowTail::Open(_) | RowTail::Recursive(_, _) => {
+                    // Handled by the tail-extension below.
+                }
+            },
+            (None, Some(e2)) => match &r1.tail {
+                RowTail::Closed => {
+                    if self
+                        .unify_presence(span, &e2.presence, &crate::types::Presence::Abs)
+                        .is_err()
+                    {
+                        return Err(TypeError::PropertyNotFound {
+                            prop: prop.0.clone(),
+                            obj_type: self.show(&Type::Row(r1.clone())),
+                            span,
+                        }
+                        .into());
+                    }
+                }
+                RowTail::Open(_) | RowTail::Recursive(_, _) => {}
+            },
+            (None, None) => unreachable!(),
+        }
+        Ok(())
+    }
+
+    /// `big`'s fields less those `small` lists too: what `small`'s open
+    /// tail takes when the two meet. Shared, not copied: the whole map
+    /// when they have no label in common, else the remainder kept for
+    /// `big`'s map and those labels (`row_remainders`), as each `x.m()`
+    /// of a class meets its instance with the same few labels. (A small
+    /// `big` is copied, as cheap as the lookup.)
+    fn row_remainder(&mut self, big: &RowType, small: &RowType) -> crate::types::Props {
+        const SHARED_FROM: usize = 16;
+        let labels: Vec<PropName> = small
+            .props
+            .keys()
+            .filter(|k| big.props.contains_key(*k))
+            .cloned()
+            .collect();
+        if labels.is_empty() {
+            return big.props.clone();
+        }
+        let rest = || -> BTreeMap<PropName, FieldEntry> {
+            big.props
+                .iter()
+                .filter(|(k, _)| !small.props.contains_key(*k))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        if big.props.len() < SHARED_FROM {
+            return rest().into();
+        }
+        let key = (big.props.identity(), labels);
+        if let Some((_, rest)) = self.row_remainders.get(&key) {
+            return rest.clone();
+        }
+        // (Bounded: forgotten whole past a size, found again as needed.)
+        if self.row_remainders.len() >= 16_384 {
+            self.row_remainders.clear();
+        }
+        let made: crate::types::Props = rest().into();
+        self.row_remainders
+            .insert(key, (big.props.clone(), made.clone()));
+        made
+    }
+
     /// Whether `row`'s tail is a variable bound to a type (the row
     /// continues there).
     fn tail_is_bound(&mut self, row: &RowType) -> bool {
@@ -1405,19 +1473,8 @@ impl InferState {
         root2: TVarId,
     ) -> UnifyResult<()> {
         // Calculate extra properties for each side
-        let extra1: BTreeMap<PropName, FieldEntry> = r2
-            .props
-            .iter()
-            .filter(|(k, _)| !r1.props.contains_key(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-
-        let extra2: BTreeMap<PropName, FieldEntry> = r1
-            .props
-            .iter()
-            .filter(|(k, _)| !r2.props.contains_key(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
+        let extra1 = self.row_remainder(r2, r1);
+        let extra2 = self.row_remainder(r1, r2);
 
         // Fast path: when both rows have the same prop set
         // (extras both empty), the standard Rémy fresh-tail
