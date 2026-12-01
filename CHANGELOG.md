@@ -78,6 +78,8 @@
 - A polymorphic function annotation's type parameters are in scope in the
   annotations inside its body (`/** const ys: T[] */`), as the body's
   rigid types ("unknown type 'T'" before).
+- `--lib builtin:node` declares Node's global `process` (`argv`, `env`,
+  `exit`, `stdout`, `stderr`); `node:process` exports `env` too.
 
 ### Starlark, and Python lowerings
 
