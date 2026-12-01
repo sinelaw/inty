@@ -109,6 +109,39 @@ inty and Node.
    feature the generator never produces is proved about the model but
    never compared with inty or Node.
 
+### Progress
+
+- Done: the lowering panic is fixed and the corpus regenerated (5,749
+  programs). One program, a type that doubles at each call, is too big
+  for the model, which writes types out as trees; `too_big.txt` lists it.
+  Ten new disagreements went into `known.txt`, all the model being
+  stricter.
+- Done: `INTY_DIFF_SEED` takes hex, and a `fresh-seed` CI job runs
+  nightly.
+- Done: the 15 disagreements are triaged. Each now has a reason in
+  `known_divergence`, and both seeds pass:
+  - 8: a function that reads `this`, given a plain function type through
+    an object's field. This is an existing reason that the classifier
+    missed, because inty's error there doesn't mention `this` (`expected
+    '() => Undefined', found '() => a'`), a poor message in its own right.
+  - 3: **an inty bug.** A branch of exactly `null` makes an optional of
+    the other branch's type. Where that type is still a variable,
+    `Null | a` doesn't unify with `Null`, so inty rejects correct programs:
+    `function f(a) { const x = false ? a : null; /** const y: Null */
+    const y = x; return y; }`.
+  - 2: **a model weakness.** `[][0]` has a type variable nothing fixes.
+    The model leaves `Testable a` on it, and `a` injected into a function
+    type, which no type meets together, and accepts the program as it
+    does any constraint on a variable. Only the out-of-bounds fault keeps
+    this sound. Node runs on with `undefined`, and one of the two raises a
+    `TypeError`. A fix: reject a variable's constraints when no type meets
+    them all.
+  - 2: a truthiness test of a nullable or optional function. The model
+    can express it only as an `unwrap` and then a test of the function,
+    which `Testable` rejects. A fix: a `Testable` instance for an optional
+    of a function.
+- Left: report every blocker per program.
+
 ## Tier 1: lowering only
 
 No new typing rule or proof case. The theory these need is already in the

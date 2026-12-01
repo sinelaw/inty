@@ -2740,6 +2740,13 @@ fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features)
         if text.contains("a function that uses no `this`") {
             features.insert("this in a plain function type");
         }
+        if joins_nothing_with_variable(text) {
+            features.insert("nothing joined with a variable");
+        }
+        // (`TypeError::ConstraintNotSatisfied`, as `to_string` writes it.)
+        if text.contains("constraint not satisfied: Testable") {
+            features.insert("testable");
+        }
     }
     (typing, features)
 }
@@ -2824,6 +2831,30 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
         // detached, and the function may read `this` as `undefined`.
         (Typing::Reject, Typing::Type(_)) if features.contains("this in a plain function type") => {
             Some("a function annotated with a plain function type that reads `this`")
+        }
+        // An inty bug: a branch of exactly `null` or `undefined` makes an
+        // optional of the other branch's type, and where that is still a
+        // type variable, `Null | a` doesn't unify with `Null`. inty rejects
+        // programs the model rightly types.
+        (Typing::Reject, Typing::Type(_)) if features.contains("nothing joined with a variable") => {
+            Some("inty: `Null | a` from a branch of exactly `null`, which doesn't unify with `Null` (an inty bug)")
+        }
+        // A weakness of the model: `[][0]` has a type variable nothing
+        // fixes, and the model leaves constraints on it that no type meets
+        // together (`Testable a`, and `a` injected into a function type),
+        // which it accepts as it does any constraint on a variable. The
+        // read is a fault in the model; JavaScript reads `undefined` and
+        // goes on, perhaps to a `TypeError`.
+        (Typing::Reject, Typing::Type(_))
+            if features.contains("testable") && features.contains("empty array read") =>
+        {
+            Some("an empty array's element left with constraints no type meets (the model accepts)")
+        }
+        // The model can't take a truthiness test of a nullable or optional
+        // function: the generator writes it as an `unwrap`, then a test of
+        // the function, which `Testable` rejects.
+        (Typing::Type(_), Typing::Reject) if features.contains("maybe function tested") => {
+            Some("a truthiness test of a nullable or optional function")
         }
         // The model types a program that can't complete normally (it only
         // throws, or a function in it falls off its end only after a
@@ -2935,6 +2966,83 @@ fn joins_nothing(e: &Core, js: &str) -> bool {
             true,
             &|e, _, _| matches!(e, Cond(_, y, z) if matches!(**y, Null) != matches!(**z, Null)),
         )
+}
+
+/// Whether one of inty's error messages shows `Null` or `Undefined` joined
+/// with a type variable (`'Null | a'`, `'(Undefined | b)[]'`): inty makes a
+/// branch of exactly `null` an optional of the other branch's type, and
+/// where that type is still a variable, `Null | a` then fails to unify
+/// with `Null`, which `a := Null` would satisfy.
+fn joins_nothing_with_variable(text: &str) -> bool {
+    ["Null | ", "Undefined | "].iter().any(|nothing| {
+        text.match_indices(nothing).any(|(i, m)| {
+            let rest = &text[i + m.len()..];
+            let var: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase())
+                .collect();
+            !var.is_empty() && !rest[var.len()..].starts_with(|c: char| c.is_alphanumeric())
+        })
+    })
+}
+
+/// Whether `e` reads an element of an empty array literal (`[][0]`): its
+/// type is a variable nothing fixes.
+fn reads_empty_array(e: &Core) -> bool {
+    scan_held(
+        e,
+        &mut Vec::new(),
+        true,
+        &|e, _, _| matches!(e, Index(a, _) if matches!(&**a, Arr(es) if es.is_empty())),
+    )
+}
+
+/// Whether `e` tests the truthiness of a nullable or optional function
+/// (`f ? a : b` with `f: (() => T) | Undefined`). The generator writes the
+/// test as the model's `unwrap` of the nothing, then a test of what's left,
+/// which is a function: the model's `Testable` has no instance for one (a
+/// function is always truthy), where inty takes the whole test, which
+/// does tell the function from nothing.
+fn tests_maybe_function(e: &Core) -> bool {
+    scan_held(e, &mut Vec::new(), true, &|e, held, _| match e {
+        Unwrap(x, _, z) => {
+            matches!(held_by(held, x), Some(T::Maybe(_, t)) if matches!(*t, T::Arrow(..)))
+                && matches!(&**z, Cond(c, ..) if matches!(**c, Var(0)))
+        }
+        _ => false,
+    })
+}
+
+/// Whether a function (not a method or getter) reads its own `this`, in a
+/// program with an annotation that has a function type. inty won't let a
+/// function that reads `this` be a plain function type's (it's a method);
+/// the model types a plain call's `this` as `undefined`. inty's error says
+/// so only where the function meets the annotation directly; read off an
+/// object first, it is a bare mismatch (`expected '() => Undefined',
+/// found '() => a'`), so this looks at the program instead.
+fn reads_this_with_function_annotation(e: &Core) -> bool {
+    fn has_arrow(t: &T) -> bool {
+        match t {
+            T::Arrow(..) => true,
+            T::Obj(fs) => fs.iter().any(|(_, t)| has_arrow(t)),
+            T::Arr(t) | T::Maybe(_, t) => has_arrow(t),
+            T::Variant(_, cases) => cases
+                .iter()
+                .any(|(_, fs)| fs.iter().any(|(_, t)| has_arrow(t))),
+            T::Sum(ts) => ts.iter().any(has_arrow),
+            _ => false,
+        }
+    }
+    let reads_this = |e: &Core, _: &[Option<T>], _: bool| match e {
+        Func(n, body) => refers_from_inner(body, n + 1, true),
+        _ => false,
+    };
+    let annotated = |e: &Core, _: &[Option<T>], _: bool| match e {
+        Let(_, Some(t), ..) => has_arrow(t),
+        _ => false,
+    };
+    scan_held(e, &mut Vec::new(), true, &reads_this)
+        && scan_held(e, &mut Vec::new(), true, &annotated)
 }
 
 /// Whether `e` tests a value's `typeof` against `"object"`.
@@ -3106,6 +3214,15 @@ fn inty_agrees_with_the_lean_model() {
         }
         if wire(core).contains("(letann (strlit") {
             features.insert("literal type");
+        }
+        if reads_this_with_function_annotation(core) {
+            features.insert("this in a plain function type");
+        }
+        if tests_maybe_function(core) {
+            features.insert("maybe function tested");
+        }
+        if reads_empty_array(core) {
+            features.insert("empty array read");
         }
         let report = |what: &str| {
             format!(
@@ -3361,4 +3478,21 @@ fn inty_agrees_with_the_lean_model() {
             .collect::<Vec<_>>()
             .join("\n\n")
     );
+}
+
+#[test]
+fn nothing_joined_with_a_variable() {
+    assert!(joins_nothing_with_variable(
+        "expected 'Null', found 'Null | a'"
+    ));
+    assert!(joins_nothing_with_variable("'Null[]' and '(Null | a)[]'"));
+    assert!(joins_nothing_with_variable(
+        "expected 'Undefined | b', found 'Undefined'"
+    ));
+    assert!(!joins_nothing_with_variable(
+        "expected 'Null | String', found 'Null'"
+    ));
+    assert!(!joins_nothing_with_variable(
+        "found 'Undefined | ((String) => Undefined)'"
+    ));
 }
