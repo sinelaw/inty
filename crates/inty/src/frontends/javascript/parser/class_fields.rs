@@ -17,6 +17,10 @@ use crate::ast::*;
 use crate::error::{ParseError, Result};
 use crate::span::Span;
 
+/// The key, in the fields set so far, that says the class extends a base
+/// whose instance holds the fields it hasn't set (see [`rewrite`]).
+pub(super) const BASE_FIELDS: &str = "\x04base\x04";
+
 /// A field already set while a class's fields are set.
 pub(super) enum SetField {
     /// Set to a value, kept in this local.
@@ -25,6 +29,9 @@ pub(super) enum SetField {
     /// would be calling it with the instance as `this` or passing it on
     /// before the instance is complete, so it isn't read.
     Arrow,
+    /// A method or getter of a derived class (one of a class that doesn't
+    /// extend is never set). It would run on the incomplete instance.
+    Member,
 }
 
 fn unsupported(class: &str, what: &str, span: Span) -> crate::error::IntyError {
@@ -78,6 +85,31 @@ pub(super) fn rewrite(
                 &format!("reading the arrow-function field `this.{}`", property),
                 span,
             )),
+            Some(SetField::Member) => Err(unsupported(
+                class,
+                &format!(
+                    "reading `this.{}`, a method or getter of the class",
+                    property
+                ),
+                span,
+            )),
+            // A derived class (see `crate::types::EXTEND_BASE`): a field
+            // it hasn't set is read off the base's instance, which `super(…)`
+            // made (the same object at run time). One the base hasn't is
+            // reported by inference.
+            None if fields.contains_key(BASE_FIELDS) => {
+                let property = property.clone();
+                *expr = Expr::Member {
+                    object: Box::new(Expr::Ident {
+                        name: crate::types::SUPER_LOCAL.to_string(),
+                        // Zero-width: no position in the source is it.
+                        span: Span::new(span.end, span.end),
+                    }),
+                    property,
+                    span,
+                };
+                Ok(())
+            }
             None => Err(unsupported(
                 class,
                 &format!(

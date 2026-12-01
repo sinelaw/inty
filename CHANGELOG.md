@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+### Classes extending an external base
+
+- `class C extends B { … }` with a body is taken when `B` is declared
+  without one (`Error`, `AudioWorkletProcessor`, an external class): the
+  instance is `B`'s record, prototype members included, extended by the
+  class's members, with a redeclared member keeping `B`'s type;
+  `super(args)`, the constructor's leading statement, is checked as `new
+  B(args)`; the methods see `this` as that record, and a field the class
+  hasn't set reads the base's. A checked base is still rejected (its
+  methods would run on the subclass's instance). A `C` isn't a `B`.
+  `this` before `super(…)`, a constructor without it, `super(…)`
+  elsewhere and `super.m()` are errors; `inty bundle` refuses such a
+  class. Only a class declared without a body may be a base (`/** class
+  B … */`, or the library's `Error` family and `AudioWorkletProcessor`),
+  not any function declared so; a redeclared member must be of the base
+  member's kind (own or prototype, writable or not); `this` in `super(…)`'s
+  arguments, and a constructor parameter or declaration named like the
+  base, are errors. `Map` and `Set` aren't bases yet (their methods'
+  `this` is the library's type).
+- A class with a body doesn't override a method or getter of its base's
+  prototype (the base's constructor could call it on the incomplete
+  instance); it may set a base field to a value of the field's type.
+  `AudioWorkletProcessor` is declared as an external class whose `port` is
+  a read-only accessor (a store to it throws).
+- `e instanceof Error` narrows a caught value to `Error`'s fields and
+  possibly others (a subclass's, a host's), not to the closed `Error`
+  record: a spread of it no longer takes its other fields to be absent.
+  Such a value doesn't fit a parameter declared `Error`; a function
+  reading its fields, a generic `reject` and `throw` take it.
+- The language server doesn't rename, or show hints for, the parser's
+  synthetic local of a derived class, and edits a repeated use once.
+- Whether a base is declared without a body is now the binding's, kept
+  through imports, not its name's: a checked class imported under the
+  name of an external class some other module declared was taken as
+  external (by `/** class C extends B … */` declarations too).
+
 ### Fixes from checking all of Rosadore's `web/`
 
 - Reading an optional field (`f?: T`) gives `T | Undefined` and no longer

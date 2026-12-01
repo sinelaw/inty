@@ -55,6 +55,27 @@ pub const ITER_KEY: &str = "\x03iter\x03";
 /// can't name it.
 pub const ASYNC_RETURN: &str = "\x04async_return\x04";
 
+/// `super(args)` in the constructor of a class that extends an external
+/// base, as the parser reads it before lowering it (see
+/// [`EXTEND_BASE`]); it survives only where it isn't the constructor's
+/// leading statement, which is an error.
+pub const SUPER_CALL: &str = "\x04super\x04";
+
+/// A class with a body that extends an external base, `class C extends B
+/// { … }`, as the parser lowers it: the factory's constructor starts with
+/// `const $super = new B(args)` (its `super(args)`, checked against `B`'s
+/// constructor as any `new` is), and the instance it returns is
+/// `{...EXTEND_BASE(B, $super), fields…, methods…}`: every member of the
+/// base's instance, its prototype's included, with the class's own beside
+/// them (a member it redeclares keeps the base's type). `B` must be
+/// declared without a body (a library's class or constructor), so no
+/// method inty checks runs with another class's instance as `this`.
+/// JavaScript source can't name it.
+pub const EXTEND_BASE: &str = "\x04extend_base\x04";
+
+/// The local holding the base's instance (see [`EXTEND_BASE`]).
+pub const SUPER_LOCAL: &str = "$\x04super_instance\x04";
+
 /// `import("x")`, as the parser lowers it: `DYNAMIC_IMPORT(ns)`, where
 /// `ns` is a namespace import of `"x"` (`import * as ns from "x"`) the
 /// parser adds to the top of the module, named by

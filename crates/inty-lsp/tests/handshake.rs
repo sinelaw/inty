@@ -384,6 +384,65 @@ fn rename_produces_workspace_edit_with_all_uses() {
     shutdown(client, handle);
 }
 
+/// Renaming the base of a derived class (`class C extends Error`, which
+/// the parser lowers to a `new Error(…)` and an instance built from it)
+/// edits the base's name once, not its lowered copies or the synthetic
+/// local holding the base's instance.
+#[test]
+fn rename_of_a_derived_class_base_edits_each_use_once() {
+    let (client, handle) = boot();
+    handshake(&client);
+
+    let u = uri("file:///derived.js");
+    let src = "/** class B { a: Number } */\nclass B;\nclass C extends B { m() { return this.a; } }\nconst c = new C();\n";
+    open_doc(&client, &u, src);
+    let _ = drain_diagnostics(&client, &u);
+
+    // Cursor on `B` in `extends B` (line 2, character 16).
+    client
+        .sender
+        .send(Message::Request(req::<Rename>(
+            31,
+            RenameParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: u.clone() },
+                    position: Position {
+                        line: 2,
+                        character: 16,
+                    },
+                },
+                new_name: "Base".to_string(),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+            },
+        )))
+        .unwrap();
+    let edit: Option<WorkspaceEdit> = expect_response(&client, 31);
+    {
+        let edit = edit.expect("the base is renamed");
+        let edits = edit.changes.unwrap().remove(&u).unwrap_or_default();
+        let on_line_1: Vec<_> = edits.iter().filter(|e| e.range.start.line == 2).collect();
+        assert_eq!(on_line_1.len(), 1, "edits: {:?}", edits);
+        // No overlapping or repeated edits on the class's line.
+        for (i, a) in on_line_1.iter().enumerate() {
+            for b in &on_line_1[i + 1..] {
+                let overlap = a.range.start.character < b.range.end.character
+                    && b.range.start.character < a.range.end.character;
+                assert!(!overlap && a.range != b.range, "edits: {:?}", edits);
+            }
+        }
+        for e in &on_line_1 {
+            assert_eq!(
+                (e.range.start.character, e.range.end.character),
+                (16, 17),
+                "edits: {:?}",
+                edits
+            );
+        }
+    }
+
+    shutdown(client, handle);
+}
+
 #[test]
 fn prepare_rename_returns_identifier_range() {
     let (client, handle) = boot();

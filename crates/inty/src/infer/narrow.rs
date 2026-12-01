@@ -310,6 +310,22 @@ pub fn apply_narrowing(
     if !state.resolution.stable_at(*span, name) {
         return env.clone();
     }
+    // `instanceof Error`: the value is an error object, which may have more
+    // fields than the library's `Error` says (a subclass's, a host's
+    // `DOMException`): its record is open, with a rigid tail, so that a
+    // spread of it doesn't take a field it doesn't list to be absent.
+    if let Narrowing::IsError(error) = narrowing {
+        if let Type::Row(row) = error.as_ref() {
+            if row.tail == RowTail::Closed {
+                let rest = state.fresh_skolem();
+                let open = Type::Row(RowType::open_entries(
+                    std::sync::Arc::unwrap_or_clone(row.props.clone().into_map()),
+                    rest,
+                ));
+                return narrow_binding(state, env, path, &Narrowing::IsError(Box::new(open)));
+            }
+        }
+    }
     narrow_binding(state, env, path, narrowing)
 }
 

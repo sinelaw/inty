@@ -2920,7 +2920,7 @@ fn object_property_shorthand() {
 /// produces the existing inheritance-rejection error rather than a
 /// confusing "expected expression" parse error.
 #[test]
-fn export_default_class_extends_rejects_with_inheritance_error() {
+fn export_default_class_extends_a_checked_class_is_rejected() {
     use crate::error::IntyError;
     let src = "import { B } from \"./b.js\"; export default class extends B {}";
     let mut scanner = Scanner::new(src);
@@ -2935,17 +2935,18 @@ fn export_default_class_extends_rejects_with_inheritance_error() {
     }
     let mut parser =
         Parser::with_source(tokens, scanner.type_annotations().to_vec(), src.to_string());
-    let result = parser.parse_program();
-    let err = result.expect_err("must error on extends");
-    let msg = match err {
-        IntyError::Parse(p) => format!("{:?}", p),
-        other => panic!("expected ParseError, got {:?}", other),
-    };
-    assert!(
-        msg.contains("class inheritance is not supported"),
-        "diagnostic should mention inheritance: {}",
-        msg
-    );
+    // It parses (as a class extending an external base); inference then
+    // takes `B` only if it is declared without a body.
+    parser
+        .parse_program()
+        .expect("a class with a body may extend a base");
+    let err = check_program(
+        "class B { constructor() { this.a = 1; } }\n\
+         export default class extends B {}",
+        &[],
+    )
+    .unwrap_err();
+    assert!(err.contains("declared without a body"), "{err}");
 }
 
 /// Two member accesses on the same parameter must both contribute their
@@ -5235,13 +5236,16 @@ fn external_class_declarations() {
         let err = check_program(src, &[]).unwrap_err();
         assert!(err.contains("declared without a body"), "{err}");
     }
-    // A class with a body doesn't extend, and a bodiless one needs its
+    // A class with a body extends an external one (see
+    // `crate::types::EXTEND_BASE`), and a bodiless one needs its
     // annotation.
-    assert!(check_program(
-        "/** class C { a: Number } */ class C; class D extends C { m() { return 1; } }",
-        &[]
+    let t = check_program(
+        "/** class C { a: Number } */ class C; class D extends C { m() { return this.a; } }\n\
+         const k = new D().m();",
+        &["k"],
     )
-    .is_err());
+    .unwrap();
+    assert_eq!(t[0], "Number");
     assert!(check_program("class C;", &[]).is_err());
 }
 

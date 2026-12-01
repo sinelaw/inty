@@ -232,7 +232,21 @@ fn instanceof_error_narrows_a_caught_value() {
           }
         }
     ");
+    // Narrowed, a caught error has the library's `Error` fields and
+    // possibly more (a subclass's, a host's): it goes to a function that
+    // reads fields, a generic `reject`, a `throw`, but not where the closed
+    // `Error` record is declared, which says it has no others.
     ok("
+        function describe(e) { return e.name + \": \" + e.message; }
+        /** function run(g: () => Number) => Promise<Number> */
+        function run(g) {
+          return new Promise((resolve, reject) => {
+            try { resolve(g()); }
+            catch (e) { if (e instanceof TypeError) { describe(e); reject(e); } else throw e; }
+          });
+        }
+    ");
+    err("
         /** function h(g: () => Number, rej: (Error) => Undefined) => Undefined */
         function h(g, rej) {
           try { g(); } catch (e) { if (e instanceof TypeError) rej(e); }
@@ -532,4 +546,239 @@ fn a_nested_annotations_type_parameter_is_its_own() {
 #[test]
 fn window_open_is_not_an_element() {
     err("const w = window.open(\"u\"); if (w !== null) w.classList.add(\"x\");");
+}
+
+// `class C extends B { … }` with a body, for a base declared without one
+// (a library's constructor, an external class): sugar for extension. The
+// instance has the base's members and the class's; `super(…)` is checked
+// against the base's constructor; the methods see `this` as that record;
+// a member the class redeclares keeps the base's type.
+#[test]
+fn a_class_with_a_body_extends_an_external_base() {
+    ok("
+        class Failure extends Error {
+          constructor(message, near) {
+            super(message);
+            this.near = near;
+          }
+          where() { return this.message + \" near \" + this.near; }
+        }
+        const f = new Failure(\"bad\", \"x\");
+        const s = f.where() + f.stack;
+        const k = f.message.length;
+    ");
+    ok("
+        /** class Base { size: Number, grow: (n: Number) => Number } */
+        class Base;
+        class Big extends Base {
+          constructor(label) { super(); this.label = label; this.first = this.size; }
+          describe() { return this.label + String(this.grow(2)); }
+        }
+        const b = new Big(\"L\");
+        const n = b.size + b.describe().length + b.first;
+    ");
+    // No constructor: the implicit one calls `super()`.
+    ok("class F extends Error {} const e = new F(); const t = e.message.length;");
+    // A class-body field reads a base field after `super(…)` set it.
+    ok("class F extends Error { len = this.message.length; } const n = new F().len;");
+    // (The implicit constructor takes no arguments: one that forwards them
+    // is written out.)
+    err("class F extends Error {} const e = new F(\"m\");");
+    ok("class F extends Error { constructor(m) { super(m); } } const e = new F(\"m\");");
+}
+
+#[test]
+fn class_extends_soundness() {
+    // A checked base: its methods would run on the subclass's instance.
+    let e = err("
+        class A { constructor() { this.x = 1; } m() { return this.x; } }
+        class B extends A { constructor() { super(); this.y = \"s\"; } }
+    ");
+    assert!(e.contains("declared without a body"), "{e}");
+    let e = err("
+        function A() { return {x: 1}; }
+        class B extends A {}
+    ");
+    assert!(e.contains("declared without a body"), "{e}");
+    // A checked class shadowing a library's external one of the same name.
+    let e = err("
+        /** class B { a: Number } */
+        class B;
+        function f() {
+          class B { constructor() { this.a = 1; } }
+          class C extends B {}
+          return new C();
+        }
+    ");
+    assert!(e.contains("declared without a body"), "{e}");
+    // `this` before `super(…)` (a ReferenceError), and no `super(…)`.
+    err("class F extends Error { constructor(m) { this.k = 1; super(m); } }");
+    err("class F extends Error { constructor(m) { const k = this; super(m); } }");
+    err("class F extends Error { constructor(m) { this.k = 1; } }");
+    err("class F extends Error { constructor() { } }");
+    // `super(…)` elsewhere.
+    err("class F extends Error { constructor(m) { super(m); super(m); } }");
+    err("class F extends Error { constructor(m) { super(m); } m() { super(1); } }");
+    err("class F extends Error { constructor(m) { super(m); } m() { return super.message; } }");
+    // `super(…)` is checked against the base's constructor.
+    err("class F extends Error { constructor(m) { super(m, 2, 3); } }");
+    err("class F extends Error { constructor(m) { super(1); } }");
+    // A redeclared member keeps the base's type.
+    err("class F extends Error { constructor(m) { super(m); this.message = 3; } }");
+    err("class F extends Error { stack() { return 1; } }");
+    // A base field it doesn't have.
+    err("class F extends Error { constructor(m) { super(m); this.k = this.nope; } }");
+    // Extension, not subtyping: a subclass's instance isn't the base's.
+    err("
+        class F extends Error { constructor(m) { super(m); this.near = 1; } }
+        /** function take(e: Error) => String */
+        function take(e) { return e.message; }
+        take(new F(\"m\"));
+    ");
+}
+
+// Findings of the review of `class C extends B`: each was accepted, and
+// throws (or reads a value of another type) in JavaScript.
+#[test]
+fn class_extends_review_findings() {
+    // `this` in `super(…)`'s arguments.
+    err("class E extends Error { constructor() { super(String(this)); } }");
+    err("class E extends Error { constructor() { super(typeof this); } }");
+    // A redeclared member of another kind than the base's: a field set
+    // over the base's getter, a base accessor made an own field (which a
+    // spread then copies), a base field made a getter.
+    err("
+        /** class B { proto readonly area: Number, w: Number } */
+        class B;
+        class C extends B { constructor() { super(); this.area = 3; } }
+    ");
+    err("
+        /** class B { proto a: Number } */
+        class B;
+        class C extends B { constructor() { super(); this.a = 3; } }
+        const s = {...new C()}; const t = s.a.toFixed();
+    ");
+    err("
+        /** class B { a: Number } */
+        class B;
+        class C extends B { get a() { return 1; } }
+    ");
+    // The constructor reading a getter the class overrides, which runs on
+    // the incomplete instance.
+    err("
+        /** class B { proto readonly a: Number } */
+        class B;
+        class C extends B {
+            constructor() { super(); this.k = this.a; this.s = \"hi\"; }
+            get a() { return this.s.length; }
+        }
+    ");
+    // A function declared without a body needn't be a class.
+    err("class C extends structuredClone { constructor() { super({a: 1}); } }");
+    err("class C extends Proxy { constructor() { super({a: 1}, {}); } }");
+    err("
+        /** const mk: () => {a: Number} */
+        const mk;
+        class C extends mk {}
+    ");
+    // A constructor parameter or declaration named like the base.
+    err("
+        /** class B { w: Number } */
+        class B;
+        class C extends B { constructor(B) { super(); } }
+    ");
+    err("
+        /** class B { w: Number } */
+        class B;
+        class C extends B { constructor() { const B = 5; super(); } }
+    ");
+    // Overriding a base method isn't taken (the base's code may call it
+    // before the class's fields are set: see the second review's tests).
+    err("
+        /** class B { run: (n: Number) => Number } */
+        class B;
+        class C extends B { constructor() { super(); this.k = 2; } run(n) { return n * this.k; } }
+        const r = new C().run(3);
+    ");
+}
+
+// Second review of `class C extends B`.
+#[test]
+fn class_extends_second_review_findings() {
+    // A thrown subclass instance, narrowed by `instanceof Error`, isn't the
+    // closed `Error` record: a spread doesn't take its other fields to be
+    // absent.
+    err("
+        class Coded extends Error { constructor(m) { super(m); this.code = \"E42\"; } }
+        function f() {
+          try { throw new Coded(\"x\"); }
+          catch (e) { if (e instanceof Error) { const o = {code: 5, ...e}; return o.code.toFixed(1); } return \"\"; }
+        }
+    ");
+    err("
+        class Coded extends Error { constructor(m) { super(m); this.code = \"E42\"; } }
+        const p = Promise.reject(new Coded(\"m\"))
+            .catch((e) => (e instanceof Error ? {code: 5, ...e}.code.toFixed(1) : \"\"));
+    ");
+    // A base's method or getter isn't overridden: the base's own code (its
+    // constructor) may call it before the class's fields are set.
+    err("
+        /** class Widget { html: String, render: () => String } */
+        class Widget;
+        class Label extends Widget {
+          constructor(text) { super(); this.text = text; }
+          render() { return \"<b>\" + this.text.toUpperCase() + \"</b>\"; }
+        }
+    ");
+    // `AudioWorkletProcessor`'s `port` is a read-only accessor.
+    let e = check_with_audioworklet(
+        "class P extends AudioWorkletProcessor {
+          constructor() { super(); const ch = new MessageChannel(); this.port = ch.port1; }
+          process(inputs, outputs) { return true; }
+        }",
+    )
+    .unwrap_err();
+    assert!(e.contains("port"), "{e}");
+    check_with_audioworklet(
+        "class Gain extends AudioWorkletProcessor {
+          constructor() { super(); this.gain = 1; this.port.postMessage(this.gain); }
+          process(inputs, outputs) { this.port.postMessage(this.gain); return this.gain > 0; }
+        }
+        registerProcessor(\"gain\", Gain);",
+    )
+    .unwrap();
+    // A base field set to a value that fits its type, which it keeps.
+    ok("
+        /** class B { cur: Number | Null } */
+        class B;
+        class C extends B {
+          constructor() { super(); this.cur = null; }
+          set1() { this.cur = 3; return this.cur ?? 0; }
+        }
+        const c = new C(); const n = c.set1() + (c.cur ?? 1);
+    ");
+    err("
+        /** class B { cur: Number | Null } */
+        class B;
+        class C extends B { constructor() { super(); this.cur = \"s\"; } }
+    ");
+}
+
+/// Check `src` with the AudioWorklet global scope loaded.
+fn check_with_audioworklet(src: &str) -> Result<(), String> {
+    let program = parse(src).map_err(|e| format!("parse error: {}", e))?;
+    let (env, mut state) = initial_env_with_stdlib().map_err(|e| format!("stdlib: {}", e))?;
+    let env = inty::stdlib::load_lib(&mut state, env, inty::stdlib::AUDIO_WORKLET)
+        .map_err(|e| e.to_string())?;
+    let result = state.infer_program_with_env(&env, &program);
+    let errors = state.take_errors();
+    if !errors.is_empty() {
+        return Err(errors
+            .iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    result.map_err(|e| e.to_string())?;
+    state.resolve_constraints().map_err(|e| e.to_string())
 }

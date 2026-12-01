@@ -346,13 +346,61 @@ with `new`. A function that uses `this` (a pre-class constructor
 function, `function F() { this.n = 1; }`) can't be called with `new`
 either: inty has no type for the object it would fill in.
 
-**No inheritance.** `class Sub extends Base { … }` is rejected. A
-class's methods are checked with its instance as `this`, and the
-instance's type says which fields it lacks (a spread of `this` relies on
-that), so a base method would not be safe on a subclass instance, which
-has more. Write a factory that builds the object instead (see
-[examples/spa/gaps.md § "By design"](../examples/spa/gaps.md)).
-`static` members are rejected too.
+**Extending an external base, not a checked class.** `class Sub extends
+Base { … }` with a body is taken when `Base` is a class declared without
+one: an external class (below), here or in the module it is imported
+from, or one of the library's constructors that are classes (`Error`,
+`TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`; the
+AudioWorklet scope declares `AudioWorkletProcessor` as an external
+class). A function declared without a body isn't one
+(`new` on it needn't make an instance a subclass can extend), nor is a
+re-exported name (`export { B } from …`; import it from its own
+module). It is sugar for extension, not subtyping:
+
+- the instance has every member of a `Base` instance (its prototype's
+  included) and the class's own. The class may set a field the base has
+  (to a value of the base's type, which the field keeps: `this.cur =
+  null` over `cur: Number | Null`), but not override a method or getter
+  of the base's prototype: the base's own code, its constructor among it,
+  would call the class's on an instance whose fields aren't set yet;
+- the constructor starts with `super(args)`, checked against `Base`'s
+  constructor as `new Base(args)` is; neither its arguments nor the
+  statements before it can use `this` (a `ReferenceError` in JavaScript),
+  no constructor parameter or declaration may be named like the base, and
+  without a constructor the implicit one calls `super()` (it takes no
+  arguments: write one that forwards them);
+- the methods, and the constructor after `super(…)`, see `this` as that
+  record; in the constructor a field the class hasn't set is read off the
+  base's instance (not a method or getter of the class's own, which would
+  run on the incomplete instance);
+- a `Sub` is not a `Base`: it has more fields, and a record's type says
+  which it has. So a caught error narrowed by `e instanceof Error` (which
+  may be a subclass's, or a host's with more fields) has `Error`'s fields
+  and possibly others: it can be read, rethrown, passed to a function that
+  reads fields or to a generic `reject`, but not where the closed `Error`
+  record is declared.
+- the base's declaration is trusted, as any declaration is: a method it
+  declares returning a record (a fluent `add: (n: Number) => {n: Number}`
+  that returns `this`) gives that record on a subclass's instance too,
+  without the subclass's fields. Declare such a base's methods with their
+  `this` (`add: (this: Builder, n: Number) => Builder`), which a
+  subclass's instance doesn't fit.
+
+```javascript
+class Failure extends Error {
+    constructor(message, near) { super(message); this.near = near; }
+    where() { return this.message + " near " + this.near; }
+}
+```
+
+A checked class can't be extended: its methods are checked with its
+instance as `this`, and the instance's type says which fields it lacks (a
+spread of `this` relies on that), so a base method would not be safe on a
+subclass instance, which has more. Write a factory that builds the object
+instead (see [examples/spa/gaps.md § "By design"](../examples/spa/gaps.md)).
+`super.method()` and `static` members are rejected too, and `inty bundle`
+doesn't bundle a class that extends (its lowering, for checking only,
+would lose the base's prototype).
 
 **External classes.** A class implemented elsewhere is declared without a
 body, by a `class` annotation, as `/** const X: T */ const X;` declares a
@@ -370,9 +418,12 @@ whose instances have the members and, with `extends`, every field of the
 base's instances a member doesn't redeclare. A member of function type is
 a method on the prototype (not copied by a spread, not stored to); the
 modifiers `proto` and `readonly` declare another member so, as for a
-getter: `{ proto readonly area: Number }`. Only such a declaration
-extends, and only a class or constructor itself declared without a body:
-no code inty checks runs with another class's instance as `this`.
+getter: `{ proto readonly area: Number }`. Such a declaration, like a
+class with a body, extends only a class or constructor itself declared
+without a body: no code inty checks runs with another class's instance as
+`this`. Whether a binding is declared without a body is the binding's: an
+import of one is one, and a checked class of the same name elsewhere
+isn't.
 
 ### Modules (ES `import` / `export`)
 

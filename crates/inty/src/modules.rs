@@ -415,7 +415,33 @@ pub fn resolve_imports(
                     state.push_error(e);
                     error_scheme()
                 });
-                env = env.extend(spec_local(spec).clone(), scheme);
+                // A binding the module declares without a value (an
+                // external class) is one in the importer too: a class
+                // there may extend it (see `Binding::ambient`).
+                let imported = match spec {
+                    ImportSpecifier::Named { imported, .. } => Some(imported.as_str()),
+                    ImportSpecifier::Default { .. } => Some("default"),
+                    ImportSpecifier::Namespace { .. } => None,
+                };
+                let exported = imported.and_then(|name| {
+                    exports
+                        .iter()
+                        .find(|e| e.exported == name)
+                        .and_then(|e| match &e.binding {
+                            ExportBinding::Local(local) => module_env.lookup_binding(local),
+                            ExportBinding::Inline(_) => None,
+                        })
+                });
+                let (ambient, extendable) =
+                    exported.map_or((false, false), |b| (b.ambient, b.extendable));
+                let local = spec_local(spec).clone();
+                env = env.extend(local.clone(), scheme);
+                if ambient {
+                    env = env.mark_ambient_name(&local);
+                }
+                if extendable {
+                    env = env.mark_extendable_name(&local);
+                }
             }
         }
     }
@@ -1288,6 +1314,52 @@ mod tests {
             let r = check(dir.path(), "main.js");
             assert_eq!(r.is_ok(), ok, "{main}: {r:?}");
         }
+    }
+
+    /// A class with a body may extend a base declared without one, imported
+    /// from a declaration file, but not a checked class, imported from a
+    /// module, even where a library declares an external class of the same
+    /// name: whether a binding is declared without a value is the
+    /// binding's, not its name's.
+    #[test]
+    fn a_class_extends_only_an_imported_external_base() {
+        let dir = tempdir();
+        write_file(
+            dir.path(),
+            "ext.d.js",
+            "/** class E { a: Number, m: () => Number } */\nexport class E;\n",
+        );
+        write_file(
+            dir.path(),
+            "checked.js",
+            "export class B { constructor() { this.a = 1; } m() { return this.a; } }\n",
+        );
+        write_file(
+            dir.path(),
+            "main.js",
+            "import { E } from \"./ext.d.js\";\n\
+             class C extends E { n() { return this.a + this.m(); } }\n\
+             const k = new C().n();\n",
+        );
+        check(dir.path(), "main.js").expect("an external base may be extended");
+        // `lib.js` declares an external `B` of its own, checked first.
+        write_file(
+            dir.path(),
+            "lib.js",
+            "/** class B { a: Number } */\nclass B;\nexport const z = 1;\n",
+        );
+        write_file(
+            dir.path(),
+            "main.js",
+            "import { z } from \"./lib.js\";\n\
+             import { B } from \"./checked.js\";\n\
+             class C extends B {}\n",
+        );
+        let err = check(dir.path(), "main.js").expect_err("a checked base");
+        assert!(
+            format!("{err:?}").contains("declared without a body"),
+            "{err:?}"
+        );
     }
 
     /// A relative import of a module with a declaration file beside it

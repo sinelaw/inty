@@ -630,8 +630,18 @@ impl InferState {
                 }
             }
             if is_declaration {
-                if let Some(key) = new_env.key_of_name(&decl.name) {
+                if let Some(key) = new_env.key_of_name(&decl.name).cloned() {
                     self.ambient.insert(key.clone());
+                    new_env = new_env.mark_ambient(&key);
+                    // A class declared so, or a library's constructor that
+                    // is one, may be extended (see `Binding::extendable`).
+                    let class = decl
+                        .type_annotation
+                        .as_ref()
+                        .is_some_and(|a| a.kind == AnnotationKind::Class);
+                    if class || EXTENDABLE_LIBRARY_CLASSES.contains(&decl.name.as_str()) {
+                        new_env = new_env.mark_extendable(&key);
+                    }
                 }
             }
         }
@@ -1052,9 +1062,7 @@ impl InferState {
         let Some(base) = base else {
             return Ok(ctor_ty);
         };
-        let declared = env
-            .key_of_name(&base)
-            .is_some_and(|key| self.ambient.contains(key));
+        let declared = env.lookup_binding(&base).is_some_and(|b| b.ambient);
         let scheme = match env.lookup(&base) {
             Some(scheme) if declared => scheme.clone(),
             _ => {
@@ -1111,6 +1119,17 @@ impl InferState {
         })
     }
 }
+
+/// The constructors the standard library declares as values (`const
+/// Error: (message?: String) => Error`) that are classes a class may extend
+/// (see `Binding::extendable`). Declared by any library, under these names.
+const EXTENDABLE_LIBRARY_CLASSES: &[&str] = &[
+    "Error",
+    "TypeError",
+    "RangeError",
+    "SyntaxError",
+    "ReferenceError",
+];
 
 /// Mark the function-typed members of an external class's instances (the
 /// result of its constructor type) as prototype methods.
