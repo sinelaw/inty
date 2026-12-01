@@ -1386,6 +1386,11 @@ theorem TyEqs.symm : ∀ {xs ys : List Ty}, TyEqs xs ys → TyEqs ys xs
 theorem TyEqs.length {xs ys : List Ty} (h : TyEqs xs ys) : xs.length = ys.length :=
   h.zip_of.1
 
+theorem TyEqs.map {α : Type} (f g : α → Ty) : ∀ (l : List α), (∀ x ∈ l, TyEq (f x) (g x)) →
+    TyEqs (l.map f) (l.map g)
+  | [], _ => .nil
+  | x :: l, h => .cons (h x (by simp)) (TyEqs.map f g l (fun y hy => h y (by simp [hy])))
+
 theorem TyEq.app_eqs {c : Con} {xs ys : List Ty} (h : TyEqs xs ys) :
     TyEq (.app c xs) (.app c ys) :=
   TyEq.app h.zip_of.1 h.zip_of.2
@@ -1438,8 +1443,7 @@ def Expr.monoAnn : Expr → Bool
   | .binop _ e₁ e₂ | .seq e₁ e₂ | .while_ e₁ e₂ | .tryFinally e₁ e₂ | .spread e₁ e₂
   | .index e₁ e₂ | .tryCatch e₁ e₂ | .set e₁ _ e₂ => e₁.monoAnn && e₂.monoAnn
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.monoAnnList es
-  -- Inference doesn't take a recursive group yet.
-  | .letrec _ _ => false
+  | .letrec fs e => Expr.monoAnnList fs && e.monoAnn
 /-- `monoAnn`, for a list of expressions. -/
 def Expr.monoAnnList : List Expr → Bool
   | [] => true
@@ -1488,8 +1492,7 @@ def Expr.PolyOK (L : List String) : Expr → Prop
   | .binop _ e₁ e₂ | .seq e₁ e₂ | .while_ e₁ e₂ | .tryFinally e₁ e₂ | .spread e₁ e₂
   | .index e₁ e₂ | .tryCatch e₁ e₂ | .set e₁ _ e₂ => e₁.PolyOK L ∧ e₂.PolyOK L
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.PolyOKList L es
-  -- Inference doesn't take a recursive group yet.
-  | .letrec _ _ => False
+  | .letrec fs e => Expr.PolyOKList L fs ∧ e.PolyOK L
 /-- `PolyOK`, for a list of expressions. -/
 def Expr.PolyOKList (L : List String) : List Expr → Prop
   | [] => True
@@ -2554,31 +2557,29 @@ theorem Ret.tv_subst {σ : Subst} {R : Option Ty} {b : Nat} (h : b ∈ Ret.tv (R
 /-- The scheme inference gives a binding passes its check, is more general
 than a typing's, and leaves pending only constraints the assumptions
 entail. -/
-theorem letScheme_complete {C : List Pred} (hC : ∀ p ∈ C, p.AssumableAt false) {s : Scheme}
+theorem letScheme_complete_gen {gen : Bool} {C : List Pred} (hC : ∀ p ∈ C, p.AssumableAt false)
+    {s : Scheme}
     (hs : s.Simple) {m : Nat} (hmC : ∀ p ∈ C, ∀ a ∈ p.ftv, a < m) (hms : ∀ a ∈ s.ftv, a < m)
     {Γ₁ : Ctx} {R₁ : Option Ty} {τ₁ : Ty} {preds : List Pred} {φ : Subst}
     (hτ : TyEq (τ₁.subst φ) (s.open m)) (hsat : Sat (C ++ s.openPreds m) preds φ)
     (hkeep : ∀ p ∈ preds, p.improve false = .keep)
     (henv : ∀ v ∈ ctxTv Γ₁ ++ Ret.tv R₁, ∀ b, ((Ty.var v).subst φ).TV b → b < m)
-    {e₁ e₂ : Expr} (hval : (s.arity = 0 ∧ s.preds = []) ∨ (e₁.IsValue ∧ e₂.writes 0 = false)) :
-    (letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.preds.all
-        (PPred.isSimple (letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.arity) = true ∧
-      Generalizes C ((letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.subst φ) s ∧
+    (hval : (s.arity = 0 ∧ s.preds = []) ∨ gen = true) :
+    (letScheme gen Γ₁ R₁ τ₁ preds).1.preds.all
+        (PPred.isSimple (letScheme gen Γ₁ R₁ τ₁ preds).1.arity) = true ∧
+      Generalizes C ((letScheme gen Γ₁ R₁ τ₁ preds).1.subst φ) s ∧
       ((s.arity = 0 ∧ s.preds = [] →
-          ((letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.subst φ).arity = 0 ∧
-          ((letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.subst φ).preds = []) ∨
-        e₂.writes 0 = false) ∧
-      Sat C (letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).2 φ := by
+          ((letScheme gen Γ₁ R₁ τ₁ preds).1.subst φ).arity = 0 ∧
+          ((letScheme gen Γ₁ R₁ τ₁ preds).1.subst φ).preds = []) ∨
+        gen = true) ∧
+      Sat C (letScheme gen Γ₁ R₁ τ₁ preds).2 φ := by
   have hC₁ := assumable_open hC hs m
   have hCb : ∀ τs : List Ty, C.map (·.subst (Subst.block m τs)) = C := fun τs => by
     conv => rhs; rw [← List.map_id C]
     exact List.map_congr_left (fun q hq =>
       Pred.subst_id (fun a ha => Subst.block_find_none (hmC q hq a ha)))
-  by_cases hv : Expr.generalises e₁ e₂ = true
-  · have hw : e₂.writes 0 = false := by
-      simp only [Expr.generalises, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hv
-      exact hv.2
-    simp only [letScheme, hv, ↓reduceIte]
+  by_cases hv : gen = true
+  · simp only [letScheme, hv, ↓reduceIte]
     generalize hα : genVars Γ₁ R₁ τ₁ preds = ᾱ
     have hQ := fixed_tv_lt hs hmC hms hsat henv
     generalize hfx : fixedVars preds (ctxTv Γ₁ ++ Ret.tv R₁) = fixed at hQ
@@ -2604,7 +2605,7 @@ theorem letScheme_complete {C : List Pred} (hC : ∀ p ∈ C, p.AssumableAt fals
       · rw [Ty.subst_zip_map_mem hvα]; exact TyEq.refl _
       · rw [Ty.subst_zip_map_not_mem hvα]
         exact (Ty.subst_block_tv_lt (hQ v (hv'.resolve_left hvα))).symm
-    refine ⟨?_, fun τs hlen => ?_, .inr hw, ?_⟩
+    refine ⟨?_, fun τs hlen => ?_, .inr (by simp), ?_⟩
     · -- Each generalised constraint is simple.
       simp only [generalize, List.all_map, List.all_eq_true, Function.comp_apply]
       intro g hgf
@@ -2752,9 +2753,7 @@ theorem letScheme_complete {C : List Pred} (hC : ∀ p ∈ C, p.AssumableAt fals
       obtain ⟨v, hv', hvb⟩ := Ty.TV.subst_inv hb
       exact hQ v (hcfix v (List.mem_flatMap.mpr ⟨y, hy, Ty.mem_tv.mpr hv'⟩)) b hvb
   · -- Not generalised: `s` quantifies nothing.
-    have harity : s.arity = 0 ∧ s.preds = [] :=
-      hval.resolve_right (fun ⟨hv', hw'⟩ => hv (by
-        simp [Expr.generalises, Expr.isValue_complete hv', hw']))
+    have harity : s.arity = 0 ∧ s.preds = [] := hval.resolve_right hv
     simp only [letScheme, hv, Bool.false_eq_true, ↓reduceIte]
     refine ⟨by simp [Scheme.mono], fun τs hlen => ⟨[], by simp [Scheme.mono, Scheme.subst], ?_,
       by simp [Scheme.instPreds, Scheme.mono, Scheme.subst]⟩,
@@ -2769,6 +2768,113 @@ theorem letScheme_complete {C : List Pred} (hC : ∀ p ∈ C, p.AssumableAt fals
     · intro c hc
       have := hsat c hc
       simpa [Scheme.openPreds, Scheme.instPreds, harity.2] using this
+
+/-- `letScheme_complete_gen` for a `let`: it generalises a syntactic value
+the rest never assigns. -/
+theorem letScheme_complete {C : List Pred} (hC : ∀ p ∈ C, p.AssumableAt false) {s : Scheme}
+    (hs : s.Simple) {m : Nat} (hmC : ∀ p ∈ C, ∀ a ∈ p.ftv, a < m) (hms : ∀ a ∈ s.ftv, a < m)
+    {Γ₁ : Ctx} {R₁ : Option Ty} {τ₁ : Ty} {preds : List Pred} {φ : Subst}
+    (hτ : TyEq (τ₁.subst φ) (s.open m)) (hsat : Sat (C ++ s.openPreds m) preds φ)
+    (hkeep : ∀ p ∈ preds, p.improve false = .keep)
+    (henv : ∀ v ∈ ctxTv Γ₁ ++ Ret.tv R₁, ∀ b, ((Ty.var v).subst φ).TV b → b < m)
+    {e₁ e₂ : Expr} (hval : (s.arity = 0 ∧ s.preds = []) ∨ (e₁.IsValue ∧ e₂.writes 0 = false)) :
+    (letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.preds.all
+        (PPred.isSimple (letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.arity) = true ∧
+      Generalizes C ((letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.subst φ) s ∧
+      ((s.arity = 0 ∧ s.preds = [] →
+          ((letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.subst φ).arity = 0 ∧
+          ((letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).1.subst φ).preds = []) ∨
+        e₂.writes 0 = false) ∧
+      Sat C (letScheme (Expr.generalises e₁ e₂) Γ₁ R₁ τ₁ preds).2 φ := by
+  obtain ⟨h₁, h₂, h₃, h₄⟩ := letScheme_complete_gen (gen := Expr.generalises e₁ e₂) hC hs hmC hms
+    hτ hsat hkeep henv (hval.imp_right fun ⟨hv, hw⟩ => by
+      simp [Expr.generalises, Expr.isValue_complete hv, hw])
+  refine ⟨h₁, h₂, h₃.imp_right fun hg => ?_, h₄⟩
+  simp only [Expr.generalises, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hg
+  exact hg.2
+
+/-! ## Recursive groups -/
+
+/-- A recursive group's schemes as one, the tuple of their types: each over
+the same `a` variables under the same constraints `P`. A group is
+generalised as its tuple is (`groupSchemes_letScheme`). -/
+def tupleScheme (a : Nat) (P : List PPred) (ss : List Scheme) : Scheme :=
+  ⟨a, .app .fn (.app .undefined [] :: .app .undefined [] :: ss.map Scheme.body), P⟩
+
+theorem tupleScheme_inst (a : Nat) (P : List PPred) (ss : List Scheme) (τs : List Ty) :
+    (tupleScheme a P ss).inst τs = .fn .undefined (ss.map (·.inst τs)) .undefined := by
+  simp [tupleScheme, Scheme.inst, PTy.inst, Function.comp_def]
+
+theorem tupleScheme_subst (a : Nat) (P : List PPred) (ss : List Scheme) (φ : Subst) :
+    (tupleScheme a P ss).subst φ = tupleScheme a (P.map (·.subst φ)) (ss.map (·.subst φ)) := by
+  simp [tupleScheme, Scheme.subst, PTy.subst, Function.comp_def]
+
+/-- A group's schemes and what is left outside them are its tuple's, as a
+`let` of the tuple generalises it. -/
+theorem groupSchemes_letScheme (gen : Bool) (Γ₁ : Ctx) (R₁ : Option Ty) (τs : List Ty)
+    (preds : List Pred) :
+    (letScheme gen Γ₁ R₁ (.fn .undefined τs .undefined) preds).1 =
+      tupleScheme (letScheme gen Γ₁ R₁ (.fn .undefined τs .undefined) preds).1.arity
+        (letScheme gen Γ₁ R₁ (.fn .undefined τs .undefined) preds).1.preds
+        (groupSchemes gen Γ₁ R₁ τs preds).1 ∧
+    (∀ g ∈ (groupSchemes gen Γ₁ R₁ τs preds).1,
+      g.arity = (letScheme gen Γ₁ R₁ (.fn .undefined τs .undefined) preds).1.arity ∧
+      g.preds = (letScheme gen Γ₁ R₁ (.fn .undefined τs .undefined) preds).1.preds) ∧
+    (groupSchemes gen Γ₁ R₁ τs preds).2 = (letScheme gen Γ₁ R₁ (.fn .undefined τs .undefined) preds).2 ∧
+    (groupSchemes gen Γ₁ R₁ τs preds).1.length = τs.length := by
+  cases gen
+  · refine ⟨?_, fun g hg => ?_, rfl, by simp [groupSchemes]⟩
+    · simp [letScheme, groupSchemes, tupleScheme, Scheme.mono, Function.comp_def]
+    · simp only [groupSchemes, Bool.false_eq_true, ↓reduceIte, List.mem_map] at hg
+      obtain ⟨τ, -, rfl⟩ := hg
+      simp [letScheme, Scheme.mono]
+  · refine ⟨?_, fun g hg => ?_, rfl, by simp [groupSchemes]⟩
+    · simp [letScheme, groupSchemes, tupleScheme, generalize, Function.comp_def]
+    · simp only [groupSchemes, ↓reduceIte, List.mem_map] at hg
+      obtain ⟨τ, -, rfl⟩ := hg
+      simp [letScheme, generalize]
+
+/-- A tuple at least as general as another: each of its schemes is at least
+as general as the other's. -/
+theorem Generalizes.tuple {C : List Pred} {a a' : Nat} {P P' : List PPred} {ss ss' : List Scheme}
+    (hss : ∀ s ∈ ss, s.arity = a ∧ s.preds = P) (hss' : ∀ s ∈ ss', s.arity = a' ∧ s.preds = P')
+    (h : Generalizes C (tupleScheme a' P' ss') (tupleScheme a P ss)) {i : Nat} {s s' : Scheme}
+    (hs : ss[i]? = some s) (hs' : ss'[i]? = some s') : Generalizes C s' s := by
+  intro τs hlen
+  obtain ⟨ha, hP⟩ := hss s (List.mem_of_getElem? hs)
+  obtain ⟨ha', hP'⟩ := hss' s' (List.mem_of_getElem? hs')
+  obtain ⟨τs', hl', he, hp⟩ := h τs (by simp [tupleScheme, ← ha, hlen])
+  refine ⟨τs', by simpa [tupleScheme, ha'] using hl', ?_, fun c hc => ?_⟩
+  · rw [tupleScheme_inst, tupleScheme_inst] at he
+    obtain ⟨-, -, hz⟩ := TyEq.app_iff.mp he
+    exact hz ((s'.inst τs'), (s.inst τs)) (List.mem_of_getElem? (i := i + 2) (by
+      simp [List.getElem?_zip_eq_some, hs, hs']))
+  · have := hp c (by simpa [Scheme.instPreds, tupleScheme, hP'] using hc)
+    simpa [Scheme.instPreds, tupleScheme, hP] using this
+
+theorem Ty.subst_block_append_lt {n : Nat} {xs : List Ty} {ψ : Subst} {a : Nat} (ha : a < n) :
+    (Subst.block n xs ++ ψ).find a = ψ.find a := by
+  simp [Subst.find_append, Subst.block_find_none ha]
+
+/-- Agreement on a fresh block's substitution, below the block. -/
+theorem Agree.of_block {n N : Nat} {σ φ ψ : Subst} {xs : List Ty} (hN : n ≤ N)
+    (h : Agree N σ φ (Subst.block n xs ++ ψ)) : Agree n σ φ ψ := fun a ha => by
+  have := h a (by omega)
+  rwa [show (Ty.var a).subst (Subst.block n xs ++ ψ) = (Ty.var a).subst ψ from
+    Ty.subst_congr (fun b hb => by simp [Ty.ftv] at hb; subst hb; exact Ty.subst_block_append_lt ha)]
+    at this
+
+theorem Ctx.subst_block_append_below {n : Nat} {xs : List Ty} {ψ : Subst} {Γ : Ctx}
+    (hΓ : Ctx.Below n Γ) : Ctx.subst (Subst.block n xs ++ ψ) Γ = Ctx.subst ψ Γ :=
+  Ctx.subst_congr (fun a ha => Ty.subst_block_append_lt (hΓ a ha))
+
+theorem Ret.subst_block_append_below {n : Nat} {xs : List Ty} {ψ : Subst} {R : Option Ty}
+    (hR : Ret.Below n R) : Ret.subst (Subst.block n xs ++ ψ) R = Ret.subst ψ R := by
+  cases R with
+  | none => rfl
+  | some τ =>
+    simp only [Ret.subst, Option.map_some, Option.some.injEq]
+    exact Ty.subst_congr (fun a ha => Ty.subst_block_append_lt (hR a (by simpa [Ret.ftv] using ha)))
 
 @[simp] theorem Ty.newTarget_subst (σ : Subst) : Ty.newTarget.subst σ = .newTarget := rfl
 
@@ -3582,6 +3688,236 @@ theorem infer_complete_let_ (L : List String) (mb : Bool) (ann : Option Scheme) 
       rest.map (·.subst o₂.σ) ++ o₂.preds, o₂.next⟩, ?_, φ₂, hagS.trans hσ₁' hn₁ hag₂,
       hτ₂.trans hτ₀, Sat.app (Sat.agree hag₂ hls.2 hsatr) hsat₂⟩
     simp only [infer, h₁, himp, hlsq, hall, ↓reduceIte, h₂o]
+
+/-- A recursive group: its functions are typed where the group is
+monomorphic, at the group's schemes opened at fresh variables, which a
+fresh block `n, …` of inference's stands for (`Subst.block`); inference
+finds them (`inferArgs_complete`), unifies each with its variable
+(`unify_mgu`) and decides the constraints it can (`improveAll_complete`).
+The group's tuple is then generalised as a `let` of it is, so it is at
+least as general as the typing's (`letScheme_complete_gen`), and so is each
+of its schemes (`Generalizes.tuple`); the rest's typing moves to them. -/
+theorem infer_complete_letrec (L : List String) (fs : List Expr) (e : Expr)
+    (ihf : ∀ f ∈ fs, f.PolyOK L → InferComplete L f) (ihe : e.PolyOK L → InferComplete L e) :
+    (Expr.letrec fs e).PolyOK L → InferComplete L (Expr.letrec fs e) := by
+  intro hm
+  simp only [Expr.PolyOK, Expr.PolyOKList_eq] at hm
+  obtain ⟨hmf, hme⟩ := hm
+  replace ihf : ∀ f ∈ fs, InferComplete L f := fun f hf => ihf f hf (hmf f hf)
+  replace ihe : InferComplete L e := ihe hme
+  intro Γ R rm ex n ψ C md τ' Γ' R' hRo hRc hex hm hΓ hR hC hΓ' hR' ht
+  obtain ⟨hmd, hmT⟩ := hm
+  rw [exMode_pushes (fun _ => rfl)] at hmd; subst hmd
+  obtain ⟨τ₀, hτ₀, hτT, ht⟩ := ht.top_ex hC hex (fun T hT => hmT T hT rfl) (fun _ _ => rfl)
+  generalize hmd' : Ex.mode ex = md' at ht
+  cases ht with
+  | letrec ss a P F hl hs hf hgen hw hsimp h₂ =>
+  subst hmd'
+  replace hsimp : ∀ s ∈ ss, s.Simple := hsimp.resolve_left (by simp [Sys.narrow])
+  -- The group's constraints as its tuple carries them: none for no functions.
+  let P' : List PPred := if ss = [] then [] else P
+  have hsP' : ∀ s ∈ ss, s.arity = a ∧ s.preds = P' := fun s hs' => by
+    have hne : ss ≠ [] := List.ne_nil_of_mem hs'
+    simp only [P', hne, ↓reduceIte]; exact hs s hs'
+  have hgen' : ∀ m, (∀ x ∈ F, x < m) → ∀ p ∈ fs.zip ss,
+      HasType L (C ++ P'.map (·.inst (varBlock m a))) (ss.map (fun s => .mono (s.open m)) ++ Γ')
+        R' rm .synth p.1 (p.2.open m) := fun m hm p hp => by
+    have hne : ss ≠ [] := List.ne_nil_of_mem (List.of_mem_zip hp).2
+    simp only [P', hne, ↓reduceIte]; exact hgen m hm p hp
+  let S := tupleScheme a P' ss
+  have hSsimp : S.Simple := by
+    by_cases hne : ss = []
+    · intro q hq; simp [S, P', tupleScheme, hne] at hq
+    · obtain ⟨s₀, hs₀⟩ := List.exists_mem_of_ne_nil ss hne
+      have h₀ := hsimp s₀ hs₀
+      obtain ⟨ha₀, hp₀⟩ := hsP' s₀ hs₀
+      intro q hq
+      have := h₀ q (by rw [hp₀]; exact hq)
+      simpa [S, tupleScheme, ha₀] using this
+  -- Open the group at a block of variables fresh for everything in sight.
+  obtain ⟨m, hmF, hms, hmC, hmψ⟩ : ∃ m, (∀ x ∈ F, x < m) ∧ (∀ x ∈ S.ftv, x < m) ∧
+      (∀ p ∈ C, ∀ x ∈ p.ftv, x < m) ∧
+      (∀ x < n, ∀ b ∈ ((Ty.var x).subst ψ).ftv, b < m) := by
+    have h := lt_maxPlusOne (l := F ++ S.ftv ++ C.flatMap Pred.ftv ++
+      (List.range n).flatMap (fun x => ((Ty.var x).subst ψ).ftv))
+    refine ⟨_, fun x hx => h x (by simp [hx]), fun x hx => h x (by simp [hx]),
+      fun p hp x hx => h x ?_, fun x hx b hb => h b ?_⟩
+    · simp only [List.mem_append, List.mem_flatMap]; exact .inl (.inr ⟨p, hp, hx⟩)
+    · simp only [List.mem_append, List.mem_flatMap, List.mem_range]; exact .inr ⟨x, hx, hb⟩
+  have hC₁ := assumable_open hC hSsimp m
+  have hSop : S.openPreds m = P'.map (·.inst (varBlock m a)) := rfl
+  -- The functions' types, opened, which the block `n, …` stands for.
+  let xs := ss.map (·.open m)
+  have hxl : xs.length = fs.length := by simp [xs, hl]
+  have hctx : CtxEq (xs.map Scheme.mono ++ Γ')
+      (Ctx.subst (Subst.block n xs ++ ψ) ((varBlock n fs.length).map Scheme.mono ++ Γ)) := by
+    have e₁ : Ctx.subst (Subst.block n xs ++ ψ) ((varBlock n fs.length).map Scheme.mono ++ Γ) =
+        xs.map Scheme.mono ++ Ctx.subst ψ Γ := by
+      rw [← hxl]
+      have := varBlock_subst_block n xs ψ
+      simp only [Ctx.subst, List.map_append, List.map_map, Function.comp_def, Scheme.mono_subst]
+        at this ⊢
+      rw [show (List.map (fun x => Scheme.mono (x.subst (Subst.block n xs ++ ψ)))
+          (varBlock n xs.length)) = ((varBlock n xs.length).map
+            (·.subst (Subst.block n xs ++ ψ))).map Scheme.mono by simp [Function.comp_def], this]
+      congr 1
+      exact Ctx.subst_block_append_below hΓ
+    rw [e₁]; exact CtxEq.append_left _ hΓ'
+  have hmem : ∀ p ∈ fs.zip xs, HasType L (C ++ S.openPreds m) (xs.map Scheme.mono ++ Γ') R' rm
+      (Ex.mode none) p.1 p.2 := by
+    intro p hp
+    rw [List.zip_map_right] at hp
+    obtain ⟨⟨f, s⟩, hq, rfl⟩ := List.mem_map.mp hp
+    have := hgen' m hmF (f, s) hq
+    simpa [hSop, xs, List.map_map, Function.comp_def, Ex.mode] using this
+  obtain ⟨o₁, h₁, φ₁, hag₁, hτs₁, hsat₁⟩ := inferArgs_complete fs xs ihf
+    (Γ := (varBlock n fs.length).map .mono ++ Γ) (n := n + fs.length) hRo hRc .none
+    (fun _ h => by cases h) (Ctx.Below.append_mono varBlock_below (hΓ.mono (by omega)))
+    (hR.mono (by omega)) hC₁ hctx (by rw [Ret.subst_block_append_below hR]; exact hR')
+    hxl.symm hmem
+  obtain ⟨hn₁, hσ₁, hτb₁, hp₁⟩ := inferArgs_inv fs (fun f _ => infer_inv L f) hRo .none
+    (Ctx.Below.append_mono varBlock_below (hΓ.mono (by omega))) (hR.mono (by omega)) h₁
+  have hβ : ∀ β ∈ varBlock n fs.length, β.Below o₁.next := fun β hβ' =>
+    (varBlock_below β hβ').mono hn₁
+  -- Each function's variable meets its type.
+  have hvars : TyEqs ((varBlock n fs.length).map (fun β => (β.subst o₁.σ).subst φ₁)) xs := by
+    have := varBlock_subst_block n xs ψ
+    rw [hxl] at this
+    rw [← this, show xs = xs from rfl]
+    refine TyEqs.map _ _ _ (fun β hβ' => ?_)
+    exact hag₁.ty (varBlock_below β hβ')
+  have htup : TyEq ((Ty.fn .undefined ((varBlock n fs.length).map (·.subst o₁.σ)) .undefined).subst φ₁)
+      ((Ty.fn .undefined o₁.τs .undefined).subst φ₁) := by
+    simp only [Ty.subst_fn, List.map_map, Function.comp_def]
+    exact (TyEq.fn_mk (TyEq.refl _) (TyEq.refl _) hvars).trans
+      (TyEq.fn_mk (TyEq.refl _) (TyEq.refl _) (by simpa [Function.comp_def] using hτs₁.symm))
+  obtain ⟨σu, hu, habsu⟩ := unify_mgu htup
+  have hσu := unify_within
+    (Ty.Below.fn.mpr ⟨fun x hx => by simp [Ty.ftv] at hx, fun τ hτ => by
+      obtain ⟨β, hβ', rfl⟩ := List.mem_map.mp hτ; exact hσ₁.subst_below (hβ β hβ'),
+      fun x hx => by simp [Ty.ftv] at hx⟩)
+    (Ty.Below.fn.mpr ⟨fun x hx => by simp [Ty.ftv] at hx, hτb₁, fun x hx => by simp [Ty.ftv] at hx⟩) hu
+  -- Improvement succeeds, and `φ₁` absorbs it.
+  obtain ⟨σi, preds₁, himp, habsi, hsat₁', hkeep, _⟩ := improveAll_complete hC₁
+    o₁.preds.length (by simp) (Sat.absorb habsu hsat₁)
+  obtain ⟨hσi, hpi⟩ := improveAll_inv _ (fun p hp => by
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp; exact hσu.pred_below (hp₁ q hq)) himp
+  have hσ₁' := (hσ₁.compose hσu).compose hσi
+  have hagS : Agree n (Subst.compose σi (Subst.compose σu o₁.σ)) φ₁ ψ :=
+    ((Agree.of_block (by omega) hag₁).absorb habsu).absorb habsi
+  have hτb : ∀ τ ∈ (varBlock n fs.length).map (·.subst (Subst.compose σi (Subst.compose σu o₁.σ))),
+      τ.Below o₁.next := fun τ hτ => by
+    obtain ⟨β, hβ', rfl⟩ := List.mem_map.mp hτ; exact hσ₁'.subst_below (hβ β hβ')
+  -- The tuple is an instance of the typing's.
+  have hτ₁ : TyEq ((Ty.fn .undefined ((varBlock n fs.length).map
+      (·.subst (Subst.compose σi (Subst.compose σu o₁.σ)))) .undefined).subst φ₁) (S.open m) := by
+    have hSo : S.open m = .fn .undefined xs .undefined := by
+      have hmap : ss.map (·.inst (varBlock m a)) = xs :=
+        List.map_congr_left (fun s hs' => by simp only [Scheme.open, (hsP' s hs').1])
+      show (tupleScheme a P' ss).inst (varBlock m a) = _
+      rw [tupleScheme_inst, hmap]
+    rw [hSo]
+    simp only [Ty.subst_fn, List.map_map, Function.comp_def]
+    refine TyEq.fn_mk (TyEq.refl _) (TyEq.refl _) (TyEqs.trans ?_ hvars)
+    refine TyEqs.map _ _ _ (fun β _ => ?_)
+    simp only [Ty.subst_compose]
+    exact (habsi _).trans (habsu _)
+  have hΓ₁ : Ctx.Below o₁.next (Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ) :=
+    hσ₁'.ctx_below (hΓ.mono (by omega))
+  have hR₁ : Ret.Below o₁.next (Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R) :=
+    hσ₁'.ret_below (hR.mono (by omega))
+  -- The environment's variables are sent below the block.
+  have henv : ∀ v ∈ ctxTv (Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ) ++
+      Ret.tv (Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R),
+      ∀ b, ((Ty.var v).subst φ₁).TV b → b < m := by
+    intro v hv b hb
+    obtain ⟨x, hx, hxv⟩ : ∃ x, x < n ∧
+        ((Ty.var x).subst (Subst.compose σi (Subst.compose σu o₁.σ))).TV v := by
+      rcases List.mem_append.mp hv with hv | hv
+      · obtain ⟨x, hx, hxv⟩ := ctxTv_subst hv; exact ⟨x, hΓ x hx, hxv⟩
+      · obtain ⟨x, hx, hxv⟩ := Ret.tv_subst hv; exact ⟨x, hR x hx, hxv⟩
+    have := (hagS x hx).tv.mp (Ty.TV.subst_of hxv hb)
+    exact hmψ x hx b this.ftv
+  have hval : (S.arity = 0 ∧ S.preds = []) ∨ Expr.groupGeneralises fs e = true := by
+    rcases hw with ⟨rfl, rfl⟩ | hw
+    · exact .inl ⟨rfl, by simp [S, tupleScheme, P']⟩
+    · refine .inr (List.all_eq_true.mpr fun j hj => ?_)
+      obtain ⟨h₁, h₂⟩ := hw j (List.mem_range.mp hj)
+      simp [h₁, h₂]
+  obtain ⟨hall, hgz, hw', hsatr⟩ := letScheme_complete_gen (gen := Expr.groupGeneralises fs e) hC
+    hSsimp hmC hms hτ₁ hsat₁' hkeep henv hval
+  have hgsb := groupSchemes_below (gen := Expr.groupGeneralises fs e)
+    (Γ₁ := Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ)
+    (R₁ := Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R) hτb hpi
+  obtain ⟨hT, hgar, hrest, hglen⟩ := groupSchemes_letScheme (Expr.groupGeneralises fs e)
+    (Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ)
+    (Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R)
+    ((varBlock n fs.length).map (·.subst (Subst.compose σi (Subst.compose σu o₁.σ)))) preds₁
+  generalize hS₁ : letScheme (Expr.groupGeneralises fs e)
+    (Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ)
+    (Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R)
+    (Ty.fn .undefined ((varBlock n fs.length).map (·.subst (Subst.compose σi (Subst.compose σu o₁.σ))))
+      .undefined) preds₁ = ls at hall hgz hw' hsatr hT hgar hrest
+  obtain ⟨S₁, rest₁⟩ := ls
+  rcases hgsq : groupSchemes (Expr.groupGeneralises fs e)
+    (Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ)
+    (Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R)
+    ((varBlock n fs.length).map (·.subst (Subst.compose σi (Subst.compose σu o₁.σ)))) preds₁
+    with ⟨gs, rest⟩
+  rw [hgsq] at hgsb hT hgar hrest hglen
+  simp only at hT hgar hrest hglen hall hgz hw' hsatr hgsb
+  subst hrest
+  have hgl : gs.length = ss.length := by simp [hglen, hl, varBlock]
+  -- Each of the group's schemes is at least as general as the typing's.
+  rw [hT, tupleScheme_subst] at hgz
+  have hgen₁ : ∀ i t t', ss[i]? = some t → (gs.map (Scheme.subst φ₁))[i]? = some t' →
+      Generalizes C t' t := fun i t t' ht ht' =>
+    Generalizes.tuple hsP' (fun g hg => by
+      obtain ⟨g₀, hg₀, rfl⟩ := List.mem_map.mp hg
+      obtain ⟨h₁, h₂⟩ := hgar g₀ hg₀
+      exact ⟨by simp [Scheme.subst, h₁], by simp [Scheme.subst, h₂]⟩) hgz ht ht'
+  -- The rest's typing moves to them.
+  have h₂' : HasType L C (gs.map (Scheme.subst φ₁) ++ Γ') R' rm (Ex.mode ex) e τ₀ := by
+    refine h₂.weaken ⟨by simp [hgl], fun i t t' ht ht' => ?_⟩ (RetEq.refl _) (fun _ => rfl)
+    by_cases hi : i < ss.length
+    · rw [List.getElem?_append_left hi] at ht
+      rw [List.getElem?_append_left (by simpa [hgl] using hi)] at ht'
+      refine ⟨hgen₁ i t t' ht ht', ?_⟩
+      rcases hw' with hw' | hw'
+      · refine .inl fun hm => ?_
+        obtain ⟨ha₀, hp₀⟩ := hsP' t (List.mem_of_getElem? ht)
+        obtain ⟨hz₁, hz₂⟩ := hw' ⟨by simp [S, tupleScheme, ← ha₀, hm.1],
+          by simp [S, tupleScheme, ← hp₀, hm.2]⟩
+        obtain ⟨g, hg, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? ht')
+        obtain ⟨h₁, h₂⟩ := hgar g hg
+        simp only [Scheme.subst, List.map_eq_nil_iff] at hz₁ hz₂
+        exact ⟨by simp [Scheme.subst, h₁, hz₁], by simp [Scheme.subst, h₂, hz₂]⟩
+      · refine .inr ?_
+        have := List.all_eq_true.mp hw' i (List.mem_range.mpr (by omega))
+        simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
+        exact this.2
+    · rw [List.getElem?_append_right (by omega)] at ht
+      rw [List.getElem?_append_right (by simp [hgl]; omega)] at ht'
+      simp only [List.length_map, hgl] at ht'
+      rw [ht] at ht'; cases ht'
+      exact ⟨Generalizes.refl C t, .inl id⟩
+  obtain ⟨o₂, h₂o, φ₂, hag₂, hτ₂, hsat₂⟩ := InferComplete.check ihe
+    (Γ := gs ++ Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ)
+    (R := Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R) (ψ := φ₁) (hRo.subst _)
+    (RetOk.eq_subst hRo hRc _) hex hτT (Ctx.Below.append hgsb.1 hΓ₁) hR₁ hC
+    (by
+      simp only [Ctx.subst, List.map_append]
+      exact CtxEq.append_left _ (hΓ'.trans (hagS.ctx hΓ).symm))
+    (hR'.trans (hagS.ret hR).symm) h₂'
+  have hfun : fs.all Expr.isFunc = true := List.all_eq_true.mpr fun f hf' => by
+    obtain ⟨k, b, rfl⟩ := hf f hf'; rfl
+  have hall' : gs.all (fun s => s.preds.all (PPred.isSimple s.arity)) = true :=
+    List.all_eq_true.mpr fun g hg => by rw [(hgar g hg).1, (hgar g hg).2]; exact hall
+  refine ⟨⟨Subst.compose o₂.σ (Subst.compose σi (Subst.compose σu o₁.σ)), o₂.τ,
+    rest.map (·.subst o₂.σ) ++ o₂.preds, o₂.next⟩, ?_, φ₂, hagS.trans hσ₁' (by omega) hag₂,
+    hτ₂.trans hτ₀, Sat.app (Sat.agree hag₂ hgsb.2 hsatr) hsat₂⟩
+  simp only [infer, hfun, Bool.not_true, Bool.false_eq_true, ↓reduceIte, h₁, hu, himp, hgsq,
+    hall', h₂o]
 
 theorem infer_complete_assign (L : List String) (i : Nat) (e : Expr) (ih : e.PolyOK L → InferComplete L e) :
     (Expr.assign i e).PolyOK L → InferComplete L (Expr.assign i e) := by
@@ -4679,7 +5015,7 @@ theorem infer_complete_polyOK (L : List String) : ∀ e, e.PolyOK L → InferCom
   | func k body ih => exact infer_complete_func L k body ih
   | app f args ihf iha => exact infer_complete_app L f args ihf iha
   | let_ mb ann e₁ e₂ ih₁ ih₂ => exact infer_complete_let_ L mb ann e₁ e₂ ih₁ ih₂
-  | letrec fs e _ _ _ => exact fun h => h.elim
+  | letrec fs e ihf _ ihe => exact infer_complete_letrec L fs e ihf ihe
   | assign i e ih => exact infer_complete_assign L i e ih
   | cond c t e ihc iht ihe => exact infer_complete_cond L c t e ihc iht ihe
   | unwrap e₁ e₂ e₃ ih₁ ih₂ ih₃ => exact infer_complete_unwrap L e₁ e₂ e₃ ih₁ ih₂ ih₃

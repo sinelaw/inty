@@ -117,12 +117,21 @@ cheapest first.
      assigns to a function of it (`Expr.groupGeneralises`). Each must be
      a function expression (`Expr.isFunc`). Soundness renames the
      generalised variables to a fresh block, as for `let`; the freshness
-     invariants (`InferInv`) hold. Completeness is still stated for
-     programs without a group (`Expr.monoAnn`, `Expr.PolyOK`), and
-     model_wire still writes a group as a function returning a record.
-   - Next: inference's completeness for a group; then model_wire writes
-     adjacent function declarations as a `letrec`, and the wire format and
-     the generator take it.
+     invariants (`InferInv`) hold.
+   - Done, part 3: completeness. The typing's functions are typed at the
+     group's schemes opened at fresh variables, which inference's fresh
+     block stands for (`Subst.block`); inference finds the functions'
+     types (`inferArgs_complete`), unifies each with its variable and
+     decides the constraints it can. A group's schemes are its tuple's
+     (`tupleScheme`, `groupSchemes_letScheme`), generalised as a `let` of
+     the tuple is, so `letScheme_complete` (now for any choice of whether
+     to generalise, `letScheme_complete_gen`) shows the tuple at least as
+     general as the typing's, and so each scheme is (`Generalizes.tuple`);
+     the rest's typing moves to them. Completeness (`infer_complete`,
+     `Expr.monoAnn`; `infer_complete_polyOK`) now covers programs with
+     groups.
+   - Next: model_wire writes adjacent function declarations as a
+     `letrec`, and the wire format and the generator take it.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further
