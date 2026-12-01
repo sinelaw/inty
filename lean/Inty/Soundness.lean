@@ -1552,11 +1552,27 @@ theorem readSlot_sound {l : String} {ls : List String} {fs : List Ty} {s k σ : 
 A native function has its type because of what it does (`Prim.apply`), not
 by a typing derivation: each is related to its type by its definition. -/
 
+/-- A call of a native other than `map`, which calls back: a tick, then
+what `Prim.apply` gives. -/
+theorem call_prim {p : Prim} (hp : p ≠ .arrMap) (c : Nat) (h : Heap) (thisv : Value)
+    (args : List Value) :
+    call (c + 1) h (.prim p) thisv args = ((p.apply h thisv args).1, c, (p.apply h thisv args).2) := by
+  rw [call.eq_def]; split
+  · rename_i h'; cases h'
+  · rename_i h'; cases h'
+  · rename_i h'; cases h'; exact absurd rfl hp
+  · rename_i p' h'; cases h'; rfl
+  · rename_i hn; exact absurd rfl (hn p)
+
+theorem call_prim_zero (h : Heap) (p : Prim) (thisv : Value) (args : List Value) :
+    call 0 h (.prim p) thisv args = (.timeout, 0, h) := by
+  rw [call.eq_def]; cases p <;> rfl
+
 /-- A native that, called with a `this` and arguments of their types on a
 heap of the world, gives a value of `ρ` and leaves the heap as it is, has
 its function type. A call takes a tick. -/
 theorem Prim.pure_sound {p : Prim} {θ ρ : Ty} {τs : List Ty} {k : Nat} {W : World}
-    (hθ : ¬ TyEq θ .newTarget)
+    (hpm : p ≠ .arrMap) (hθ : ¬ TyEq θ .newTarget)
     (hp : ∀ i (W : World) h thisv args, HeapOK i W h → V i W θ thisv → VList i W τs args →
       ∃ v, p.apply h thisv args = (.ok v, h) ∧ V i W ρ v) :
     V k W (.fn θ τs ρ) (.prim p) := by
@@ -1564,11 +1580,11 @@ theorem Prim.pure_sound {p : Prim} {θ ρ : Ty} {τs : List Ty} {k : Nat} {W : W
   refine ⟨⟨rfl, fun h => absurd h hθ⟩, ?_⟩
   intro j _ W' _ h thisv args _ hh hthis hargs
   cases j with
-  | zero => simp only [call]; exact ⟨Nat.le_refl 0, .inl rfl⟩
+  | zero => rw [call_prim_zero]; exact ⟨Nat.le_refl 0, .inl rfl⟩
   | succ j =>
     obtain ⟨v, hv, hρ⟩ :=
       hp j W' h thisv args (hh j (by omega)) (hthis j (by omega)) (hargs j (by omega))
-    simp only [call, hv]
+    rw [call_prim hpm, hv]
     exact ⟨by simp, .inr ⟨by simp, W', List.prefix_refl _, fun _ => hh j (by omega),
       .inl ⟨_, rfl, fun _ => hρ⟩⟩⟩
 
@@ -1583,7 +1599,7 @@ theorem stringMethod_sound {l : String} {σ : Ty} (hl : stringMethod l = some σ
     (W : World) : ∃ p, Prim.ofString l = some p ∧ V k W σ (.prim p) := by
   unfold stringMethod at hl
   split at hl <;> cases hl
-  all_goals refine ⟨_, rfl, Prim.pure_sound string_ne_newTarget
+  all_goals refine ⟨_, rfl, Prim.pure_sound (by decide) string_ne_newTarget
     fun i W h thisv args _ hthis hargs => ?_⟩
   all_goals obtain ⟨s, rfl⟩ := V_string.mp hthis
   · match args, hargs with
@@ -1664,7 +1680,7 @@ theorem Prim.arrSlice_sound {n : Nat} {τ : Ty} (hn : n ≤ 2) {k : Nat} {W : Wo
 /-- An array's `indexOf`: a number, the heap as it is. -/
 theorem Prim.arrIndexOf_sound {τ : Ty} {k : Nat} {W : World} :
     V k W (.fn (.array τ) [τ] .number) (.prim .arrIndexOf) :=
-  Prim.pure_sound array_ne_newTarget fun i W h thisv args hH hthis hargs => by
+  Prim.pure_sound (by decide) array_ne_newTarget fun i W h thisv args hH hthis hargs => by
     rw [V_array] at hthis
     obtain ⟨ℓ, τc, rfl, hℓ, -⟩ := hthis
     obtain ⟨cv, hcv, hsv⟩ := hH.2 ℓ _ hℓ

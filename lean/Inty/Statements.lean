@@ -1485,19 +1485,36 @@ example : ∀ (clock : Nat) (h : Heap) (thisv : Value) (args : List Value) (cenv
       call clock h (Value.bound (Value.closure cenv n body) t) thisv args =
         callClosure clock h (Value.closure cenv n body) cenv n body t args :=
   @call.eq_2
-example : ∀ (h : Heap) (thisv : Value) (args : List Value) (p : Prim), call 0 h (Value.prim p) thisv args = (Result.timeout, 0, h) :=
+example : ∀ (h : Heap) (thisv : Value) (args : List Value), call 0 h (Value.prim Prim.arrMap) thisv args = (Result.timeout, 0, h) :=
   @call.eq_3
-example : ∀ (h : Heap) (thisv : Value) (args : List Value) (p : Prim) (n : Nat),
-      call (Nat.succ n) h (Value.prim p) thisv args =
-        (Prod.fst (Prim.apply p h thisv args), n, Prod.snd (Prim.apply p h thisv args)) :=
+example : ∀ (h : Heap) (thisv : Value) (n ℓ : Nat) (f : Value),
+      call (Nat.succ n) h (Value.prim Prim.arrMap) thisv [Value.arr ℓ, f] =
+        match h[ℓ]? with
+        | some (Value.items vs) =>
+          bindArgs (mapLoop n h f vs []) fun ws c' h' =>
+            (Result.ok (Value.arr (List.length h')), c', h' ++ [Value.items ws])
+        | x => (Result.stuck Stuck.typeMismatch, n, h) :=
   @call.eq_4
+example : ∀ (h : Heap) (thisv : Value) (args : List Value) (n : Nat),
+      (∀ (ℓ : Nat) (f : Value), args = [Value.arr ℓ, f] → False) →
+        call (Nat.succ n) h (Value.prim Prim.arrMap) thisv args = (Result.stuck Stuck.typeMismatch, n, h) :=
+  @call.eq_5
+example : ∀ (h : Heap) (thisv : Value) (args : List Value) (p : Prim),
+      (p = Prim.arrMap → False) → call 0 h (Value.prim p) thisv args = (Result.timeout, 0, h) :=
+  @call.eq_6
+example : ∀ (h : Heap) (thisv : Value) (args : List Value) (p : Prim) (n : Nat),
+      (p = Prim.arrMap → False) →
+        call (Nat.succ n) h (Value.prim p) thisv args =
+          (Prod.fst (Prim.apply p h thisv args), n, Prod.snd (Prim.apply p h thisv args)) :=
+  @call.eq_7
 example : ∀ (clock : Nat) (h : Heap) (vf thisv : Value) (args : List Value),
       (∀ (cenv : List Nat) (n : Nat) (body : Inty.Expr), vf = Value.closure cenv n body → False) →
         (∀ (cenv : List Nat) (n : Nat) (body : Inty.Expr) (t : Value),
             vf = Value.bound (Value.closure cenv n body) t → False) →
-          (∀ (p : Prim), vf = Value.prim p → False) →
-            call clock h vf thisv args = (Result.stuck Stuck.notCallable, clock, h) :=
-  @call.eq_5
+          (vf = Value.prim Prim.arrMap → False) →
+            (∀ (p : Prim), vf = Value.prim p → False) →
+              call clock h vf thisv args = (Result.stuck Stuck.notCallable, clock, h) :=
+  @call.eq_8
 example : ∀ (h : Heap) (vf : Value) (cenv : Env) (n : Nat) (body : Inty.Expr) (thisv : Value) (args : List Value),
       callClosure 0 h vf cenv n body thisv args =
         if n ≤ List.length args then (Result.timeout, 0, h) else (Result.stuck Stuck.arityMismatch, 0, h) :=
@@ -1573,6 +1590,15 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (es : List Inty.Expr) (ks 
             es = head :: es_1 → ks = head_1 :: ks_1 → False) →
           runInits clock env heap es ks = (Except.ok [], clock, heap) :=
   @runInits.eq_3
+example : ∀ (clock : Nat) (h : Heap) (f : Value) (acc : List Value),
+      mapLoop clock h f [] acc = (Except.ok (List.reverse acc), clock, h) :=
+  @mapLoop.eq_1
+example : ∀ (clock : Nat) (h : Heap) (f : Value) (acc : List Value) (v : Value) (vs_2 : List Value),
+      mapLoop clock h f (v :: vs_2) acc =
+        match call clock h f Value.undefined [v] with
+        | (Result.ok w, c₁, h₁) => mapLoop (min c₁ clock) h₁ f vs_2 (w :: acc)
+        | (r, c₁, h₁) => (Except.error r, c₁, h₁) :=
+  @mapLoop.eq_2
 example : ∀ (k : Value → Nat → Heap → Ran) (v : Value) (c : Nat) (h : Heap), bindC (Result.ok v, c, h) k = k v c h :=
   @bindC.eq_1
 example : ∀ (p : Ran) (k : Value → Nat → Heap → Ran),
@@ -2173,13 +2199,14 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #rules ObjCase 4
 #rules Expr.IsValue 4
 #equations run 30
-#equations call 5
+#equations call 8
 #equations callClosure 2
 #equations getter 3
 #equations own 2
 #equations copyOwn 2
 #equations runArgs 2
 #equations runInits 3
+#equations mapLoop 2
 #equations bindC 2
 #equations bindArgs 2
 #equations bindFields 2

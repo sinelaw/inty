@@ -45,6 +45,13 @@ inductive Prim where
   | arrSlice (n : Nat)
   /-- An array's `indexOf`. -/
   | arrIndexOf
+  /-- `Array.prototype.map`, called as a function of the array and the
+  callback (`map(xs, f)`): the callback on each element in order, outside
+  any receiver, and a new array of what it gives. JavaScript passes the
+  callback the index and the array too, which a callback of one parameter
+  ignores. A call of it calls back, so `call` runs it (`mapLoop`), not
+  `Prim.apply`. -/
+  | arrMap
   deriving DecidableEq, Repr
 
 /-- How an object holds a property: an own value, an own getter, or, for
@@ -785,13 +792,45 @@ def call (clock : Nat) (h : Heap) (vf thisv : Value) (args : List Value) : Ran :
   | .closure cenv n body => callClosure clock h vf cenv n body thisv args
   | .bound (.closure cenv n body) t =>
     callClosure clock h (.closure cenv n body) cenv n body t args
+  -- `map(xs, f)`: a tick, then the callback on each element, and the
+  -- results in a new array.
+  | .prim .arrMap =>
+    match clock with
+    | 0 => (.timeout, 0, h)
+    | c + 1 =>
+      match args with
+      | [.arr ℓ, f] =>
+        match h[ℓ]? with
+        | some (.items vs) =>
+          bindArgs (mapLoop c h f vs []) fun ws c' h' => (.ok (.arr h'.length), c', h' ++ [.items ws])
+        | _ => (.stuck .typeMismatch, c, h)
+      | _ => (.stuck .typeMismatch, c, h)
   | .prim p =>
     match clock with
     | 0 => (.timeout, 0, h)
     | c + 1 => ((p.apply h thisv args).1, c, (p.apply h thisv args).2)
   | _ => (.stuck .notCallable, clock, h)
 termination_by (clock, 0, 1)
-decreasing_by all_goals exact lex3_of (Nat.le_refl _) (.inr ⟨rfl, by omega⟩)
+decreasing_by
+  all_goals first
+    | exact lex3_left (by omega)
+    | exact lex3_of (Nat.le_refl _) (.inr ⟨rfl, by omega⟩)
+
+/-- `map`'s loop: the callback `f` on each element of `vs` in order,
+outside any receiver, its results after those in `acc` (latest first), or
+the first outcome that isn't a value. -/
+def mapLoop (clock : Nat) (h : Heap) (f : Value) (vs acc : List Value) : RanArgs :=
+  match vs with
+  | [] => (.ok acc.reverse, clock, h)
+  | v :: vs =>
+    match call clock h f .undefined [v] with
+    | (.ok w, c₁, h₁) => mapLoop (min c₁ clock) h₁ f vs (w :: acc)
+    | (r, c₁, h₁) => (.error r, c₁, h₁)
+termination_by (clock, 0, 2 + vs.length)
+decreasing_by
+  all_goals first
+    | exact lex3_of (Nat.le_refl _) (.inr ⟨rfl, by simp <;> omega⟩)
+    | exact lex3_of (Nat.min_le_right _ _) (.inr ⟨rfl, by simp <;> omega⟩)
 
 /-- Calling the closure `vf`, of `n` parameters, its environment `cenv`
 and its body `body`, with `this` bound to `thisv`. -/
