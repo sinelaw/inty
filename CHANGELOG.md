@@ -38,6 +38,18 @@
   name of an external class some other module declared was taken as
   external (by `/** class C extends B … */` declarations too).
 
+### Fixes from the Lean model's audit
+
+- A `let` declared without an initialiser and read before it is assigned
+  is an error: `let s; const n = s.length; s = "abc";` passed, with `n:
+  Number`, and threw a `TypeError` when run. Such a `let` holds
+  `undefined` until something assigns it, as a `var` does, so a read
+  where it runs ("'s' is read before it is assigned"), or in a function
+  called before the assignment, is reported. A read in a function only
+  referenced, which runs later, is taken to follow an assignment, as
+  before (`let h; function attach(v) { h = v; } function use() { return
+  h.k; }`).
+
 ### Fixes from checking all of Rosadore's `web/`
 
 - Reading an optional field (`f?: T`) gives `T | Undefined` and no longer

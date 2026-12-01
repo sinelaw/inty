@@ -71,6 +71,7 @@ pub fn check_program(stmts: &[Stmt]) -> Vec<TdzViolation> {
     w.walk_stmts(stmts, &[0], false);
     // Functions that were only referenced run "later": check their bodies
     // now that the program has run to completion.
+    w.later = true;
     while let Some(f) = w.deferred.pop() {
         if !w.ever.contains(&f.id) {
             w.call(&f);
@@ -95,6 +96,13 @@ enum State {
     /// Parameters, function declarations, imports, catch parameters.
     Always,
     Uninit(VarKind),
+    /// A `let x;` whose declaration has run: it holds `undefined`, which
+    /// isn't a value of the type its assignments give it, until something
+    /// assigns it. A read where it runs is of `undefined` (`let s;
+    /// s.length; s = "a";` throws a `TypeError`); one in a function only
+    /// referenced, which runs later, is taken to follow an assignment, as
+    /// the pass takes such a function to follow every initialisation.
+    Unassigned,
     Init,
 }
 
@@ -111,6 +119,9 @@ struct Frame<'a> {
 
 #[derive(Default)]
 struct Walker<'a> {
+    /// Whether the bodies being walked are of functions only referenced,
+    /// run "later", after the program.
+    later: bool,
     frames: Vec<Frame<'a>>,
     violations: Vec<TdzViolation>,
     seen: HashSet<(usize, usize)>,
@@ -208,6 +219,10 @@ impl<'a> Walker<'a> {
                 self.violation(name, span, kind);
                 None
             }
+            State::Unassigned if !self.later => {
+                self.violation(name, span, VarKind::Var);
+                None
+            }
             _ => b.func.clone(),
         }
     }
@@ -215,7 +230,7 @@ impl<'a> Walker<'a> {
     fn initialise(&mut self, chain: &[usize], name: &str) {
         if let Some(frame) = self.lookup(chain, name) {
             let b = self.frames[frame].bindings.get_mut(name).expect("bound");
-            if matches!(b.state, State::Uninit(_)) {
+            if matches!(b.state, State::Uninit(_) | State::Unassigned) {
                 b.state = State::Init;
                 self.epoch += 1;
             }
@@ -357,18 +372,20 @@ impl<'a> Walker<'a> {
                 }
                 self.initialise(chain, &d.name);
             } else if !d.name.starts_with("$destr$") {
-                // `let x;` holds `undefined` from here on, so it leaves the
-                // dead zone. A `const x;` with no initialiser is not real
-                // JavaScript: in declaration files (`.d.js`) it declares an
-                // external binding, which is always initialised. A `var x;`
-                // stays unassigned until something assigns it.
+                // `let x;` leaves the dead zone holding `undefined`, which
+                // isn't a value of the type its assignments give it: like a
+                // `var x;`, it is unassigned until something assigns it, and
+                // a read before that is one of `undefined` (`let s; s.length;
+                // s = "a";` throws a `TypeError`). A `const x;` with no
+                // initialiser is not real JavaScript: in declaration files
+                // (`.d.js`) it declares an external binding, which is always
+                // initialised.
                 if let Some(frame) = self.lookup(chain, &d.name) {
-                    let state = self.frames[frame].bindings[&d.name].state;
-                    if matches!(
-                        state,
-                        State::Uninit(VarKind::Let) | State::Uninit(VarKind::Const)
-                    ) {
-                        self.initialise(chain, &d.name);
+                    let binding = self.frames[frame].bindings.get_mut(d.name.as_str());
+                    match binding.map(|b| &mut b.state) {
+                        Some(state @ State::Uninit(VarKind::Let)) => *state = State::Unassigned,
+                        Some(State::Uninit(VarKind::Const)) => self.initialise(chain, &d.name),
+                        _ => {}
                     }
                 }
             }
@@ -528,8 +545,12 @@ impl<'a> Walker<'a> {
                     return;
                 };
                 match self.frames[frame].bindings[name.as_str()].state {
-                    State::Uninit(VarKind::Var) if !compound => self.initialise(chain, name),
+                    State::Uninit(VarKind::Var) | State::Unassigned if !compound => {
+                        self.initialise(chain, name)
+                    }
                     State::Uninit(kind) => self.violation(name, *span, kind),
+                    // `x += 1` reads `x` first.
+                    State::Unassigned if !self.later => self.violation(name, *span, VarKind::Var),
                     _ => {}
                 }
             }
@@ -768,7 +789,23 @@ mod tests {
     }
 
     #[test]
-    fn let_without_initialiser_leaves_the_dead_zone() {
-        assert!(violations("let x;\nconst y = x;\nx = 1;").is_empty());
+    fn let_without_initialiser_is_unassigned_until_assigned() {
+        // A read where it runs is of `undefined`.
+        assert_eq!(violations("let x;\nconst y = x;\nx = 1;"), ["x"]);
+        assert_eq!(violations("let s;\ns.length;\ns = \"a\";"), ["s"]);
+        assert_eq!(violations("let n;\nn += 1;"), ["n"]);
+        // So is one in a function called before the assignment.
+        assert_eq!(
+            violations("let x;\nfunction f() { return x; }\nf();\nx = 1;"),
+            ["x"]
+        );
+        // After an assignment, or in a function only referenced (run
+        // later), it is fine.
+        assert!(violations("let x;\nx = 1;\nconst y = x;").is_empty());
+        assert!(violations("let x;\nif (c) { x = 1; } else { x = 2; }\nx;").is_empty());
+        assert!(violations(
+            "let h;\nfunction attach(v) { h = v; }\nfunction use() { return h.k; }"
+        )
+        .is_empty());
     }
 }

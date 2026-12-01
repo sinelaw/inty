@@ -197,7 +197,20 @@ inty and Node.
   (`injectArm` covers `typeof` sums only). Adding one is a model change
   (the instance, its decision, and its cases in the value relation,
   label weakening and inference), recorded in known.txt for now.
-- Next: `let x;` with inty's fix (Tier 3), then inty's `Null | a` bug.
+- Done (inty): `let x;` read before it is assigned is an error. inty's
+  use-before-initialisation pass (`ast/tdz.rs`) took `let x;` out of the
+  dead zone at its declaration, though inty types `x` by its assignments.
+  It is now unassigned until assigned, as a `var` is, with one
+  difference: a read in a function only referenced (run later) is taken
+  to follow an assignment, as the pass takes such a function to follow
+  every initialisation. The pass is linear, so an assignment in one
+  branch counts as one on every path (`let x; if (c) { x = 1; } x;`
+  passes), for `var` as before.
+- Left (Tier 3, Lean): `let x;` in the model. A cell would have to hold
+  `undefined` before its first assignment, outside the heap invariant
+  (every cell holds a value of its type), with a check like inty's
+  proved to keep reads after assignments. It stays out of the fragment.
+- Next: inty's `Null | a` bug.
 
 ## Tier 1: lowering only
 
