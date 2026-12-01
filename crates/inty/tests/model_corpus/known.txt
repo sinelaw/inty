@@ -9,6 +9,8 @@
 # returns a type variable; the model's body falls off the loop's end and
 # returns undefined.
 (let (func 0 (seq (while (bool true) (undef)) (undef))) (let (cond (bool true) (app (var 0)) (num 1 0)) (let (minus (var 0) (num 1 0)) (undef))))
+(let (func 0 (letmut (num 0 0) (seq (while (bool true) (seq (cond (gt (var 0) (num 3 0)) (ret (var 0)) (undef)) (assign 0 (minus (var 0) (neg (num 1 0)))))) (undef)))) (let (minus (app (var 0)) (num 1 0)) (undef)))
+(let (func 0 (letmut (num 0 0) (seq (while (bool true) (seq (cond (gt (var 0) (num 3 0)) (ret (var 0)) (undef)) (assign 0 (minus (var 0) (neg (num 1 0)))))) (undef)))) (let (minus (app (var 0)) (num 1 0)) (undef)))
 
 # `&&` or `||` of two types: inty types it as what can come out (`"s" &&
 # []` is an array; `false || "s"` is `false` or a string), the model's
@@ -42,7 +44,20 @@
 (cond (bool false) (undef) (neg (num 51 1)))
 (cond (str s:%20%20H9%20N9%20a) (undef) (neg (num 146 0)))
 (cond (str s:%208W2pQ) (undef) (bool false))
+(cond (str s:tA7g) (null) (arr))
+(cond (null) (neg (num 225 0)) (undef))
+(letann (arr number) (arr) (let (cond (gt (get (var 0) s:length) (num 0 0)) (index (var 0) (minus (get (var 0) s:length) (num 1 0))) (undef)) (let (gt (get (var 1) s:length) (num 2 0)) (let (cond (var 0) (str s:a) (null)) (let (cond (var 1) (undef) (num 1 0)) (let (unwrap (var 3) (num 0 0) (var 0)) (undef)))))))
 
 # A store to an array's `length` (`xs.length = 0` empties it in place):
 # inty takes a number there; the model's arrays have a `length` to read.
 (let (arr (num 1 0) (num 2 0)) (set (var 0) s:length (num 1 0)))
+(let (arr (num 1 0) (num 2 0) (num 3 0)) (seq (set (var 0) s:length (num 1 0)) (get (var 0) s:length)))
+(let (arr (num 1 0) (num 2 0) (num 3 0)) (seq (set (var 0) s:length (num 0 0)) (seq (setindex (var 0) (num 0 0) (num 4 0)) (get (var 0) s:length))))
+(let (arr (num 1 0)) (set (var 0) s:length (num 3 0)))
+(letann (arr string) (arr) (seq (set (var 0) s:length (num 0 0)) (let (func 1 (seq (set (var 0) s:length (num 0 0)) (ret (var 0)))) (let (app (var 0) (arr (num 1 0) (num 2 0))) (let (get (var 2) s:length) (undef))))))
+
+# A method that doesn't read `this`, read off its object and called on
+# its own (`const g = o.m; g()`): inty accepts it, since only a method
+# that reads `this` can't be called detached; the model's method holds
+# the receiver's type as its `this`, and a plain call passes `undefined`.
+(let (obj (field s:x (num 1 0)) (method s:m (func 0 (ret (num 2 0))))) (let (get (var 0) s:m) (let (plus (app (var 0)) (mcall (var 1) s:m)) (undef))))

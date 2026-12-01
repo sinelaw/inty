@@ -639,6 +639,7 @@ impl Cx {
         if names.len() != n {
             return unsupported("a name declared twice in a block");
         }
+        let base = self.scope.len();
         let mut later = 0;
         for s in &stmts {
             for name in declared(s) {
@@ -648,6 +649,13 @@ impl Cx {
         }
         let falls_off = tail == Tail::Body && !stmts.last().is_some_and(|s| returns(s));
         let r = self.stmts(&stmts, tail, falls_off);
+        // A list that fails part way leaves what its statements pushed,
+        // and an enclosing list's `Later` markers sit just below this
+        // one's: counting `Later`s from the top would take them too.
+        if r.is_err() {
+            self.scope.truncate(base);
+            return r;
+        }
         // Drop what's left of the `Later` markers (all of them, now that
         // each declaration replaced its own).
         let n = self
@@ -2406,6 +2414,12 @@ mod tests {
             "(let (num 1 0) (let (func 0 (ret (var 2))) (app (var 0))))"
         );
         assert!(lower("(() => this);").is_err());
+        // A nested block that fails part way, inside one that declares a
+        // name after it: an error, not a panic.
+        assert!(lower(
+            "function f(c) { if (c) { const t = JSON.parse(c); return t; } const id = (x) => x; return id(0); }"
+        )
+        .is_err());
         // A tested `let` assigned elsewhere: the branch sees a copy.
         assert!(lower(
             "/** let x: Number | Null */ let x = 1; let f = function () { return 0; }; \

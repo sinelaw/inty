@@ -120,12 +120,32 @@ const FAILING: [&str; 7] = [
 /// the wire format). Checked without the model, so a change to the
 /// frontend that takes a program out of the fragment shows here, not only
 /// where the model is built.
+/// The programs in the fragment that the model can't check in reasonable
+/// time and memory, from `tests/model_corpus/too_big.txt`: each a
+/// program's wire line, after `#` lines giving the reason. The model
+/// writes types out as trees where inty shares them, so a type that
+/// doubles at each step (`pair(pair(…))`) is exponential in the model
+/// alone. Regenerating the corpus leaves them out.
+fn too_big() -> Vec<String> {
+    std::fs::read_to_string(corpus_dir().join("too_big.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 #[test]
 fn every_corpus_program_lowers() {
     let text = std::fs::read_to_string(corpus_dir().join("programs.txt")).unwrap();
+    let too_big = too_big();
     for s in records(&text) {
-        if let Err(why) = lower(&s) {
-            panic!("{why}, in the corpus:\n{s}");
+        match lower(&s) {
+            Err(why) => panic!("{why}, in the corpus:\n{s}"),
+            Ok(wire) if too_big.contains(&wire) => {
+                panic!("too_big.txt lists a program in the corpus:\n{s}")
+            }
+            Ok(_) => {}
         }
     }
 }
@@ -140,11 +160,16 @@ fn the_model_agrees_with_inty_on_its_own_programs() {
         // them generate their programs at random, so a program once in
         // the corpus stays (while it's in the fragment).
         let old = std::fs::read_to_string(&path).unwrap_or_default();
+        let too_big = too_big();
         let kept: Vec<String> = records(&old)
             .into_iter()
             .chain(records(&std::fs::read_to_string(raw).unwrap()))
             .filter(|s| seen.insert(s.clone()))
             .filter(|s| match lower(s) {
+                Ok(wire) if too_big.contains(&wire) => {
+                    *why_not.entry("too big for the model".into()).or_default() += 1;
+                    false
+                }
                 Ok(_) => true,
                 Err(why) => {
                     // (Names and labels apart.)

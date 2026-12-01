@@ -1,0 +1,9 @@
+# Programs in the model's fragment that the model can't check in
+# reasonable time and memory (tests/model_corpus.rs, `too_big`), each a
+# program's wire line after `#` lines giving the reason. Regenerating the
+# corpus leaves them out.
+
+# inty's test of a type that doubles at each call (`pair(pair(…))`, 24
+# deep): inty shares the type's parts, the model writes the type out as a
+# tree of 2^24 nodes and runs out of memory.
+(let (func 1 (ret (obj (field s:x (var 0)) (field s:y (var 0))))) (let (func 1 (let (obj (field s:v (var 0))) (let (app (var 4) (var 0)) (let (app (var 5) (var 0)) (let (app (var 6) (var 0)) (let (app (var 7) (var 0)) (let (app (var 8) (var 0)) (let (app (var 9) (var 0)) (let (app (var 10) (var 0)) (let (app (var 11) (var 0)) (let (app (var 12) (var 0)) (let (app (var 13) (var 0)) (let (app (var 14) (var 0)) (let (app (var 15) (var 0)) (let (app (var 16) (var 0)) (let (app (var 17) (var 0)) (let (app (var 18) (var 0)) (let (app (var 19) (var 0)) (let (app (var 20) (var 0)) (let (app (var 21) (var 0)) (let (app (var 22) (var 0)) (let (app (var 23) (var 0)) (let (app (var 24) (var 0)) (let (app (var 25) (var 0)) (let (app (var 26) (var 0)) (let (app (var 27) (var 0)) (ret (var 0)))))))))))))))))))))))))))) (let (arr) (undef))))
