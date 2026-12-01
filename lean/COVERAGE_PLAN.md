@@ -177,6 +177,15 @@ inty and Node.
   - 3: a function literal with fewer parameters than its expected type;
     1: a plain function type's field called as a method; 1: a test of a
     tag no case has.
+- Looked at, left (Tier 1): `return` or `this` outside a function (53
+  programs) are the parser's property-test inputs (`return ~" ";`), not
+  programs, and stay out. Imports (111) are inty's multi-file tests: the
+  corpus records one source per program, so covering them means
+  recording each test's files too; `model_modules` already tests the
+  lowering of modules on programs of its own.
+- Next, in order: the model's call checking its arguments (Tier 2, Lean),
+  which 6 corpus programs and the tagged-unions example need, and which
+  inty relies on everywhere; then `let x;` with inty's fix (Tier 3).
 
 ## Tier 1: lowering only
 
