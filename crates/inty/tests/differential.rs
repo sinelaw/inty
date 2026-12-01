@@ -2767,11 +2767,31 @@ fn run_model(model: &PathBuf, programs: &[Core]) -> Vec<(Typing, Run)> {
         .collect()
 }
 
+/// The number in the environment variable `name`, decimal or `0x` hex
+/// (with `_` separators), or `default` when it isn't set. A value that
+/// isn't a number fails the test rather than quietly running the default.
 fn env_or(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+    let Ok(v) = std::env::var(name) else {
+        return default;
+    };
+    parse_number(&v).unwrap_or_else(|| panic!("{name}={v:?} isn't a decimal or 0x hex number"))
+}
+
+fn parse_number(v: &str) -> Option<u64> {
+    let v = v.trim().replace('_', "");
+    match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => v.parse().ok(),
+    }
+}
+
+#[test]
+fn numbers_in_the_environment() {
+    assert_eq!(parse_number("424242"), Some(424242));
+    assert_eq!(parse_number("0x1d1f_f00d"), Some(0x1d1f_f00d));
+    assert_eq!(parse_number("0X5EED"), Some(0x5eed));
+    assert_eq!(parse_number("0x"), None);
+    assert_eq!(parse_number("seed"), None);
 }
 
 // ---- Comparing -----------------------------------------------------------
@@ -3331,7 +3351,8 @@ fn inty_agrees_with_the_lean_model() {
     let shown: Vec<&String> = failures.iter().take(10).collect();
     assert!(
         failures.is_empty(),
-        "{} disagreements; the first {}:\n\n{}",
+        "{} disagreements (INTY_DIFF_SEED={seed} INTY_DIFF_CASES={cases} reproduces them); \
+         the first {}:\n\n{}",
         failures.len(),
         shown.len(),
         shown
