@@ -311,6 +311,15 @@ pub struct InferState {
     /// `.catch((e) => …)`): one rigid type, so that the values two
     /// handlers catch are of one type (`thrown_type`).
     pub(crate) thrown: Option<crate::types::TVarId>,
+    /// Presence variables of a program's own function's optional
+    /// parameters (`b = 2`, `b?: T`, a rest parameter's): never decided
+    /// absent. A function value standing for one of fewer parameters may
+    /// still be passed the argument (a slot whose type takes fewer
+    /// arguments than it passes, as a callback's often does), and the body
+    /// would then see it at the wrong type. A direct call that leaves the
+    /// argument out doesn't decide the presence (`fill_optional_params`).
+    /// Kept through bindings and copies (instantiation).
+    pub(crate) never_absent: crate::fxhash::HashSet<crate::types::PVarId>,
     /// A polymorphic function annotation's type parameters, by name, keyed
     /// by the annotation's span (see `check_function_annotation`, which
     /// makes them aliases of their skolems inside the body).
@@ -936,6 +945,7 @@ impl InferState {
             last_member_receiver: None,
             caught_exceptions: crate::fxhash::HashSet::default(),
             thrown: None,
+            never_absent: crate::fxhash::HashSet::default(),
             annotation_type_params: crate::fxhash::HashMap::default(),
             recording_member_receiver: false,
             imported_roots: Default::default(),
@@ -2691,6 +2701,28 @@ impl InferState {
         if let crate::types::Presence::Var(other) = &pres {
             if other == &pvar {
                 return Ok(());
+            }
+        }
+        // An optional parameter of the program's own function can't be
+        // absent (see `never_absent`); one bound to another passes that on.
+        if self.never_absent.contains(&pvar.id()) {
+            match &pres {
+                crate::types::Presence::Abs => {
+                    return Err(crate::error::TypeError::TypeMismatch {
+                        expected: "a function that takes no more arguments than this slot \
+                                   passes"
+                            .to_string(),
+                        found: "one with an optional (or default, or rest) parameter, which \
+                                the slot may pass an argument of another type"
+                            .to_string(),
+                        span,
+                    }
+                    .into());
+                }
+                crate::types::Presence::Var(other) => {
+                    self.never_absent.insert(other.id());
+                }
+                crate::types::Presence::Pre => {}
             }
         }
         // Direct insert — same destructive-unification discipline as

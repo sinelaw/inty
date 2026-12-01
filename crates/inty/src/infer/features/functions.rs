@@ -538,7 +538,13 @@ impl InferState {
             .enumerate()
             .map(|(idx, (param, ty))| {
                 let fp = if param.optional || optional_at(idx) {
-                    crate::types::FuncParam::optional(self.fresh_pvar(), ty.clone())
+                    let pvar = self.fresh_pvar();
+                    // Python's are left alone (its callbacks are called
+                    // with what their type says).
+                    if self.language == crate::ast::SourceLanguage::JavaScript {
+                        self.never_absent.insert(pvar.id());
+                    }
+                    crate::types::FuncParam::optional(pvar, ty.clone())
                 } else {
                     crate::types::FuncParam::required(ty.clone())
                 };
