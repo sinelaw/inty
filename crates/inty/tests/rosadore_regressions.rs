@@ -340,3 +340,32 @@ fn an_annotated_let_without_initialiser_is_a_variable() {
     err("/** let x: Number */ let x; const y = x + 1;");
     err("/** let x: Number */ let x; x = \"s\";");
 }
+
+/// The warnings checking `src` gives.
+fn warnings(src: &str) -> usize {
+    let program = parse(src).unwrap();
+    let (env, mut state) = initial_env_with_stdlib().unwrap();
+    state.infer_program_with_env(&env, &program).unwrap();
+    state.resolve_constraints().unwrap();
+    state.warnings.len()
+}
+
+// `typeof o.m !== "function"` on a declared method is feature detection,
+// not reported as always false; on a binding it still is.
+#[test]
+fn typeof_of_a_member_is_feature_detection() {
+    assert_eq!(
+        warnings("
+            /** function f(o: {m: () => Undefined}) => Undefined */
+            function f(o) { if (typeof o.m !== \"function\") return undefined; o.m(); return undefined; }
+        "),
+        0
+    );
+    assert_eq!(
+        warnings("
+            /** function f(m: () => Undefined) => Undefined */
+            function f(m) { if (typeof m !== \"function\") return undefined; m(); return undefined; }
+        "),
+        1
+    );
+}

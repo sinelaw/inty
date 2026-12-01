@@ -67,6 +67,9 @@
 - `/** let x: T */ let x;` is a variable, `T | Undefined` until a value is
   stored (it read as a constant declaration: "Cannot assign to constant
   'x'"). A `const` or `var` declared so is still an external declaration.
+- A `typeof` test of a member (`typeof o.m !== "function"`) is no longer
+  reported as always false when the type declares the member: it is
+  feature detection. A test of a binding still is.
 
 ### Starlark, and Python lowerings
 

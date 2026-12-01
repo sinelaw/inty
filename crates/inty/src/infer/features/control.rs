@@ -57,7 +57,15 @@ fn apply_facts(
     let mut out = env.clone();
     for (path, narrowing) in facts {
         if let Some((message, span)) = dead_warning {
-            if narrowing.warns_when_dead() && narrowing_is_dead(state, &out, path, narrowing) {
+            // A `typeof` test of a member (`typeof o.m !== "function"`)
+            // is feature detection: an object may lack what its type
+            // declares (an older browser's), so it isn't reported.
+            let member_typeof = matches!(path, Path::Member(..))
+                && matches!(narrowing, Narrowing::IsTypeof(_) | Narrowing::IsNotTypeof(_));
+            if narrowing.warns_when_dead()
+                && !member_typeof
+                && narrowing_is_dead(state, &out, path, narrowing)
+            {
                 state.warn(span, message);
             }
         }
