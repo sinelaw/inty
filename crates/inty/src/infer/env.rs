@@ -47,6 +47,12 @@ pub struct Binding {
     /// so nothing is ever stored against a narrowed scheme; this is kept
     /// for what outlives the narrowing's scope, like a module's exports.
     pub declared: Option<TypeScheme>,
+    /// Declared without a value (`/** const B: T */ const B;`, an external
+    /// class), here or in the module it is imported from: what a class
+    /// with a body may extend (see `crate::types::EXTEND_BASE`). Kept by
+    /// the binding, not by its name, which another module may bind to a
+    /// checked class.
+    pub ambient: bool,
 }
 
 impl Binding {
@@ -56,6 +62,7 @@ impl Binding {
             scheme,
             mutability: Mutability::Mutable,
             declared: None,
+            ambient: false,
         }
     }
 
@@ -65,6 +72,7 @@ impl Binding {
             scheme,
             mutability: Mutability::Immutable,
             declared: None,
+            ambient: false,
         }
     }
 }
@@ -169,6 +177,27 @@ impl TypeEnv {
         out
     }
 
+    /// A copy with `key`'s binding marked declared without a value (see
+    /// [`Binding::ambient`]).
+    pub fn mark_ambient(&self, key: &Key) -> Self {
+        let Some(b) = self.lookup_key(key) else {
+            return self.clone();
+        };
+        let mut b = b.clone();
+        b.ambient = true;
+        let mut out = self.clone();
+        out.bindings.insert(key.clone(), Entry::new(b));
+        out
+    }
+
+    /// [`Self::mark_ambient`] of the binding `name` was last bound under.
+    pub fn mark_ambient_name(&self, name: &str) -> Self {
+        match self.names.get(name).cloned() {
+            Some(key) => self.mark_ambient(&key),
+            None => self.clone(),
+        }
+    }
+
     /// Extend the environment with a new mutable global binding.
     /// Returns a new environment (immutable extension).
     pub fn extend(&self, name: String, scheme: TypeScheme) -> Self {
@@ -194,6 +223,7 @@ impl TypeEnv {
                 scheme,
                 mutability,
                 declared: None,
+                ambient: false,
             },
         )
     }
@@ -206,6 +236,7 @@ impl TypeEnv {
         };
         let declared = b.declared.clone().unwrap_or_else(|| b.scheme.clone());
         let mutability = b.mutability;
+        let ambient = b.ambient;
         let mut out = self.clone();
         out.bindings.insert(
             key.clone(),
@@ -213,6 +244,7 @@ impl TypeEnv {
                 scheme,
                 mutability,
                 declared: Some(declared),
+                ambient,
             }),
         );
         out
@@ -227,6 +259,7 @@ impl TypeEnv {
             return self.clone();
         };
         let mutability = b.mutability;
+        let ambient = b.ambient;
         let mut out = self.clone();
         out.bindings.insert(
             key.clone(),
@@ -234,6 +267,7 @@ impl TypeEnv {
                 scheme: declared,
                 mutability,
                 declared: None,
+                ambient,
             }),
         );
         out
@@ -259,6 +293,7 @@ impl TypeEnv {
                 None => Entry::new(Binding {
                     scheme: declared.clone(),
                     mutability: e.binding.mutability,
+                    ambient: e.binding.ambient,
                     declared: None,
                 }),
             };
@@ -285,6 +320,7 @@ impl TypeEnv {
                     Entry::new(Binding {
                         scheme: declared.clone(),
                         mutability: e.binding.mutability,
+                        ambient: e.binding.ambient,
                         declared: None,
                     }),
                 );
@@ -303,6 +339,7 @@ impl TypeEnv {
                     Entry::new(Binding {
                         scheme: declared.clone(),
                         mutability: e.binding.mutability,
+                        ambient: e.binding.ambient,
                         declared: None,
                     }),
                 );
@@ -343,6 +380,7 @@ impl TypeEnv {
                 Entry::new(Binding {
                     scheme: f(&b.scheme),
                     mutability: b.mutability,
+                    ambient: b.ambient,
                     declared: b.declared.as_ref().map(&mut f),
                 }),
             );

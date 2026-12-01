@@ -2984,6 +2984,7 @@ impl InferState {
                 scheme,
                 mutability,
                 declared: None,
+                ambient: false,
             },
         ))
     }

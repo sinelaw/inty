@@ -630,8 +630,9 @@ impl InferState {
                 }
             }
             if is_declaration {
-                if let Some(key) = new_env.key_of_name(&decl.name) {
+                if let Some(key) = new_env.key_of_name(&decl.name).cloned() {
                     self.ambient.insert(key.clone());
+                    new_env = new_env.mark_ambient(&key);
                 }
             }
         }
@@ -1052,9 +1053,7 @@ impl InferState {
         let Some(base) = base else {
             return Ok(ctor_ty);
         };
-        let declared = env
-            .key_of_name(&base)
-            .is_some_and(|key| self.ambient.contains(key));
+        let declared = env.lookup_binding(&base).is_some_and(|b| b.ambient);
         let scheme = match env.lookup(&base) {
             Some(scheme) if declared => scheme.clone(),
             _ => {
