@@ -2,10 +2,12 @@ $ inty crates/inty-cli/tests/soundness/annotation-optional-field-guarded.js
 exit: 1
 --- stdout
 --- stderr
-Error: Presence mismatch: expected optional (a caller of the annotated function may leave it out), found present
-   ╭─[ crates/inty-cli/tests/soundness/annotation-optional-field-guarded.js:5:29 ]
+Error: Property 'length' not found in type String | Undefined: the value may be undefined
+   ╭─[ crates/inty-cli/tests/soundness/annotation-optional-field-guarded.js:5:52 ]
    │
  5 │ function tagLen(o, x) { if (o.tag !== undefined) { o.tag.length; } return x; }
-   │                             ──┬──  
-   │                               ╰──── Presence mismatch: expected optional (a caller of the annotated function may leave it out), found present
+   │                                                    ──────┬─────  
+   │                                                          ╰─────── Property 'length' not found in type String | Undefined: the value may be undefined
+   │ 
+   │ Help: test it first (`if (x !== undefined) x.length`) or give a default (`(x ?? fallback).length`); to test a property, copy it into a `const` and test that
 ───╯

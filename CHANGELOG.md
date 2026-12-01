@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixes from checking all of Rosadore's `web/`
+
+- Reading an optional field (`f?: T`) gives `T | Undefined` and no longer
+  decides that the field is there: a function reading `k.at` with `k: {id:
+  String, at?: Number}` can be called with `{id: "a"}` ("missing field
+  'at'" before), and `s.say.length` on an optional `say` is an error
+  (it passed). Storing `cfg.n = 1` to an optional field takes a `T` and
+  keeps the field optional. A presence conflict names the field ("a
+  record with the field 'tag'") instead of reading as an arity error.
+
 ### Starlark, and Python lowerings
 
 - A Starlark frontend (`.star`, `.bzl`, `.sky`), a mode of the Python

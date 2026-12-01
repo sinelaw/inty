@@ -140,6 +140,14 @@ function safe(arr) {
 
 For DOM-style APIs that return `null` (not `undefined`), write the long form `Element | Null` explicitly — `?` adds `Undefined` only, matching TypeScript's `?:` convention.
 
+#### Optional fields
+
+A field declared `f?: T` in an annotation may be there or not: its presence is a variable (Rémy's), which each value of the type decides for itself (`{id: "a"}` leaves it out, `{id: "b", at: 2}` writes it).
+
+- **Reading** `o.f` gives `T | Undefined`, as a `Dict`'s entry does, and decides nothing: a function that reads `k.at` can still be called with a `k` that has no `at`. Test it (`const at = k.at; if (at !== undefined) …`) or give it a default (`k.at ?? 0`).
+- **Storing** `o.f = v` takes a `T` (not `undefined`) and decides nothing either; the value now has the field, so it can't be decided absent later.
+- When a use does decide it (passing the value where `f: T` is required, or where the record has no `f`), every value that wrote the field, or left it out, is checked against that decision, and a mismatch names the field: "expected 'a record with the field 'tag' (decided elsewhere)', found 'one without 'tag''".
+
 ### Unions: declared, not guessed
 
 Branches that must produce one value — the two sides of a conditional, the `return`s of a function, the elements of an array literal, the sides of `??` — must have **one type**, as in Hindley–Milner and the Lean model. inty doesn't guess that disagreeing branches form a union: whether such a guess succeeds could depend on what happens to be known about each side at that point, which makes the verdict depend on statement order.

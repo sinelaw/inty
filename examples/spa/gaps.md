@@ -350,7 +350,8 @@ These weren't in the original 14 but got addressed alongside:
 - **TS-flavor type-annotation extensions** — the type parser now
   accepts the TypeScript syntax migration sources expect alongside
   the inty form:
-  - Optional property `x?: T` desugars to `x: T | Undefined`.
+  - Optional property `x?: T`: a field a value may leave out; reading it
+    gives `T | Undefined` (see docs/type-system.md, "Optional fields").
   - Object types accept either `,` or `;` between properties; a
     trailing separator is allowed.
   - The `readonly` modifier is parsed and erased.

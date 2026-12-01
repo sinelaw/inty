@@ -228,6 +228,40 @@ fn unroll_key(id: TypeId, args: &[Type]) -> UnrollKey {
     (id, first)
 }
 
+/// What a pending optional presence (`pending_optional_params`) belongs
+/// to: a function's parameter (its position, from 0) or a record's field.
+#[derive(Clone, Debug)]
+pub(crate) enum OptionalSlot {
+    Param(usize),
+    Field(String),
+}
+
+impl OptionalSlot {
+    /// The expected and found sides of the mismatch when a use that
+    /// `passed` (filled the parameter, wrote the field) or didn't
+    /// disagrees with how the presence was decided since.
+    fn mismatch(&self, passed: bool) -> (String, String) {
+        match (self, passed) {
+            (OptionalSlot::Param(i), true) => (
+                format!("a function that takes argument {}", i + 1),
+                "one that takes fewer".to_string(),
+            ),
+            (OptionalSlot::Param(i), false) => (
+                format!("a function that may be called without argument {}", i + 1),
+                "one that requires it".to_string(),
+            ),
+            (OptionalSlot::Field(f), true) => (
+                format!("a record without the field '{f}' (decided elsewhere)"),
+                format!("one that has '{f}'"),
+            ),
+            (OptionalSlot::Field(f), false) => (
+                format!("a record with the field '{f}' (decided elsewhere)"),
+                format!("one without '{f}'"),
+            ),
+        }
+    }
+}
+
 /// Inference state tracking type variables, substitution, and constraints.
 pub struct InferState {
     /// Counter for generating fresh type variables.
@@ -512,7 +546,8 @@ pub struct InferState {
     /// Parameters with an undecided presence (declared optional) that a
     /// call filled (`true`) or skipped (`false`) without deciding them
     /// (`fill_optional_params`): settled by `settle_optional_params`.
-    pub(crate) pending_optional_params: Vec<(crate::types::PVarName, bool, Span)>,
+    pub(crate) pending_optional_params:
+        Vec<(crate::types::PVarName, bool, Span, OptionalSlot)>,
     /// Which declaration each identifier refers to, and which bindings
     /// are never written after their initialiser: the only ones
     /// narrowing refines (see `ast::resolve`).
@@ -3186,32 +3221,27 @@ impl InferState {
         use crate::types::Presence;
         let mut keep = Vec::new();
         let mut open = crate::fxhash::HashSet::default();
-        for (v, passed, span) in std::mem::take(&mut self.pending_optional_params) {
+        for (v, passed, span, slot) in std::mem::take(&mut self.pending_optional_params) {
             let wanted = if passed { Presence::Pre } else { Presence::Abs };
             match self.main_subst.resolve_presence(&Presence::Var(v.clone())) {
                 Presence::Var(now) => {
                     if !done {
                         open.insert(now.clone());
-                        keep.push((now, passed, span));
+                        keep.push((now, passed, span, slot));
                     }
                 }
                 decided if decided == wanted => {}
-                _ => self.push_error(
-                    crate::error::TypeError::TypeMismatch {
-                        expected: if passed {
-                            "a function that takes this argument".to_string()
-                        } else {
-                            "a function that may be called without this argument".to_string()
-                        },
-                        found: if passed {
-                            "one that takes fewer".to_string()
-                        } else {
-                            "one that requires it".to_string()
-                        },
-                        span,
-                    }
-                    .into(),
-                ),
+                _ => {
+                    let (expected, found) = slot.mismatch(passed);
+                    self.push_error(
+                        crate::error::TypeError::TypeMismatch {
+                            expected,
+                            found,
+                            span,
+                        }
+                        .into(),
+                    )
+                }
             }
         }
         self.pending_optional_params.extend(keep);

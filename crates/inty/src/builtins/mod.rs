@@ -1762,6 +1762,20 @@ impl InferState {
         if matches!(receiver, Type::Var(_) | Type::Error) {
             return Ok(());
         }
+        // An optional field (`f?: T`, a presence variable) takes a store of
+        // a `T` without deciding that the field is there: the store is
+        // recorded as one that writes it, so the field can't be decided
+        // absent later (see `settle_optional_params`), and stays optional.
+        if let Some((v, entry)) = self.optional_field(&receiver, name) {
+            self.unify_presence(span, &entry.writable, &crate::types::Presence::Pre)?;
+            self.pending_optional_params.push((
+                v,
+                true,
+                span,
+                crate::infer::OptionalSlot::Field(name.to_string()),
+            ));
+            return Ok(());
+        }
         // The property takes stores: unify the receiver with a row whose
         // property does.
         let ty = self.fresh_type_var();
@@ -1772,6 +1786,25 @@ impl InferState {
             rest,
         ));
         self.unify(span, &receiver, &wanted)
+    }
+
+    /// The field `name` of the record `receiver` (or of the record a
+    /// non-nominal alias names) when it is optional: its presence is still
+    /// a variable.
+    pub(crate) fn optional_field(
+        &mut self,
+        receiver: &Type,
+        name: &str,
+    ) -> Option<(crate::types::PVarName, crate::types::FieldEntry)> {
+        let receiver = match self.zonk_head(receiver) {
+            Type::Named(id, args) if !self.is_nominal_type(id) => self.unroll_named(id, &args)?,
+            t => t,
+        };
+        let entry = self.row_field_entry(&receiver, name)?;
+        match self.main_subst.resolve_presence(&entry.presence) {
+            crate::types::Presence::Var(v) => Some((v, entry)),
+            _ => None,
+        }
     }
 
     /// The receiver of an assignment's member target must take the store

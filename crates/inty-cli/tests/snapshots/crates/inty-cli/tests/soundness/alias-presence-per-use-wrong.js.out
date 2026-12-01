@@ -2,10 +2,21 @@ $ inty crates/inty-cli/tests/soundness/alias-presence-per-use-wrong.js
 exit: 1
 --- stdout
 --- stderr
-Error: Type mismatch: expected 'a function that may be called without this argument', found 'one that requires it'
-   ╭─[ crates/inty-cli/tests/soundness/alias-presence-per-use-wrong.js:7:17 ]
-   │
- 7 │ const without = { name: "a" };
-   │                 ──────┬──────  
-   │                       ╰──────── Type mismatch: expected 'a function that may be called without this argument', found 'one that requires it'
-───╯
+Error: Property 'length' not found in type String | Undefined: the value may be undefined
+    ╭─[ crates/inty-cli/tests/soundness/alias-presence-per-use-wrong.js:10:1 ]
+    │
+ 10 │ withTag.tag.length.toFixed(0);
+    │ ─────────┬────────  
+    │          ╰────────── Property 'length' not found in type String | Undefined: the value may be undefined
+    │ 
+    │ Help: test it first (`if (x !== undefined) x.length`) or give a default (`(x ?? fallback).length`); to test a property, copy it into a `const` and test that
+────╯
+Error: Property 'length' not found in type String | Undefined: the value may be undefined
+    ╭─[ crates/inty-cli/tests/soundness/alias-presence-per-use-wrong.js:11:1 ]
+    │
+ 11 │ without.tag.length.toFixed(0);
+    │ ─────────┬────────  
+    │          ╰────────── Property 'length' not found in type String | Undefined: the value may be undefined
+    │ 
+    │ Help: test it first (`if (x !== undefined) x.length`) or give a default (`(x ?? fallback).length`); to test a property, copy it into a `const` and test that
+────╯

@@ -1765,7 +1765,12 @@ impl InferState {
                     };
                     changed = true;
                     let passed = i < given;
-                    state.pending_optional_params.push((v, passed, span));
+                    state.pending_optional_params.push((
+                        v,
+                        passed,
+                        span,
+                        crate::infer::OptionalSlot::Param(i),
+                    ));
                     let mut p = p.clone();
                     p.presence = if passed { Presence::Pre } else { Presence::Abs };
                     p
@@ -1870,7 +1875,12 @@ impl InferState {
                     continue;
                 };
                 let present = written.contains(&k.0);
-                state.pending_optional_params.push((v, present, span));
+                state.pending_optional_params.push((
+                    v,
+                    present,
+                    span,
+                    crate::infer::OptionalSlot::Field(k.0.clone()),
+                ));
                 entry.presence = if present {
                     Presence::Pre
                 } else {

@@ -2119,16 +2119,16 @@ fn array_destructuring_rest_gives_array_type() {
 #[test]
 fn ts_optional_property_is_presence_polymorphic() {
     // `{ name?: String }` parses as a row whose `name` field carries a
-    // fresh presence variable theta (Remy '94). Reading `o.name` forces
-    // theta := Pre, so the access yields just `String` — not `String |
-    // Undefined`. Optionality lives in the row, not in the value's type.
+    // fresh presence variable theta (Remy '94). Reading `o.name` leaves
+    // theta alone and gives `String | Undefined`, as a `Dict` read does:
+    // the read doesn't decide that the field is there.
     let src = "\
         /** const o: { name?: String } */ \
         const o; \
         var n = o.name;";
     let (_, env, state) = infer_program_with_state(src).unwrap();
     let n = state.apply_subst(&env.lookup("n").unwrap().body.ty);
-    assert_eq!(n, Type::String);
+    assert_eq!(n, Type::union(vec![Type::String, Type::Undefined]));
 }
 
 // ----- Remy '94 presence polymorphism (optional row fields) -----
@@ -2170,9 +2170,8 @@ fn optional_field_extra_present_field_still_rejected_when_closed() {
 
 #[test]
 fn optional_field_read_inside_body_forces_present() {
-    // If the function body reads `o.b`, the body's typing pins
-    // theta := Pre, so the scheme is no longer presence-polymorphic
-    // and a caller that omits `b` fails to unify.
+    // A body reading `o.b` gets `String | Undefined`, which isn't the
+    // annotated `String` return: the read doesn't make `b` required.
     let src = "\
         /** function f(o: {b?: String}) => String */ \
         function f(o) { return o.b; } \

@@ -1229,7 +1229,7 @@ mod tests {
     /// of `tag` off a value without one is rejected, as in one file. (A
     /// module dropped the check when it ended, before its importers read
     /// the field, and `shared.tag.length` passed, then threw.) Each value
-    /// of `Opt` has its own: the one with `tag` may be read.
+    /// of `Opt` has its own; a read of `tag` gives `String | Undefined`.
     #[test]
     fn an_importers_read_of_an_optional_field_is_checked_against_the_value() {
         let dir = tempdir();
@@ -1244,8 +1244,12 @@ mod tests {
         );
         for (main, ok) in [
             ("without.name.length;", true),
-            ("with.tag.length;", true),
+            // A read of an optional field gives `String | Undefined`,
+            // whichever value it is read from.
+            ("with.tag.length;", false),
             ("without.tag.length;", false),
+            ("without.tag?.length;", true),
+            ("with.tag?.length;", true),
             ("const get = () => without; get().tag.length;", false),
         ] {
             write_file(

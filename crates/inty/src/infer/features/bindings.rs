@@ -278,7 +278,16 @@ impl InferState {
                     if let Some(value) = self.js_dict_value(&receiver) {
                         return Ok(if store_only { value } else { ty });
                     }
+                    // An optional field (`f?: T`) is read as `T |
+                    // Undefined` but stores a `T`.
+                    let stored = match self.optional_field(&receiver, property) {
+                        Some((_, entry)) if store_only => Some(self.zonk_head(&entry.ty)),
+                        _ => None,
+                    };
                     self.require_field_write(&receiver, property, span)?;
+                    if let Some(stored) = stored {
+                        return Ok(stored);
+                    }
                 }
             }
             _ => {}

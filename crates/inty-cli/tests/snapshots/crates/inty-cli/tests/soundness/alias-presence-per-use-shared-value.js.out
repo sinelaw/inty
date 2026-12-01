@@ -2,10 +2,16 @@ $ inty crates/inty-cli/tests/soundness/alias-presence-per-use-shared-value.js
 exit: 1
 --- stdout
 --- stderr
-Error: Type mismatch: expected 'a function that may be called without this argument', found 'one that requires it'
-   ╭─[ crates/inty-cli/tests/soundness/alias-presence-per-use-shared-value.js:8:17 ]
+
+Error: Type mismatch: expected 'String', found 'String | Undefined'
+   ╭─[ crates/inty-cli/tests/soundness/alias-presence-per-use-shared-value.js:6:28 ]
    │
- 8 │ const without = { name: "a" };
-   │                 ──────┬──────  
-   │                       ╰──────── Type mismatch: expected 'a function that may be called without this argument', found 'one that requires it'
+ 6 │ function tagOf(o) { return o.tag; }
+   │                            ──┬──  
+   │                              ╰──── Type mismatch: expected 'String', found 'String | Undefined'
+   │ 
+   │ Help: a test of a property doesn't narrow it: a record can be changed between the test and the use (by a call, or through another reference). Copy it into a `const` and test that: `const tag = o.tag; if (tag) …`
+   │ 
+   │ Note: Cannot unify expected 'String' with found 'String | Undefined'
 ───╯
+
