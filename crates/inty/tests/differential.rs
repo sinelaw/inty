@@ -228,6 +228,11 @@ enum Core {
     /// as the case of the tag `t`, in `e₂` as the rest; only in statement
     /// position.
     TypeTest(Box<Core>, String, Box<Core>, Box<Core>),
+    /// A recursive group, `function f₀(…) {…} … function fₖ₋₁(…) {…} rest`:
+    /// functions of these numbers of parameters, each seeing all of them
+    /// (the first innermost, after its own parameters, itself and `this`),
+    /// then the rest, which sees them too; only in statement position.
+    LetRec(Vec<(usize, Core)>, Box<Core>),
 }
 
 /// How a class holds a member.
@@ -513,6 +518,13 @@ fn wire(e: &Core) -> String {
             wire(z)
         ),
         TypeTest(x, t, y, z) => format!("(typetest {} s:{} {} {})", wire(x), t, wire(y), wire(z)),
+        LetRec(fs, rest) => {
+            let fs: Vec<String> = fs
+                .iter()
+                .map(|(n, body)| format!("(func {} {})", n, wire(body)))
+                .collect();
+            format!("(letrec {} {})", fs.join(" "), wire(rest))
+        }
     }
 }
 
@@ -520,7 +532,7 @@ fn wire(e: &Core) -> String {
 /// then types the program `Undefined`, whatever the statement.
 fn ends_in_statement(e: &Core) -> bool {
     match e {
-        Let(_, _, _, rest) | Seq(_, rest) => ends_in_statement(rest),
+        Let(_, _, _, rest) | Seq(_, rest) | LetRec(_, rest) => ends_in_statement(rest),
         Throw(_) | Ret(_) | While(..) | Break | Continue | TryCatch(..) | TryFinally(..) => true,
         Cond(_, t, f) | Unwrap(_, t, f) | CaseTag(_, _, _, t, f, _) | TypeTest(_, _, t, f) => {
             is_stmt(t) || is_stmt(f)
@@ -534,7 +546,7 @@ fn ends_in_statement(e: &Core) -> bool {
 fn is_stmt(e: &Core) -> bool {
     match e {
         Ret(_) | Throw(_) | Seq(..) | Let(..) | While(..) | Break | Continue | TryCatch(..)
-        | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) => true,
+        | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) => true,
         Cond(_, t, f) => is_stmt(t) || is_stmt(f),
         _ => false,
     }
@@ -612,7 +624,7 @@ impl Js {
                 format!("{}({})", callee, args.join(", "))
             }
             Let(..) | Ret(_) | Throw(_) | Seq(..) | While(..) | Break | Continue | TryCatch(..)
-            | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) => {
+            | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) => {
                 unreachable!("statements only in statement position: {e:?}")
             }
             Assign(i, e) => format!("({} = {})", self.name(*i), self.expr(e)),
@@ -730,6 +742,13 @@ impl Js {
     /// A function's name, then its parameters and body, `(x₀, …) { … }`.
     fn function(&mut self, n: usize, body: &Core) -> (String, String) {
         let f = self.fresh("f");
+        let rest = self.function_named(&f, n, body);
+        (f, rest)
+    }
+
+    /// A function named `f`, its parameters and body, `(x₀, …) { … }`.
+    fn function_named(&mut self, f: &str, n: usize, body: &Core) -> String {
+        let f = f.to_string();
         let xs: Vec<String> = (0..n).map(|_| self.fresh("x")).collect();
         // `this` is printed as `this` where it is the innermost function's;
         // a function inside it that refers to it needs an alias.
@@ -747,7 +766,7 @@ impl Js {
         let prelude = alias
             .map(|t| format!("const {t} = this; "))
             .unwrap_or_default();
-        (f, format!("({}) {{ {}{} }}", xs.join(", "), prelude, body))
+        format!("({}) {{ {}{} }}", xs.join(", "), prelude, body)
     }
 
     /// A program or function body: statements, then `last` and the value
@@ -789,6 +808,23 @@ impl Js {
                     None => String::new(),
                 };
                 format!("{}{} {} = {}; {}", ann, keyword, v, init, rest)
+            }
+            // Function declarations, which JavaScript hoists: each sees all.
+            LetRec(fs, rest) => {
+                let names: Vec<String> = fs.iter().map(|_| self.fresh("f")).collect();
+                for f in names.iter().rev() {
+                    self.names.push(f.clone());
+                }
+                let decls: Vec<String> = fs
+                    .iter()
+                    .zip(&names)
+                    .map(|((n, body), f)| {
+                        format!("function {f}{}", self.function_named(f, *n, body))
+                    })
+                    .collect();
+                let rest = self.stmts(rest, last);
+                self.names.truncate(self.names.len() - fs.len());
+                format!("{} {}", decls.join(" "), rest)
             }
             Seq(e1, e2) => {
                 let discard = std::mem::replace(&mut self.discard, true);
@@ -1003,6 +1039,15 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
             CaseTag(s(x, 0), l.clone(), t.clone(), s(y, 1), s(z, 1), r.clone())
         }
         TypeTest(x, t, y, z) => TypeTest(s(x, 0), t.clone(), s(y, 1), s(z, 1)),
+        LetRec(fs, rest) => {
+            let k = fs.len();
+            LetRec(
+                fs.iter()
+                    .map(|(n, body)| (*n, shift(body, c + k + n + 2, d)))
+                    .collect(),
+                s(rest, k),
+            )
+        }
         Cond(x, y, z) => Cond(s(x, 0), s(y, 0), s(z, 0)),
         Not(x) => Not(s(x, 0)),
         Typeof(x) => Typeof(s(x, 0)),
@@ -1097,6 +1142,12 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
                 || refers_from_inner(y, i + 1, inner)
                 || refers_from_inner(z, i + 1, inner)
         }
+        LetRec(fs, rest) => {
+            let k = fs.len();
+            fs.iter()
+                .any(|(n, body)| refers_from_inner(body, i + k + n + 2, true))
+                || refers_from_inner(rest, i + k, inner)
+        }
         Break | Continue => false,
         Num(..) | Str(_) | Bool(_) | Undef | Null => false,
         Obj(fields) => fields.iter().any(|(_, e)| refers_from_inner(e, i, inner)),
@@ -1148,7 +1199,7 @@ fn breaks(e: &Core) -> bool {
 fn exits(e: &Core) -> bool {
     match e {
         Ret(_) | Throw(_) => true,
-        Seq(_, e) | Let(_, _, _, e) => exits(e),
+        Seq(_, e) | Let(_, _, _, e) | LetRec(_, e) => exits(e),
         _ => false,
     }
 }
@@ -1768,6 +1819,10 @@ impl Gen {
             }
             return Unwrap(b(e1), b(e2), b(e3));
         }
+        // A recursive group of functions, then the rest.
+        if stmt && depth > 0 && self.rng.chance(5) {
+            return self.group(t, d, scope);
+        }
         if stmt && depth > 0 && self.rng.chance(25) {
             // `const`: sometimes the polymorphic identity, used at
             // several types below; sometimes annotated with its type,
@@ -1975,6 +2030,59 @@ impl Gen {
                 _ => self.literal(t).unwrap(),
             },
         }
+    }
+
+    /// A recursive group of one to three functions declared together, each
+    /// one type inside the group (and after it), now and then calling one
+    /// of the group's functions that returns what it does; then the rest, of
+    /// type `t`, which sees them.
+    fn group(&mut self, t: &T, d: usize, scope: &mut Vec<Binding>) -> Core {
+        let k = 1 + self.rng.below(3);
+        let tys: Vec<(Vec<T>, T)> = (0..k)
+            .map(|_| {
+                let n = self.rng.below(3);
+                ((0..n).map(|_| self.ty(1)).collect(), self.ty(1))
+            })
+            .collect();
+        // The group's functions, the first innermost.
+        for (ps, r) in tys.iter().rev() {
+            scope.push(Binding::Mono(T::Arrow(ps.clone(), b2(r.clone()))));
+        }
+        let mut fns = Vec::new();
+        for (ps, r) in &tys {
+            // `this`, the function itself, then the parameters, the first
+            // innermost.
+            scope.push(self.this_binding(Binding::Mono(T::Undef)));
+            scope.push(Binding::Mono(T::Arrow(ps.clone(), b2(r.clone()))));
+            for p in ps.iter().rev() {
+                scope.push(Binding::Mut(p.clone()));
+            }
+            self.funcs.push(Some(r.clone()));
+            self.loops.push(0);
+            let callees: Vec<usize> = (0..k).filter(|&j| tys[j].1 == *r).collect();
+            let body = if !callees.is_empty() && self.rng.chance(50) {
+                // A test, then the value or a call of one of the group's
+                // functions (variable `ps.len() + 2 + j`).
+                let j = callees[self.rng.below(callees.len())];
+                let args = tys[j]
+                    .0
+                    .iter()
+                    .map(|p| self.typed(p, d, scope, false))
+                    .collect();
+                let c = self.any(d, scope, false);
+                let v = self.typed(r, d, scope, false);
+                Cond(b(c), b(v), b(App(b(Var(ps.len() + 2 + j)), args)))
+            } else {
+                self.typed(r, d, scope, true)
+            };
+            self.loops.pop();
+            self.funcs.pop();
+            scope.truncate(scope.len() - ps.len() - 2);
+            fns.push((ps.len(), body));
+        }
+        let rest = self.typed(t, d, scope, true);
+        scope.truncate(scope.len() - k);
+        LetRec(fns, b(rest))
     }
 
     /// A method call of type `t` on an object literal `{a: …, m: function
@@ -2490,6 +2598,33 @@ impl Gen {
                 // statement's value, and two branches of any types would
                 // tell the model and inty apart.
                 6 => return TryFinally(b(self.any(d, scope, true)), b(self.any(d, scope, true))),
+                // A recursive group of functions of any bodies.
+                7 => {
+                    let k = 1 + self.rng.below(2);
+                    for _ in 0..k {
+                        scope.push(Binding::Unknown);
+                    }
+                    let fns = (0..k)
+                        .map(|_| {
+                            let n = self.rng.below(3);
+                            scope.push(self.this_binding(Binding::Unknown));
+                            scope.push(Binding::Unknown);
+                            for _ in 0..n {
+                                scope.push(Binding::UnknownMut);
+                            }
+                            self.funcs.push(None);
+                            self.loops.push(0);
+                            let body = self.any(d, scope, true);
+                            self.loops.pop();
+                            self.funcs.pop();
+                            scope.truncate(scope.len() - n - 2);
+                            (n, body)
+                        })
+                        .collect();
+                    let rest = self.any(d, scope, true);
+                    scope.truncate(scope.len() - k);
+                    return LetRec(fns, b(rest));
+                }
                 _ => {}
             }
         }
@@ -2770,7 +2905,7 @@ fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features)
 /// where the model types it as the program's value.
 fn ends_in_try(e: &Core) -> bool {
     match e {
-        Let(_, _, _, body) | Seq(_, body) => ends_in_try(body),
+        Let(_, _, _, body) | Seq(_, body) | LetRec(_, body) => ends_in_try(body),
         TryCatch(..) | TryFinally(..) => true,
         _ => false,
     }
@@ -3049,7 +3184,7 @@ fn annotates_fewer_params(e: &Core) -> bool {
             Func(n, _) => *n < arity,
             Index(a, _) => matches!(&**a, Arr(es) if es.iter().any(|e| reaches_fewer(e, arity))),
             Cond(_, a, b) => reaches_fewer(a, arity) || reaches_fewer(b, arity),
-            Let(_, _, _, body) | Seq(_, body) => reaches_fewer(body, arity),
+            Let(_, _, _, body) | Seq(_, body) | LetRec(_, body) => reaches_fewer(body, arity),
             _ => false,
         }
     }
@@ -3124,13 +3259,30 @@ fn scan_held(
         }
         Func(n, body) | Method(n, body) => under(held, &vec![None; n + 2], body, true),
         Getter(body) => under(held, &[None, None], body, true),
+        LetRec(fs, rest) => {
+            let k = fs.len();
+            fs.iter()
+                .any(|(n, body)| under(held, &vec![None; k + n + 2], body, true))
+                || under(held, &vec![None; k], rest, used)
+        }
         TryCatch(x, y) => scan_held(x, held, used, hit) || under(held, &[None], y, used),
         Logical(_, x, y) => go(held, x) || under(held, &[None], y, used),
         Unwrap(x, y, z) => {
             go(held, x) || scan_held(y, held, used, hit) || under(held, &[None], z, used)
         }
-        // A class's members see binders of its own; not followed.
-        Class(..) => false,
+        // A class's members: the constructor's parameters, itself and its
+        // `this`, then, for a field, the fields before it (none of which
+        // holds a sum the scan knows of).
+        Class(n, members) => {
+            let mut fields = 0;
+            members.iter().any(|(_, m, x)| match m {
+                Member::Field => {
+                    fields += 1;
+                    under(held, &vec![None; n + 2 + fields - 1], x, true)
+                }
+                _ => under(held, &vec![None; n + 2], x, true),
+            })
+        }
         App(f, args) | New(f, args) | MCall(f, _, args) => {
             go(held, f) || args.iter().any(|a| go(held, a))
         }
@@ -3333,6 +3485,7 @@ fn inty_agrees_with_the_lean_model() {
             ("(lt ", "with `<`"),
             ("(ge ", "with `>=`"),
             ("(eq ", "with `===`"),
+            ("(letrec ", "with a recursive group of functions"),
         ] {
             if wire(&programs[i]).contains(form) {
                 *counts

@@ -130,8 +130,15 @@ cheapest first.
      the rest's typing moves to them. Completeness (`infer_complete`,
      `Expr.monoAnn`; `infer_complete_polyOK`) now covers programs with
      groups.
-   - Next: model_wire writes adjacent function declarations as a
-     `letrec`, and the wire format and the generator take it.
+   - Done, part 4: model_wire writes a group of mutually recursive
+     function declarations as the model's `letrec` (`(letrec f₀ … e)` on
+     the wire), not as a function returning a record of them; a function
+     of a group may now use `this`, as any function may. The differential
+     generator makes groups (`Core::LetRec`), printed as function
+     declarations, typed (each function at one type, now and then calling
+     one of the group's) and not; over six seeds of 3,000 programs, 15 to
+     32 programs with a group are accepted by both and none disagree but
+     for known reasons. Nine corpus programs lower to a group; all agree.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

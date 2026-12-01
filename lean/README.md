@@ -824,21 +824,25 @@ iteration), `x += e` as `x = x + e` and `x++` whose value is dropped as
 are a member that never completes used at two types (the divergence
 table's second row).
 
-Mutual recursion and modules need nothing new in the model either: the
-front end writes them with what it has.
+Mutual recursion has a rule of its own; modules need nothing new in the
+model: the front end writes them with what it has.
 
 - A group of mutually recursive function declarations (a strongly
   connected component of the calls between a block's functions, as inty
-  groups them: `docs/scc-inference.md`) is one function returning an
-  object of them, `const G = function () { return {f: …, g: …}; }`,
-  through which they reach each other (`g(…)` in `f` is `G().g(…)`),
-  then each name bound to `function (x₀, …) { return G().f(x₀, …); }`.
-  Inside the group each member has one type, as `G`'s own name has in
-  its body; `G` is generalised, and so is each name, a function: the
-  typing of a strongly connected component, monomorphic inside and
-  generalised after. A member using `this` is left out (through
-  `G().f` its `this` would be the object). A `const` whose function
-  calls itself is the model's function, which binds its own name.
+  groups them: `docs/scc-inference.md`) is the model's recursive group,
+  `Expr.letrec fs e`: the functions' closures are made together, each over
+  all of their cells, before `e` runs, so no cell is ever uninitialised.
+  `HasTypeS.letrec` is Hindley–Milner's `letrec`: the functions are typed
+  where the group is monomorphic, and `e` where it is generalised, every
+  scheme over the same variables and constraints; a group that
+  generalises anything is never assigned to. Soundness
+  (`letrec_closure_sound`), inference (each function at a fresh variable,
+  the group generalised as its tuple would be by a `let`,
+  `groupSchemes`), its soundness and completeness
+  (`infer_complete_letrec`) are proved. (Earlier, the front end wrote a
+  group as a function returning an object of its members; that unverified
+  rewrite is gone.) A `const` whose function calls itself is the model's
+  function, which binds its own name.
 - A program of several modules (`model_wire::lower_entry`) runs each
   module once, in the order JavaScript runs them (an importer's imports
   first, in order). Each module's declarations bind the modules after

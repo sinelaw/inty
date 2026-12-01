@@ -1015,13 +1015,11 @@ impl Cx {
     }
 
     /// A group of mutually recursive function declarations, `function f(…)
-    /// {… g(…) …} function g(…) {… f(…) …}`: a function returning an object
-    /// of them, `const G = function () { return {f: …, g: …}; }`, through
-    /// which they reach each other (`g(…)` in `f` is `G().g(…)`), then each
-    /// name bound to `function (x₀, …) { return G().f(x₀, …); }`. Inside
-    /// the group, its members have one type each, as `G`'s own name has in
-    /// its body; `G` is generalised, and so is each name, a function: the
-    /// typing of a strongly connected component (`docs/scc-inference.md`).
+    /// {… g(…) …} function g(…) {… f(…) …}`: the model's recursive group
+    /// (`Expr.letrec`), whose functions are made together, each seeing all
+    /// of them, the first innermost. Inside the group, its functions have
+    /// one type each; after it, they are generalised as one: the typing of
+    /// a strongly connected component (`docs/scc-inference.md`).
     fn group(&mut self, members: &[&Stmt], rest: &[&Stmt], tail: Tail, falls_off: bool) -> Lowered {
         let mut fns = Vec::new();
         for s in members {
@@ -1042,62 +1040,31 @@ impl Cx {
             if !self.var_ok {
                 return unsupported("a function declaration in a nested block");
             }
-            // (Called through `G().f`, its `this` would be that object.)
-            if crate::ast::free_idents::mentions_this_in_stmt(body) {
-                return unsupported("a mutually recursive function using `this`");
-            }
-            for p in params.iter() {
-                if !lowerable_param(p) {
-                    return unsupported("an optional or annotated parameter");
-                }
-            }
             fns.push((name.as_str(), params.as_slice(), &**body));
         }
         for (name, ..) in &fns {
             self.unlater(name);
-            self.defined.push(name.to_string());
         }
-        // `G`: its `this` and itself, then its members.
-        self.push(None, Kind::This);
-        self.push(None, Kind::Const);
-        let g = self.next_id;
-        self.depth += 1;
-        for (name, ..) in &fns {
-            self.push(Some(name), Kind::Member(g));
+        // The group's functions, the first innermost: `var j` is `fns[j]`.
+        for (name, _, body) in fns.iter().rev() {
+            self.push(Some(name), Kind::FnName);
+            if crate::ast::free_idents::mentions_this_in_stmt(body) {
+                self.this_users.push(self.next_id);
+            }
         }
-        let fields: Result<Vec<String>, Unsupported> = fns
+        let lowered: Result<Vec<String>, Unsupported> = fns
             .iter()
             .map(|(name, params, body)| {
-                let f = self.function_named(Some(name), Kind::FnName, params, body, false)?;
-                Ok(format!("(field s:{} {f})", tok(name)?))
+                self.function_named(Some(name), Kind::FnName, params, body, false)
             })
             .collect();
+        let rest = match lowered {
+            Ok(_) => self.rest(rest, tail, falls_off),
+            Err(_) => Ok(String::new()),
+        };
         self.pop(fns.len());
-        self.depth -= 1;
-        self.pop(2);
-        let group = format!("(func 0 (ret (obj {})))", fields?.join(" "));
-        self.push(None, Kind::Const);
-        let g = self.next_id;
-        let mut wrappers = Vec::new();
-        for (name, params, _) in &fns {
-            let n = params.len();
-            // Inside the wrapper, its parameters, itself and its `this`
-            // come first.
-            let gi = self.index_of(g) + n + 2;
-            let args: String = (0..n).map(|i| format!(" (var {i})")).collect();
-            wrappers.push(format!(
-                "(func {n} (ret (app (get (app (var {gi})) s:{}){args})))",
-                tok(name)?
-            ));
-            self.push(Some(name), Kind::FnName);
-        }
-        let rest = self.rest(rest, tail, falls_off);
-        self.pop(fns.len() + 1);
-        let mut out = rest?;
-        for w in wrappers.iter().rev() {
-            out = format!("(let {w} {out})");
-        }
-        Ok(format!("(let {group} {out})"))
+        let (fs, rest) = (lowered?, rest?);
+        Ok(format!("(letrec {} {rest})", fs.join(" ")))
     }
 
     /// Module `k`, with its imports, and those after it.
@@ -3053,14 +3020,13 @@ mod tests {
 
     #[test]
     fn lowers_mutual_recursion_as_a_group() {
-        // `G = function () { return {f: …, g: …}; }`, `g` in `f` is
-        // `G().g`, and each name a function calling through `G`.
+        // The model's recursive group: inside each function, its parameter,
+        // itself and `this`, then the group's functions, the first
+        // innermost.
         assert_eq!(
             lower("function f(n) { return g(n); } function g(n) { return f(n); } f(1);").unwrap(),
-            "(let (func 0 (ret (obj (field s:f (func 1 (ret (app (get (app (var 3)) s:g) (var 0))))) \
-             (field s:g (func 1 (ret (app (get (app (var 3)) s:f) (var 0)))))))) \
-             (let (func 1 (ret (app (get (app (var 3)) s:f) (var 0)))) \
-             (let (func 1 (ret (app (get (app (var 4)) s:g) (var 0)))) (app (var 1) (num 1 0)))))"
+            "(letrec (func 1 (ret (app (var 4) (var 0)))) (func 1 (ret (app (var 3) (var 0)))) \
+             (app (var 0) (num 1 0)))"
         );
         // A group moves up as one, after what it reads.
         assert!(lower(
@@ -3073,9 +3039,9 @@ mod tests {
              function g(n) { return f(n); }"
         )
         .is_ok());
-        // Through `G().f`, `this` would be the group's object.
+        // A function of a group may use `this`, as any function may.
         assert!(
-            lower("function f() { g; return this; } function g() { return f(); } g();").is_err()
+            lower("function f() { g; return this; } function g() { return f(); } g();").is_ok()
         );
         assert!(lower("function f() { return g(); } function g() { return f(); } f = 1;").is_err());
         // A `const` function calling itself: the function's own name.

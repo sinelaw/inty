@@ -351,6 +351,12 @@ partial def parseForm (L : Option (List String)) (tag : String) (ts : List Strin
     let (b, rest) ← parseExpr L rest
     let (c, rest) ← parseExpr L rest
     some (.caseTag a .typeOf (.str t) b c, rest)
+  -- A recursive group: its functions, then what follows them.
+  | "letrec", rest => do
+    let (es, rest) ← parseMany L rest
+    match es.reverse with
+    | e :: fs => some (.letrec fs.reverse e, rest)
+    | [] => none
   | "tryfinally", rest => do
     let (b, rest) ← parseExpr L rest
     let (f, rest) ← parseExpr L rest
@@ -713,6 +719,17 @@ def verdict (clock : Nat) (line : String) : String :=
   s!"reject;value num {(2 : Float).toBits}"
 #guard verdict 100 "(trycatch (throw (str s:x)) (typeof (var 0)))" == "type string;value str s:string"
 #guard verdict 100 "(break)" == "reject;stuck break"
+-- A recursive group: `isEven` and `isOdd` call each other; inside each,
+-- `var 3` and `var 4` are the group's two functions.
+#guard verdict 100 ("(letrec (func 1 (cond (eq (var 0) (num 0 0)) (bool true) " ++
+  "(app (var 4) (minus (var 0) (num 1 0))))) (func 1 (cond (eq (var 0) (num 0 0)) (bool false) " ++
+  "(app (var 3) (minus (var 0) (num 1 0))))) (app (var 0) (num 4 0)))") ==
+  "type boolean;value bool true"
+-- Generalised after the group, monomorphic in it.
+#guard verdict 100 "(letrec (func 1 (var 0)) (seq (app (var 0) (num 1 0)) (app (var 0) (str s:a))))" ==
+  "type string;value str s:a"
+#guard verdict 100 "(letrec (func 1 (seq (app (var 3) (num 1 0)) (app (var 3) (str s:a)))) (num 0 0))" ==
+  s!"reject;value num {(0 : Float).toBits}"
 -- The operators of numbers, and `===`.
 #guard verdict 100 "(lt (times (num 3 0) (num 2 0)) (div (num 13 0) (num 2 0)))" ==
   "type boolean;value bool true"

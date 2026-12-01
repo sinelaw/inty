@@ -539,12 +539,11 @@ touching the generic proofs.
   Next: an annotated function type without `this:` is polymorphic in
   `this`; the model fixes it to `undefined`, as inty does for an
   initialiser.
-- **Mutual recursion and modules (done, in the model's own terms).** A
-  strongly connected component of mutually recursive functions
-  (`docs/scc-inference.md`) is a function returning an object of them,
-  through which they reach each other, then each name a function calling
-  through it: monomorphic inside the group, generalised after, with no
-  rule of its own. A program of several files runs each module once, in
+- **Mutual recursion and modules (done).** A strongly connected
+  component of mutually recursive functions (`docs/scc-inference.md`) is
+  the model's recursive group (`Expr.letrec`, `HasTypeS.letrec`):
+  monomorphic inside the group, generalised after, with its soundness,
+  inference, and inference's soundness and completeness proved. A program of several files runs each module once, in
   JavaScript's order; an import is the exporting module's binding
   itself, so each use (and each `ns.foo`) takes a new instance of the
   export's scheme, and an exported `let` is live
