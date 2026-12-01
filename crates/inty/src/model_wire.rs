@@ -146,6 +146,8 @@ struct Module {
     exports: Vec<(String, Exported)>,
     /// What each name it exports is, once its declarations are lowered.
     table: HashMap<String, Target>,
+    /// Its type aliases, as inty's checker reads them.
+    aliases: HashMap<String, crate::infer::AliasDef>,
 }
 
 enum Imported {
@@ -196,8 +198,18 @@ fn read_module(
     mut collect: Option<&mut Vec<String>>,
 ) -> Result<Module, Unsupported> {
     let mut whole = Vec::new();
-    if !program.type_aliases.is_empty() {
-        whole.push("a type alias");
+    // A structural alias is inlined where it's used, as inty does, by
+    // inty's own alias table; one that refers to itself is a named,
+    // equi-recursive type, which `wire_ty` leaves out. A nominal alias is a
+    // brand, with a constructor of its own.
+    let mut state = crate::infer::InferState::new();
+    if program.type_aliases.iter().any(|a| a.nominal) {
+        whole.push("a nominal type");
+    } else {
+        state.load_type_aliases(&program.type_aliases);
+        if !state.take_errors().is_empty() {
+            whole.push("a type alias inty rejects");
+        }
     }
     // The parser lowers a class to a factory function.
     if !program.class_brands.is_empty() {
@@ -214,6 +226,7 @@ fn read_module(
         imports: Vec::new(),
         exports: Vec::new(),
         table: HashMap::default(),
+        aliases: state.type_aliases,
     };
     for s in &program.statements {
         match s {
@@ -1117,7 +1130,7 @@ impl Cx {
         };
         let ann = match &d.type_annotation {
             Some(a) => {
-                let ann = annotation(&a.content)?;
+                let ann = annotation(&a.content, &self.modules[self.module].aliases)?;
                 // An annotation's record labels are the program's too.
                 let t = match &ann {
                     Ann::Mono(t) | Ann::Poly(_, t) => t,
@@ -2326,9 +2339,17 @@ enum Ann {
     Poly(usize, String),
 }
 
-fn annotation(content: &str) -> Result<Ann, Unsupported> {
-    let (ty, vars) = crate::infer::type_parser::parse_type_annotation(content, Span::default(), 0)
-        .map_err(|_| format!("an annotation inty's parser rejects: {content}"))?;
+fn annotation(
+    content: &str,
+    aliases: &HashMap<String, crate::infer::AliasDef>,
+) -> Result<Ann, Unsupported> {
+    let (ty, vars) = crate::infer::type_parser::parse_type_annotation_with_aliases(
+        content,
+        Span::default(),
+        0,
+        aliases,
+    )
+    .map_err(|_| format!("an annotation inty's parser rejects: {content}"))?;
     // The quantified variables, in the order of their ids.
     let mut ids: Vec<u32> = vars.values().copied().collect();
     ids.sort();
@@ -2416,6 +2437,7 @@ fn wire_ty(t: &Type, vars: &HashMap<u32, usize>) -> Lowered {
             out.push(')');
             Ok(out)
         }
+        Type::Named(..) => unsupported("a recursive type alias"),
         _ => unsupported(format!("the type {t}")),
     }
 }
@@ -2517,17 +2539,58 @@ mod tests {
     }
 
     #[test]
+    fn inlines_type_aliases_as_inty_does() {
+        assert_eq!(
+            lower("/** type P = {a: Number} */ /** const p: P */ const p = {a: 1}; p.a;").unwrap(),
+            "(letann (rec (s:a number)) (obj (field s:a (num 1 0))) (get (var 0) s:a))"
+        );
+        // A generic alias, its parameter substituted; one alias through
+        // another, declared after it.
+        assert_eq!(
+            lower(
+                "/** type Pair<T> = {first: T, second: T} */ /** type N = Pair<Num> */ \
+                 /** type Num = Number */ /** const p: N */ const p = {first: 1, second: 2}; p.first;"
+            )
+            .unwrap(),
+            "(letann (rec (s:first number) (s:second number)) \
+             (obj (field s:first (num 1 0)) (field s:second (num 2 0))) (get (var 0) s:first))"
+        );
+        // An alias in a function type, a sum and a polymorphic annotation.
+        assert_eq!(
+            lower(
+                "/** type F<T> = (T) => T */ /** const id: <a>F<a> */ const id = (x) => x; id(1);"
+            )
+            .unwrap(),
+            "(letpoly 1 (fn (tv 0) (tv 0)) (func 1 (ret (var 0))) (app (var 0) (num 1 0)))"
+        );
+        // A recursive alias is a named type, and a nominal one a brand.
+        assert_eq!(
+            lower("/** type L = {v: Number, next: L | Null} */ /** const l: L */ const l = {v: 1, next: null}; l;")
+                .unwrap_err(),
+            "a recursive type alias"
+        );
+        assert_eq!(
+            lower("/** nominal type Id = Number */ 1;").unwrap_err(),
+            "a nominal type"
+        );
+        // An alias unused, or used where there's no annotation, is nothing.
+        assert_eq!(
+            lower("/** type P = {a: Number} */ 1;").unwrap(),
+            "(num 1 0)"
+        );
+    }
+
+    #[test]
     fn says_everything_that_keeps_a_program_out() {
         assert!(blockers_of("const x = 1; x + 2;").is_empty());
         // Each reason once, in the order met; a property no object has is
         // found at the end.
         assert_eq!(
             blockers_of(
-                "/** type P = {a: Number} */ let y; const z = Math.abs(1) | 2; \
+                "/** type L = {next: L} */ let y; const z = Math.abs(1) | 2; \
                  const w = Math.max(y, ~z); w.first;"
             ),
             vec![
-                "a type alias",
                 "a declaration without an initialiser",
                 "`Math` isn't bound in the program (a builtin)",
                 "the operator BitOr",

@@ -146,6 +146,13 @@ inty and Node.
   regenerating the corpus prints the tally above. The table now counts
   every blocker, where it first counted only the first.
 - Ongoing, with each feature: extend the differential test's generator.
+- Done (Tier 1): type aliases. `model_wire` reads a module's aliases with
+  inty's own alias table and inlines them as inty does. 665 programs came
+  into the corpus, now 6,414, and the model agrees with inty on all of
+  them. Still out: recursive aliases (7 programs, which need `mu` in the
+  wire format), nominal types, and the 78 programs whose alias inty
+  rejects, which are tests of alias errors. The differential test now
+  writes every second monomorphic annotation through an alias.
 
 ## Tier 1: lowering only
 

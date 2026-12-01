@@ -29273,3 +29273,2528 @@ export const items = [];
 export const state = { xs: [{ bank: 1, name: "a" }] };
 const oops = 1 - "s";
 
+/** type ScoreView = { id: String, scope: String, size: Number, zoom: Number } */
+
+/** type ScoreView = {
+ *   id: String,
+ *   scope: String,
+ *   size: Number,
+ *   zoom: Number,
+ * } */
+
+/** type A = {} */
+
+/** type Shape = { kind: "circle", r: Number } | { kind: "rect", w: Number, h: Number } */
+
+/** type Shape =
+ *   | { kind: "circle", r: Number }
+ *   | { kind: "rect", w: Number, h: Number }
+ */
+
+/** type T = (Number | String | Boolean | Undefined | Null)[] */
+
+/** type Bag = { [Symbol.iterator]: () => Number, size: Number } */
+
+/** type Bag = {
+ *   [Symbol.iterator]: () => Number,
+ *   size: Number,
+ * } */
+
+/** type D = { [keyyyyyyyyyyyyyyyyyyyyyyyyy: String]: Number } */
+
+/** type D = {
+ *   [keyyyyyyyyyyyyyyyyyyyyyyyyy: String]: Number,
+ * } */
+
+/** type P = { x: Number, y: Number } */
+/** const p: P */
+const p = { x: 1, y: 2 };
+
+/** type A = {ajq: String[], hvwcywymq: Number, n: {awbqao: Undefined, crngnrks: Null, ubskdb: Number}, nz: Number, ofh: {itcodikny: Number, pfodn: Null, qhj: String, tlwf: Null}} */
+
+/** type A = {
+ *   ajq: String[],
+ *   hvwcywymq: Number,
+ *   n: {awbqao: Undefined, crngnrks: Null, ubskdb: Number},
+ *   nz: Number,
+ *   ofh: {itcodikny: Number, pfodn: Null, qhj: String, tlwf: Null},
+ * } */
+
+/** type A = (Boolean) => Null[] */
+
+/** type A = (
+ *   Boolean,
+ * ) => Null[] */
+
+/** type A = { aaaaaaaaaa: Number, bbbbbbbbbb: String } */
+const x = 1;
+
+/** type A = {
+ *   aaaaaaaaaa: Number,
+ *   bbbbbbbbbb: String,
+ * } */
+const x = 1;
+
+/** type A = {f: {aqsn: Undefined, f: Number, iew: Null, wwylibph: String}, istkgv: Number} */
+
+/** type A = ({}) => String */
+
+/** type A = {ruha: Null, z: Null} */
+
+/** type A = {
+ *   ruha: Null,
+ *   z: Null,
+ * } */
+
+/** type T = { a: "x, {y}" | "(z]", b: Number, c: String } */
+
+/** type T = {
+ *   a: "x, {y}" | "(z]",
+ *   b: Number,
+ *   c: String,
+ * } */
+
+/** type A = ({ll: Undefined, qcn: Null, v: Number, x: Null}, Undefined, String[], Number) => (Number) => Number */
+
+/** type A = (
+ *   {
+ *     ll: Undefined,
+ *     qcn: Null,
+ *     v: Number,
+ *     x: Null,
+ *   },
+ *   Undefined,
+ *   String[],
+ *   Number,
+ * ) => (Number) => Number */
+
+/** type A = {avlvrh: Number, ysvcbqynb: Null[]} */
+
+/** type A = {eftadavs: Undefined} */
+
+/** type A = {cjmmnihjp: {qxr: Number, qzca: String}, tl: String, zbe: Undefined}[] */
+
+/** type A = {
+ *   cjmmnihjp: {qxr: Number, qzca: String},
+ *   tl: String,
+ *   zbe: Undefined,
+ * }[] */
+
+/** type A = (() => String) => Undefined */
+
+/** type A = Boolean[] */
+
+/** type A = Number[] */
+
+/** type A = Null */
+
+/** type A = ((String, Boolean[]) => String)[] */
+
+/** type A = Undefined[] */
+
+/** type A = {hlkhe: {dhuiitrb: Null, ez: Undefined}, htoxduczl: String, rpxmwo: (Undefined, Number, Null) => Undefined} */
+
+/** type A = {
+ *   hlkhe: {dhuiitrb: Null, ez: Undefined},
+ *   htoxduczl: String,
+ *   rpxmwo: (Undefined, Number, Null) => Undefined,
+ * } */
+
+/** type A = {}[] */
+
+/** type A = Null[] */
+
+/** type A = (String, Number, Undefined, {}) => Null */
+
+/** type A = {uwbnrwllw: {czuda: Boolean, sinr: String, xl: Number}} */
+
+/** type A = (Null[]) => Null */
+
+/** type A = () => Null */
+
+/** type A = {dhwlbm: String, qdb: String, tsgdpqgbr: Boolean} */
+
+/** type A = (Null, Undefined, (Boolean) => Null) => {nrvnjcbhz: Null, u: String} */
+
+/** type A = {fjhyda: () => String, utj: {lrkbtfxyfn: Number}} */
+
+/** type A = {
+ *   fjhyda: () => String,
+ *   utj: {
+ *     lrkbtfxyfn: Number,
+ *   },
+ * } */
+
+/** type A = (Boolean, Undefined) => () => Undefined */
+
+/** type A = (
+ *   Boolean,
+ *   Undefined,
+ * ) => () => Undefined */
+
+/** type A = {bslroovgq: Number, pew: Number[]} */
+
+/** type A = Number */
+
+/** type A = (Null[], String, String, {byjj: Undefined}) => {} */
+
+/** type A = String[][] */
+
+/** type A = {oghalt: {bkhaoxnivi: Undefined, sve: Number, t: Number, zjjarpj: Boolean}[], rh: Boolean} */
+
+/** type A = {
+ *   oghalt: {
+ *     bkhaoxnivi: Undefined,
+ *     sve: Number,
+ *     t: Number,
+ *     zjjarpj: Boolean,
+ *   }[],
+ *   rh: Boolean,
+ * } */
+
+/** type A = String[] */
+
+/** type A = {athqwcjc: String, pmvjtjwzwt: Boolean} */
+
+/** type A = {
+ *   athqwcjc: String,
+ *   pmvjtjwzwt: Boolean,
+ * } */
+
+/** type A = {bwjus: (Number, Number, Boolean, Null) => String} */
+
+/** type A = {bnxhxayec: (Boolean, Boolean, Null, String) => Number, umpchvul: Null[]} */
+
+	/** type A = "http://x" | Boolean */
+const z = 1;
+
+    /** type A = "q\"//"[][] */
+const z = 1;
+
+/** type A = (String, {butppduls: Number, pkmgapte: Number, rloeyxzi: Null}, Undefined, Number) => {balcet: Null, ful: Null, nlbit: Boolean, svioac: Boolean, zearod: Boolean} */
+
+/** type A = (
+ *   String,
+ *   {
+ *     butppduls: Number,
+ *     pkmgapte: Number,
+ *     rloeyxzi: Null,
+ *   },
+ *   Undefined,
+ *   Number,
+ * ) => {balcet: Null, ful: Null, nlbit: Boolean, svioac: Boolean, zearod: Boolean} */
+
+/** type A = {nb: Number[]} */
+
+/** type A = (Boolean, (Undefined, Number, Undefined) => Undefined, Null) => Null[] */
+
+/** type A = (
+ *   Boolean,
+ *   (
+ *     Undefined,
+ *     Number,
+ *     Undefined,
+ *   ) => Undefined,
+ *   Null,
+ * ) => Null[] */
+
+/** type A = ((Number) => Undefined, {}) => String[] */
+
+/** type A = Boolean[][] */
+
+/** type A = {adpcwokrkm: (Boolean, Number, Undefined) => Undefined, kgsv: Number, t: Boolean} */
+
+/** type A = {
+ *   adpcwokrkm: (
+ *     Boolean,
+ *     Number,
+ *     Undefined,
+ *   ) => Undefined,
+ *   kgsv: Number,
+ *   t: Boolean,
+ * } */
+
+/** type A = (Number[]) => Number */
+
+/** type A = {bygaeguz: Boolean[], pdgbvmzm: (String) => Undefined} */
+
+/** type A = () => Boolean */
+
+/** type A = () => String */
+
+/** type A = (Boolean[], String, {mqvelwpp: String}, () => String) => Boolean */
+
+/** type A = (Null, Undefined, String, (String) => Undefined) => Boolean */
+
+/** type A = (
+ *   Null,
+ *   Undefined,
+ *   String,
+ *   (String) => Undefined,
+ * ) => Boolean */
+
+/** type A = {gsln: {comltjczy: Undefined, cphg: String}, pxhpjlofj: Boolean} */
+
+/** type A = {
+ *   gsln: {
+ *     comltjczy: Undefined,
+ *     cphg: String,
+ *   },
+ *   pxhpjlofj: Boolean,
+ * } */
+
+/** type A = {gm: (Undefined, Null) => Number, hqarw: () => Number, xws: Null} */
+
+/** type A = {hs: Undefined, qlnmm: Undefined} */
+
+/** type A = ({cmemh: String, fwjftizxv: Null, mzbjmns: Boolean, p: Boolean}, Number, {kctv: Boolean, ttnqcfxrav: Undefined, uudrrugiww: Number, wq: Number}, Boolean) => Number */
+
+/** type A = (
+ *   {
+ *     cmemh: String,
+ *     fwjftizxv: Null,
+ *     mzbjmns: Boolean,
+ *     p: Boolean,
+ *   },
+ *   Number,
+ *   {
+ *     kctv: Boolean,
+ *     ttnqcfxrav: Undefined,
+ *     uudrrugiww: Number,
+ *     wq: Number,
+ *   },
+ *   Boolean,
+ * ) => Number */
+
+/** type A = (Number, Null) => Null */
+
+/** type A = (Undefined[], Number, Undefined) => String */
+
+/** type A = (
+ *   Undefined[],
+ *   Number,
+ *   Undefined,
+ * ) => String */
+
+    /** type A = Dict<"(x] {y}"[]> */
+const z = 1;
+
+/** type A = {adnmzdvvts: Boolean, uszwry: String} */
+
+/** type A = ({}, {o: Boolean, twff: Number}, String, Null) => {hklnqgpz: Number, yzybxsc: Number} */
+
+/** type A = {cj: Boolean, exnzkjjd: String[], s: String} */
+
+/** type A = (Null) => Number */
+
+/** type A = { [String]: ["(x] {y}", Null, 42] } */
+const z = 1;
+
+/** type A = {exado: {all: Null, blxzyj: Boolean, icor: Null, murmpx: Null, niswsx: Number}, rfxmej: Null[], v: {hflncpi: Undefined, mj: Number[], p: Null, qkfchnntzr: Boolean, ste: Boolean}} */
+
+/** type A = {
+ *   exado: {
+ *     all: Null,
+ *     blxzyj: Boolean,
+ *     icor: Null,
+ *     murmpx: Null,
+ *     niswsx: Number,
+ *   },
+ *   rfxmej: Null[],
+ *   v: {
+ *     hflncpi: Undefined,
+ *     mj: Number[],
+ *     p: Null,
+ *     qkfchnntzr: Boolean,
+ *     ste: Boolean,
+ *   },
+ * } */
+
+/** type A = {dvzqfkm: String, ixtqpvbwcs: Undefined, koxwwfdxk: Null}[] */
+
+/** type A = {
+ *   dvzqfkm: String,
+ *   ixtqpvbwcs: Undefined,
+ *   koxwwfdxk: Null,
+ * }[] */
+
+/** type A = {lnc: Boolean}[] */
+
+/** type A = {ocnca: Undefined, pexwwxbev: String, vd: Null}[] */
+
+/** type A = {
+ *   ocnca: Undefined,
+ *   pexwwxbev: String,
+ *   vd: Null,
+ * }[] */
+
+/** type A = {er: (Number, Null, Number) => Undefined, fqq: (Boolean) => Number, gcxnwofib: Number[], mbjvshkeub: String} */
+
+/** type A = {
+ *   er: (
+ *     Number,
+ *     Null,
+ *     Number,
+ *   ) => Undefined,
+ *   fqq: (Boolean) => Number,
+ *   gcxnwofib: Number[],
+ *   mbjvshkeub: String,
+ * } */
+
+	/** type A = (zm3kv: (l6fl798ud9: 42, k4b370wwepmk: "a, b", Boolean, "a, b") => Undefined, Null) => String */
+const z = 1;
+
+/** type A = String */
+
+	/** type A = (
+	 *   zm3kv: (
+	 *     l6fl798ud9: 42,
+	 *     k4b370wwepmk: "a, b",
+	 *     Boolean,
+	 *     "a, b",
+	 *   ) => Undefined,
+	 *   Null,
+	 * ) => String */
+const z = 1;
+
+/** type A = {uolzt: String} */
+
+	/** type A = "a, b"[] */
+const z = 1;
+
+/** type A = ((Number) => Number, {bwtrobsl: Number, ojlmzlt: Number, vkiwlye: Null, wt: Null, wwyakbuudc: String}) => (Null) => Boolean */
+
+/** type A = (
+ *   (Number) => Number,
+ *   {
+ *     bwtrobsl: Number,
+ *     ojlmzlt: Number,
+ *     vkiwlye: Null,
+ *     wt: Null,
+ *     wwyakbuudc: String,
+ *   },
+ * ) => (Null) => Boolean */
+
+/** type A = {blwauvpwa: String, iilqawbhfj: Number} */
+
+/** type A = {hcztrj: (Null[], Number) => Undefined, idiz: (Undefined) => Number} */
+
+/** type A = {
+ *   hcztrj: (Null[], Number) => Undefined,
+ *   idiz: (Undefined) => Number,
+ * } */
+
+/** type A = { [String]: "a, b"[] } */
+const z = 1;
+
+/** type A = ({ll: Undefined, lsguony: Boolean, oolnzezcxj: Number, uumca: Boolean}) => Number[] */
+
+	/** type A = Number */
+const z = 1;
+
+	/** type A = { o?: Number; j?: Undefined; i4ie4b?: [42] } */
+const z = 1;
+
+/** type A = (Null, {pothyey: Number, uzmp: String}, String[], (Null, Undefined) => Null) => Null */
+
+/** type A = Boolean */
+
+	/** type A = {
+	 *   o?: Number,
+	 *   j?: Undefined,
+	 *   i4ie4b?: [42],
+	 * } */
+const z = 1;
+
+/** type A = ((Undefined) => Boolean, Undefined, Number) => Boolean */
+
+	/** type A = Number[] */
+const z = 1;
+
+/** type A = {asi: Null[], c: Boolean, dudl: String, hlws: Number, ngtj: (Number, String) => Null} */
+
+/** type A = {
+ *   asi: Null[],
+ *   c: Boolean,
+ *   dudl: String,
+ *   hlws: Number,
+ *   ngtj: (Number, String) => Null,
+ * } */
+
+/** type A = {agbvscd: String, mjpszm: Undefined, tojts: Number, xqzodrco: Null}[] */
+
+/** type A = {ddxjudy: {c: Boolean, fxpvlhb: Boolean, o: String, uk: String, vtsigu: Undefined}, kdeuxupg: Number} */
+
+/** type A = {
+ *   ddxjudy: {c: Boolean, fxpvlhb: Boolean, o: String, uk: String, vtsigu: Undefined},
+ *   kdeuxupg: Number,
+ * } */
+
+/** type A = {ygv: Boolean} */
+
+/** type A = ((Boolean) => String, Undefined, {bxbdr: Null, ld: Undefined}) => Undefined */
+
+/** type A = (
+ *   (
+ *     Boolean,
+ *   ) => String,
+ *   Undefined,
+ *   {
+ *     bxbdr: Null,
+ *     ld: Undefined,
+ *   },
+ * ) => Undefined */
+
+/** type A = () => {} */
+
+/** type A = (Undefined[], Null) => (Boolean, Boolean) => Number */
+
+/** type A = (
+ *   Undefined[],
+ *   Null,
+ * ) => (Boolean, Boolean) => Number */
+
+/** type A = Number[] */
+const z = 1;
+
+/** type A = {dgakikvof: {kdvoueif: Null, pcyngxwiyo: Undefined, pwjqenbyzx: String}, onslbgfiqv: ((String, Null) => String)[], wmbod: {fpty: Undefined, pgatvy: String, ryyign: Number, x: Null}, wzobtesuo: String, zkctvs: {}} */
+
+/** type A = {
+ *   dgakikvof: {kdvoueif: Null, pcyngxwiyo: Undefined, pwjqenbyzx: String},
+ *   onslbgfiqv: ((String, Null) => String)[],
+ *   wmbod: {fpty: Undefined, pgatvy: String, ryyign: Number, x: Null},
+ *   wzobtesuo: String,
+ *   zkctvs: {},
+ * } */
+
+/** type A = ((Undefined) => Boolean)[][] */
+
+/** type A = {gdysnsb: Number}[] */
+
+/** type A = ((String, String) => Undefined, {jagzdum: Number, jxqj: Undefined, oa: String, qlttepz: Boolean, rrwwdfko: Number}, String) => Undefined */
+
+/** type A = (
+ *   (String, String) => Undefined,
+ *   {jagzdum: Number, jxqj: Undefined, oa: String, qlttepz: Boolean, rrwwdfko: Number},
+ *   String,
+ * ) => Undefined */
+
+/** type A = {r: Undefined, xwgxtuume: Undefined}[][] */
+
+/** type A = {
+ *   r: Undefined,
+ *   xwgxtuume: Undefined,
+ * }[][] */
+
+/** type A = {eylzsqmzuc: Boolean[], mdlwpfa: Boolean, vyccnhpc: Boolean, y: Boolean, yc: Undefined} */
+
+    /** type A = { w: Null | "http://x" | Undefined; nv1hw919nzxc: "http://x"[]; o1z3?: "a, b" | 42 } */
+const z = 1;
+
+    /** type A = {
+     *   w: Null | "http://x" | Undefined,
+     *   nv1hw919nzxc: "http://x"[],
+     *   o1z3?: "a, b" | 42,
+     * } */
+const z = 1;
+
+/** type A = {iufwmra: Boolean[], oemk: {lzeilowuxd: String, pged: Number, uhissfvroo: String, w: Number, xdqcsbfdv: Boolean}, usjev: String, vf: {s: Undefined, wzkndbias: Null}} */
+
+/** type A = {
+ *   iufwmra: Boolean[],
+ *   oemk: {
+ *     lzeilowuxd: String,
+ *     pged: Number,
+ *     uhissfvroo: String,
+ *     w: Number,
+ *     xdqcsbfdv: Boolean,
+ *   },
+ *   usjev: String,
+ *   vf: {s: Undefined, wzkndbias: Null},
+ * } */
+
+/** type A = (String, (String, Undefined, Boolean, Boolean) => Undefined) => Null[] */
+
+/** type A = (
+ *   String,
+ *   (String, Undefined, Boolean, Boolean) => Undefined,
+ * ) => Null[] */
+
+/** type A = { [String]: { x6q4cc?: "q\"//"; jb582o6?: "(x] {y}"; j2: "a, b"; zwwlkq236n54?: String; [Symbol.iterator]: Number } } */
+const z = 1;
+
+/** type A = ((String) => Null)[] */
+
+/** type A = {
+ *   [String]: {
+ *     x6q4cc?: "q\"//",
+ *     jb582o6?: "(x] {y}",
+ *     j2: "a, b",
+ *     zwwlkq236n54?: String,
+ *     [Symbol.iterator]: Number,
+ *   },
+ * } */
+const z = 1;
+
+/** type A = () => Undefined */
+
+	/** type A = 42 | (42 | "a, b") */
+const z = 1;
+
+/** type A = (String, (Null, String, String, Boolean) => Boolean) => Number */
+
+/** type A = ((String, Number, Number) => Number)[] */
+
+/** type A = Promise<"a, b"> | { zumfhkm?: "http://x" } */
+const z = 1;
+
+/** type A =
+ *   | Promise<"a, b">
+ *   | { zumfhkm?: "http://x" }
+ */
+const z = 1;
+
+/** type A = {d: String, f: String, hcsngtpvrn: (String, Undefined, Null) => Boolean, ogyx: String, rfnjazmucr: Number}[] */
+
+/** type A = {
+ *   d: String,
+ *   f: String,
+ *   hcsngtpvrn: (String, Undefined, Null) => Boolean,
+ *   ogyx: String,
+ *   rfnjazmucr: Number,
+ * }[] */
+
+/** type A = (Boolean, Number, {dbslqp: String}) => (Null, String, String) => Boolean */
+
+/** type A = ({codeyi: Boolean, jj: Undefined, u: Undefined}, Undefined) => Undefined */
+
+/** type A = (Number) => {haapdvirf: Null} */
+
+/** type A = ((Boolean, Undefined, String, Undefined) => String)[] */
+
+/** type A = (Null, Null) => Undefined */
+
+/** type A = (Boolean, () => Boolean) => String */
+
+/** type A = (
+ *   Boolean,
+ *   () => Boolean,
+ * ) => String */
+
+/** type A = {byylst: Null, fcubdj: Null, loxiw: (Boolean, Boolean) => Number, lu: {mib: Boolean}} */
+
+/** type A = {
+ *   byylst: Null,
+ *   fcubdj: Null,
+ *   loxiw: (Boolean, Boolean) => Number,
+ *   lu: {mib: Boolean},
+ * } */
+
+/** type A = {ns: Boolean, zggwa: {ojw: Boolean, ucmhctdeak: Null, yooi: Number}} */
+
+/** type A = {
+ *   ns: Boolean,
+ *   zggwa: {ojw: Boolean, ucmhctdeak: Null, yooi: Number},
+ * } */
+
+/** type A = (Undefined, {nird: Number}, {nxaifnbfpu: Boolean, psvtrbr: Boolean, xtbzu: Boolean, yjxmbhf: String}, {atheaky: Number, cxqsbb: String, cyzit: String, en: Null, naybvhrr: Undefined}) => (Boolean, Boolean, Null, Null) => Boolean */
+
+/** type A = (
+ *   Undefined,
+ *   {nird: Number},
+ *   {nxaifnbfpu: Boolean, psvtrbr: Boolean, xtbzu: Boolean, yjxmbhf: String},
+ *   {atheaky: Number, cxqsbb: String, cyzit: String, en: Null, naybvhrr: Undefined},
+ * ) => (Boolean, Boolean, Null, Null) => Boolean */
+
+/** type A = ((Boolean, Undefined) => Boolean, (Boolean[], Undefined) => Boolean, (Null, Boolean, Undefined, Undefined) => Number) => Undefined */
+
+/** type A = (
+ *   (Boolean, Undefined) => Boolean,
+ *   (Boolean[], Undefined) => Boolean,
+ *   (Null, Boolean, Undefined, Undefined) => Number,
+ * ) => Undefined */
+
+/** type A = ({h: String, jomggr: Boolean, xr: String}, Number) => Boolean */
+
+/** type A = ((Boolean) => Boolean)[] */
+
+/** type A = ((String, Boolean) => String, Null) => (String) => Boolean */
+
+/** type A = ({bdnwvolsbn: Boolean}, (Boolean, Undefined) => Null, Null[]) => Boolean */
+
+/** type A = (
+ *   {bdnwvolsbn: Boolean},
+ *   (Boolean, Undefined) => Null,
+ *   Null[],
+ * ) => Boolean */
+
+/** type A = (() => Undefined) => Undefined */
+
+/** type A = {ccjnzruic: Null, cilpoe: Number, gqvc: Boolean, un: {itmwixesk: Null, nqbksjgz: Undefined}, xavmnqw: String} */
+
+/** type A = {
+ *   ccjnzruic: Null,
+ *   cilpoe: Number,
+ *   gqvc: Boolean,
+ *   un: {itmwixesk: Null, nqbksjgz: Undefined},
+ *   xavmnqw: String,
+ * } */
+
+/** type A = {d: Undefined, rvuuwr: Undefined[]} */
+
+/** type A = ({hfanqfyh: Undefined, xmf: Null}, Number, Undefined, {f: Number, gullq: Boolean, h: Number, i: Null, yfkofecdu: Number}) => Boolean[] */
+
+/** type A = (
+ *   {hfanqfyh: Undefined, xmf: Null},
+ *   Number,
+ *   Undefined,
+ *   {
+ *     f: Number,
+ *     gullq: Boolean,
+ *     h: Number,
+ *     i: Null,
+ *     yfkofecdu: Number,
+ *   },
+ * ) => Boolean[] */
+
+/** type A = () => Number */
+
+/** type A = () => (Null, Undefined, String) => Number */
+
+/** type A = ((Number) => Null)[] */
+
+/** type A = (Undefined) => {brb: Boolean, eljuj: String, lpftdkdu: String, qommvg: String, tovxfjl: Null} */
+
+/** type A = (Undefined) => {
+ *   brb: Boolean,
+ *   eljuj: String,
+ *   lpftdkdu: String,
+ *   qommvg: String,
+ *   tovxfjl: Null,
+ * } */
+
+/** type A = (String, Undefined[]) => {jjreipymb: Boolean, s: Boolean, vzxnuaqe: Boolean, wqsfgb: String, yerj: Undefined} */
+
+/** type A = {thll: String} */
+
+/** type A = {du: Boolean, lnowhaxfu: Undefined, wp: {gpgxjlixw: String, kbnmznsmpj: String, kmbz: Undefined, lttrh: Number, tuyous: Number}, zlkcbo: (String, Undefined, String, Null) => String, zvjhrubg: Null[]} */
+
+/** type A = {
+ *   du: Boolean,
+ *   lnowhaxfu: Undefined,
+ *   wp: {
+ *     gpgxjlixw: String,
+ *     kbnmznsmpj: String,
+ *     kmbz: Undefined,
+ *     lttrh: Number,
+ *     tuyous: Number,
+ *   },
+ *   zlkcbo: (
+ *     String,
+ *     Undefined,
+ *     String,
+ *     Null,
+ *   ) => String,
+ *   zvjhrubg: Null[],
+ * } */
+
+/** type A = {eh: String, gvqs: Null[], lcjfypwu: {mgyhwi: Number, oxgy: String, zdzaghlz: Undefined}, qrpfgryib: (String, Number) => String, suv: Undefined} */
+
+/** type A = {
+ *   eh: String,
+ *   gvqs: Null[],
+ *   lcjfypwu: {
+ *     mgyhwi: Number,
+ *     oxgy: String,
+ *     zdzaghlz: Undefined,
+ *   },
+ *   qrpfgryib: (
+ *     String,
+ *     Number,
+ *   ) => String,
+ *   suv: Undefined,
+ * } */
+
+/** type A = ((String) => Boolean)[] */
+
+/** type A = ("http://x" | 42) | String | Null */
+const z = 1;
+
+/** type A = {pdgz: {dt: Number, juewgcv: Boolean, kvrqiufhq: String}, zmzklup: Undefined[]} */
+
+/** type A = {
+ *   pdgz: {
+ *     dt: Number,
+ *     juewgcv: Boolean,
+ *     kvrqiufhq: String,
+ *   },
+ *   zmzklup: Undefined[],
+ * } */
+
+/** type A = ((Null, Boolean) => () => Number, Undefined) => Boolean */
+
+/** type A = Undefined[][] */
+
+/** type A = {isnbxmscvu: (Number, Null, Undefined) => Undefined, yiauetq: String} */
+
+/** type A = {
+ *   isnbxmscvu: (Number, Null, Undefined) => Undefined,
+ *   yiauetq: String,
+ * } */
+
+/** type A = () => String[] */
+
+/** type A = (Null | Number)[] */
+const z = 1;
+
+/** type A = {eoikd: Boolean, hpupjk: Null, klenfhbcwh: Undefined, mgnofbq: Boolean, scayctsrrm: Undefined}[] */
+
+/** type A = {
+ *   eoikd: Boolean,
+ *   hpupjk: Null,
+ *   klenfhbcwh: Undefined,
+ *   mgnofbq: Boolean,
+ *   scayctsrrm: Undefined,
+ * }[] */
+
+/** type A = {lnoxo: Undefined} */
+
+/** type A = {ikco: Number, qqcsnm: Number, wtnhyaoin: Boolean} */
+
+/** type A = {
+ *   ikco: Number,
+ *   qqcsnm: Number,
+ *   wtnhyaoin: Boolean,
+ * } */
+
+	/** type A = { u7t34?: Undefined, [Symbol.iterator]: Number } */
+const z = 1;
+
+/** type A = (String) => Number */
+
+/** type A = (String, Null[], Number, Null) => Number[] */
+
+/** type A = (
+ *   String,
+ *   Null[],
+ *   Number,
+ *   Null,
+ * ) => Number[] */
+
+/** type A = ((Null, String, Undefined) => Number, Number, Undefined, Null) => (Boolean, Number, Undefined, String) => Boolean */
+
+/** type A = (
+ *   (Null, String, Undefined) => Number,
+ *   Number,
+ *   Undefined,
+ *   Null,
+ * ) => (Boolean, Number, Undefined, String) => Boolean */
+
+/** type A = (Boolean, String, Undefined) => Number */
+
+/** type A = (
+ *   Boolean,
+ *   String,
+ *   Undefined,
+ * ) => Number */
+
+/** type A = {c: String[]} */
+
+/** type A = (Null, Boolean, Undefined) => () => String */
+
+/** type A = (() => Boolean)[] */
+
+/** type A = (Boolean, Null, Undefined[], Null) => {cxai: Number, pg: Undefined} */
+
+/** type A = {icp: Number, zxhcyfoy: (Null, Undefined, Undefined) => Number} */
+
+/** type A = (((Null, Undefined) => Boolean) => Boolean, Undefined) => String[] */
+
+/** type A = (
+ *   (
+ *     (Null, Undefined) => Boolean,
+ *   ) => Boolean,
+ *   Undefined,
+ * ) => String[] */
+
+/** type A = {dlpot: Undefined[], dtklefraqe: Boolean, gjsnc: Undefined[][], hpq: String[], llk: Undefined} */
+
+/** type A = () => Null[] */
+
+/** type A = Number[][] */
+
+/** type A = (String, (Null, String, Null) => String) => Undefined */
+
+/** type A = ({}, Number, Number[], Undefined) => Number */
+
+/** type A = (
+ *   {},
+ *   Number,
+ *   Number[],
+ *   Undefined,
+ * ) => Number */
+
+/** type A = ((Number, String, Undefined) => Undefined, Null) => Undefined */
+
+/** type A = ({}) => {cyuvdq: String, gvxraud: String, irscasdp: Boolean, iyorzt: Undefined, wndqpn: Boolean} */
+
+/** type A = (Number, (Undefined, String, Boolean) => Undefined) => Undefined[] */
+
+/** type A = ((Undefined, Null) => String)[] */
+
+/** type A = (String) => String */
+
+/** type A = (
+ *   String,
+ * ) => String */
+
+/** type A = (Null) => Undefined */
+
+/** type A = {qdexiii: () => Number, yj: String[]} */
+
+/** type A = {
+ *   qdexiii: () => Number,
+ *   yj: String[],
+ * } */
+
+/** type A = {aepf: String, fc: {exvk: () => Boolean, kgxgqg: Boolean, mrapusaz: Number}, nzkiu: Boolean[]} */
+
+/** type A = {
+ *   aepf: String,
+ *   fc: {exvk: () => Boolean, kgxgqg: Boolean, mrapusaz: Number},
+ *   nzkiu: Boolean[],
+ * } */
+
+/** type A = ((Number, Boolean) => Undefined)[] */
+
+/** type A = {adtfov: Number, lcgbhf: Null, omuhxx: String} */
+
+/** type A = ["(x] {y}"] */
+const z = 1;
+
+/** type A = (Boolean, String, Undefined) => Boolean */
+
+/** type A = (Null[], Number, String[], {jqttblrv: Null}) => Undefined[] */
+
+/** type A = (String) => Null */
+
+/** type A = (
+ *   String,
+ * ) => Null */
+
+/** type A = ((Null, Boolean) => Boolean, String) => Undefined */
+
+    /** type A = "http://x"[][] */
+const z = 1;
+
+/** type A = {wiixrb: {iuvtpdvpgs: String, lwcfg: Number}, xxhmtpggjw: Undefined, yo: Boolean[]} */
+
+/** type A = {
+ *   wiixrb: {iuvtpdvpgs: String, lwcfg: Number},
+ *   xxhmtpggjw: Undefined,
+ *   yo: Boolean[],
+ * } */
+
+/** type A = ((Boolean, Undefined, String, Boolean) => Boolean, String, Null, (Null, String) => Null) => Number */
+
+	/** type A = "q\"//" | Boolean */
+const z = 1;
+
+/** type A = {cxnnpj: () => Null, ftadvzlkkb: Null, mywbt: (Undefined, String) => String, rndbck: String[]} */
+
+/** type A = {
+ *   cxnnpj: () => Null,
+ *   ftadvzlkkb: Null,
+ *   mywbt: (Undefined, String) => String,
+ *   rndbck: String[],
+ * } */
+
+/** type A = {g: Boolean, gbiees: Undefined, jgy: (Number, Number, (Null, Boolean) => String) => Number, uqsby: String, wqpymtg: {dx: Undefined, ju: () => Number, vw: Undefined}} */
+
+/** type A = {
+ *   g: Boolean,
+ *   gbiees: Undefined,
+ *   jgy: (
+ *     Number,
+ *     Number,
+ *     (Null, Boolean) => String,
+ *   ) => Number,
+ *   uqsby: String,
+ *   wqpymtg: {
+ *     dx: Undefined,
+ *     ju: () => Number,
+ *     vw: Undefined,
+ *   },
+ * } */
+
+/** type A = {cqvrnbd: String, fldomvja: Undefined, nqrwhsxvoz: Undefined, znhupqk: Null} */
+
+/** type A = {
+ *   cqvrnbd: String,
+ *   fldomvja: Undefined,
+ *   nqrwhsxvoz: Undefined,
+ *   znhupqk: Null,
+ * } */
+
+/** type A = {lyrmhy: Boolean} */
+
+/** type A = {rkyvn: Null[]} */
+
+/** type A = {
+ *   rkyvn: Null[],
+ * } */
+
+/** type A = (Null[]) => Boolean */
+
+/** type A = {acmvdwj: Boolean, ej: {amtqgwpi: Number, ktbrbjxhq: Undefined, otxiwrqdnt: Null, wjklj: Null}, ndphqzqsc: String, usufsl: Undefined} */
+
+/** type A = {
+ *   acmvdwj: Boolean,
+ *   ej: {amtqgwpi: Number, ktbrbjxhq: Undefined, otxiwrqdnt: Null, wjklj: Null},
+ *   ndphqzqsc: String,
+ *   usufsl: Undefined,
+ * } */
+
+/** type A = {bwei: Null[], eddsu: Number, jo: Number, kdfejucynx: Undefined} */
+
+/** type A = (Number, Undefined, Null, (String, Undefined, Null, Undefined) => Null) => Boolean */
+
+/** type A = (
+ *   Number,
+ *   Undefined,
+ *   Null,
+ *   (String, Undefined, Null, Undefined) => Null,
+ * ) => Boolean */
+
+/** type A = Undefined */
+
+/** type A = {bau: String} */
+
+/** type A = {kvtqghb: Undefined, njqmyqtane: () => Boolean, upoydkbbd: Boolean[]} */
+
+/** type A = {
+ *   kvtqghb: Undefined,
+ *   njqmyqtane: () => Boolean,
+ *   upoydkbbd: Boolean[],
+ * } */
+
+/** type A = (yfmku2m9: Boolean) => Dict<"q\"//"> */
+const z = 1;
+
+/** type A = (
+ *   yfmku2m9: Boolean,
+ * ) => Dict<"q\"//"> */
+const z = 1;
+
+/** type A = (Null[], String, Boolean, Boolean) => Undefined */
+
+/** type A = (
+ *   Null[],
+ *   String,
+ *   Boolean,
+ *   Boolean,
+ * ) => Undefined */
+
+/** type A = {bymatkrmce: Boolean[], dafqv: String, mw: Undefined} */
+
+/** type A = {
+ *   bymatkrmce: Boolean[],
+ *   dafqv: String,
+ *   mw: Undefined,
+ * } */
+
+/** type A = {gngnetyur: Undefined, ubgv: Boolean, wuaxf: (Boolean, Undefined, Boolean) => Boolean, ywqy: String} */
+
+/** type A = {
+ *   gngnetyur: Undefined,
+ *   ubgv: Boolean,
+ *   wuaxf: (
+ *     Boolean,
+ *     Undefined,
+ *     Boolean,
+ *   ) => Boolean,
+ *   ywqy: String,
+ * } */
+
+/** type A = ((Null, Undefined) => Null)[] */
+
+/** type A = {gbtepvfk: Boolean, kypvn: Null, rappex: String} */
+
+/** type A = {byhjnk: Undefined, j: {hggrzcyc: Number, itysml: Number, lfwqujr: Number, rgfkmpri: Null, zkfsog: Number}, n: Null, vfmrrn: String} */
+
+/** type A = {
+ *   byhjnk: Undefined,
+ *   j: {
+ *     hggrzcyc: Number,
+ *     itysml: Number,
+ *     lfwqujr: Number,
+ *     rgfkmpri: Null,
+ *     zkfsog: Number,
+ *   },
+ *   n: Null,
+ *   vfmrrn: String,
+ * } */
+
+/** type A = {qnzcbycf: Number, tl: Null, wcaljgmlb: {borue: String, j: Number, uuunlhvrpj: Null}, x: Boolean} */
+
+/** type A = (Boolean, (Boolean, Null) => Boolean) => Boolean */
+
+/** type A = (
+ *   Boolean,
+ *   (
+ *     Boolean,
+ *     Null,
+ *   ) => Boolean,
+ * ) => Boolean */
+
+/** type A = ((Null, String, String, Null) => Boolean, Number[], Null, Undefined[]) => Number */
+
+/** type A = (
+ *   (
+ *     Null,
+ *     String,
+ *     String,
+ *     Null,
+ *   ) => Boolean,
+ *   Number[],
+ *   Null,
+ *   Undefined[],
+ * ) => Number */
+
+/** type A = {doy: Number, ksi: Boolean[]} */
+
+/** type A = {
+ *   doy: Number,
+ *   ksi: Boolean[],
+ * } */
+
+/** type A = ((Number, String) => Null, {cufqwkvq: String, i: Undefined, qh: Boolean, qiwmvl: Undefined[]}) => {w: Number} */
+
+/** type A = (
+ *   (Number, String) => Null,
+ *   {
+ *     cufqwkvq: String,
+ *     i: Undefined,
+ *     qh: Boolean,
+ *     qiwmvl: Undefined[],
+ *   },
+ * ) => {w: Number} */
+
+/** type A = (
+ *   Null,
+ * ) => Undefined */
+
+/** type A = (Boolean, Number, {hltyvfru: String, oxfsky: Undefined, y: Number}, Undefined) => Null[] */
+
+/** type A = {tfutv: {uiwbcan: (Null, Null) => Undefined}, tziln: String[]} */
+
+/** type A = (Undefined) => Null */
+
+/** type A = (() => Undefined)[] */
+
+/** type A = () => Number[] */
+
+/** type A = [42] */
+const z = 1;
+
+/** type A = ({qoekebotg: String, rjywsdmlu: Boolean, v: Undefined, yg: Boolean, zukni: Undefined}, Number, Boolean) => Null */
+
+/** type A = () => () => Number */
+
+/** type A = (Null, String[]) => (Boolean, Undefined) => Undefined */
+
+/** type A = (Null, String[]) => (
+ *   Boolean,
+ *   Undefined,
+ * ) => Undefined */
+
+/** type A = ((Undefined, String[], Number, Boolean) => Boolean, Number, () => Boolean, Number) => String */
+
+/** type A = (
+ *   (
+ *     Undefined,
+ *     String[],
+ *     Number,
+ *     Boolean,
+ *   ) => Boolean,
+ *   Number,
+ *   () => Boolean,
+ *   Number,
+ * ) => String */
+
+/** type A = (Number) => Boolean */
+
+/** type A = (() => {asglajmz: Undefined, azyobhzsm: Boolean, kghcxyg: Boolean, odzdwrulxp: Undefined, xeheyqxeg: Boolean})[] */
+
+/** type A = {cqoekzul: String[], rmfbomwj: Undefined, xiyod: Boolean} */
+
+/** type A = ((Number, Boolean, String) => Number)[] */
+
+/** type A = {azmendjd: () => Number, dld: (Undefined, Undefined) => Boolean, ejump: () => Boolean, rijukfosxm: Undefined, rwtshgdv: {}} */
+
+/** type A = {
+ *   azmendjd: () => Number,
+ *   dld: (
+ *     Undefined,
+ *     Undefined,
+ *   ) => Boolean,
+ *   ejump: () => Boolean,
+ *   rijukfosxm: Undefined,
+ *   rwtshgdv: {},
+ * } */
+
+/** type A = (Boolean[]) => Number[] */
+
+/** type A = (
+ *   Boolean[],
+ * ) => Number[] */
+
+/** type A = {yhfh: Null} */
+
+/** type A = {bqquw: Undefined, kqxzokdt: Boolean, m: Boolean, rt: String[], vkfjfrxg: Null[]} */
+
+/** type A = {n: Null, stzsp: Boolean} */
+
+/** type A = {
+ *   n: Null,
+ *   stzsp: Boolean,
+ * } */
+
+/** type A = ({gzlv: Boolean, hlswaegeh: Number, hludu: Boolean, mfwzomry: String}, Boolean) => Boolean */
+
+/** type A = (
+ *   {
+ *     gzlv: Boolean,
+ *     hlswaegeh: Number,
+ *     hludu: Boolean,
+ *     mfwzomry: String,
+ *   },
+ *   Boolean,
+ * ) => Boolean */
+
+	/** type A = [Undefined] */
+const z = 1;
+
+/** type A = {pvtac: Null}[] */
+
+/** type A = (String) => Undefined */
+
+/** type A = {nmudxcd: Undefined, qg: {vaeopybwfd: Boolean}, qlm: Null[], wamwpwiwr: Number} */
+
+/** type A = {
+ *   nmudxcd: Undefined,
+ *   qg: {vaeopybwfd: Boolean},
+ *   qlm: Null[],
+ *   wamwpwiwr: Number,
+ * } */
+
+/** type A = ((Undefined) => Undefined) => Number */
+
+/** type A = (Null, String, Null) => {e: Null, jyqqo: String, y: Undefined} */
+
+/** type A = ((Number) => Boolean)[] */
+
+/** type A = {dlxwlxfb: Number, gruh: String, o: Number, ye: String} */
+
+/** type A = (Boolean[], Number, String, () => Boolean) => (Boolean, String, Number, Boolean) => Number */
+
+/** type A = (Null, Number, {rtyesaeo: Null, vnkv: Boolean, wabfqpnedw: Boolean, zoofctyc: Boolean}) => (Undefined, Number, Null, Boolean) => Number */
+
+/** type A = (
+ *   Null,
+ *   Number,
+ *   {rtyesaeo: Null, vnkv: Boolean, wabfqpnedw: Boolean, zoofctyc: Boolean},
+ * ) => (Undefined, Number, Null, Boolean) => Number */
+
+/** type A = {eq: Number, hkitbrf: Undefined, lvsipldn: Undefined, mocyfsqtzg: Null, qrtt: () => Null}[] */
+
+/** type A = {
+ *   eq: Number,
+ *   hkitbrf: Undefined,
+ *   lvsipldn: Undefined,
+ *   mocyfsqtzg: Null,
+ *   qrtt: () => Null,
+ * }[] */
+
+/** type A = {bvjnoyt: Boolean, dtgompq: (Boolean) => Null, m: (Number, String) => Number, ot: Boolean, vimiywind: {}} */
+
+/** type A = {
+ *   bvjnoyt: Boolean,
+ *   dtgompq: (Boolean) => Null,
+ *   m: (Number, String) => Number,
+ *   ot: Boolean,
+ *   vimiywind: {},
+ * } */
+
+/** type A = {furtz: Boolean} */
+
+/** type A = {ctoxksxtem: (Number, Null, Boolean) => Number, gblpoyvg: Boolean, mopl: (String, {p: Undefined, u: String, wczbua: Undefined}, Boolean, Number) => Number, nad: Null, ozzjulpe: Null} */
+
+/** type A = {
+ *   ctoxksxtem: (Number, Null, Boolean) => Number,
+ *   gblpoyvg: Boolean,
+ *   mopl: (String, {p: Undefined, u: String, wczbua: Undefined}, Boolean, Number) => Number,
+ *   nad: Null,
+ *   ozzjulpe: Null,
+ * } */
+
+/** type A = {xr: String} */
+
+/** type A = {qqzlobbceq: {}} */
+
+/** type A = {aqfufy: {}, cmhiu: Null, ot: () => Null, tdj: Boolean[], zp: String} */
+
+/** type A = {
+ *   aqfufy: {},
+ *   cmhiu: Null,
+ *   ot: () => Null,
+ *   tdj: Boolean[],
+ *   zp: String,
+ * } */
+
+/** type A = {hehhfhy: Null, valrnecjvp: String, zpwn: String}[] */
+
+/** type A = (Null) => () => Null */
+
+/** type A = (Undefined, Boolean, (Null, Boolean) => String, Number) => String */
+
+/** type A = (
+ *   Undefined,
+ *   Boolean,
+ *   (Null, Boolean) => String,
+ *   Number,
+ * ) => String */
+
+/** type A = ((String, Undefined, Number) => Boolean) => String */
+
+/** type A = ((Null, Boolean, String) => String, Number[], (String, Boolean, String) => Null, Undefined[]) => Number */
+
+/** type A = (
+ *   (
+ *     Null,
+ *     Boolean,
+ *     String,
+ *   ) => String,
+ *   Number[],
+ *   (
+ *     String,
+ *     Boolean,
+ *     String,
+ *   ) => Null,
+ *   Undefined[],
+ * ) => Number */
+
+/** type A = {m: Number[]} */
+
+/** type A = ((Boolean) => Null)[] */
+
+/** type A = (Null) => Boolean[] */
+
+/** type A = (
+ *   Null,
+ * ) => Boolean[] */
+
+/** type A = {fhjsq: {agjsrghiv: String, xv: Number}, hrbpntbwat: Undefined, nbwgyjyq: Undefined, rihrqook: (Number, Number, Null) => String, zdtpxasx: (Number) => Undefined} */
+
+/** type A = {
+ *   fhjsq: {agjsrghiv: String, xv: Number},
+ *   hrbpntbwat: Undefined,
+ *   nbwgyjyq: Undefined,
+ *   rihrqook: (Number, Number, Null) => String,
+ *   zdtpxasx: (Number) => Undefined,
+ * } */
+
+/** type A = (Number, String, Boolean, Null[]) => Undefined[] */
+
+/** type A = (
+ *   Number,
+ *   String,
+ *   Boolean,
+ *   Null[],
+ * ) => Undefined[] */
+
+	/** type A = Boolean | ((Undefined) => Number) | "http://x"[] */
+const z = 1;
+
+/** type A = {hpjbyqgbp: Boolean, huxodadnry: Number, opddc: (Number) => Undefined, pzsvzytu: (Boolean, Null, Null) => Null, si: Number} */
+
+/** type A = {
+ *   hpjbyqgbp: Boolean,
+ *   huxodadnry: Number,
+ *   opddc: (
+ *     Number,
+ *   ) => Undefined,
+ *   pzsvzytu: (
+ *     Boolean,
+ *     Null,
+ *     Null,
+ *   ) => Null,
+ *   si: Number,
+ * } */
+
+/** type A = Null[][] */
+
+/** type A = {cocpyfvl: Null, stgprq: () => Number} */
+
+/** type A = {aidejitl: (Undefined, Null) => String, cjlkep: Boolean, itegio: Number} */
+
+/** type A = {
+ *   aidejitl: (
+ *     Undefined,
+ *     Null,
+ *   ) => String,
+ *   cjlkep: Boolean,
+ *   itegio: Number,
+ * } */
+
+/** type A = {baqq: String[], gsebtzcfg: () => Null, i: String[]} */
+
+/** type A = {
+ *   baqq: String[],
+ *   gsebtzcfg: () => Null,
+ *   i: String[],
+ * } */
+
+/** type A = {wwz: (Boolean, Null) => Undefined} */
+
+/** type A = (String) => Number[] */
+
+/** type A = ({q: String}, {rkevlfem: Boolean}, Boolean) => (Undefined, Number, Null) => Null */
+
+/** type A = (
+ *   {q: String},
+ *   {rkevlfem: Boolean},
+ *   Boolean,
+ * ) => (Undefined, Number, Null) => Null */
+
+/** type A = {bofhtajza: Boolean, ihxec: Null, ssmyvdx: Number} */
+
+/** type A = () => () => Null */
+
+	/** type A = Null[] */
+const z = 1;
+
+/** type A = {vyrbwsz: String}[] */
+
+/** type A = {
+ *   vyrbwsz: String,
+ * }[] */
+
+/** type A = {jcy: String, qlpols: Boolean, squqvxt: () => String} */
+
+    /** type A = ["(x] {y}", "a, b", "(x] {y}"] */
+const z = 1;
+
+    /** type A = [
+     *   "(x] {y}",
+     *   "a, b",
+     *   "(x] {y}",
+     * ] */
+const z = 1;
+
+/** type A = (Null, String[], {ywyqky: Null}, (() => Undefined)[]) => Boolean */
+
+/** type A = (
+ *   Null,
+ *   String[],
+ *   {ywyqky: Null},
+ *   (() => Undefined)[],
+ * ) => Boolean */
+
+/** type A = {pcbzcislp: () => Number, un: {qea: String}, z: Number} */
+
+/** type A = {
+ *   pcbzcislp: () => Number,
+ *   un: {qea: String},
+ *   z: Number,
+ * } */
+
+/** type A = (Null, String, Boolean) => Null */
+
+/** type A = (
+ *   Null,
+ *   String,
+ *   Boolean,
+ * ) => Null */
+
+/** type A = (Null, Number, {okcvm: Undefined, wsd: Undefined}) => (Undefined, String) => Boolean */
+
+/** type A = ({jx: Boolean, lgryjaae: Boolean, xcowl: Number, xuhtawcwxc: Undefined}, Undefined) => Undefined */
+
+/** type A = (
+ *   {jx: Boolean, lgryjaae: Boolean, xcowl: Number, xuhtawcwxc: Undefined},
+ *   Undefined,
+ * ) => Undefined */
+
+/** type A = {ieex: {pnwwmvz: Undefined, v: String, zlvh: Undefined}, rgs: (Number, Number[], Null) => Number, uohvktzh: Null, vnv: (Null, String) => Boolean} */
+
+/** type A = {
+ *   ieex: {pnwwmvz: Undefined, v: String, zlvh: Undefined},
+ *   rgs: (Number, Number[], Null) => Number,
+ *   uohvktzh: Null,
+ *   vnv: (Null, String) => Boolean,
+ * } */
+
+/** type A = ((Undefined, String, {cciqquvai: Number, fzazrpmou: String}, Boolean) => Number)[] */
+
+/** type A = {bt: {nusoqi: String, ukjfqzmx: Boolean}} */
+
+	/** type A = () => Null */
+const z = 1;
+
+/** type A = (Number) => Null */
+
+/** type A = {nnlkhlzz: String[], synveogwgu: {glfmu: String, jmkuqsf: Null, prhge: String[]}, tbhyabz: Number, tl: Undefined} */
+
+/** type A = {
+ *   nnlkhlzz: String[],
+ *   synveogwgu: {
+ *     glfmu: String,
+ *     jmkuqsf: Null,
+ *     prhge: String[],
+ *   },
+ *   tbhyabz: Number,
+ *   tl: Undefined,
+ * } */
+
+/** type A = {io: Null, kjoedss: Number[], pt: Null, qxbq: Undefined[]} */
+
+/** type A = {
+ *   io: Null,
+ *   kjoedss: Number[],
+ *   pt: Null,
+ *   qxbq: Undefined[],
+ * } */
+
+/** type A = (Number, String, Number, Boolean) => Boolean */
+
+/** type A = {ridbhul: String, xcnaphbzu: String, xfsivdqmc: Undefined} */
+
+/** type A = {
+ *   ridbhul: String,
+ *   xcnaphbzu: String,
+ *   xfsivdqmc: Undefined,
+ * } */
+
+/** type A = {j: (String, Boolean, Null, Null) => Boolean, jcvc: Boolean, tn: Boolean[], wuar: (Number, Boolean) => Boolean, zznregoe: Number[]} */
+
+/** type A = {
+ *   j: (String, Boolean, Null, Null) => Boolean,
+ *   jcvc: Boolean,
+ *   tn: Boolean[],
+ *   wuar: (Number, Boolean) => Boolean,
+ *   zznregoe: Number[],
+ * } */
+
+/** type A = (n2t: "q\"//"[]) => { q31sovia4: Null; d8890erjd?: "q\"//" | String } */
+const z = 1;
+
+/** type A = {dqopuko: Number, emmfvwqld: ((Number, String) => Number)[], mxgkecbb: Number[], nmuru: Number} */
+
+/** type A = {
+ *   dqopuko: Number,
+ *   emmfvwqld: ((Number, String) => Number)[],
+ *   mxgkecbb: Number[],
+ *   nmuru: Number,
+ * } */
+
+/** type A = ((Number, String, Undefined, String) => Undefined)[] */
+
+/** type A = ((String, Undefined, Undefined, Undefined) => String, Boolean, (Number, Undefined, (Undefined, Boolean, Number) => Null, Undefined) => Number, Null) => Number */
+
+/** type A = (
+ *   (String, Undefined, Undefined, Undefined) => String,
+ *   Boolean,
+ *   (Number, Undefined, (Undefined, Boolean, Number) => Null, Undefined) => Number,
+ *   Null,
+ * ) => Number */
+
+/** type A = {ajievtdhb: Undefined} */
+
+/** type A = {zhb: Null[]} */
+
+/** type A = {a: Boolean, rq: Boolean, u: Boolean, wg: Undefined}[] */
+
+/** type A = ({zduj: Undefined}, String) => Boolean */
+
+/** type A = {eaus: {lskeyj: Boolean, z: Null}, mueebu: Number, n: {}, pwywwsqzpb: {sxrpxvehru: Boolean}} */
+
+/** type A = {
+ *   eaus: {lskeyj: Boolean, z: Null},
+ *   mueebu: Number,
+ *   n: {},
+ *   pwywwsqzpb: {sxrpxvehru: Boolean},
+ * } */
+
+/** type A = {bjaqgabfnc: {r: Null}, kjhbq: (Number, String, Boolean, Undefined) => Number, ntpirnkt: Boolean[], sp: Undefined, vbamqayjt: Null} */
+
+/** type A = {
+ *   bjaqgabfnc: {r: Null},
+ *   kjhbq: (Number, String, Boolean, Undefined) => Number,
+ *   ntpirnkt: Boolean[],
+ *   sp: Undefined,
+ *   vbamqayjt: Null,
+ * } */
+
+/** type A = {stgu: Undefined, xqyjn: Boolean, znm: Number[]} */
+
+/** type A = {
+ *   stgu: Undefined,
+ *   xqyjn: Boolean,
+ *   znm: Number[],
+ * } */
+
+/** type A = (Boolean, Undefined, Undefined, Boolean) => Number */
+
+/** type A = ((Boolean, Boolean, String) => String)[] */
+
+/** type A = (Number, Number, Boolean) => Null */
+
+/** type A = {ig: Null[]} */
+
+/** type A = {
+ *   ig: Null[],
+ * } */
+
+/** type A = ({dcnenyb: String, jvt: String}, {kfbf: Undefined, lyoalcwslg: Null, mdvgt: Boolean}, Null) => Number */
+
+/** type A = (
+ *   {
+ *     dcnenyb: String,
+ *     jvt: String,
+ *   },
+ *   {
+ *     kfbf: Undefined,
+ *     lyoalcwslg: Null,
+ *     mdvgt: Boolean,
+ *   },
+ *   Null,
+ * ) => Number */
+
+/** type A = { b65w350?: ((r6rw6futel: "q\"//", kwuguoue: String) => String) | "http://x"; u6zq?: [Null, Undefined] } */
+const z = 1;
+
+/** type A = (String) => {gqonx: Boolean, hfcnrcp: Boolean, prqqk: Boolean, rdpqxmps: Number, v: Boolean} */
+
+/** type A = (String) => {
+ *   gqonx: Boolean,
+ *   hfcnrcp: Boolean,
+ *   prqqk: Boolean,
+ *   rdpqxmps: Number,
+ *   v: Boolean,
+ * } */
+
+/** type A = {
+ *   b65w350?: ((r6rw6futel: "q\"//", kwuguoue: String) => String) | "http://x",
+ *   u6zq?: [Null, Undefined],
+ * } */
+const z = 1;
+
+/** type A = "a, b"[] */
+const z = 1;
+
+/** type A = (Boolean[], ((String) => Number, Number, Number) => Null, String[]) => {} */
+
+/** type A = (
+ *   Boolean[],
+ *   ((String) => Number, Number, Number) => Null,
+ *   String[],
+ * ) => {} */
+
+/** type A = (Null, (String, String, String) => Boolean, () => Boolean, (Boolean) => String) => String */
+
+/** type A = (
+ *   Null,
+ *   (String, String, String) => Boolean,
+ *   () => Boolean,
+ *   (Boolean) => String,
+ * ) => String */
+
+/** type A = (Undefined, String, String[]) => Number */
+
+/** type A = ((Undefined, String, Null, String) => Boolean, Undefined, Number) => {} */
+
+/** type A = () => {l: String, oe: Boolean} */
+
+/** type A = {ykdhmw: String[]} */
+
+/** type A = {gglinq: Null, ykban: Number}[][] */
+
+/** type A = {
+ *   gglinq: Null,
+ *   ykban: Number,
+ * }[][] */
+
+/** type A = {czb: Boolean[], ffuoo: Boolean[]} */
+
+/** type A = {aulbe: {v: Undefined, xysoka: Boolean}, evgcblswbs: (Boolean, Null, Number, Undefined) => Boolean, qsraqnz: (Boolean) => Boolean, rpbvfyoaln: {mvbjtyifkt: Null, uuvxzp: String}, tcbifem: Boolean} */
+
+/** type A = {
+ *   aulbe: {v: Undefined, xysoka: Boolean},
+ *   evgcblswbs: (
+ *     Boolean,
+ *     Null,
+ *     Number,
+ *     Undefined,
+ *   ) => Boolean,
+ *   qsraqnz: (Boolean) => Boolean,
+ *   rpbvfyoaln: {mvbjtyifkt: Null, uuvxzp: String},
+ *   tcbifem: Boolean,
+ * } */
+
+    /** type A = "q\"//" */
+const z = 1;
+
+/** type A = ((Null, Undefined, Null) => Undefined)[] */
+
+/** type A = {nencttpbf: Boolean, nxtceg: String, ybuq: (Number, Boolean) => Boolean} */
+
+/** type A = {
+ *   nencttpbf: Boolean,
+ *   nxtceg: String,
+ *   ybuq: (
+ *     Number,
+ *     Boolean,
+ *   ) => Boolean,
+ * } */
+
+/** type A = {frgehmyt: () => Number, mtebgmztl: Null[], zba: (Null, Number, Null) => String} */
+
+/** type A = {
+ *   frgehmyt: () => Number,
+ *   mtebgmztl: Null[],
+ *   zba: (
+ *     Null,
+ *     Number,
+ *     Null,
+ *   ) => String,
+ * } */
+
+/** type A = (Undefined, (String, Undefined, Number) => Undefined, String, Number[]) => Number */
+
+/** type A = {k: Null, uanzmfbvq: Number, ufbq: Number[], vyadng: String} */
+
+/** type A = {v: Number} */
+
+/** type A = (Null[]) => Undefined */
+
+/** type A = (Number) => (Number) => Boolean */
+
+/** type A = {cfnks: String, dmeudjaqxp: Number, h: Number, qzzz: {}, zuzjor: Number} */
+
+/** type A = {
+ *   cfnks: String,
+ *   dmeudjaqxp: Number,
+ *   h: Number,
+ *   qzzz: {},
+ *   zuzjor: Number,
+ * } */
+
+/** type A = {l: Boolean} */
+
+/** type A = (Number) => (() => Undefined)[] */
+
+/** type A = Undefined[] */
+const z = 1;
+
+/** type A = ((Number) => String)[] */
+
+/** type A = ({fr: Undefined}, Null, (Null, Null, Number, Null) => Undefined) => String */
+
+/** type A = {ewp: Undefined, fxmvix: Number, pffnlvtx: Undefined, tce: Undefined, zclkgckfh: String} */
+
+/** type A = {
+ *   ewp: Undefined,
+ *   fxmvix: Number,
+ *   pffnlvtx: Undefined,
+ *   tce: Undefined,
+ *   zclkgckfh: String,
+ * } */
+
+/** type A = {eysmymeda: (Undefined, Null) => Null, iikqlshivx: Undefined} */
+
+/** type A = {
+ *   eysmymeda: (
+ *     Undefined,
+ *     Null,
+ *   ) => Null,
+ *   iikqlshivx: Undefined,
+ * } */
+
+/** type A = ((Boolean, Number) => String)[] */
+
+/** type A = (Null, (Undefined, Boolean) => Boolean) => Number */
+
+/** type A = ((String) => Boolean, Null, Boolean) => String */
+
+/** type A = ({}) => (String, Number, Null) => (Boolean) => String */
+
+/** type A = ({}) => (
+ *   String,
+ *   Number,
+ *   Null,
+ * ) => (Boolean) => String */
+
+    /** type A = Number[][] */
+const z = 1;
+
+/** type A = {iacbtk: Number, ipjz: (String) => Boolean, sivofz: (Null, Number, String) => Number, uijnccxvvx: {coletk: Null, hmkaiik: Null, vbgy: Null}, wdxgmlmqgc: () => Number} */
+
+/** type A = {
+ *   iacbtk: Number,
+ *   ipjz: (String) => Boolean,
+ *   sivofz: (Null, Number, String) => Number,
+ *   uijnccxvvx: {coletk: Null, hmkaiik: Null, vbgy: Null},
+ *   wdxgmlmqgc: () => Number,
+ * } */
+
+/** type A = ((Boolean, Number, Undefined) => Number)[] */
+
+/** type A = {fybbrrfjqs: (Boolean, String, Number) => Boolean, j: Undefined, n: (Null, Boolean) => Number, rntol: String, wgvzoj: {psmhkvhy: Undefined}} */
+
+/** type A = {
+ *   fybbrrfjqs: (Boolean, String, Number) => Boolean,
+ *   j: Undefined,
+ *   n: (Null, Boolean) => Number,
+ *   rntol: String,
+ *   wgvzoj: {psmhkvhy: Undefined},
+ * } */
+
+/** type A = (Boolean) => Null */
+
+/** type A = {btbggjthwd: Number[], cbvjmlsrg: Boolean, l: Boolean[], lnpa: Number[], voqp: Null} */
+
+/** type A = {
+ *   btbggjthwd: Number[],
+ *   cbvjmlsrg: Boolean,
+ *   l: Boolean[],
+ *   lnpa: Number[],
+ *   voqp: Null,
+ * } */
+
+/** type A = ((Boolean, Boolean, Undefined, Null) => String)[] */
+
+/** type A = { b311k2g?: { hls38t49?: Boolean, [Symbol.iterator]: Number }; mn3qt67534?: String } */
+const z = 1;
+
+/** type A = () => {ba: Boolean, odqlx: Boolean, sbb: Undefined, xbpf: String, xwrjxnqki: String} */
+
+/** type A = () => {
+ *   ba: Boolean,
+ *   odqlx: Boolean,
+ *   sbb: Undefined,
+ *   xbpf: String,
+ *   xwrjxnqki: String,
+ * } */
+
+/** type A = (Null, {cpwrak: Undefined, kgdmimgl: String, sjqfdqfu: Boolean}, Boolean[]) => (Null) => Number */
+
+/** type A = (
+ *   Null,
+ *   {cpwrak: Undefined, kgdmimgl: String, sjqfdqfu: Boolean},
+ *   Boolean[],
+ * ) => (Null) => Number */
+
+/** type A = {cefo: (Null, Boolean) => String, jnnn: {}, risqedgyn: String, yg: (Undefined, Boolean, Number, String) => Boolean} */
+
+/** type A = {
+ *   cefo: (
+ *     Null,
+ *     Boolean,
+ *   ) => String,
+ *   jnnn: {},
+ *   risqedgyn: String,
+ *   yg: (
+ *     Undefined,
+ *     Boolean,
+ *     Number,
+ *     String,
+ *   ) => Boolean,
+ * } */
+
+    /** type A = () => String | "http://x" */
+const z = 1;
+
+/** type A = {bg: {bui: Boolean, flvk: Null, qrlbp: Undefined, yxfobbzfvl: Null, zpx: Undefined}, hughywsus: Null, hwwlinaxye: Null, hyxozvuqpi: String, vblves: {}} */
+
+/** type A = {
+ *   bg: {
+ *     bui: Boolean,
+ *     flvk: Null,
+ *     qrlbp: Undefined,
+ *     yxfobbzfvl: Null,
+ *     zpx: Undefined,
+ *   },
+ *   hughywsus: Null,
+ *   hwwlinaxye: Null,
+ *   hyxozvuqpi: String,
+ *   vblves: {},
+ * } */
+
+/** type A = (Null) => Undefined[] */
+
+/** type A = ((Number) => String, {cl: String, inhh: String, pwhidzzy: Number, qqniz: Number}, String) => Number */
+
+/** type A = (
+ *   (Number) => String,
+ *   {cl: String, inhh: String, pwhidzzy: Number, qqniz: Number},
+ *   String,
+ * ) => Number */
+
+/** type A = {sainwp: Number} */
+
+/** type A = ((Boolean[], Number, Undefined) => Boolean[])[] */
+
+/** type A = (Undefined, (Null, Number, Undefined) => Null, Undefined) => {erjk: Null, k: Null, r: String, rha: String, zhmlrdtud: Boolean} */
+
+/** type A = (Boolean | Boolean | Undefined, "a, b" | Null, 42, "(x] {y}") => "q\"//" */
+const z = 1;
+
+/** type A = (Undefined, (Null, Number, Undefined) => Null, Undefined) => {
+ *   erjk: Null,
+ *   k: Null,
+ *   r: String,
+ *   rha: String,
+ *   zhmlrdtud: Boolean,
+ * } */
+
+/** type A = (Boolean[], {ckrshulxs: Null, kqovpk: Number, mkfhnqwnq: Null}, Number) => {czopcn: Number, freykvoxa: Null, yo: Boolean} */
+
+/** type A = (
+ *   Boolean[],
+ *   {ckrshulxs: Null, kqovpk: Number, mkfhnqwnq: Null},
+ *   Number,
+ * ) => {czopcn: Number, freykvoxa: Null, yo: Boolean} */
+
+/** type A = {gbgomwedu: String, y: Number[]} */
+
+/** type A = ((Number, Undefined, Undefined, Boolean) => Undefined)[] */
+
+/** type A = {v: (Number, Null) => Undefined} */
+
+/** type A = {
+ *   v: (
+ *     Number,
+ *     Null,
+ *   ) => Undefined,
+ * } */
+
+/** type A = {vair: Undefined[]} */
+
+/** type A = ({}, {chasd: Number, ekwnxjzsnu: Number, fmojtdnwq: Number, teybwr: Undefined, xlwnowrz: String}, String) => {hriryajx: String} */
+
+/** type A = (
+ *   {},
+ *   {chasd: Number, ekwnxjzsnu: Number, fmojtdnwq: Number, teybwr: Undefined, xlwnowrz: String},
+ *   String,
+ * ) => {hriryajx: String} */
+
+/** type A = {ga: Undefined, j: Boolean, wvtzyepo: Null, yyiq: Null}[] */
+
+/** type A = {
+ *   ga: Undefined,
+ *   j: Boolean,
+ *   wvtzyepo: Null,
+ *   yyiq: Null,
+ * }[] */
+
+/** type A = {babuzevjec: (Boolean, Null, Boolean, Undefined) => Number, hd: Undefined, mtq: Null, oxzxtdwx: Boolean} */
+
+/** type A = {
+ *   babuzevjec: (
+ *     Boolean,
+ *     Null,
+ *     Boolean,
+ *     Undefined,
+ *   ) => Number,
+ *   hd: Undefined,
+ *   mtq: Null,
+ *   oxzxtdwx: Boolean,
+ * } */
+
+/** type A = () => {kgf: Number, sagaci: String} */
+
+/** type A = {hl: () => Number} */
+
+/** type A = {gvxvk: Boolean, skjyvfkjk: String, tmtlc: Number} */
+
+/** type A = {
+ *   gvxvk: Boolean,
+ *   skjyvfkjk: String,
+ *   tmtlc: Number,
+ * } */
+
+/** type A = (Null, {}, String, {jzwyino: Boolean, l: Number, zicpqul: Number}) => Boolean */
+
+/** type A = (
+ *   Null,
+ *   {},
+ *   String,
+ *   {jzwyino: Boolean, l: Number, zicpqul: Number},
+ * ) => Boolean */
+
+/** type A = {dbggqtp: Null, pibzsylx: String, xvqglgbjpi: {icllycxgdg: String}} */
+
+/** type A = {
+ *   dbggqtp: Null,
+ *   pibzsylx: String,
+ *   xvqglgbjpi: {
+ *     icllycxgdg: String,
+ *   },
+ * } */
+
+/** type A = () => (Boolean, Null) => Number */
+
+/** type A = () => (
+ *   Boolean,
+ *   Null,
+ * ) => Number */
+
+/** type A = (Number, String) => String[] */
+
+/** type A = (Number) => {ifznset: Number, x: Undefined} */
+
+/** type A = (Number) => {
+ *   ifznset: Number,
+ *   x: Undefined,
+ * } */
+
+/** type A = () => (Number, String) => String */
+
+/** type A = {ikexckyw: Undefined, jlziihwem: Boolean[], miifydfqxz: Null, muzaxemn: ((Undefined, Boolean) => String) => String, pgfvdk: Boolean[]} */
+
+/** type A = {
+ *   ikexckyw: Undefined,
+ *   jlziihwem: Boolean[],
+ *   miifydfqxz: Null,
+ *   muzaxemn: (
+ *     (
+ *       Undefined,
+ *       Boolean,
+ *     ) => String,
+ *   ) => String,
+ *   pgfvdk: Boolean[],
+ * } */
+
+/** type A = {dtqorvmox: String} */
+
+/** type A = (Undefined[], {atspgso: String, kxzalahyqu: String}, Boolean, String[]) => Null */
+
+/** type A = (
+ *   Undefined[],
+ *   {atspgso: String, kxzalahyqu: String},
+ *   Boolean,
+ *   String[],
+ * ) => Null */
+
+/** type A = {ajndwtaqho: Number[], lhuyzx: Null, q: (Null, String, Null, Boolean) => Undefined, uyzbt: String} */
+
+/** type A = {
+ *   ajndwtaqho: Number[],
+ *   lhuyzx: Null,
+ *   q: (Null, String, Null, Boolean) => Undefined,
+ *   uyzbt: String,
+ * } */
+
+/** type A = {fydmabqtcv: (String) => Number, tjjpl: (Undefined) => Undefined} */
+
+/** type A = (Null, String, String, {me: String, pzw: String}) => Null */
+
+/** type A = (
+ *   Null,
+ *   String,
+ *   String,
+ *   {
+ *     me: String,
+ *     pzw: String,
+ *   },
+ * ) => Null */
+
+/** type A = (() => String)[] */
+
+	/** type A = (l: ["q\"//"], k3: 42) => String[] */
+const z = 1;
+
+	/** type A = (
+	 *   l: ["q\"//"],
+	 *   k3: 42,
+	 * ) => String[] */
+const z = 1;
+
+/** type A = ((Boolean, Undefined) => String, Boolean, Number[], Boolean) => Number[] */
+
+/** type A = (
+ *   (Boolean, Undefined) => String,
+ *   Boolean,
+ *   Number[],
+ *   Boolean,
+ * ) => Number[] */
+
+/** type A = (String, (Boolean) => Boolean) => String[] */
+
+/** type A = {bwteelrqqj: Boolean, mibyxji: {jch: Number}, q: Number[], ygxnbhd: Boolean} */
+
+/** type A = {
+ *   bwteelrqqj: Boolean,
+ *   mibyxji: {jch: Number},
+ *   q: Number[],
+ *   ygxnbhd: Boolean,
+ * } */
+
+/** type A = {ctqlfbtni: Boolean, htkce: Number[]} */
+
+/** type A = (Undefined, Boolean, Undefined) => {} */
+
+/** type A = (
+ *   Undefined,
+ *   Boolean,
+ *   Undefined,
+ * ) => {} */
+
+/** type A = ((Number, Number) => Number, {bdztl: Number, jlulwrnf: Null}, Number) => Number */
+
+/** type A = (
+ *   (
+ *     Number,
+ *     Number,
+ *   ) => Number,
+ *   {
+ *     bdztl: Number,
+ *     jlulwrnf: Null,
+ *   },
+ *   Number,
+ * ) => Number */
+
+/** type A = (Undefined, Null, Boolean, () => String) => Boolean */
+
+/** type A = {abcdu: String, byhcl: String[]} */
+
+/** type A = {
+ *   abcdu: String,
+ *   byhcl: String[],
+ * } */
+
+/** type A = {h: {b: Undefined, okdrp: Undefined, vilxix: Null, yiwe: Undefined}, o: Boolean, septhenwqi: String} */
+
+/** type A = {
+ *   h: {b: Undefined, okdrp: Undefined, vilxix: Null, yiwe: Undefined},
+ *   o: Boolean,
+ *   septhenwqi: String,
+ * } */
+
+/** type A = (Undefined, Number, {cixkazehw: Undefined, oiyz: Number, r: Undefined, vpwsfy: Boolean}, Undefined[]) => {lmkxyuqa: Undefined, x: Number, xkk: String, ylo: Undefined} */
+
+/** type A = (
+ *   Undefined,
+ *   Number,
+ *   {
+ *     cixkazehw: Undefined,
+ *     oiyz: Number,
+ *     r: Undefined,
+ *     vpwsfy: Boolean,
+ *   },
+ *   Undefined[],
+ * ) => {lmkxyuqa: Undefined, x: Number, xkk: String, ylo: Undefined} */
+
+/** type A = (String) => {aqtrgvcukq: Undefined, ttyyym: String, xbbjnik: Null, z: Null} */
+
+/** type A = {ak: Number, exghn: Undefined, fziyazqw: Undefined, kwucdbd: Undefined}[] */
+
+/** type A = {
+ *   ak: Number,
+ *   exghn: Undefined,
+ *   fziyazqw: Undefined,
+ *   kwucdbd: Undefined,
+ * }[] */
+
+/** type A = {hdrobbwxsg: (Boolean, Boolean[], Null, String) => Null, tffuwcrg: Undefined} */
+
+/** type A = {
+ *   hdrobbwxsg: (
+ *     Boolean,
+ *     Boolean[],
+ *     Null,
+ *     String,
+ *   ) => Null,
+ *   tffuwcrg: Undefined,
+ * } */
+
+/** type A = {fjpszoeht: Number} */
+
+/** type A = {
+ *   fjpszoeht: Number,
+ * } */
+
+/** type A = (Undefined[]) => Null */
+
+/** type A = (
+ *   Undefined[],
+ * ) => Null */
+
+/** type A = {almnwpyoot: Undefined, wmvcvibgzc: {dobacg: Number, p: Boolean}, ywicefs: () => Boolean} */
+
+/** type A = {
+ *   almnwpyoot: Undefined,
+ *   wmvcvibgzc: {dobacg: Number, p: Boolean},
+ *   ywicefs: () => Boolean,
+ * } */
+
+/** type A = "(x] {y}" | 42 | "http://x" */
+const z = 1;
+
+    /** type A = (Promise<Boolean>, q62m: Null) => 42 */
+const z = 1;
+
+    /** type A = (
+     *   Promise<Boolean>,
+     *   q62m: Null,
+     * ) => 42 */
+const z = 1;
+
+    /** type A = { h6ed72x7tj?: "a, b", nkhjuikf2b?: (k3635j192z: "(x] {y}", "(x] {y}") => Boolean } */
+const z = 1;
+
+    /** type A = {
+     *   h6ed72x7tj?: "a, b",
+     *   nkhjuikf2b?: (
+     *     k3635j192z: "(x] {y}",
+     *     "(x] {y}",
+     *   ) => Boolean,
+     * } */
+const z = 1;
+
+    /** type A = Dict<"a, b">[] */
+const z = 1;
+
+/** type A = [(Number, "a, b", k6l3dp: "(x] {y}") => 42, { y6i7624zt: Boolean; z18n15a?: "a, b"; [Symbol.iterator]: Number }, Undefined] */
+const z = 1;
+
+/** type A = [
+ *   (Number, "a, b", k6l3dp: "(x] {y}") => 42,
+ *   { y6i7624zt: Boolean; z18n15a?: "a, b"; [Symbol.iterator]: Number },
+ *   Undefined,
+ * ] */
+const z = 1;
+
+	/** type A = Dict<Null> */
+const z = 1;
+
+/** type A = [String, Number][] */
+const z = 1;
+
+    /** type A = (ov9oeav4ewxi: "(x] {y}") => 42 */
+const z = 1;
+
+    /** type A = (
+     *   ov9oeav4ewxi: "(x] {y}",
+     * ) => 42 */
+const z = 1;
+
+	/** type A = { to5l0?: (Number, "http://x", b3ee3g46p: "http://x", Undefined) => "http://x", sgwd: 42 | Number | Null, j: Null, qbu5wv9wy?: ("q\"//", Null) => Boolean, [Symbol.iterator]: Number } */
+const z = 1;
+
+	/** type A = {
+	 *   to5l0?: (
+	 *     Number,
+	 *     "http://x",
+	 *     b3ee3g46p: "http://x",
+	 *     Undefined,
+	 *   ) => "http://x",
+	 *   sgwd: 42 | Number | Null,
+	 *   j: Null,
+	 *   qbu5wv9wy?: ("q\"//", Null) => Boolean,
+	 *   [Symbol.iterator]: Number,
+	 * } */
+const z = 1;
+
+	/** type A = ((Undefined, "a, b", a6an14l: Undefined) => Boolean, "a, b", wryqm6b3h: (Number, Boolean, m7cda6f0tj: [Undefined]) => Boolean, () => Undefined) => Dict<"a, b"> */
+const z = 1;
+
+	/** type A = (
+	 *   (
+	 *     Undefined,
+	 *     "a, b",
+	 *     a6an14l: Undefined,
+	 *   ) => Boolean,
+	 *   "a, b",
+	 *   wryqm6b3h: (
+	 *     Number,
+	 *     Boolean,
+	 *     m7cda6f0tj: [Undefined],
+	 *   ) => Boolean,
+	 *   () => Undefined,
+	 * ) => Dict<"a, b"> */
+const z = 1;
+
+    /** type A = [Dict<Null>] */
+const z = 1;
+
+    /** type A = String | Number */
+const z = 1;
+
+	/** type A = ["(x] {y}"] */
+const z = 1;
+
+/** type A = Dict<Number> */
+const z = 1;
+
+/** type A = Boolean[] | Promise<Number> */
+const z = 1;
+
+    /** type A = 42 | (Boolean | Undefined) | Number[] */
+const z = 1;
+
+    /** type A =
+     *   | 42
+     *   | (Boolean | Undefined)
+     *   | Number[]
+     */
+const z = 1;
+
+	/** type A = "a, b"[] | [String, Number, "q\"//"] | "q\"//" */
+const z = 1;
+
+	/** type A =
+	 *   | "a, b"[]
+	 *   | [String, Number, "q\"//"]
+	 *   | "q\"//"
+	 */
+const z = 1;
+
+	/** type A = (i897zr895: Boolean, Undefined) => ["q\"//", Number, "q\"//"] */
+const z = 1;
+
+    /** type A = () => "a, b" */
+const z = 1;
+
+    /** type A = Promise<42[]> */
+const z = 1;
+
+/** type A = { [String]: "q\"//" } */
+const z = 1;
+
+/** type A = "a, b" | Boolean */
+const z = 1;
+
+	/** type A = "(x] {y}"[] */
+const z = 1;
+
+    /** type A = (Undefined | 42 | String)[] */
+const z = 1;
+
+	/** type A = String[] */
+const z = 1;
+
+    /** type A = (igwn5b: Dict<String>, z: () => Null) => Number[] */
+const z = 1;
+
+	/** type A = () => (Undefined, "http://x", i4q92c94270q: Undefined, qhg00ttb: Null) => String */
+const z = 1;
+
+	/** type A = () => (
+	 *   Undefined,
+	 *   "http://x",
+	 *   i4q92c94270q: Undefined,
+	 *   qhg00ttb: Null,
+	 * ) => String */
+const z = 1;
+
+    /** type A = Promise<String> */
+const z = 1;
+
+	/** type A = "(x] {y}"[] */
+const z = 1;
+
+    /** type A = ["q\"//", "(x] {y}"] */
+const z = 1;
+
+    /** type A = Boolean[] */
+const z = 1;
+
+/** type A = Boolean[] */
+const z = 1;
+
+	/** type A = String */
+const z = 1;
+
+/** type A = { alqu42fjui3: String; q13r64t: ("(x] {y}", String, Boolean) => "a, b"; hv3oqwy169b: Boolean | Number; [Symbol.iterator]: Number } */
+const z = 1;
+
+/** type A = {
+ *   alqu42fjui3: String,
+ *   q13r64t: ("(x] {y}", String, Boolean) => "a, b",
+ *   hv3oqwy169b: Boolean | Number,
+ *   [Symbol.iterator]: Number,
+ * } */
+const z = 1;
+
+    /** type A = { [String]: Null[] } */
+const z = 1;
+
+/** type A = [(sku: "q\"//", Null, "q\"//") => String, Null, "q\"//" | "q\"//" | 42] */
+const z = 1;
+
+/** type A = [
+ *   (sku: "q\"//", Null, "q\"//") => String,
+ *   Null,
+ *   "q\"//" | "q\"//" | 42,
+ * ] */
+const z = 1;
+
+    /** type A = Promise<"http://x"[]> */
+const z = 1;
+
+/** type A = () => Number | Null | Undefined */
+const z = 1;
+
+	/** type A = "(x] {y}" */
+const z = 1;
+
+/** type A = [Undefined] */
+const z = 1;
+
+	/** type A = 42 */
+const z = 1;
+
+/** type A = ["(x] {y}"] */
+const z = 1;
+
+/** type A = Promise<Boolean[]> */
+const z = 1;
+
+    /** type A = String[] | "(x] {y}" */
+const z = 1;
+
+    /** type A =
+     *   | String[]
+     *   | "(x] {y}"
+     */
+const z = 1;
+
+    /** type A = Dict<Boolean[]> */
+const z = 1;
+
+/** type A = [Boolean, Undefined[]] */
+const z = 1;
+
+    /** type A = (("http://x" | "a, b" | Boolean)[])[] */
+const z = 1;
+
+/** type A = [String] */
+const z = 1;
+
+/** type A = "(x] {y}" | Boolean | "http://x" */
+const z = 1;
+
+    /** type A = { i?: String | "a, b" } */
+const z = 1;
+
+    /** type A = [Boolean, Boolean] */
+const z = 1;
+
+/** type A = [Undefined, 42, Number] */
+const z = 1;
+
+/** type A = { v8o42y?: "(x] {y}"[], bfn999d6gn8: "http://x" | Boolean } */
+const z = 1;
+
+/** type A = "a, b" */
+const z = 1;
+
+	/** type A = Boolean | "q\"//" | ["http://x", 42] */
+const z = 1;
+
+/** type A = (ut46: Undefined, d7x: "a, b") => "(x] {y}" */
+const z = 1;
+
+/** type A = { pd26fdn2sv: "a, b", u: Undefined, n1j2ohu9xg1?: String, r36u08gj4k: "(x] {y}" } */
+const z = 1;
+
+	/** type A = { acxqs654s: "http://x", me7: Number, r?: "a, b", [Symbol.iterator]: Number } */
+const z = 1;
+
+	/** type A = {
+	 *   acxqs654s: "http://x",
+	 *   me7: Number,
+	 *   r?: "a, b",
+	 *   [Symbol.iterator]: Number,
+	 * } */
+const z = 1;
+
+	/** type A = Dict<Boolean> */
+const z = 1;
+
+    /** type A = ("http://x"[], "a, b"[], xpq: Boolean) => ["http://x", "a, b"] */
+const z = 1;
+
+    /** type A = (
+     *   "http://x"[],
+     *   "a, b"[],
+     *   xpq: Boolean,
+     * ) => ["http://x", "a, b"] */
+const z = 1;
+
+    /** type A = { l4wxbbe16?: ["a, b"] } */
+const z = 1;
+
+	/** type A = Promise<Null> */
+const z = 1;
+
+    /** type A = (h7: Null, Dict<Null>, u0g7nb2chak: Boolean | Boolean, h8zu021hi8p: 42) => Undefined | Undefined | "a, b" */
+const z = 1;
+
+    /** type A = (
+     *   h7: Null,
+     *   Dict<Null>,
+     *   u0g7nb2chak: Boolean | Boolean,
+     *   h8zu021hi8p: 42,
+     * ) => Undefined | Undefined | "a, b" */
+const z = 1;
+
+	/** type A = Dict<"q\"//"> */
+const z = 1;
+
+    /** type A = (fc10: Dict<Null>) => Undefined */
+const z = 1;
+
+    /** type A = (h9m89: Number, String | Null, ["http://x"], () => Number) => { [String]: Undefined } */
+const z = 1;
+
+/** type A = 42 */
+const z = 1;
+
+/** type A = { mtc31etq9z: [Boolean, Number]; d: 42; [Symbol.iterator]: Number } */
+const z = 1;
+
+	/** type A = "q\"//"[] */
+const z = 1;
+
+/** type A = () => Number */
+const z = 1;
+
+    /** type A = { q5fy: String, ix30: { [String]: String } | 42, wmv0cw7jz78?: [42], ba4g: "a, b" } */
+const z = 1;
+
+/** type A = ["q\"//", Undefined] */
+const z = 1;
+
+/** type A = [Null] */
+const z = 1;
+
+    /** type A = "a, b" */
+const z = 1;
+
+    /** type A = [Boolean | "a, b"] */
+const z = 1;
+
+    /** type A = Dict<(Null, Boolean, t0uc4s24: "(x] {y}") => "q\"//"> */
+const z = 1;
+
+/** const ys: (String | Number)[] */ const ys = ['hi', 1]; /** const p: { x: String | Number } */ const p = { x: "a" }; /** type Shape = { kind: "circle", r: Number } | { kind: "sq", s: Number } */ /** const shapes: Shape[] */ const shapes = [{ kind: "circle", r: 1 }, { kind: "sq", s: 2 }];
+
+/** type Func = () => {id: String} */ /** const func: Func */ const func = function() { return {id: 42}; };
+
+/** type Func = () => {id: String} */ /** const func: Func */ const func = function() { return {id: '123', name: 'hello'}; };
+
+/** type S = String */ /** const x: S */ const x = 42;
+

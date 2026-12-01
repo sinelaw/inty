@@ -549,6 +549,10 @@ struct Js {
     /// block): a `switch` is printed only there, its value being no
     /// program's or function's.
     discard: bool,
+    /// How many monomorphic annotations are printed: every second one
+    /// names its type by an alias, `/** type A1 = T */ /** const v: A1 */`,
+    /// which inty and `model_wire` inline.
+    annotations: usize,
 }
 
 impl Js {
@@ -768,10 +772,22 @@ impl Js {
                 let rest = self.stmts(e2, last);
                 self.names.pop();
                 let keyword = if *m { "let" } else { "const" };
-                let ann = a
-                    .as_ref()
-                    .map(|t| format!("/** {} {}: {} */ ", keyword, v, js_scheme(t)))
-                    .unwrap_or_default();
+                let ann = match a {
+                    Some(t) if tvar_count(t) == 0 => {
+                        self.annotations += 1;
+                        if self.annotations % 2 == 0 {
+                            let alias = self.fresh("A");
+                            format!(
+                                "/** type {alias} = {} */ /** {keyword} {v}: {alias} */ ",
+                                js_ty(t)
+                            )
+                        } else {
+                            format!("/** {keyword} {v}: {} */ ", js_ty(t))
+                        }
+                    }
+                    Some(t) => format!("/** {} {}: {} */ ", keyword, v, js_scheme(t)),
+                    None => String::new(),
+                };
                 format!("{}{} {} = {}; {}", ann, keyword, v, init, rest)
             }
             Seq(e1, e2) => {
@@ -1142,6 +1158,7 @@ fn javascript(e: &Core) -> String {
         names: Vec::new(),
         next: 0,
         discard: false,
+        annotations: 0,
     }
     .stmts(e, "")
 }
