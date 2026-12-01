@@ -97,6 +97,10 @@ pub enum Narrowing {
     /// Negation of [`Narrowing::IsError`]: rules nothing out (a record may
     /// or may not be an error object).
     IsNotError(Box<Type>),
+    /// `Array.isArray(<path>)`: the value is an array (or a tuple).
+    IsArray,
+    /// Negation of [`Narrowing::IsArray`].
+    IsNotArray,
     /// `<path>` tested for truth, as in `if (x)`.
     Truthy,
     /// `!<path>`.
@@ -124,6 +128,8 @@ impl Narrowing {
             Narrowing::IsNotInstance(id) => Narrowing::IsInstance(*id),
             Narrowing::IsError(t) => Narrowing::IsNotError(t.clone()),
             Narrowing::IsNotError(t) => Narrowing::IsError(t.clone()),
+            Narrowing::IsArray => Narrowing::IsNotArray,
+            Narrowing::IsNotArray => Narrowing::IsArray,
             Narrowing::Truthy => Narrowing::Falsy,
             Narrowing::Falsy => Narrowing::Truthy,
             Narrowing::AnyOf(ns) => Narrowing::AllOf(ns.iter().map(Narrowing::negate).collect()),
@@ -733,6 +739,10 @@ fn member_compatible(ty: &Type, narrowing: &Narrowing, lang: Language) -> bool {
         Narrowing::IsNotInstance(id) => !brand_definitely_matches(ty, *id),
         Narrowing::IsError(_) => !is_primitive(ty) && !matches!(ty, Type::Literal(_)),
         Narrowing::IsNotError(_) => true,
+        Narrowing::IsArray => {
+            !is_primitive(ty) && !matches!(ty, Type::Literal(_) | Type::Row(_) | Type::Map(_))
+        }
+        Narrowing::IsNotArray => !matches!(ty, Type::Array(_) | Type::Tuple(_)),
         Narrowing::Truthy => could_be_truthy(ty, lang),
         Narrowing::Falsy => could_be_falsy(ty, lang),
         Narrowing::AnyOf(ns) => ns.iter().any(|n| member_compatible(ty, n, lang)),

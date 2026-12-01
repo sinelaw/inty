@@ -177,6 +177,31 @@ pub(in crate::infer) fn always_exits(stmt: &Stmt) -> bool {
     }
 }
 
+/// Recognise `Array.isArray(<path>)`: the value is an array (see
+/// [`Narrowing::IsArray`]).
+fn extract_is_array(test: &Expr) -> Option<(Path, Narrowing)> {
+    let Expr::Call {
+        callee, arguments, ..
+    } = test
+    else {
+        return None;
+    };
+    let Expr::Member {
+        object, property, ..
+    } = callee.as_ref()
+    else {
+        return None;
+    };
+    if property != "isArray" || !matches!(object.as_ref(), Expr::Ident { name, .. } if name == "Array")
+    {
+        return None;
+    }
+    let [arg] = arguments.as_slice() else {
+        return None;
+    };
+    Some((path_from_expr(arg)?, Narrowing::IsArray))
+}
+
 impl InferState {
     /// Recognise `isinstance(<path>, ClassName)` as a brand narrowing.
     /// The class name is mapped to its nominal brand id via
@@ -257,6 +282,7 @@ impl InferState {
         if let Some(fact) = typeof_fact(test)
             .or_else(|| self.extract_isinstance(test))
             .or_else(|| self.extract_instanceof_error(env, test))
+            .or_else(|| extract_is_array(test))
         {
             return Some(fact);
         }
