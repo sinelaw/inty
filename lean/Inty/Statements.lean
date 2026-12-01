@@ -594,8 +594,10 @@ example : Ty.TV τ a ↔ ∃ n, (τ.approx n).HasVar a := Iff.rfl
 example : ∀ {τ : Ty} {a : Nat}, a ∈ τ.tv ↔ τ.TV a := Ty.mem_tv
 
 /-- The builtins' types, which their soundness proofs establish: `Boolean`,
-`Math.abs`, and the array's iteration methods as functions of the array
-and the callback, as inty types them. -/
+`Math.abs`, the array's iteration methods as functions of the array and
+the callback, as inty types them, then `Math.floor`, `ceil`, `round`,
+`trunc`, `sign` and `sqrt` of a number and `Math.max` and `Math.min` of
+two. -/
 example : builtinCtx =
     [⟨1, .fn .undefined [.bound 0] .boolean, []⟩, .mono (.fn .undefined [.number] .number),
       ⟨2, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] (.bound 1)]
@@ -607,8 +609,19 @@ example : builtinCtx =
       ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .boolean] .boolean, []⟩,
       ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .boolean] .boolean, []⟩,
       ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .undefined]
-        .undefined, []⟩] :=
+        .undefined, []⟩,
+      .mono (.fn .undefined [.number] .number), .mono (.fn .undefined [.number] .number),
+      .mono (.fn .undefined [.number] .number), .mono (.fn .undefined [.number] .number),
+      .mono (.fn .undefined [.number] .number), .mono (.fn .undefined [.number] .number),
+      .mono (.fn .undefined [.number, .number] .number),
+      .mono (.fn .undefined [.number, .number] .number)] :=
   rfl
+
+/-- The `Math` natives' soundness: each has its type. -/
+example : ∀ (op : Num1) (k : Nat) (W : World) (θ : Ty), ¬ TyEq θ .newTarget →
+    V k W (.fn θ [.number] .number) (.prim (.num1 op)) := Prim.num1_sound
+example : ∀ (op : Num2) (k : Nat) (W : World) (θ : Ty), ¬ TyEq θ .newTarget →
+    V k W (.fn θ [.number, .number] .number) (.prim (.num2 op)) := Prim.num2_sound
 
 /-- The iteration methods' soundness: the native of each kind has its type,
 on an array of `a` and a callback from `a` to the kind's type. -/
@@ -1832,6 +1845,115 @@ example : Lit.eval Lit.undefined = Value.undefined :=
   @Lit.eval.eq_4
 example : Lit.eval Lit.null = Value.null :=
   @Lit.eval.eq_5
+example : ∀ (x : Float), Num1.eval Num1.floor x = Float.floor x :=
+  @Num1.eval.eq_1
+example : ∀ (x : Float), Num1.eval Num1.ceil x = Float.ceil x :=
+  @Num1.eval.eq_2
+example : ∀ (x : Float),
+      Num1.eval Num1.round x =
+        if ((if x - Float.floor x ≥ 0.5 then Float.floor x + 1 else Float.floor x) == 0 && decide (x < 0)) = true then -0
+        else if x - Float.floor x ≥ 0.5 then Float.floor x + 1 else Float.floor x :=
+  @Num1.eval.eq_3
+example : ∀ (x : Float), Num1.eval Num1.trunc x = if x < 0 then Float.ceil x else Float.floor x :=
+  @Num1.eval.eq_4
+example : ∀ (x : Float), Num1.eval Num1.sign x = if x > 0 then 1 else if x < 0 then -1 else x :=
+  @Num1.eval.eq_5
+example : ∀ (x : Float), Num1.eval Num1.sqrt x = Float.sqrt x :=
+  @Num1.eval.eq_6
+example : ∀ (x x_1 : Float),
+      Num2.eval Num2.max x x_1 =
+        if (Float.isNaN x || Float.isNaN x_1) = true then 0 / 0
+        else if x > x_1 then x else if x_1 > x then x_1 else if isNegZero x = true then x_1 else x :=
+  @Num2.eval.eq_1
+example : ∀ (x x_1 : Float),
+      Num2.eval Num2.min x x_1 =
+        if (Float.isNaN x || Float.isNaN x_1) = true then 0 / 0
+        else if x < x_1 then x else if x_1 < x then x_1 else if isNegZero x = true then x else x_1 :=
+  @Num2.eval.eq_2
+example : ∀ (x : Float), isNegZero x = (x == 0 && decide (1 / x < 0)) :=
+  @isNegZero.eq_1
+example : ∀ (x : Heap) (x_1 : Value) (n : Float),
+      Prim.apply Prim.abs x x_1 [Value.number n] = (Result.ok (Value.number (Float.abs n)), x) :=
+  @Prim.apply.eq_1
+example : ∀ (x : Heap) (x_1 head : Value),
+      (∀ (n : Float), head = Value.number n → False) →
+        Prim.apply Prim.abs x x_1 [head] = (Result.stuck Stuck.typeMismatch, x) :=
+  @Prim.apply.eq_2
+example : ∀ (x : Heap) (x_1 : Value) (op : Num1) (x_5 : Float),
+      Prim.apply (Prim.num1 op) x x_1 [Value.number x_5] = (Result.ok (Value.number (Num1.eval op x_5)), x) :=
+  @Prim.apply.eq_3
+example : ∀ (x : Heap) (x_1 : Value) (op : Num1) (head : Value),
+      (∀ (x : Float), head = Value.number x → False) →
+        Prim.apply (Prim.num1 op) x x_1 [head] = (Result.stuck Stuck.typeMismatch, x) :=
+  @Prim.apply.eq_4
+example : ∀ (x : Heap) (x_1 : Value) (op : Num2) (a b : Float),
+      Prim.apply (Prim.num2 op) x x_1 [Value.number a, Value.number b] = (Result.ok (Value.number (Num2.eval op a b)), x) :=
+  @Prim.apply.eq_5
+example : ∀ (x : Heap) (x_1 : Value) (op : Num2) (head head_1 : Value),
+      (∀ (a b : Float), head = Value.number a → head_1 = Value.number b → False) →
+        Prim.apply (Prim.num2 op) x x_1 [head, head_1] = (Result.stuck Stuck.typeMismatch, x) :=
+  @Prim.apply.eq_6
+example : ∀ (x : Heap) (x_1 v : Value), Prim.apply Prim.truthy x x_1 [v] = (Result.ok (Value.boolean (Value.truthy v)), x) :=
+  @Prim.apply.eq_7
+example : ∀ (x : Heap) (x_1 : List Value) (n : Nat) (s : String),
+      Prim.apply (Prim.strSlice n) x (Value.string s) x_1 =
+        match numberArgs x_1 with
+        | some ns =>
+          if List.length ns = n ∧ n ≤ 2 then
+            (Result.ok (Value.string (String.ofList (sliceOf (String.toList s) (sliceBounds (String.length s) ns)))), x)
+          else (Result.stuck Stuck.arityMismatch, x)
+        | none => (Result.stuck Stuck.typeMismatch, x) :=
+  @Prim.apply.eq_8
+example : ∀ (x : Heap) (s : String),
+      Prim.apply Prim.toUpperCase x (Value.string s) [] = (Result.ok (Value.string (String.map Char.toUpper s)), x) :=
+  @Prim.apply.eq_9
+example : ∀ (x : Heap) (s : String) (i : Float),
+      Prim.apply Prim.charCodeAt x (Value.string s) [Value.number i] =
+        (Result.ok (Value.number (charCodeAtOf (String.toList s) i)), x) :=
+  @Prim.apply.eq_10
+example : ∀ (x : Heap) (s t : String),
+      Prim.apply Prim.strIndexOf x (Value.string s) [Value.string t] =
+        (Result.ok (Value.number (indexOfSub (String.toList s) (String.toList t))), x) :=
+  @Prim.apply.eq_11
+example : ∀ (x : Heap) (x_1 : List Value) (n ℓ : Nat),
+      Prim.apply (Prim.arrSlice n) x (Value.arr ℓ) x_1 =
+        match x[ℓ]?, numberArgs x_1 with
+        | some (Value.items vs), some ns =>
+          if List.length ns = n ∧ n ≤ 2 then
+            (Result.ok (Value.arr (List.length x)), x ++ [Value.items (sliceOf vs (sliceBounds (List.length vs) ns))])
+          else (Result.stuck Stuck.arityMismatch, x)
+        | x_2, x_3 => (Result.stuck Stuck.typeMismatch, x) :=
+  @Prim.apply.eq_12
+example : ∀ (x : Heap) (ℓ : Nat) (v : Value),
+      Prim.apply Prim.arrIndexOf x (Value.arr ℓ) [v] =
+        match x[ℓ]? with
+        | some (Value.items vs) =>
+          (Result.ok
+              (Value.number
+                (match List.findIdx? (fun x => Value.strictEq x v) vs with
+                | some i => Nat.toFloat i
+                | none => -1)),
+            x)
+        | x_1 => (Result.stuck Stuck.typeMismatch, x) :=
+  @Prim.apply.eq_13
+example : ∀ (x : Prim) (x_1 : Heap) (x_2 : Value) (x_3 : List Value),
+      (∀ (n : Nat) (s : String), x = Prim.strSlice n → x_2 = Value.string s → False) →
+        (∀ (n ℓ : Nat), x = Prim.arrSlice n → x_2 = Value.arr ℓ → False) →
+          (∀ (n : Float), x = Prim.abs → x_3 = [Value.number n] → False) →
+            (∀ (head : Value), x = Prim.abs → x_3 = [head] → False) →
+              (∀ (op : Num1) (x_4 : Float), x = Prim.num1 op → x_3 = [Value.number x_4] → False) →
+                (∀ (op : Num1) (head : Value), x = Prim.num1 op → x_3 = [head] → False) →
+                  (∀ (op : Num2) (a b : Float), x = Prim.num2 op → x_3 = [Value.number a, Value.number b] → False) →
+                    (∀ (op : Num2) (head head_1 : Value), x = Prim.num2 op → x_3 = [head, head_1] → False) →
+                      (∀ (v : Value), x = Prim.truthy → x_3 = [v] → False) →
+                        (∀ (s : String), x = Prim.toUpperCase → x_2 = Value.string s → x_3 = [] → False) →
+                          (∀ (s : String) (i : Float),
+                              x = Prim.charCodeAt → x_2 = Value.string s → x_3 = [Value.number i] → False) →
+                            (∀ (s t : String),
+                                x = Prim.strIndexOf → x_2 = Value.string s → x_3 = [Value.string t] → False) →
+                              (∀ (ℓ : Nat) (v : Value), x = Prim.arrIndexOf → x_2 = Value.arr ℓ → x_3 = [v] → False) →
+                                Prim.apply x x_1 x_2 x_3 = (Result.stuck Stuck.arityMismatch, x_1) :=
+  @Prim.apply.eq_14
 example : ∀ (x : Value), UnOp.eval UnOp.not x = Result.ok (Value.boolean !Value.truthy x) :=
   @UnOp.eval.eq_1
 example : ∀ (x : Value), UnOp.eval UnOp.typeof x = Result.ok (Value.string (Value.typeString x)) :=
@@ -2375,6 +2497,10 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #equations Value.read 4
 #equations Value.typeString 12
 #equations Lit.eval 5
+#equations Num1.eval 6
+#equations Num2.eval 2
+#equations isNegZero 1
+#equations Prim.apply 14
 #equations UnOp.eval 4
 #equations BinOp.eval 16
 #equations BinOp.numeric 10

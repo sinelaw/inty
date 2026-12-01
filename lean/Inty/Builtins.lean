@@ -39,6 +39,44 @@ theorem Prim.abs_sound (k : Nat) (W : World) (θ : Ty) (hθ : ¬ TyEq θ .newTar
         fun _ => hh j (by omega), .inl ⟨_, rfl, fun _ => by simp⟩⟩⟩
     | [], hargs | _ :: _ :: _, hargs => simp at hargs
 
+/-- `Math.floor` and the others of one number: `(number) => number`. -/
+theorem Prim.num1_sound (op : Num1) (k : Nat) (W : World) (θ : Ty) (hθ : ¬ TyEq θ .newTarget) :
+    V k W (.fn θ [.number] .number) (.prim (.num1 op)) := by
+  rw [V_fn]
+  refine ⟨⟨rfl, fun h => absurd h hθ⟩, ?_⟩
+  intro j _ W' _ h _ args _ hh _ hargs
+  cases j with
+  | zero => simp only [call]; exact ⟨Nat.le_refl 0, .inl rfl⟩
+  | succ j =>
+    simp only [call]
+    have hargs := hargs j (by omega)
+    match args, hargs with
+    | [_], hargs =>
+      simp only [VList_cons, V_number, VList_nil, and_true] at hargs
+      obtain ⟨n, rfl⟩ := hargs
+      exact ⟨by simp, .inr ⟨by simp, W', List.prefix_refl _,
+        fun _ => hh j (by omega), .inl ⟨_, rfl, fun _ => by simp⟩⟩⟩
+    | [], hargs | _ :: _ :: _, hargs => simp at hargs
+
+/-- `Math.max` and `Math.min`: `(number, number) => number`. -/
+theorem Prim.num2_sound (op : Num2) (k : Nat) (W : World) (θ : Ty) (hθ : ¬ TyEq θ .newTarget) :
+    V k W (.fn θ [.number, .number] .number) (.prim (.num2 op)) := by
+  rw [V_fn]
+  refine ⟨⟨rfl, fun h => absurd h hθ⟩, ?_⟩
+  intro j _ W' _ h _ args _ hh _ hargs
+  cases j with
+  | zero => simp only [call]; exact ⟨Nat.le_refl 0, .inl rfl⟩
+  | succ j =>
+    simp only [call]
+    have hargs := hargs j (by omega)
+    match args, hargs with
+    | [_, _], hargs =>
+      simp only [VList_cons, V_number, VList_nil, and_true] at hargs
+      obtain ⟨⟨a, rfl⟩, ⟨b, rfl⟩⟩ := hargs
+      exact ⟨by simp, .inr ⟨by simp, W', List.prefix_refl _,
+        fun _ => hh j (by omega), .inl ⟨_, rfl, fun _ => by simp⟩⟩⟩
+    | [], hargs | [_], hargs | _ :: _ :: _ :: _, hargs => simp at hargs
+
 /-- `Boolean : <a>(a) => boolean`: it takes any value. -/
 theorem Prim.truthy_sound (k : Nat) (W : World) (θ τ : Ty) (hθ : ¬ TyEq θ .newTarget) :
     V k W (.fn θ [τ] .boolean) (.prim .truthy) := by
@@ -253,21 +291,30 @@ def iterScheme (k : IterKind) : Scheme :=
   | .forEach => ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .undefined]
       .undefined, []⟩
 
+/-- The `Math` functions of one number, in their order among the
+builtins. -/
+def num1s : List Num1 := [.floor, .ceil, .round, .trunc, .sign, .sqrt]
+
 /-- The builtins' types, innermost first: `Boolean` is variable 0,
-`Math.abs` variable 1, and `map`, `filter`, `find`, `some`, `every` and
-`forEach` variables 2 to 7 of a program run with them. Called outside a
-receiver, their `this` is `undefined`. -/
+`Math.abs` variable 1, `map`, `filter`, `find`, `some`, `every` and
+`forEach` variables 2 to 7, `Math.floor`, `ceil`, `round`, `trunc`,
+`sign` and `sqrt` variables 8 to 13, and `Math.max` and `Math.min` 14 and
+15 of a program run with them. Called outside a receiver, their `this` is
+`undefined`. -/
 def builtinCtx : Ctx :=
   [⟨1, .fn .undefined [.bound 0] .boolean, []⟩, .mono (.fn .undefined [.number] .number),
     iterScheme .map, iterScheme .filter, iterScheme .find, iterScheme .some, iterScheme .every,
-    iterScheme .forEach]
+    iterScheme .forEach] ++ num1s.map (fun _ => .mono (.fn .undefined [.number] .number)) ++
+    [.mono (.fn .undefined [.number, .number] .number),
+      .mono (.fn .undefined [.number, .number] .number)]
 
 /-- The builtins' cells, and the variables bound to them. -/
 def builtinHeap : Heap :=
   [.prim .truthy, .prim .abs, .prim (.arrIter .map), .prim (.arrIter .filter),
     .prim (.arrIter .find), .prim (.arrIter .some), .prim (.arrIter .every),
-    .prim (.arrIter .forEach)]
-def builtinEnv : Env := [0, 1, 2, 3, 4, 5, 6, 7]
+    .prim (.arrIter .forEach)] ++ num1s.map (fun op => .prim (.num1 op)) ++
+    [.prim (.num2 .max), .prim (.num2 .min)]
+def builtinEnv : Env := List.range 16
 
 /-- An iteration's scheme is what its native has, at every instance. -/
 theorem iterScheme_sound (it : IterKind) (k : Nat) (W : World) :
@@ -309,7 +356,8 @@ theorem iterScheme_sound (it : IterKind) (k : Nat) (W : World) :
 theorem builtins_sound (k : Nat) :
     G (builtinCtx.map .scheme) builtinCtx builtinEnv ∧
       HeapOK k (builtinCtx.map .scheme) builtinHeap := by
-  refine ⟨by simp [G, builtinCtx, builtinEnv], rfl, fun ℓ s hs => ?_⟩
+  refine ⟨by simp [G, builtinCtx, builtinEnv, num1s, List.range, List.range.loop], rfl,
+    fun ℓ s hs => ?_⟩
   match ℓ, hs with
   | 0, hs =>
     simp [builtinCtx] at hs; subst hs
@@ -324,7 +372,13 @@ theorem builtins_sound (k : Nat) :
   | 5, hs => simp [builtinCtx] at hs; subst hs; exact ⟨_, rfl, iterScheme_sound .some k _⟩
   | 6, hs => simp [builtinCtx] at hs; subst hs; exact ⟨_, rfl, iterScheme_sound .every k _⟩
   | 7, hs => simp [builtinCtx] at hs; subst hs; exact ⟨_, rfl, iterScheme_sound .forEach k _⟩
-  | _ + 8, hs => simp [builtinCtx] at hs
+  | 8, hs | 9, hs | 10, hs | 11, hs | 12, hs | 13, hs =>
+    simp [builtinCtx, num1s] at hs; subst hs
+    exact ⟨_, rfl, SchemeV.mono_iff.mpr (Prim.num1_sound _ k _ _ undefined_ne_newTarget)⟩
+  | 14, hs | 15, hs =>
+    simp [builtinCtx, num1s] at hs; subst hs
+    exact ⟨_, rfl, SchemeV.mono_iff.mpr (Prim.num2_sound _ k _ _ undefined_ne_newTarget)⟩
+  | _ + 16, hs => simp [builtinCtx, num1s] at hs
 
 /-- A program well typed in the builtins' context never gets stuck in their
 environment, whatever the clock. -/

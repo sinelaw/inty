@@ -72,6 +72,9 @@
 - `dynamics`, the reference interpreter, iterates an array in `for … of`
   as JavaScript does, reading it at each step: elements the body appends
   are iterated too (it iterated a copy).
+- `dynamics` knows `Math` (`PI` and its functions of numbers, `round`,
+  `sign`, `max` and `min` as ECMAScript defines them on NaN and ±0) and
+  `Boolean(x)`, which it lacked.
 
 ### Fixes from checking all of Rosadore's `web/`
 

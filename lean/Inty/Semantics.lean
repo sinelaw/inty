@@ -33,12 +33,30 @@ inductive IterKind where
   | forEach
   deriving DecidableEq, Repr
 
+/-- The `Math` functions of one number the model has. -/
+inductive Num1 where
+  | floor | ceil | round | trunc | sign | sqrt
+  deriving DecidableEq, Repr
+
+/-- The `Math` functions of two numbers the model has (`Math.max` and
+`Math.min` of more are their folds). (Not `Math.pow` or `**`: engines
+compute them their own ways, V8's differing from C's `pow` in the last
+bits, as `Math.sin` and the others whose precision JavaScript leaves to
+the implementation do.) -/
+inductive Num2 where
+  | max | min
+  deriving DecidableEq, Repr
+
 /-- Native functions: values a program can call that no expression of the
 calculus denotes. Their types come from what they do, not from a typing
 derivation (`Inty.Soundness`). -/
 inductive Prim where
   /-- `Math.abs`, on numbers. -/
   | abs
+  /-- `Math.floor` and the others of one number (`Num1`). -/
+  | num1 (op : Num1)
+  /-- `Math.max` and `Math.min` (`Num2`). -/
+  | num2 (op : Num2)
   /-- `Boolean`: truthiness. -/
   | truthy
   /-- A string's `slice`, called with `n` arguments (`dynamics`'
@@ -388,11 +406,46 @@ def charCodeAtOf (cs : List Char) (i : Float) : Float :=
     | some c => c.toNat.toFloat
     | none => 0.0 / 0.0
 
+/-- Whether a number is `-0` (its sign bit set, and zero). -/
+def isNegZero (x : Float) : Bool := x == 0 && 1 / x < 0
+
+/-- `Math.floor` and the rest, as JavaScript computes them. `Math.round`
+takes the integer closest to `x`, a tie towards +∞ (`-2.5` is `-2`), and
+keeps the sign of a zero it reaches from below (`-0.4` is `-0`); written
+from `floor`, since `floor (x + 0.5)` is wrong where `x + 0.5` rounds
+(`0.49999999999999994`). -/
+def Num1.eval : Num1 → Float → Float
+  | .floor, x => x.floor
+  | .ceil, x => x.ceil
+  | .round, x =>
+    let r := x.floor
+    let y := if x - r >= 0.5 then r + 1 else r
+    if y == 0 && x < 0 then -0 else y
+  | .trunc, x => if x < 0 then x.ceil else x.floor
+  | .sign, x => if x > 0 then 1 else if x < 0 then -1 else x
+  | .sqrt, x => x.sqrt
+
+/-- `Math.max` and `Math.min`, as JavaScript computes them: a `NaN` gives
+`NaN`, and `+0` is above `-0`. -/
+def Num2.eval : Num2 → Float → Float → Float
+  | .max, a, b =>
+    if a.isNaN || b.isNaN then 0 / 0
+    else if a > b then a else if b > a then b
+    else if isNegZero a then b else a
+  | .min, a, b =>
+    if a.isNaN || b.isNaN then 0 / 0
+    else if a < b then a else if b < a then b
+    else if isNegZero a then a else b
+
 /-- Calling a native with `this` and arguments, on a heap: what it gives,
 and the heap after (an array's `slice` makes a new array). -/
 def Prim.apply : Prim → Heap → Value → List Value → Result × Heap
   | .abs, h, _, [.number n] => (.ok (.number n.abs), h)
   | .abs, h, _, [_] => (.stuck .typeMismatch, h)
+  | .num1 op, h, _, [.number x] => (.ok (.number (op.eval x)), h)
+  | .num1 _, h, _, [_] => (.stuck .typeMismatch, h)
+  | .num2 op, h, _, [.number a, .number b] => (.ok (.number (op.eval a b)), h)
+  | .num2 _, h, _, [_, _] => (.stuck .typeMismatch, h)
   | .truthy, h, _, [v] => (.ok (.boolean v.truthy), h)
   | .strSlice n, h, .string s, args =>
     match numberArgs args with

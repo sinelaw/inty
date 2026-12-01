@@ -67,14 +67,21 @@ fn blockers(source: &str) -> Option<Vec<String>> {
 /// inty's verdict on a program: whether it accepts it, as the CLI checks it,
 /// at what type (the head of the type of its completion value, as the model
 /// prints it), and what its interpreter (`dynamics`) makes of it.
-fn inty_verdict(source: &str) -> (Typing, Run) {
+/// A program the model runs with its builtins (`Math`'s functions,
+/// `Boolean`) is checked with the standard library, which declares them, as
+/// the CLI checks it.
+fn inty_verdict(source: &str, builtins: bool) -> (Typing, Run) {
     let source = source.to_string();
     inty::worker::run_with_inference_stack("inty-corpus", move || {
         let Ok(program) = inty::frontends::javascript::parse_source(&source) else {
             return (Typing::Reject, Run::Unsupported);
         };
-        let mut state = InferState::new();
-        let typing = match state.infer_program(&initial_env(), &program) {
+        let (env, mut state) = if builtins {
+            inty::stdlib::initial_env_with_stdlib().expect("the standard library loads")
+        } else {
+            (initial_env(), InferState::new())
+        };
+        let typing = match state.infer_program(&env, &program) {
             Ok(ty) if state.take_errors().is_empty() && state.resolve_constraints().is_ok() => {
                 // A recursive type, by its unfolding, as the model prints it.
                 let mut ty = state.apply_subst(&ty);
@@ -229,7 +236,11 @@ fn the_model_agrees_with_inty_on_its_own_programs() {
         .map(|s| lower(s).unwrap_or_else(|why| panic!("{why}, in the corpus:\n{s}")))
         .collect();
     let model = model_verdicts(&model, &wires);
-    let inty: Vec<(Typing, Run)> = programs.iter().map(|s| inty_verdict(s)).collect();
+    let inty: Vec<(Typing, Run)> = programs
+        .iter()
+        .zip(&wires)
+        .map(|(s, w)| inty_verdict(s, w.starts_with("(builtins ")))
+        .collect();
     let engine = run_engine(&programs);
     let mut agree = 0;
     let mut excused = 0;

@@ -74,6 +74,10 @@ open Inty
 #pinEqns Inty.Value.read
 #pinEqns Inty.Value.typeString
 #pinEqns Inty.Lit.eval
+#pinEqns Inty.Num1.eval
+#pinEqns Inty.Num2.eval
+#pinEqns Inty.isNegZero
+#pinEqns Inty.Prim.apply
 #pinEqns Inty.UnOp.eval
 #pinEqns Inty.BinOp.eval
 #pinEqns Inty.BinOp.numeric
@@ -102,7 +106,7 @@ open Inty
 #pinCounts Inty.HasTypeS Inty.LitTy Inty.UnOpTy Inty.BinOpTyS Inty.ObjCase Inty.Expr.IsValue ;
   Inty.run Inty.call Inty.callClosure Inty.getter Inty.own Inty.copyOwn Inty.runArgs
   Inty.runInits Inty.iterLoop Inty.ofLoop Inty.Value.elemAt Inty.IterKind.stops Inty.IterKind.keep Inty.IterKind.finish Inty.bindC Inty.bindArgs Inty.bindFields Inty.callEnv Inty.recEnv Inty.recClosure Inty.loopNext Inty.Value.read
-  Inty.Value.typeString Inty.Lit.eval Inty.UnOp.eval Inty.BinOp.eval Inty.BinOp.numeric
+  Inty.Value.typeString Inty.Lit.eval Inty.Num1.eval Inty.Num2.eval Inty.isNegZero Inty.Prim.apply Inty.UnOp.eval Inty.BinOp.eval Inty.BinOp.numeric
   Inty.BinOp.compare Inty.Char.utf16 String.utf16 Inty.unitsLt Inty.Value.strictEq Inty.Expr.writes
   Inty.Expr.writesList Inty.Expr.writesCls Inty.Expr.assignsMutable Inty.Expr.assignsMutableList
   Inty.Expr.assignsMutableCls Inty.Expr.jumpsInLoop Inty.Expr.jumpsInLoopList Inty.Value.truthy

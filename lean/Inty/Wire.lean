@@ -660,6 +660,16 @@ def verdict (clock : Nat) (line : String) : String :=
 -- A test's callback gives a `Boolean`, as inty types it.
 #guard verdict 100 "(builtins (app (var 3) (arr (num 1 0)) (func 1 (ret (var 0)))))" ==
   "reject;value arr"
+-- `Math`'s functions of numbers: `Math.round(-2.5)` is `-2` (a tie goes up),
+-- `Math.round(-0.4)` is `-0`, `Math.max(-0, 0)` is `+0`, and `Math.min` of a
+-- string is rejected, and stuck.
+#guard verdict 100 "(builtins (app (var 10) (neg (num 25 1))))" ==
+  s!"type number;value num {(-2 : Float).toBits}"
+#guard verdict 100 "(builtins (app (var 10) (neg (num 4 1))))" ==
+  s!"type number;value num {(-0 : Float).toBits}"
+#guard verdict 100 "(builtins (app (var 14) (neg (num 0 0)) (num 0 0)))" ==
+  s!"type number;value num {(0 : Float).toBits}"
+#guard verdict 100 "(builtins (app (var 15) (str s:a) (num 0 0)))" == "reject;stuck typeMismatch"
 -- A string's and an array's methods, natives by their number of arguments.
 #guard verdict 100 "(mcall (str s:hello) s:slice/1 (num 1 0))" == "type string;value str s:ello"
 #guard verdict 100 "(get (mcall (arr (num 1 0) (num 2 0)) s:slice/1 (num 1 0)) s:length)" ==

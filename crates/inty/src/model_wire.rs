@@ -212,6 +212,21 @@ const ITERATIONS: &[(&str, usize)] = &[
     ("forEach", 7),
 ];
 
+/// The `Math` functions of one number the model has, by their positions
+/// in its builtins' context (`builtinCtx`, `num1s`).
+const MATH1: &[(&str, usize)] = &[
+    ("abs", 1),
+    ("floor", 8),
+    ("ceil", 9),
+    ("round", 10),
+    ("trunc", 11),
+    ("sign", 12),
+    ("sqrt", 13),
+];
+
+/// `Math.max` and `Math.min`, of two numbers (more are their folds).
+const MATH2: &[(&str, usize)] = &[("max", 14), ("min", 15)];
+
 /// The name an `export default` of what isn't a named function binds.
 const DEFAULT: &str = "*default*";
 
@@ -713,6 +728,11 @@ impl Cx {
         let (_, b) = self.binder(name).ok()?;
         let t = b.ann?;
         Some(fn_params(&t)?.into_iter().map(str::to_string).collect())
+    }
+
+    /// Whether `e` is the global `name` (not a binding of the program's).
+    fn global(&self, e: &Expr, name: &str) -> bool {
+        matches!(e, Expr::Ident { name: n, .. } if n == name) && self.lookup(name).is_err()
     }
 
     /// The de Bruijn index of the builtin at position `k` of the model's
@@ -1713,6 +1733,14 @@ impl Cx {
             } if self.namespace(object).is_some() => {
                 self.namespace_member(self.namespace(object).expect("a namespace"), property)
             }
+            // `Math.PI`, the number.
+            Expr::Member {
+                object, property, ..
+            } if property == "PI" && self.global(object, "Math") => {
+                // (A builtin of inty's standard library, which checks it.)
+                self.builtins = true;
+                Ok("(num 3141592653589793 15)".into())
+            }
             Expr::Member {
                 object, property, ..
             } => {
@@ -1751,6 +1779,41 @@ impl Cx {
                     return unsupported("a spread argument");
                 }
                 match &**callee {
+                    // `Math.floor(x)` and the others the model has, and
+                    // `Boolean(x)`: its builtins' variables. (`Math.max`
+                    // and `Math.min` of more than two numbers, their folds.)
+                    Expr::Member {
+                        object, property, ..
+                    } if self.global(object, "Math")
+                        && arguments.len() == 1
+                        && MATH1.iter().any(|(m, _)| m == property) =>
+                    {
+                        let k = MATH1.iter().find(|(m, _)| m == property).expect("one").1;
+                        let x = self.expr(&arguments[0])?;
+                        Ok(format!("(app (var {}) {x})", self.builtin(k)))
+                    }
+                    Expr::Member {
+                        object, property, ..
+                    } if self.global(object, "Math")
+                        && arguments.len() >= 2
+                        && MATH2.iter().any(|(m, _)| m == property) =>
+                    {
+                        let k = MATH2.iter().find(|(m, _)| m == property).expect("one").1;
+                        let mut acc = self.expr(&arguments[0])?;
+                        for a in &arguments[1..] {
+                            let a = self.expr(a)?;
+                            acc = format!("(app (var {}) {acc} {a})", self.builtin(k));
+                        }
+                        Ok(acc)
+                    }
+                    Expr::Ident { name, .. }
+                        if name == "Boolean"
+                            && arguments.len() == 1
+                            && self.lookup("Boolean").is_err() =>
+                    {
+                        let x = self.expr(&arguments[0])?;
+                        Ok(format!("(app (var {}) {x})", self.builtin(0)))
+                    }
                     // (Its `this` is the namespace, which the model has no
                     // value for: a function using it is left out.)
                     Expr::Member {
@@ -2780,6 +2843,27 @@ mod tests {
     }
 
     #[test]
+    fn lowers_math_to_the_models_builtins() {
+        assert_eq!(
+            lower("Math.round(Math.max(1, 2, 3) / Math.PI);").unwrap(),
+            "(builtins (app (var 10) (div (app (var 14) (app (var 14) (num 1 0) (num 2 0)) (num 3 0)) \
+             (num 3141592653589793 15))))"
+        );
+        assert_eq!(
+            lower("Boolean(\"\");").unwrap(),
+            "(builtins (app (var 0) (str s:)))"
+        );
+        // Past the program's binders.
+        assert_eq!(
+            lower("const x = 1; Math.floor(x);").unwrap(),
+            "(builtins (let (num 1 0) (app (var 9) (var 0))))"
+        );
+        // Not those whose precision the implementation chooses.
+        assert!(lower("Math.sin(1);").is_err());
+        assert!(lower("Math.max(1);").is_err());
+    }
+
+    #[test]
     fn collecting_blockers_keeps_the_scope_balanced() {
         // A default parameter reading an unbound name, then a `for … of`:
         // each passed over, and the block still ends where it began.
@@ -2950,7 +3034,6 @@ mod tests {
             ),
             vec![
                 "a declaration without an initialiser",
-                "`Math` isn't bound in the program (a builtin)",
                 "the operator BitOr",
                 "the operator BitNot",
                 "the property `toFixed`, which only a builtin has",
@@ -2970,7 +3053,15 @@ mod tests {
     #[test]
     fn leaves_out_what_the_model_lacks() {
         assert!(lower("x => x++;").is_err());
-        assert!(lower("Math.abs(1);").is_err());
+        // `Math`'s functions are the model's builtins; a program's own
+        // `Math` is its binding.
+        assert_eq!(
+            lower("Math.abs(1);").unwrap(),
+            "(builtins (app (var 1) (num 1 0)))"
+        );
+        assert!(lower("const Math = {abs: (x) => x}; Math.abs(1);")
+            .unwrap()
+            .starts_with("(let "));
         // Used before its declaration (hoisted).
         assert!(lower("const y = f(); function f() { return x; } const x = 1;").is_err());
         assert!(lower("function f() { return x; } f(); const x = 1;").is_err());

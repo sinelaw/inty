@@ -153,6 +153,10 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
             Some(loc) => deref_var(&state.heap, loc),
             // The global `undefined`, unless a binding shadows it.
             None if name == "undefined" => Ok(Value::Undefined),
+            // The globals `Boolean` and `Math` (whose functions the
+            // semantics models are read off it).
+            None if name == "Boolean" => Ok(Value::Builtin("Boolean")),
+            None if name == "Math" => Ok(Value::Builtin("Math")),
             None => Err(Stuck::UndefinedVariable(name.clone())),
         },
 
@@ -685,6 +689,14 @@ fn read_member(heap: &Heap, obj: &Value, property: &str) -> Result<Value, Stuck>
                 })
             }
         }
+        Value::Builtin("Math") => match property {
+            "PI" => Ok(Value::Number(std::f64::consts::PI)),
+            _ => MATH_FUNCTIONS
+                .iter()
+                .find(|(m, _)| *m == property)
+                .map(|(_, b)| Value::Builtin(b))
+                .ok_or_else(|| Stuck::NotImplemented("a `Math` member the semantics lacks")),
+        },
         // Any other member of a number is stuck as before numbers had
         // methods, as in the Lean model (`notIndexable`).
         Value::Number(_) => builtin_method("number", property)
@@ -703,6 +715,55 @@ fn read_member(heap: &Heap, obj: &Value, property: &str) -> Result<Value, Stuck>
             }
         }
         _ => Err(Stuck::NotIndexable(obj.type_string())),
+    }
+}
+
+/// `Math`'s functions the semantics models (those whose results JavaScript
+/// fixes; not `sin` and the others whose precision it leaves to the
+/// engine, nor `pow`).
+const MATH_FUNCTIONS: &[(&str, &str)] = &[
+    ("abs", "Math.abs"),
+    ("floor", "Math.floor"),
+    ("ceil", "Math.ceil"),
+    ("round", "Math.round"),
+    ("trunc", "Math.trunc"),
+    ("sign", "Math.sign"),
+    ("sqrt", "Math.sqrt"),
+    ("max", "Math.max"),
+    ("min", "Math.min"),
+];
+
+/// `Math.round`: the integer closest to `x`, a tie towards +∞, keeping the
+/// sign of a zero reached from below (`-0.4` is `-0`).
+fn js_round(x: f64) -> f64 {
+    let r = x.floor();
+    let y = if x - r >= 0.5 { r + 1.0 } else { r };
+    if y == 0.0 && x < 0.0 {
+        -0.0
+    } else {
+        y
+    }
+}
+
+/// `Math.max` (`max`) or `Math.min` of two: a `NaN` gives `NaN`, and `+0`
+/// is above `-0`.
+fn js_max_min(max: bool, a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        return f64::NAN;
+    }
+    if a == b {
+        // Equal, so both zero or the same number: of `+0` and `-0`, the
+        // max is `+0`, the min `-0`.
+        return if (a.is_sign_negative() && max) || (!a.is_sign_negative() && !max) {
+            b
+        } else {
+            a
+        };
+    }
+    if (a > b) == max {
+        a
+    } else {
+        b
     }
 }
 
@@ -767,7 +828,53 @@ fn apply_builtin(
         }
         Ok(())
     };
+    // `Math`'s functions take numbers (the semantics doesn't model the
+    // coercion of anything else).
+    let numbers = || -> Result<Vec<f64>, Stuck> {
+        args.iter()
+            .map(|a| match a {
+                Value::Number(n) => Ok(*n),
+                other => Err(Stuck::TypeMismatch {
+                    op: "Math",
+                    expected: "number",
+                    got: other.type_string(),
+                }),
+            })
+            .collect()
+    };
     match (this, method) {
+        (_, "Boolean") => Ok(Value::Boolean(args.first().is_some_and(|v| v.truthy()))),
+        (_, "Math.max") => Ok(Value::Number(
+            numbers()?
+                .into_iter()
+                .fold(f64::NEG_INFINITY, |a, b| js_max_min(true, a, b)),
+        )),
+        (_, "Math.min") => Ok(Value::Number(
+            numbers()?
+                .into_iter()
+                .fold(f64::INFINITY, |a, b| js_max_min(false, a, b)),
+        )),
+        (_, m) if m.starts_with("Math.") => {
+            let x = numbers()?.first().copied().unwrap_or(f64::NAN);
+            Ok(Value::Number(match m {
+                "Math.abs" => x.abs(),
+                "Math.floor" => x.floor(),
+                "Math.ceil" => x.ceil(),
+                "Math.round" => js_round(x),
+                "Math.trunc" => x.trunc(),
+                "Math.sign" => {
+                    if x > 0.0 {
+                        1.0
+                    } else if x < 0.0 {
+                        -1.0
+                    } else {
+                        x
+                    }
+                }
+                "Math.sqrt" => x.sqrt(),
+                _ => unreachable!("one of `MATH_FUNCTIONS`"),
+            }))
+        }
         (Some(Value::String(s)), "slice") => {
             arity(0, 2)?;
             let chars: Vec<char> = s.chars().collect();

@@ -154,6 +154,17 @@ cheapest first.
      with it, and fixed in inty: an array literal where an iterable is
      expected didn't fix the parameter, so a call's result went unchecked
      (a soundness bug), and `dynamics` iterated a copy of the array.
+   - Done: `Math`'s functions of numbers as builtins (`Num1`: `abs`,
+     `floor`, `ceil`, `round`, `trunc`, `sign`, `sqrt`; `Num2`: `max`,
+     `min` of two arguments) and `Math.PI` as a literal, each typed number
+     to number, its case in the logical relation proved
+     (`Prim.num1_sound`, `Prim.num2_sound`). `round`, `sign`, `max` and
+     `min` follow ECMAScript on NaN and ±0; 16,667 cases agree with Node.
+     `Math.pow` stays out: V8's differs from C's in the last bit. The
+     `dynamics` interpreter gained `Math` and `Boolean`, and the corpus
+     types a program using builtins with inty's standard library. The
+     regenerated corpus has 15,297 programs, all agreeing but for known
+     reasons.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

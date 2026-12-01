@@ -573,3 +573,18 @@ fn numbers_are_written_as_javascript_writes_them() {
     }
     assert_string("`${1e21} ${-0} ${1 / 0}`", "1e+21 0 Infinity");
 }
+
+#[test]
+fn math_and_boolean_as_javascript_computes_them() {
+    assert_number("Math.round(-2.5)", -2.0);
+    assert_number("Math.round(2.5)", 3.0);
+    assert_number("Math.round(0.49999999999999994)", 0.0);
+    assert_number("Math.max(1, 3, 2)", 3.0);
+    assert_number("Math.min(1, 3, -2)", -2.0);
+    assert_number("Math.floor(-1.5) + Math.ceil(1.2) + Math.trunc(-1.7)", -1.0);
+    assert_number("Math.sign(-3) + Math.abs(-4) + Math.sqrt(9)", 6.0);
+    assert_bool("1 / Math.round(-0.4) < 0", true);
+    assert_bool("1 / Math.max(-0, 0) > 0", true);
+    assert_bool("Boolean(\"\") || Boolean(0)", false);
+    assert_bool("Math.PI > 3.14", true);
+}
