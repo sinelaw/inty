@@ -187,6 +187,17 @@ const NATIVE_METHODS: &[(&str, usize)] = &[
     ("indexOf", 1),
 ];
 
+/// Whether inty gives a string, an array, a number or a boolean the
+/// property `l` (a method, or an array's iterator key): the builtin
+/// receivers a program in the model's fragment can have.
+fn builtin_property(l: &str) -> bool {
+    let mut state = crate::infer::InferState::new();
+    crate::builtins::string_method_type(&mut state, l).is_some()
+        || crate::builtins::array_method_type(&mut state, &Type::Number, l).is_some()
+        || crate::builtins::number_method_type(&mut state, l).is_some()
+        || crate::builtins::boolean_method_type(l).is_some()
+}
+
 /// The name an `export default` of what isn't a named function binds.
 const DEFAULT: &str = "*default*";
 
@@ -442,13 +453,17 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
             return unsupported(format!("a re-export of `{x}`, which isn't exported"));
         }
     }
-    // A property only a builtin has (`xs.map`, `s.slice`): the model's
-    // strings and arrays have only `length`.
+    // A property only a builtin has (`xs.map`, `n.toFixed`): the model's
+    // strings and arrays have only `length` and the natives. A property
+    // nothing has is the model's to reject, as inty does: its records have
+    // a slot for every label the program reads.
     for l in cx.read.iter().filter(|l| !cx.defined.contains(l)) {
-        note(
-            collected,
-            format!("the property `{l}`, which no object of the program has"),
-        )?;
+        if builtin_property(l) {
+            note(
+                collected,
+                format!("the property `{l}`, which only a builtin has"),
+            )?;
+        }
     }
     // A method of the program's objects that a string or an array has
     // too: which a call means depends on the receiver's type.
@@ -2573,6 +2588,16 @@ mod tests {
             lower("/** nominal type Id = Number */ 1;").unwrap_err(),
             "a nominal type"
         );
+        // A property no object has is the model's to reject, as inty does;
+        // one a builtin has stays out.
+        assert_eq!(
+            lower("const r = 1; r.first;").unwrap(),
+            "(let (num 1 0) (get (var 0) s:first))"
+        );
+        assert_eq!(
+            lower("const xs = [1]; xs.map((x) => x);").unwrap_err(),
+            "the property `map`, which only a builtin has"
+        );
         // An alias unused, or used where there's no annotation, is nothing.
         assert_eq!(
             lower("/** type P = {a: Number} */ 1;").unwrap(),
@@ -2588,16 +2613,14 @@ mod tests {
         assert_eq!(
             blockers_of(
                 "/** type L = {next: L} */ let y; const z = Math.abs(1) | 2; \
-                 const w = Math.max(y, ~z); w.first;"
+                 const w = Math.max(y, ~z); w.first; w.toFixed(1);"
             ),
             vec![
                 "a declaration without an initialiser",
                 "`Math` isn't bound in the program (a builtin)",
                 "the operator BitOr",
                 "the operator BitNot",
-                "the property `abs`, which no object of the program has",
-                "the property `max`, which no object of the program has",
-                "the property `first`, which no object of the program has",
+                "the property `toFixed`, which only a builtin has",
             ]
         );
         // A reason that stops the lowering is the last.

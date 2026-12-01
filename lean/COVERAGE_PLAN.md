@@ -153,6 +153,10 @@ inty and Node.
   wire format), nominal types, and the 78 programs whose alias inty
   rejects, which are tests of alias errors. The differential test now
   writes every second monomorphic annotation through an alias.
+- Done (Tier 1): properties no object has. The model's records already
+  have a slot for every label a program reads, so only a builtin's
+  property (`xs.map`, `n.toFixed`, by inty's own method tables) keeps a
+  program out now. 334 programs came in, 6,748 in all, all agreeing.
 
 ## Tier 1: lowering only
 

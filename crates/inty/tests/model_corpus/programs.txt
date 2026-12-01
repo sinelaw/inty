@@ -31798,3 +31798,2082 @@ const z = 1;
 
 /** type S = String */ /** const x: S */ const x = 42;
 
+[true, null].q6TqE_;
+
+"X  G dL".lo;
+
+("" + true).a;
+
+true.V;
+
+undefined ? null >= 9.2 : undefined.FN;
+
+(-196).gb_MZ4;
+
+"L4Jn4 ".R;
+
+var I_27N = ((5).J && "u").c;
+
+"G De".U_L9Ws;
+
+undefined.ckg;
+
+(1.5)._o;
+
+function f(c) {
+if (c) { const t = [][0]; t.name.toUpperCase(); return t; }
+const id = (x) => x;
+return id(0);
+}
+
+function h(o, b) { const n = o.x; const v = b ? o : "str"; return n; }
+
+function h(o, b) { const v = b ? o : "str"; const n = o.x; return n; }
+
+function h(o) { const n = o.x; const a = [o, "s"]; return n; }
+
+function m(q) { const t = q.x; const lead = (it) => it.y(t); return 1; }
+
+function m(q) { ((o) => o.z(q)); return q; }
+
+/** const f: (Number) => Number */
+const f = function (n) { return this.x + n; };
+const r = f(1);
+
+function f(o) { const a = o.x; const b = o.y; return {p: o, q: o}; }
+
+function getX(p) { return p.x; }
+
+function f(o) { var x = o.foo; var y = o.bar; } f({ foo: 1 });
+
+function f(o) { var x = o.foo; var y = o.bar; } f({ bar: 1 });
+
+function f(o) { var x = o.foo; var y = o.baz; } f({ foo: 1 });
+
+function f(o) { var x = o.foo; var y = o.baz; } f({ baz: 1 });
+
+function f(o) { var x = o.bar; var y = o.foo; } f({ bar: 1 });
+
+function f(o) { var x = o.bar; var y = o.foo; } f({ foo: 1 });
+
+function f(o) { var x = o.bar; var y = o.baz; } f({ bar: 1 });
+
+function f(o) { var x = o.bar; var y = o.baz; } f({ baz: 1 });
+
+function f(o) { var x = o.baz; var y = o.foo; } f({ baz: 1 });
+
+function f(o) { var x = o.baz; var y = o.foo; } f({ foo: 1 });
+
+function f(o) { var x = o.baz; var y = o.bar; } f({ baz: 1 });
+
+function f(o) { var x = o.baz; var y = o.bar; } f({ bar: 1 });
+
+function f(o) { var v0 = o.foo; var v1 = o.bar; var v2 = o.baz; } f({ bar: 1, baz: 2 });
+
+function f(o) { var v0 = o.foo; var v1 = o.bar; var v2 = o.baz; } f({ foo: 1, baz: 2 });
+
+function f(o) { var v0 = o.foo; var v1 = o.bar; var v2 = o.baz; } f({ foo: 1, bar: 2 });
+
+function f(o) { var v0 = o.foo; var v1 = o.baz; var v2 = o.bar; } f({ bar: 1, baz: 2 });
+
+function f(o) { var v0 = o.foo; var v1 = o.baz; var v2 = o.bar; } f({ foo: 1, baz: 2 });
+
+function f(o) { var v0 = o.foo; var v1 = o.baz; var v2 = o.bar; } f({ foo: 1, bar: 2 });
+
+function f(o) { var v0 = o.bar; var v1 = o.foo; var v2 = o.baz; } f({ bar: 1, baz: 2 });
+
+function f(o) { var v0 = o.bar; var v1 = o.foo; var v2 = o.baz; } f({ foo: 1, baz: 2 });
+
+function f(o) { var v0 = o.bar; var v1 = o.foo; var v2 = o.baz; } f({ foo: 1, bar: 2 });
+
+function f(o) { var v0 = o.bar; var v1 = o.baz; var v2 = o.foo; } f({ bar: 1, baz: 2 });
+
+function f(o) { var v0 = o.bar; var v1 = o.baz; var v2 = o.foo; } f({ foo: 1, baz: 2 });
+
+function f(o) { var v0 = o.bar; var v1 = o.baz; var v2 = o.foo; } f({ foo: 1, bar: 2 });
+
+function f(o) { var v0 = o.baz; var v1 = o.foo; var v2 = o.bar; } f({ bar: 1, baz: 2 });
+
+function f(o) { var v0 = o.baz; var v1 = o.foo; var v2 = o.bar; } f({ foo: 1, baz: 2 });
+
+function f(o) { var v0 = o.baz; var v1 = o.foo; var v2 = o.bar; } f({ foo: 1, bar: 2 });
+
+function f(o) { var v0 = o.baz; var v1 = o.bar; var v2 = o.foo; } f({ bar: 1, baz: 2 });
+
+function f(o) { var v0 = o.baz; var v1 = o.bar; var v2 = o.foo; } f({ foo: 1, baz: 2 });
+
+function f(o) { var v0 = o.baz; var v1 = o.bar; var v2 = o.foo; } f({ foo: 1, bar: 2 });
+
+function f(o) { var a = o.foo; var b = o.bar; } f({foo: 1});
+
+function f(o) { var a = o.foo; var b = o.bar; }
+
+
+        var request = {
+            url: "",
+            setUrl: function(u) { this.url = u; return this; }
+        };
+        var response = request.setUrl("/api/users").moo();
+    
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x * 2;
+const r0 = h1([1, 2]);
+r0.slice(1);
+
+function h3(x) { return x; }
+const h2 = (x) => h3(x).first;
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h0 = (x) => h3(x.slice(0, 1));
+const r0 = h1(1);
+r0;
+const r1 = h3(true);
+r1 * 2;
+
+const h0 = (x) => x.length;
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const r0 = h1([1, 2]);
+r0.first;
+
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const h1 = (x) => x.slice(1);
+const h2 = (x) => x.slice(0, 1);
+const r0 = h1("s");
+r0.first;
+const r1 = h2("abc");
+r1.toUpperCase();
+
+const h3 = (x) => x + "!";
+const h0 = (x) => x * 2;
+const h1 = (x) => x.slice(1);
+function h2(x) { return h3(x).first; }
+const r0 = h0([1, 2]);
+r0.slice(1);
+
+const h2 = (x) => x;
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const h1 = (x) => h2(x.slice(1));
+const r0 = h2("abc");
+r0.first;
+
+const h2 = (x) => h3(x.charCodeAt(0));
+function h0(x) { return h3(x.first); }
+const h1 = (x) => h3(x);
+function h3(x) { return x; }
+const r0 = h1("abc");
+r0.slice(1);
+
+const h0 = (x) => x;
+function h3(x) { return x + "!"; }
+function h1(x) { return x; }
+const h2 = (x) => x * 2;
+const r0 = h1("s");
+r0 + "!";
+const r1 = h2(1);
+r1.first;
+
+function h2(x) { return x.first; }
+const h1 = (x) => x;
+function h0(x) { return x * 2; }
+const r0 = h2("abc");
+r0.slice(1);
+const r1 = h2(1);
+r1;
+
+function h2(x) { return x; }
+const h3 = (x) => x + "!";
+function h0(x) { return x + "!"; }
+function h1(x) { return h2(x); }
+const r0 = h2(1);
+r0.first;
+const r1 = h2("s");
+r1 + "!";
+
+const h1 = (x) => x + "!";
+const h2 = (x) => x + "!";
+function h0(x) { return x.first; }
+const r0 = h0([1, 2]);
+r0 * 2;
+
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+function h0(x) { return h1(x).first; }
+const r0 = h1(true);
+r0.length * 2;
+
+const h1 = (x) => h2(x).first;
+function h2(x) { return x; }
+function h0(x) { return h2(x.slice(0, 1)); }
+const r0 = h0(1);
+r0.slice(1);
+
+const h0 = (x) => x + "!";
+function h1(x) { return h2(x).first; }
+function h2(x) { return x * 2; }
+const r0 = h0("s");
+r0 * 2;
+
+function h0(x) { return h2("abc"); }
+const h2 = (x) => x + "!";
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h0([1, 2]);
+r0 + "!";
+const r1 = h2("s");
+r1.first;
+
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+const h1 = (x) => x * 2;
+const h0 = (x) => x * 2;
+const r0 = h2(1);
+r0.first;
+const r1 = h2([1, 2]);
+r1 * 2;
+
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const h1 = (x) => x * 2;
+function h0(x) { return x * 2; }
+const h2 = (x) => x;
+const r0 = h0("abc");
+r0.toUpperCase();
+const r1 = h2(true);
+r1.first;
+
+function h3(x) { return x.indexOf("s"); }
+const h1 = (x) => h2(x).first;
+function h2(x) { return h3(true); }
+function h0(x) { return x + "!"; }
+const r0 = h0(true);
+r0 * 2;
+const r1 = h2(1);
+r1.toUpperCase();
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h1(x) { return h2(x); }
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+const r0 = h0(1);
+r0.first;
+const r1 = h0("abc");
+r1 * 2;
+
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h3 = (x) => x.first;
+const h2 = (x) => x * 2;
+const h0 = (x) => h1(x.indexOf("s"));
+const r0 = h3("s");
+r0 + "!";
+
+function h2(x) { return x + "!"; }
+const h0 = (x) => x.first;
+const h1 = (x) => x * 2;
+const r0 = h2(true);
+r0.slice(1);
+const r1 = h0("s");
+r1.first;
+
+function h2(x) { return x * 2; }
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+function h1(x) { return x.slice(0, 1); }
+const r0 = h1(1);
+r0.first;
+
+function h0(x) { return h1(x).first; }
+const h2 = (x) => x.length;
+const h1 = (x) => x.length;
+const r0 = h2("abc");
+r0.toUpperCase();
+const r1 = h1("abc");
+r1.length * 2;
+
+function h3(x) { return x.charCodeAt(0); }
+const h1 = (x) => x + "!";
+const h2 = (x) => x.first;
+const h0 = (x) => h3(x);
+const r0 = h0(1);
+r0.length * 2;
+const r1 = h0(1);
+r1 + "!";
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const h2 = (x) => x * 2;
+function h1(x) { return h2(x); }
+const r0 = h1(1);
+r0.first;
+
+function h0(x) { return h3(x).first; }
+function h1(x) { return h2(x).first; }
+function h3(x) { return x; }
+function h2(x) { return h3(x).first; }
+const r0 = h2("abc");
+r0 * 2;
+
+function h1(x) { return x + "!"; }
+const h0 = (x) => x.first;
+const r0 = h1(1);
+r0 * 2;
+
+function check(o) { return o.n < 0 ? null : o; }
+/** const c: {m: Number} | Null */ const c = check({m: 1});
+
+const h0 = (x) => x.slice(0, 1);
+function h1(x) { return x; }
+function h2(x) { return x + "!"; }
+const r0 = h0("s");
+r0.first;
+const r1 = h1(1);
+r1.length * 2;
+
+const h0 = (x) => x.first;
+function h2(x) { return x; }
+function h1(x) { return h2(x.charCodeAt(0)); }
+const r0 = h0("s");
+r0.length * 2;
+
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+const h1 = (x) => h2(x).first;
+const h0 = (x) => h1(1);
+function h3(x) { return x.length; }
+const r0 = h1("abc");
+r0 * 2;
+
+const h1 = (x) => x + "!";
+function h0(x) { return h1(x).first; }
+const r0 = h1(true);
+r0 + "!";
+
+function h3(x) { return x.toUpperCase(); }
+const h1 = (x) => h2(x).first;
+function h2(x) { return h3(x).first; }
+function h0(x) { return x; }
+const r0 = h0(1);
+r0.toUpperCase();
+const r1 = h0(1);
+r1.toUpperCase();
+
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const r0 = h1(1);
+r0 * 2;
+const r1 = h0("abc");
+r1.first;
+
+function h0(x) { return x; }
+const h1 = (x) => x.slice(1);
+const r0 = h1("s");
+r0.length * 2;
+const r1 = h0(true);
+r1.first;
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h0("abc");
+r0;
+
+const h0 = (x) => x * 2;
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h1([1, 2]);
+r0.first;
+
+function h2(x) { return x + "!"; }
+const h0 = (x) => h1([1, 2]);
+function h1(x) { return x.first; }
+const r0 = h1(1);
+r0 * 2;
+const r1 = h2(true);
+r1.toUpperCase();
+
+function h0(x) { return x.slice(0, 1); }
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h1([1, 2]);
+r0 * 2;
+const r1 = h0(true);
+r1.first;
+
+const h0 = (x) => x;
+function h1(x) { return x.charCodeAt(0); }
+const r0 = h0(true);
+r0.first;
+
+function h0(x) { return x.indexOf("s"); }
+function h1(x) { return x; }
+const h3 = (x) => x + "!";
+const h2 = (x) => h3(x).first;
+const r0 = h3("abc");
+r0.slice(1);
+
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+function h1(x) { return x * 2; }
+function h2(x) { return x + "!"; }
+const r0 = h2([1, 2]);
+r0 + "!";
+const r1 = h0([1, 2]);
+r1.first;
+
+function h3(x) { return x * 2; }
+const h2 = (x) => h3(x).first;
+const h1 = (x) => h2(x.slice(1));
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const r0 = h1(1);
+r0 * 2;
+const r1 = h0("s");
+r1.length * 2;
+
+const h1 = (x) => x * 2;
+const h0 = (x) => x * 2;
+function h3(x) { return x.indexOf("s"); }
+function h2(x) { return h3(x).first; }
+const r0 = h1(true);
+r0.toUpperCase();
+
+const h1 = (x) => x.first;
+function h2(x) { return x * 2; }
+function h0(x) { return h2(x).first; }
+const r0 = h2(true);
+r0 + "!";
+const r1 = h2([1, 2]);
+r1.toUpperCase();
+
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+function h0(x) { return h2(x).first; }
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const h2 = (x) => h3(x).first;
+const r0 = h0([1, 2]);
+r0.toUpperCase();
+
+const h3 = (x) => x;
+function h1(x) { return h3(x).first; }
+const h0 = (x) => h1(x);
+function h2(x) { return h3(x); }
+const r0 = h1(1);
+r0.first;
+
+function h1(x) { return x.charCodeAt(0); }
+const h0 = (x) => h1(x).first;
+const r0 = h1("abc");
+r0 * 2;
+const r1 = h0([1, 2]);
+r1.first;
+
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const h0 = (x) => x.slice(0, 1);
+const r0 = h0(true);
+r0;
+const r1 = h0([1, 2]);
+r1.first;
+
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+function h2(x) { return x + "!"; }
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h0("s");
+r0 + "!";
+const r1 = h1("s");
+r1.first;
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const h1 = (x) => x;
+const r0 = h0(1);
+r0.length * 2;
+const r1 = h1(true);
+r1.first;
+
+function h1(x) { return x; }
+const h0 = (x) => h1(x).first;
+const r0 = h0([1, 2]);
+r0.slice(1);
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x.toUpperCase();
+const r0 = h1("s");
+r0 + "!";
+
+const h0 = (x) => x * 2;
+const h1 = (x) => x.slice(1);
+const r0 = h1(1);
+r0.toUpperCase();
+const r1 = h0(true);
+r1.first;
+
+function h2(x) { return x.first; }
+function h1(x) { return x + "!"; }
+function h0(x) { return x * 2; }
+const r0 = h2(true);
+r0.first;
+
+const h0 = (x) => x + "!";
+const h3 = (x) => x * 2;
+function h2(x) { return x + "!"; }
+function h1(x) { return x + "!"; }
+const r0 = h1([1, 2]);
+r0.first;
+const r1 = h1("s");
+r1.slice(1);
+
+function h1(x) { return x * 2; }
+function h2(x) { return x; }
+const h0 = (x) => h1(x);
+const r0 = h0(1);
+r0.first;
+
+function h2(x) { return x + "!"; }
+const h1 = (x) => x;
+function h0(x) { return x + "!"; }
+const r0 = h1("s");
+r0.first;
+const r1 = h2([1, 2]);
+r1.slice(1);
+
+const h2 = (x) => x * 2;
+function h0(x) { return h1(x.first); }
+function h1(x) { return x * 2; }
+const r0 = h1("s");
+r0;
+const r1 = h2([1, 2]);
+r1.slice(1);
+
+const h0 = (x) => h2(x);
+function h2(x) { return x.first; }
+const h1 = (x) => x;
+function h3(x) { return x + "!"; }
+const r0 = h0("s");
+r0.slice(1);
+
+const h0 = (x) => x;
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h0(1);
+r0.first;
+
+function h1(x) { return x; }
+function h0(x) { return h1(x).first; }
+const r0 = h0(true);
+r0 + "!";
+
+function h1(x) { return h3(x).first; }
+const h2 = (x) => x.slice(0, 1);
+const h3 = (x) => x + "!";
+function h0(x) { return x + "!"; }
+const r0 = h2(true);
+r0.first;
+const r1 = h3(true);
+r1.length * 2;
+
+const h1 = (x) => x + "!";
+const h0 = (x) => x + "!";
+const r0 = h0(1);
+r0.first;
+const r1 = h1("s");
+r1.first;
+
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const h2 = (x) => x.length;
+const h0 = (x) => x.length;
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const r0 = h3(1);
+r0.first;
+
+function h3(x) { return x + "!"; }
+function h2(x) { return h3("s"); }
+function h0(x) { return h2(x).first; }
+function h1(x) { return h2(x).first; }
+const r0 = h2(true);
+r0 * 2;
+
+const h3 = (x) => x + "!";
+const h2 = (x) => h3("s");
+const h0 = (x) => h2(x).first;
+const h1 = (x) => h2(x).first;
+const r0 = h2(true);
+r0 * 2;
+
+const h3 = (x) => x + "!";
+function h2(x) { return h3("s"); }
+const h0 = (x) => h2(x).first;
+const h1 = (x) => h2(x).first;
+const r0 = h2(true);
+r0 * 2;
+
+const h1 = (x) => x.slice(0, 1);
+function h2(x) { return h3(x).first; }
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+function h0(x) { return x; }
+const r0 = h2(true);
+r0;
+const r1 = h3([1, 2]);
+r1 + "!";
+
+function h1(x) { return x; }
+const h0 = (x) => x + "!";
+const r0 = h1(1);
+r0.first;
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h1(x) { return x; }
+const r0 = h1("s");
+r0.first;
+const r1 = h0("s");
+r1 + "!";
+
+function h1(x) { return x + "!"; }
+function h0(x) { return x + "!"; }
+const r0 = h0("s");
+r0.first;
+
+const h1 = (x) => x + "!";
+const h0 = (x) => x + "!";
+const r0 = h0("s");
+r0.first;
+
+const h0 = (x) => h1(x).first;
+function h1(x) { return x + "!"; }
+const r0 = h1(true);
+r0.length * 2;
+
+function h1(x) { return x.charCodeAt(0); }
+function h0(x) { return x; }
+const r0 = h1("s");
+r0 + "!";
+const r1 = h1("s");
+r1.first;
+
+const h1 = (x) => x * 2;
+const h0 = (x) => x.first;
+const r0 = h1("s");
+r0 + "!";
+const r1 = h1(1);
+r1.length * 2;
+
+const h3 = (x) => x.first;
+function h0(x) { return x; }
+const h2 = (x) => x.slice(1);
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const r0 = h3("abc");
+r0.slice(1);
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h0(true);
+r0 * 2;
+const r1 = h0("s");
+r1 + "!";
+
+function h0(x) { return h1(x).first; }
+function h1(x) { return x.toUpperCase(); }
+const r0 = h1([1, 2]);
+r0.toUpperCase();
+
+const h0 = (x) => h1(x).first;
+function h1(x) { return x.toUpperCase(); }
+const r0 = h1([1, 2]);
+r0.toUpperCase();
+
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const h2 = (x) => h3(x).first;
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+function h0(x) { return x + "!"; }
+const r0 = h3("abc");
+r0.first;
+const r1 = h1(1);
+r1.length * 2;
+
+function h0(x) { return x * 2; }
+function h2(x) { return x * 2; }
+function h1(x) { return x * 2; }
+const r0 = h1("s");
+r0.first;
+
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+function h3(x) { return x * 2; }
+const h0 = (x) => h3(x).first;
+function h1(x) { return h2(x).first; }
+const r0 = h0("abc");
+r0.length * 2;
+
+const h0 = (x) => x * 2;
+const h2 = (x) => x * 2;
+const h1 = (x) => x * 2;
+const r0 = h1("s");
+r0.first;
+
+function h0(x) { return x * 2; }
+const h2 = (x) => x * 2;
+const h1 = (x) => x * 2;
+const r0 = h1("s");
+r0.first;
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x + "!";
+const r0 = h0("s");
+r0;
+
+function h0(x) { return h2(x).first; }
+function h2(x) { return x.length; }
+function h1(x) { return x.indexOf("s"); }
+const r0 = h1(true);
+r0.length * 2;
+
+function h1(x) { return h2(x); }
+function h2(x) { return h3("abc"); }
+function h3(x) { return x.first; }
+function h0(x) { return h1(x).first; }
+const r0 = h3("abc");
+r0 * 2;
+
+const h1 = (x) => h2(x);
+function h2(x) { return h3("abc"); }
+function h3(x) { return x.first; }
+function h0(x) { return h1(x).first; }
+const r0 = h3("abc");
+r0 * 2;
+
+function h1(x) { return h3([1, 2]); }
+function h2(x) { return h3(x.first); }
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h3(x) { return x; }
+const r0 = h2([1, 2]);
+r0 * 2;
+
+const h1 = (x) => x.slice(0, 1);
+function h3(x) { return x + "!"; }
+function h2(x) { return h3(x).first; }
+function h0(x) { return x * 2; }
+const r0 = h0("s");
+r0 + "!";
+
+function h1(x) { return x * 2; }
+function h2(x) { return x.toUpperCase(); }
+const h0 = (x) => h1(x).first;
+const r0 = h2("s");
+r0.first;
+const r1 = h0("abc");
+r1 * 2;
+
+const h0 = (x) => h3(x).first;
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const h2 = (x) => h3(x).first;
+function h1(x) { return h2(x.length); }
+const r0 = h2(true);
+r0.slice(1);
+
+function h1(x) { return h2(x).first; }
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const h2 = (x) => x + "!";
+const r0 = h1(true);
+r0.slice(1);
+const r1 = h2([1, 2]);
+r1.first;
+
+function h1(x) { return x * 2; }
+function h2(x) { return x + "!"; }
+const h0 = (x) => h1(x);
+const r0 = h2([1, 2]);
+r0.first;
+const r1 = h1("abc");
+r1 * 2;
+
+function h0(x) { return h1([1, 2]); }
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+const h1 = (x) => h2(x).first;
+const r0 = h2([1, 2]);
+r0;
+
+function h1(x) { return x; }
+function h0(x) { return h1(x).first; }
+const r0 = h0(1);
+r0.slice(1);
+
+const h1 = (x) => x;
+const h0 = (x) => h1(x).first;
+const r0 = h0(1);
+r0.slice(1);
+
+const h1 = (x) => x;
+function h0(x) { return h1(x).first; }
+const r0 = h0(1);
+r0.slice(1);
+
+function h1(x) { return h2(x).first; }
+function h3(x) { return x * 2; }
+const h0 = (x) => h3("s");
+function h2(x) { return h3(x); }
+const r0 = h2(true);
+r0 * 2;
+
+function h0(x) { return x.slice(0, 1); }
+const h1 = (x) => x.indexOf("s");
+const r0 = h0("s");
+r0.first;
+
+function h1(x) { return x; }
+const h2 = (x) => x + "!";
+const h0 = (x) => x.first;
+const r0 = h2(true);
+r0 + "!";
+
+const h3 = (x) => x;
+function h2(x) { return h3(x).first; }
+function h1(x) { return h3(x); }
+const h0 = (x) => x + "!";
+const r0 = h0("s");
+r0 * 2;
+const r1 = h0("s");
+r1.first;
+
+function h1(x) { return x.first; }
+const h0 = (x) => x * 2;
+const r0 = h1(true);
+r0 * 2;
+const r1 = h1(1);
+r1.length * 2;
+
+function h1(x) { return x; }
+function h0(x) { return h1([1, 2]); }
+function h2(x) { return x * 2; }
+const r0 = h1(true);
+r0.first;
+const r1 = h2("abc");
+r1 * 2;
+
+const h1 = (x) => x;
+const h0 = (x) => h1([1, 2]);
+const h2 = (x) => x * 2;
+const r0 = h1(true);
+r0.first;
+const r1 = h2("abc");
+r1 * 2;
+
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+const h1 = (x) => x.indexOf("s");
+function h0(x) { return h2(x.indexOf("s")); }
+const r0 = h1(true);
+r0.first;
+
+function h1(x) { return x + "!"; }
+function h2(x) { return x * 2; }
+function h0(x) { return x + "!"; }
+const r0 = h1(1);
+r0.first;
+const r1 = h0(1);
+r1.toUpperCase();
+
+const h1 = (x) => x + "!";
+const h2 = (x) => x * 2;
+const h0 = (x) => x + "!";
+const r0 = h1(1);
+r0.first;
+const r1 = h0(1);
+r1.toUpperCase();
+
+function h0(x) { return x + "!"; }
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h0("abc");
+r0;
+const r1 = h1("abc");
+r1.first;
+
+function h1(x) { return x + "!"; }
+function h0(x) { return x + "!"; }
+const r0 = h1([1, 2]);
+r0.length * 2;
+const r1 = h0("abc");
+r1.first;
+
+const h1 = (x) => x + "!";
+const h0 = (x) => x + "!";
+const r0 = h1([1, 2]);
+r0.length * 2;
+const r1 = h0("abc");
+r1.first;
+
+function h2(x) { return x * 2; }
+const h1 = (x) => x;
+const h0 = (x) => h1(x).first;
+const r0 = h1(true);
+r0 * 2;
+
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h1(x) { return x; }
+function h2(x) { return h3(x); }
+const r0 = h2([1, 2]);
+r0.first;
+const r1 = h0([1, 2]);
+r1;
+
+const h3 = (x) => x.length > 1 ? h3(x.slice(1)) : x;
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const h1 = (x) => x;
+const h2 = (x) => h3(x);
+const r0 = h2([1, 2]);
+r0.first;
+const r1 = h0([1, 2]);
+r1;
+
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+function h1(x) { return x; }
+const h2 = (x) => h3(x);
+const r0 = h2([1, 2]);
+r0.first;
+const r1 = h0([1, 2]);
+r1;
+
+function h1(x) { return x; }
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const r0 = h0([1, 2]);
+r0.first;
+const r1 = h0(true);
+r1 + "!";
+
+function h3(x) { return x.charCodeAt(0); }
+function h1(x) { return x.indexOf("s"); }
+function h0(x) { return h3(x.charCodeAt(0)); }
+function h2(x) { return h3(x.first); }
+const r0 = h2(true);
+r0.first;
+
+const h3 = (x) => x.charCodeAt(0);
+const h1 = (x) => x.indexOf("s");
+const h0 = (x) => h3(x.charCodeAt(0));
+const h2 = (x) => h3(x.first);
+const r0 = h2(true);
+r0.first;
+
+function h3(x) { return x.charCodeAt(0); }
+const h1 = (x) => x.indexOf("s");
+const h0 = (x) => h3(x.charCodeAt(0));
+function h2(x) { return h3(x.first); }
+const r0 = h2(true);
+r0.first;
+
+function h1(x) { return x.first; }
+function h3(x) { return x; }
+function h0(x) { return x.indexOf("s"); }
+function h2(x) { return x + "!"; }
+const r0 = h0(true);
+r0.length * 2;
+
+const h1 = (x) => x.first;
+const h3 = (x) => x;
+const h0 = (x) => x.indexOf("s");
+const h2 = (x) => x + "!";
+const r0 = h0(true);
+r0.length * 2;
+
+function h3(x) { return x * 2; }
+function h1(x) { return h3(x).first; }
+const h0 = (x) => h1(x.toUpperCase());
+function h2(x) { return x + "!"; }
+const r0 = h3(1);
+r0.slice(1);
+
+function h1(x) { return x.first; }
+function h3(x) { return x; }
+function h0(x) { return x.indexOf("s"); }
+const h2 = (x) => x + "!";
+const r0 = h0(true);
+r0.length * 2;
+
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+const h1 = (x) => x.toUpperCase();
+function h0(x) { return x; }
+const r0 = h0("abc");
+r0.length * 2;
+const r1 = h0(1);
+r1.first;
+
+function h1(x) { return h2(x); }
+function h0(x) { return h1(x).first; }
+function h2(x) { return x.charCodeAt(0); }
+const r0 = h0(1);
+r0 * 2;
+
+function h1(x) { return h2(x); }
+const h0 = (x) => h1(x).first;
+function h2(x) { return x.charCodeAt(0); }
+const r0 = h0(1);
+r0 * 2;
+
+function h2(x) { return x * 2; }
+function h0(x) { return h2(x).first; }
+function h3(x) { return x.toUpperCase(); }
+function h1(x) { return x + "!"; }
+const r0 = h0("s");
+r0 * 2;
+
+const h2 = (x) => x * 2;
+const h0 = (x) => h2(x).first;
+const h3 = (x) => x.toUpperCase();
+const h1 = (x) => x + "!";
+const r0 = h0("s");
+r0 * 2;
+
+function h2(x) { return x * 2; }
+const h0 = (x) => h2(x).first;
+const h3 = (x) => x.toUpperCase();
+const h1 = (x) => x + "!";
+const r0 = h0("s");
+r0 * 2;
+
+const h1 = (x) => x * 2;
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+const h0 = (x) => h1(x.slice(1));
+const r0 = h1("s");
+r0.first;
+
+const h1 = (x) => x;
+function h0(x) { return x + "!"; }
+const r0 = h1(1);
+r0;
+const r1 = h0([1, 2]);
+r1.first;
+
+const h0 = (x) => h2([1, 2]);
+function h2(x) { return x * 2; }
+const h1 = (x) => h2(x).first;
+const r0 = h0("abc");
+r0 + "!";
+
+function h1(x) { return x.slice(0, 1); }
+function h0(x) { return h3(x.toUpperCase()); }
+function h2(x) { return x + "!"; }
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const r0 = h1([1, 2]);
+r0.first;
+
+function h1(x) { return x.slice(0, 1); }
+function h0(x) { return h3(x.toUpperCase()); }
+function h2(x) { return x + "!"; }
+const h3 = (x) => x.length > 1 ? h3(x.slice(1)) : x;
+const r0 = h1([1, 2]);
+r0.first;
+
+function h0(x) { return h1(x).first; }
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const r0 = h1(1);
+r0.length * 2;
+
+const h1 = (x) => x * 2;
+const h0 = (x) => h1(x).first;
+const r0 = h0(1);
+r0;
+const r1 = h0("s");
+r1.length * 2;
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const r0 = h1(1);
+r0.length * 2;
+
+function h1(x) { return h2(x.length); }
+function h2(x) { return x; }
+const h0 = (x) => h1(x.charCodeAt(0));
+const r0 = h1(true);
+r0.first;
+const r1 = h2(true);
+r1.first;
+
+function h0(x) { return x * 2; }
+function h2(x) { return x + "!"; }
+function h1(x) { return x; }
+const r0 = h1("s");
+r0.first;
+
+const h0 = (x) => x * 2;
+const h2 = (x) => x + "!";
+const h1 = (x) => x;
+const r0 = h1("s");
+r0.first;
+
+const h2 = (x) => x + "!";
+function h1(x) { return x.toUpperCase(); }
+function h0(x) { return h2(x).first; }
+function h3(x) { return x + "!"; }
+const r0 = h0("s");
+r0.length * 2;
+
+function h0(x) { return h1(x).first; }
+function h1(x) { return x; }
+const r0 = h0([1, 2]);
+r0.first;
+
+function h0(x) { return x * 2; }
+const h2 = (x) => x;
+const h1 = (x) => h2(x).first;
+const r0 = h0("abc");
+r0.slice(1);
+
+const h0 = (x) => x * 2;
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+const r0 = h1([1, 2]);
+r0 + "!";
+const r1 = h2([1, 2]);
+r1.first;
+
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+function h0(x) { return h1(x); }
+const r0 = h1("abc");
+r0.first;
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x + "!";
+const r0 = h0(true);
+r0.length * 2;
+const r1 = h1("s");
+r1.first;
+
+function h2(x) { return x.slice(0, 1); }
+function h1(x) { return h2(x).first; }
+function h0(x) { return x.first; }
+const r0 = h2(true);
+r0.slice(1);
+const r1 = h1(1);
+r1.toUpperCase();
+
+const h2 = (x) => x.slice(0, 1);
+const h1 = (x) => h2(x).first;
+const h0 = (x) => x.first;
+const r0 = h2(true);
+r0.slice(1);
+const r1 = h1(1);
+r1.toUpperCase();
+
+function h2(x) { return x.slice(0, 1); }
+const h1 = (x) => h2(x).first;
+const h0 = (x) => x.first;
+const r0 = h2(true);
+r0.slice(1);
+const r1 = h1(1);
+r1.toUpperCase();
+
+const h0 = (x) => h2(x.toUpperCase());
+function h2(x) { return x + "!"; }
+function h1(x) { return h2(x); }
+const r0 = h2("s");
+r0;
+const r1 = h0(true);
+r1.first;
+
+function h2(x) { return x * 2; }
+function h0(x) { return h1(x).first; }
+function h1(x) { return h2(x.indexOf("s")); }
+const r0 = h2(1);
+r0.toUpperCase();
+const r1 = h0(true);
+r1 + "!";
+
+const h1 = (x) => x;
+function h2(x) { return x.first; }
+const h0 = (x) => x.slice(0, 1);
+const r0 = h1([1, 2]);
+r0.slice(1);
+const r1 = h2([1, 2]);
+r1.toUpperCase();
+
+function h0(x) { return h2(x); }
+const h3 = (x) => x + "!";
+const h1 = (x) => h3(x.toUpperCase());
+const h2 = (x) => x + "!";
+const r0 = h0([1, 2]);
+r0.first;
+const r1 = h1(1);
+r1 * 2;
+
+function h1(x) { return x * 2; }
+const h0 = (x) => h1(x).first;
+const r0 = h0("s");
+r0.first;
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const h2 = (x) => x + "!";
+const h1 = (x) => h2(x).first;
+const r0 = h1("abc");
+r0;
+const r1 = h2("s");
+r1 * 2;
+
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+function h0(x) { return h3(x).first; }
+function h1(x) { return x + "!"; }
+const h3 = (x) => x;
+const r0 = h0(true);
+r0 + "!";
+
+function h0(x) { return x; }
+function h1(x) { return x.slice(1); }
+const r0 = h1("abc");
+r0.slice(1);
+const r1 = h0("s");
+r1.first;
+
+const h1 = (x) => h2(true);
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+const h0 = (x) => h2(x).first;
+const r0 = h0("abc");
+r0.length * 2;
+
+function h2(x) { return h3([1, 2]); }
+const h3 = (x) => x * 2;
+const h1 = (x) => x.charCodeAt(0);
+const h0 = (x) => h2(x).first;
+const r0 = h0(1);
+r0 + "!";
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x;
+const r0 = h0("s");
+r0;
+
+function h2(x) { return x.toUpperCase(); }
+function h1(x) { return h3(x); }
+function h0(x) { return h2(x).first; }
+function h3(x) { return x * 2; }
+const r0 = h0(true);
+r0.toUpperCase();
+const r1 = h0(true);
+r1.length * 2;
+
+function h2(x) { return x.toUpperCase(); }
+const h1 = (x) => h3(x);
+const h0 = (x) => h2(x).first;
+function h3(x) { return x * 2; }
+const r0 = h0(true);
+r0.toUpperCase();
+const r1 = h0(true);
+r1.length * 2;
+
+function h0(x) { return x + "!"; }
+function h1(x) { return h3(x.slice(1)); }
+function h2(x) { return x + "!"; }
+function h3(x) { return x * 2; }
+const r0 = h2(1);
+r0.length * 2;
+const r1 = h2(1);
+r1.first;
+
+function h0(x) { return x + "!"; }
+function h1(x) { return h3(x.slice(1)); }
+const h2 = (x) => x + "!";
+const h3 = (x) => x * 2;
+const r0 = h2(1);
+r0.length * 2;
+const r1 = h2(1);
+r1.first;
+
+const h0 = (x) => h1(x);
+function h1(x) { return x.first; }
+const r0 = h0("abc");
+r0 * 2;
+
+function h0(x) { return x.slice(0, 1); }
+function h2(x) { return h3(x); }
+function h1(x) { return x.toUpperCase(); }
+function h3(x) { return x.first; }
+const r0 = h2(1);
+r0;
+const r1 = h2(true);
+r1 + "!";
+
+function h1(x) { return x.indexOf("s"); }
+function h0(x) { return x + "!"; }
+const r0 = h1(1);
+r0.toUpperCase();
+const r1 = h1([1, 2]);
+r1.first;
+
+const h1 = (x) => x.indexOf("s");
+const h0 = (x) => x + "!";
+const r0 = h1(1);
+r0.toUpperCase();
+const r1 = h1([1, 2]);
+r1.first;
+
+const h1 = (x) => x.toUpperCase();
+function h0(x) { return h1(x).first; }
+const r0 = h0(1);
+r0 * 2;
+const r1 = h0(true);
+r1.first;
+
+function h0(x) { return h1(x).first; }
+function h1(x) { return x * 2; }
+const r0 = h1([1, 2]);
+r0.toUpperCase();
+const r1 = h0([1, 2]);
+r1.toUpperCase();
+
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h2 = (x) => x.first;
+function h0(x) { return h1(x.first); }
+const r0 = h0("abc");
+r0 + "!";
+const r1 = h1("s");
+r1.first;
+
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+function h1(x) { return h2(x); }
+function h0(x) { return x + "!"; }
+function h2(x) { return h3(x); }
+const r0 = h2([1, 2]);
+r0.first;
+
+function h1(x) { return x * 2; }
+function h0(x) { return x * 2; }
+function h2(x) { return h3(x).first; }
+function h3(x) { return x; }
+const r0 = h3("s");
+r0 + "!";
+
+const h1 = (x) => x * 2;
+function h0(x) { return x * 2; }
+function h2(x) { return h3(x).first; }
+const h3 = (x) => x;
+const r0 = h3("s");
+r0 + "!";
+
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const h2 = (x) => h3(x);
+function h0(x) { return x; }
+function h1(x) { return x * 2; }
+const r0 = h1("s");
+r0.slice(1);
+const r1 = h2([1, 2]);
+r1.first;
+
+function h1(x) { return x; }
+function h0(x) { return h1("s"); }
+const r0 = h0("s");
+r0.length * 2;
+const r1 = h0("abc");
+r1.first;
+
+const h1 = (x) => x;
+const h0 = (x) => h1("s");
+const r0 = h0("s");
+r0.length * 2;
+const r1 = h0("abc");
+r1.first;
+
+function h3(x) { return x + "!"; }
+const h0 = (x) => h3(true);
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+const h1 = (x) => x + "!";
+const r0 = h3("abc");
+r0.first;
+const r1 = h3([1, 2]);
+r1.toUpperCase();
+
+function h1(x) { return h2(x); }
+function h2(x) { return x; }
+function h0(x) { return h1(x).first; }
+const r0 = h0([1, 2]);
+r0 * 2;
+const r1 = h1("abc");
+r1.length * 2;
+
+function h0(x) { return h1(1); }
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const r0 = h2(true);
+r0.first;
+
+function h1(x) { return h3(x); }
+function h2(x) { return h3(x).first; }
+function h0(x) { return h3(x.toUpperCase()); }
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const r0 = h3("s");
+r0;
+
+function h2(x) { return x * 2; }
+function h0(x) { return h1(x).first; }
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const r0 = h2(true);
+r0;
+const r1 = h2("abc");
+r1.slice(1);
+
+function h1(x) { return h3(x); }
+function h2(x) { return h3(x).first; }
+function h0(x) { return h3(x.toUpperCase()); }
+const h3 = (x) => x.length > 1 ? h3(x.slice(1)) : x;
+const r0 = h3("s");
+r0;
+
+function h0(x) { return h1(x); }
+function h1(x) { return x.first; }
+const r0 = h0("s");
+r0 + "!";
+
+function h0(x) { return h1(x); }
+const h1 = (x) => x.first;
+const r0 = h0("s");
+r0 + "!";
+
+function h0(x) { return x; }
+function h1(x) { return h2(x).first; }
+function h2(x) { return x; }
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const r0 = h2([1, 2]);
+r0.toUpperCase();
+
+const h0 = (x) => x;
+function h1(x) { return h2(x).first; }
+const h2 = (x) => x;
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+const r0 = h2([1, 2]);
+r0.toUpperCase();
+
+function h0(x) { return h3(1); }
+const h1 = (x) => h2(x).first;
+function h2(x) { return x; }
+function h3(x) { return x * 2; }
+const r0 = h0(true);
+r0;
+
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+function h0(x) { return h1("abc"); }
+function h2(x) { return h3(x.first); }
+const r0 = h3("s");
+r0.length * 2;
+
+function h1(x) { return x + "!"; }
+function h0(x) { return h1(x).first; }
+const r0 = h0(1);
+r0.first;
+
+const h3 = (x) => x.length > 1 ? h3(x.slice(1)) : x;
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h0 = (x) => h1("abc");
+const h2 = (x) => h3(x.first);
+const r0 = h3("s");
+r0.length * 2;
+
+const h2 = (x) => x + "!";
+const h0 = (x) => x;
+const h1 = (x) => h2("s");
+const r0 = h1(true);
+r0.first;
+const r1 = h2([1, 2]);
+r1;
+
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const h0 = (x) => h1("abc");
+function h2(x) { return h3(x.first); }
+const r0 = h3("s");
+r0.length * 2;
+
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+function h1(x) { return x * 2; }
+const h0 = (x) => x;
+const r0 = h2(1);
+r0 + "!";
+const r1 = h2(1);
+r1.first;
+
+const h1 = (x) => x;
+const h0 = (x) => h1(x).first;
+const r0 = h1(1);
+r0.toUpperCase();
+const r1 = h1("abc");
+r1.toUpperCase();
+
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+function h1(x) { return h3(x).first; }
+const h2 = (x) => x.indexOf("s");
+const h3 = (x) => x;
+const r0 = h1("s");
+r0.first;
+const r1 = h0("abc");
+r1.slice(1);
+
+const h0 = (x) => x.first;
+const h1 = (x) => x.length;
+const r0 = h1("s");
+r0.first;
+
+function h0(x) { return x.slice(0, 1); }
+const h1 = (x) => x * 2;
+const r0 = h0("s");
+r0.first;
+const r1 = h0("s");
+r1.toUpperCase();
+
+function h1(x) { return h2(x).first; }
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const h2 = (x) => x + "!";
+const r0 = h1(true);
+r0 * 2;
+const r1 = h0(1);
+r1;
+
+function h0(x) { return h1(x).first; }
+const h1 = (x) => x + "!";
+const r0 = h1(true);
+r0.first;
+
+function h1(x) { return x * 2; }
+function h0(x) { return h1(true); }
+const r0 = h1(true);
+r0.first;
+const r1 = h0(1);
+r1.first;
+
+const h0 = (x) => x.toUpperCase();
+const h1 = (x) => h2(x).first;
+function h2(x) { return x * 2; }
+const r0 = h0("s");
+r0 + "!";
+
+function h1(x) { return x.indexOf("s"); }
+function h0(x) { return x * 2; }
+const r0 = h1(1);
+r0.slice(1);
+const r1 = h0(true);
+r1.first;
+
+const h1 = (x) => x;
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const r0 = h0("s");
+r0.first;
+const r1 = h0("abc");
+r1.first;
+
+const h0 = (x) => h2(x);
+const h1 = (x) => h2(x).first;
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+const r0 = h2(1);
+r0;
+
+const h0 = (x) => x.indexOf("s");
+const h1 = (x) => x.indexOf("s");
+function h2(x) { return x + "!"; }
+const r0 = h0("s");
+r0.first;
+
+function h2(x) { return x * 2; }
+function h0(x) { return x * 2; }
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+function h3(x) { return x * 2; }
+const r0 = h3("s");
+r0.first;
+const r1 = h2([1, 2]);
+r1.length * 2;
+
+const h2 = (x) => x * 2;
+function h0(x) { return x + "!"; }
+function h1(x) { return h2(x).first; }
+const r0 = h0("s");
+r0.length * 2;
+
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h0 = (x) => x.slice(0, 1);
+function h2(x) { return h3(x).first; }
+const h3 = (x) => x.length > 1 ? h3(x.slice(1)) : x;
+const r0 = h0([1, 2]);
+r0.length * 2;
+
+function h1(x) { return h2(x).first; }
+const h0 = (x) => h1(x);
+function h2(x) { return x; }
+const r0 = h1("abc");
+r0 * 2;
+const r1 = h0(true);
+r1 + "!";
+
+const h3 = (x) => x.length > 1 ? h3(x.slice(1)) : x;
+function h1(x) { return x; }
+function h0(x) { return x * 2; }
+function h2(x) { return x * 2; }
+const r0 = h0([1, 2]);
+r0.first;
+
+function h2(x) { return x + "!"; }
+const h1 = (x) => x.first;
+function h0(x) { return h2(x); }
+const r0 = h1("s");
+r0.length * 2;
+
+function h0(x) { return x; }
+function h2(x) { return x; }
+function h1(x) { return x; }
+const r0 = h0([1, 2]);
+r0.first;
+const r1 = h2(1);
+r1;
+
+const h0 = (x) => x;
+const h2 = (x) => x;
+const h1 = (x) => x;
+const r0 = h0([1, 2]);
+r0.first;
+const r1 = h2(1);
+r1;
+
+function h2(x) { return x * 2; }
+const h1 = (x) => h3(true);
+function h3(x) { return x * 2; }
+const h0 = (x) => h3(x);
+const r0 = h2([1, 2]);
+r0.first;
+
+function h0(x) { return x; }
+function h2(x) { return x; }
+const h1 = (x) => x;
+const r0 = h0([1, 2]);
+r0.first;
+const r1 = h2(1);
+r1;
+
+function h2(x) { return x.slice(1); }
+function h1(x) { return h2(x); }
+function h0(x) { return x + "!"; }
+const r0 = h2([1, 2]);
+r0.first;
+const r1 = h0("s");
+r1;
+
+const h2 = (x) => x.slice(1);
+const h1 = (x) => h2(x);
+const h0 = (x) => x + "!";
+const r0 = h2([1, 2]);
+r0.first;
+const r1 = h0("s");
+r1;
+
+const h2 = (x) => x.slice(1);
+function h1(x) { return h2(x); }
+function h0(x) { return x + "!"; }
+const r0 = h2([1, 2]);
+r0.first;
+const r1 = h0("s");
+r1;
+
+function h0(x) { return x + "!"; }
+function h2(x) { return x * 2; }
+function h1(x) { return h2(x.slice(0, 1)); }
+const r0 = h0(1);
+r0.slice(1);
+const r1 = h1(1);
+r1.first;
+
+const h0 = (x) => x + "!";
+const h2 = (x) => x * 2;
+const h1 = (x) => h2(x.slice(0, 1));
+const r0 = h0(1);
+r0.slice(1);
+const r1 = h1(1);
+r1.first;
+
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const h2 = (x) => h3(x);
+function h3(x) { return x; }
+const h1 = (x) => h3(x).first;
+const r0 = h1([1, 2]);
+r0.first;
+
+const h0 = (x) => x * 2;
+const h1 = (x) => x;
+const r0 = h0("abc");
+r0.length * 2;
+const r1 = h1("abc");
+r1.first;
+
+const h0 = (x) => x;
+const h1 = (x) => h2("s");
+function h2(x) { return x.slice(1); }
+const r0 = h1([1, 2]);
+r0.first;
+
+function h0(x) { return x + "!"; }
+function h1(x) { return h2(x).first; }
+function h2(x) { return x; }
+const r0 = h2("s");
+r0.first;
+
+const h0 = (x) => x.toUpperCase();
+const h1 = (x) => x;
+const r0 = h1("abc");
+r0.first;
+const r1 = h0("abc");
+r1 * 2;
+
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h0 = (x) => x * 2;
+const r0 = h1([1, 2]);
+r0.first;
+const r1 = h1("s");
+r1 * 2;
+
+function h3(x) { return x + "!"; }
+function h0(x) { return x.length; }
+function h1(x) { return h2(x).first; }
+function h2(x) { return x * 2; }
+const r0 = h0("abc");
+r0;
+const r1 = h3("abc");
+r1 + "!";
+
+function h1(x) { return h2(x.toUpperCase()); }
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+function h0(x) { return h2(1); }
+const h3 = (x) => x.length > 1 ? h3(x.slice(1)) : x;
+const r0 = h1("s");
+r0.first;
+
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+function h1(x) { return x; }
+function h3(x) { return x * 2; }
+const r0 = h0("s");
+r0.first;
+
+function h1(x) { return x + "!"; }
+const h2 = (x) => x.slice(1);
+const h0 = (x) => h1(x).first;
+const r0 = h2(true);
+r0.first;
+
+function h0(x) { return x * 2; }
+function h1(x) { return x + "!"; }
+const r0 = h0(1);
+r0.first;
+
+const h0 = (x) => x * 2;
+const h1 = (x) => x + "!";
+const r0 = h0(1);
+r0.first;
+
+function h1(x) { return h2(x.indexOf("s")); }
+const h2 = (x) => x.length > 1 ? h2(x.slice(1)) : x;
+const h0 = (x) => h2([1, 2]);
+const r0 = h2("abc");
+r0.first;
+
+function h0(x) { return x * 2; }
+const h1 = (x) => x.first;
+const r0 = h1("abc");
+r0.first;
+
+function h1(x) { return x * 2; }
+function h0(x) { return h1(x).first; }
+const r0 = h1([1, 2]);
+r0.slice(1);
+const r1 = h0(1);
+r1.first;
+
+const h1 = (x) => x * 2;
+const h0 = (x) => h1(x).first;
+const r0 = h1([1, 2]);
+r0.slice(1);
+const r1 = h0(1);
+r1.first;
+
+const h2 = (x) => x * 2;
+function h0(x) { return h2(true); }
+const h1 = (x) => x.charCodeAt(0);
+const r0 = h2([1, 2]);
+r0.toUpperCase();
+const r1 = h2([1, 2]);
+r1.first;
+
+function h1(x) { return x.length; }
+function h0(x) { return h1(x).first; }
+const r0 = h0(true);
+r0 * 2;
+const r1 = h0(true);
+r1.slice(1);
+
+const h1 = (x) => x.length;
+const h0 = (x) => h1(x).first;
+const r0 = h0(true);
+r0 * 2;
+const r1 = h0(true);
+r1.slice(1);
+
+function h0(x) { return x.slice(0, 1); }
+function h2(x) { return x * 2; }
+const h1 = (x) => x;
+const r0 = h2("abc");
+r0.length * 2;
+const r1 = h1(1);
+r1.first;
+
+function h1(x) { return x.length; }
+const h0 = (x) => h1(x).first;
+const r0 = h0(true);
+r0 * 2;
+const r1 = h0(true);
+r1.slice(1);
+
+function h2(x) { return x.slice(0, 1); }
+function h0(x) { return h1(x).first; }
+function h1(x) { return x; }
+const r0 = h0([1, 2]);
+r0.slice(1);
+
+function h2(x) { return h3(x.length); }
+function h0(x) { return x * 2; }
+function h3(x) { return x.first; }
+function h1(x) { return h2(x); }
+const r0 = h3(1);
+r0.toUpperCase();
+const r1 = h1([1, 2]);
+r1.slice(1);
+
+const h2 = (x) => h3(x.length);
+const h0 = (x) => x * 2;
+function h3(x) { return x.first; }
+const h1 = (x) => h2(x);
+const r0 = h3(1);
+r0.toUpperCase();
+const r1 = h1([1, 2]);
+r1.slice(1);
+
+function h1(x) { return x; }
+function h0(x) { return h2(1); }
+function h3(x) { return x.slice(1); }
+function h2(x) { return x + "!"; }
+const r0 = h2("s");
+r0.first;
+const r1 = h2([1, 2]);
+r1 * 2;
+
+function h1(x) { return x; }
+function h0(x) { return h2(1); }
+const h3 = (x) => x.slice(1);
+const h2 = (x) => x + "!";
+const r0 = h2("s");
+r0.first;
+const r1 = h2([1, 2]);
+r1 * 2;
+
+function h1(x) { return x * 2; }
+function h0(x) { return h1(x).first; }
+const r0 = h0("s");
+r0 * 2;
+const r1 = h0(true);
+r1.toUpperCase();
+
+const h1 = (x) => x * 2;
+const h0 = (x) => h1(x).first;
+const r0 = h0("s");
+r0 * 2;
+const r1 = h0(true);
+r1.toUpperCase();
+
+const h1 = (x) => x * 2;
+function h0(x) { return h1(x).first; }
+const r0 = h0("s");
+r0 * 2;
+const r1 = h0(true);
+r1.toUpperCase();
+
+function h0(x) { return h3(x.slice(1)); }
+function h2(x) { return x.length > 1 ? h2(x.slice(1)) : x; }
+function h1(x) { return h2(x).first; }
+function h3(x) { return x + "!"; }
+const r0 = h1("s");
+r0 * 2;
+
+function h2(x) { return x.slice(1); }
+function h1(x) { return h2(x).first; }
+function h0(x) { return x; }
+const r0 = h0("abc");
+r0.first;
+
+const h2 = (x) => x.slice(1);
+const h1 = (x) => h2(x).first;
+const h0 = (x) => x;
+const r0 = h0("abc");
+r0.first;
+
+const h2 = (x) => x.slice(1);
+function h1(x) { return h2(x).first; }
+const h0 = (x) => x;
+const r0 = h0("abc");
+r0.first;
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h1(x) { return x * 2; }
+const r0 = h1(true);
+r0.first;
+const r1 = h0("abc");
+r1;
+
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const h1 = (x) => x * 2;
+const r0 = h1(true);
+r0.first;
+const r1 = h0("abc");
+r1;
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+function h2(x) { return h3(x).first; }
+function h3(x) { return x + "!"; }
+const r0 = h2("s");
+r0.first;
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h2 = (x) => h3(x).first;
+function h3(x) { return x + "!"; }
+const r0 = h2("s");
+r0.first;
+
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+function h0(x) { return h1("s"); }
+const r0 = h1("s");
+r0 * 2;
+const r1 = h1("abc");
+r1.first;
+
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h0 = (x) => h1("s");
+const r0 = h1("s");
+r0 * 2;
+const r1 = h1("abc");
+r1.first;
+
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const h0 = (x) => h1("s");
+const r0 = h1("s");
+r0 * 2;
+const r1 = h1("abc");
+r1.first;
+
+function h1(x) { return x + "!"; }
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h2(x) { return x + "!"; }
+const r0 = h0([1, 2]);
+r0.first;
+const r1 = h2(true);
+r1;
+
+const h1 = (x) => x + "!";
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const h2 = (x) => x + "!";
+const r0 = h0([1, 2]);
+r0.first;
+const r1 = h2(true);
+r1;
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h3(x) { return x + "!"; }
+function h2(x) { return h3(x).first; }
+function h1(x) { return h2("s"); }
+const r0 = h0([1, 2]);
+r0.first;
+
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const h3 = (x) => x + "!";
+const h2 = (x) => h3(x).first;
+const h1 = (x) => h2("s");
+const r0 = h0([1, 2]);
+r0.first;
+
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h3(x) { return x + "!"; }
+function h2(x) { return h3(x).first; }
+const h1 = (x) => h2("s");
+const r0 = h0([1, 2]);
+r0.first;
+
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+function h0(x) { return h1(x).first; }
+const r0 = h0(1);
+r0;
+const r1 = h1("abc");
+r1.length * 2;
+
+const h1 = (x) => x.length > 1 ? h1(x.slice(1)) : x;
+const h0 = (x) => h1(x).first;
+const r0 = h0(1);
+r0;
+const r1 = h1("abc");
+r1.length * 2;
+
+function h1(x) { return x.length > 1 ? h1(x.slice(1)) : x; }
+const h0 = (x) => h1(x).first;
+const r0 = h0(1);
+r0;
+const r1 = h1("abc");
+r1.length * 2;
+
+function h3(x) { return x.charCodeAt(0); }
+function h0(x) { return h1(x); }
+function h2(x) { return h3(x).first; }
+function h1(x) { return x; }
+const r0 = h1(1);
+r0.length * 2;
+const r1 = h0(1);
+r1.first;
+
+const h3 = (x) => x.charCodeAt(0);
+const h0 = (x) => h1(x);
+function h2(x) { return h3(x).first; }
+function h1(x) { return x; }
+const r0 = h1(1);
+r0.length * 2;
+const r1 = h0(1);
+r1.first;
+
+function h1(x) { return x * 2; }
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const r0 = h1("s");
+r0.first;
+const r1 = h1(1);
+r1.slice(1);
+
+const h1 = (x) => x * 2;
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const r0 = h1("s");
+r0.first;
+const r1 = h1(1);
+r1.slice(1);
+
+function h1(x) { return x * 2; }
+const h0 = (x) => x.length > 1 ? h0(x.slice(1)) : x;
+const r0 = h1("s");
+r0.first;
+const r1 = h1(1);
+r1.slice(1);
+
+function h0(x) { return h2(true); }
+function h2(x) { return h3(x.slice(0, 1)); }
+function h3(x) { return x.length > 1 ? h3(x.slice(1)) : x; }
+function h1(x) { return x.toUpperCase(); }
+const r0 = h3([1, 2]);
+r0.first;
+const r1 = h2(1);
+r1.length * 2;
+
+function h0(x) { return h2(true); }
+function h2(x) { return h3(x.slice(0, 1)); }
+const h3 = (x) => x.length > 1 ? h3(x.slice(1)) : x;
+function h1(x) { return x.toUpperCase(); }
+const r0 = h3([1, 2]);
+r0.first;
+const r1 = h2(1);
+r1.length * 2;
+
+function h1(x) { return h2(x).first; }
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+function h2(x) { return x; }
+const r0 = h0("s");
+r0.toUpperCase();
+const r1 = h2([1, 2]);
+r1 + "!";
+
+function h1(x) { return h2(x).first; }
+function h0(x) { return x.length > 1 ? h0(x.slice(1)) : x; }
+const h2 = (x) => x;
+const r0 = h0("s");
+r0.toUpperCase();
+const r1 = h2([1, 2]);
+r1 + "!";
+
+export const o = { m(y) { const r = y.k; const s = y.k.toUpperCase(); return r; } };
+
+export const o = { m(y) { const s = y.k.toUpperCase(); const r = y.k; return r; } };
+
