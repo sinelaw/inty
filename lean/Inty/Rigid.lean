@@ -1108,5 +1108,23 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
   | caseTag _ hc _ _ ih₁ ih₂ ih₃ =>
     exact .caseTag ih₁ (by simpa [Pred.rsub, Cls.rsub] using hc.rsubS hS)
       (by simpa [Scheme.mono_rsub] using ih₂) (by simpa [Scheme.mono_rsub] using ih₃)
+  | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    refine .letrec (ss.map (Scheme.rsub ρ)) a (P.map (PPred.rsub ρ)) F (by simpa using hl)
+      (fun s hs' => ?_) hf (fun m hm p hp => ?_) (hw.imp_left fun h => ⟨h.1, by simp [h.2]⟩)
+      (hsimp.imp id fun h s hs' => ?_) (by simpa using ih₂)
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      obtain ⟨h₁, h₂⟩ := hs s₀ hs₀
+      exact ⟨h₁, by simp [Scheme.rsub, h₂]⟩
+    · rw [List.zip_map_right] at hp
+      obtain ⟨⟨f, s₀⟩, hq, rfl⟩ := List.mem_map.mp hp
+      have := ih₁ m hm (f, s₀) hq
+      simp only [List.map_append, List.map_map, Function.comp_def, Scheme.mono_rsub] at this
+      have hP : ∀ p : PPred, (p.rsub ρ).inst (varBlock m a) = (p.inst (varBlock m a)).rsub ρ :=
+        fun p => by have := PPred.inst_rsub ρ (varBlock m a) p; rwa [varBlock_rsub] at this
+      simp only [List.map_map, Function.comp_def, Scheme.open_rsub, hP, Prod.map_fst, Prod.map_snd,
+        id]
+      exact this
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      exact (h s₀ hs₀).rsub ρ
 
 end Inty

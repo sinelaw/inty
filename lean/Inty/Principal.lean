@@ -60,6 +60,12 @@ theorem HasTypeS.cutC {S : Sys} {L : List String} {D : List Pred} {Γ : Ctx} {R 
     rcases List.mem_append.mp hd with hd | hd
     · exact (hD d hd).weakenS (fun c hc => List.mem_append_left _ hc)
     · exact .of_mem (List.mem_append_right _ hd)
+  | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    intro C hD
+    refine .letrec ss a P F hl hs hf (fun m hm p hp => ih₁ m hm p hp (fun d hd => ?_)) hw hsimp (ih₂ hD)
+    rcases List.mem_append.mp hd with hd | hd
+    · exact (hD d hd).weakenS (fun c hc => List.mem_append_left _ hc)
+    · exact .of_mem (List.mem_append_right _ hd)
   | letPoly a K h0 hp hf hr _ hv hw _ ih₁ ih₂ =>
     intro C hD
     exact .letPoly a K h0 hp hf hr (fun k hk => ih₁ k hk hD) hv hw (ih₂ hD)

@@ -70,6 +70,8 @@ theorem HasTypeS.mono {S₁ S₂ : Sys} (hle : S₁.Le S₂) {L : List String} {
   | funcCheck hT hT₀ hlen _ ih => exact .funcCheck hT (hle.closed hT₀) hlen ih
   | app _ hlen _ ihf iha => exact .app ihf hlen iha
   | let_ s F _ hv hs ha _ ih₁ ih₂ => exact .let_ s F ih₁ hv (hs.imp hle.anyScheme id) ha ih₂
+  | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    exact .letrec ss a P F hl hs hf ih₁ hw (hsimp.imp hle.anyScheme id) ih₂
   | letPoly a K h0 hp hf hr _ hv hw _ ih₁ ih₂ => exact .letPoly a K h0 hp hf hr ih₁ hv hw ih₂
   | assign hi ha hp _ ih => exact .assign hi ha hp ih
   | assignCheck hs hi ha hp hT hc _ ih =>

@@ -91,6 +91,31 @@ cheapest first.
      uninitialised.
    - Its soundness case, its inference case proved sound and complete,
      pinned statements, the differential generator and the corpus.
+   - Done, part 1: the rule and its soundness. `Expr.letrec fs e`: the
+     functions `fs` (each a `func`), then `e`, with `var j` the group's
+     function `j` in each and in `e`. `run` makes the closures at once,
+     each over all of their cells (`recEnv`, `recClosure`), so the heap
+     never holds a cell that isn't a value. `HasTypeS.letrec` types the
+     functions where the group is monomorphic (its schemes `ss` opened at
+     fresh variables, cofinitely) and `e` where it has `ss`; the schemes
+     quantify the same variables under the same constraints, and a group
+     that generalises anything is never assigned to. Soundness: a
+     function's closure has its scheme at each instance
+     (`letrec_closure_sound`): the instance's typing, substituted from the
+     opened one, is moved to the context where the group is generalised
+     (`HasTypeS.weaken`, now for any system, since soundness is proved in
+     the wide one), which is the context the group's cells have in the
+     world, and `closure_sound` does the rest. The rule's cases in
+     substitution, rigid substitution, label weakening, weakening, the
+     cut, the wide translation and `noClock` are proved. Inference doesn't
+     take a group yet (`infer` gives `none`), and completeness is stated
+     for programs without one (`Expr.monoAnn`, `Expr.PolyOK`); model_wire
+     still writes a group as a function returning a record of its members.
+   - Next: inference (each function at a fresh variable, unified with what
+     its literal infers, then the group generalised as one), its soundness
+     and completeness; then model_wire writes adjacent function
+     declarations as a `letrec`, and the wire format and the generator
+     take it.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

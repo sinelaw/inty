@@ -928,6 +928,7 @@ theorem infer_pushes {T : Ty} (hT : T.ftv = []) : ∀ {e : Expr} {Γ : Ctx} {R :
         · cases h
       · cases h
     · cases h
+  | letrec fs e _ _ _ => intro _ _ _ _ _ h _; simp [infer] at h
   | _ => intro _ _ _ _ _ _ hp; simp [Expr.pushes] at hp
 
 /-- Inferring `e` against `ex`, as its caller sees it (`checkEx`): the
@@ -1731,6 +1732,9 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
       simp only [InferSound.check_ty h₂ hex T rfl, InferSound.check_ty h₃ hex T rfl,
         Ty.closed_subst hT] at he₂ he₃ ⊢
       exact .unwrap hc hs he₂ he₃
+  | letrec fs e _ _ _ =>
+    intro Γ R rm ex n o h
+    simp [infer] at h
   | caseTag e₁ l t e₂ e₃ ih₁ ih₂ ih₃ =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_pushes (fun _ => rfl)]

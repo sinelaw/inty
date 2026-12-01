@@ -1442,6 +1442,8 @@ def Expr.monoAnn : Expr → Bool
   | .binop _ e₁ e₂ | .seq e₁ e₂ | .while_ e₁ e₂ | .tryFinally e₁ e₂ | .spread e₁ e₂
   | .index e₁ e₂ | .tryCatch e₁ e₂ | .set e₁ _ e₂ => e₁.monoAnn && e₂.monoAnn
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.monoAnnList es
+  -- Inference doesn't take a recursive group yet.
+  | .letrec _ _ => false
 /-- `monoAnn`, for a list of expressions. -/
 def Expr.monoAnnList : List Expr → Bool
   | [] => true
@@ -1490,6 +1492,8 @@ def Expr.PolyOK (L : List String) : Expr → Prop
   | .binop _ e₁ e₂ | .seq e₁ e₂ | .while_ e₁ e₂ | .tryFinally e₁ e₂ | .spread e₁ e₂
   | .index e₁ e₂ | .tryCatch e₁ e₂ | .set e₁ _ e₂ => e₁.PolyOK L ∧ e₂.PolyOK L
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.PolyOKList L es
+  -- Inference doesn't take a recursive group yet.
+  | .letrec _ _ => False
 /-- `PolyOK`, for a list of expressions. -/
 def Expr.PolyOKList (L : List String) : List Expr → Prop
   | [] => True
@@ -2946,6 +2950,7 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
   cases h with
   | cond hc hx ht he => exact .cond hc hx ht he
   | let_ s F h₁ hv hs ha h₂ => exact .let_ s F h₁ hv hs ha h₂
+  | letrec ss a P F hl hs hf h₁ hw hsimp h₂ => exact .letrec ss a P F hl hs hf h₁ hw hsimp h₂
   | letPoly a K h0 hp' hf hr h₁ hv hw h₂ => exact .letPoly a K h0 hp' hf hr h₁ hv hw h₂
   | ret h => exact .ret h
   | seq h₁ h₂ => exact .seq h₁ h₂
@@ -2967,6 +2972,7 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
     cases ht with
     | cond hc hx ht he' => exact .cond hc hx (.inj ht hT hi') (.inj he' hT hi')
     | let_ s F h₁ hv hs ha h₂ => exact .let_ s F h₁ hv hs ha (.inj h₂ hT hi')
+    | letrec ss a P F hl hs hf h₁ hw hsimp h₂ => exact .letrec ss a P F hl hs hf h₁ hw hsimp (.inj h₂ hT hi')
     | letPoly a K h0 hp' hf hr h₁ hv hw h₂ => exact .letPoly a K h0 hp' hf hr h₁ hv hw (.inj h₂ hT hi')
     | ret h => exact .ret h
     | seq h₁ h₂ => exact .seq h₁ (.inj h₂ hT hi')
@@ -3074,6 +3080,7 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
     cases ht with
     | cond hc hx ht he' => exact .cond hc hx (.drop ht) (.drop he')
     | let_ s F h₁ hv hs ha h₂ => exact .let_ s F h₁ hv hs ha (.drop h₂)
+    | letrec ss a P F hl hs hf h₁ hw hsimp h₂ => exact .letrec ss a P F hl hs hf h₁ hw hsimp (.drop h₂)
     | letPoly a K h0 hp' hf hr h₁ hv hw h₂ => exact .letPoly a K h0 hp' hf hr h₁ hv hw (.drop h₂)
     | ret h => exact .ret h
     | seq h₁ h₂ => exact .seq h₁ (.drop h₂)
@@ -4676,6 +4683,7 @@ theorem infer_complete_polyOK (L : List String) : ∀ e, e.PolyOK L → InferCom
   | func k body ih => exact infer_complete_func L k body ih
   | app f args ihf iha => exact infer_complete_app L f args ihf iha
   | let_ mb ann e₁ e₂ ih₁ ih₂ => exact infer_complete_let_ L mb ann e₁ e₂ ih₁ ih₂
+  | letrec fs e _ _ _ => exact fun h => h.elim
   | assign i e ih => exact infer_complete_assign L i e ih
   | cond c t e ihc iht ihe => exact infer_complete_cond L c t e ihc iht ihe
   | unwrap e₁ e₂ e₃ ih₁ ih₂ ih₃ => exact infer_complete_unwrap L e₁ e₂ e₃ ih₁ ih₂ ih₃

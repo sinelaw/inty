@@ -465,13 +465,14 @@ def objTarget (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
   | _ => objTargetOf T ls es
 
 /-- Whether checking `e` against `T` pushes `T` into it: into the branches
-of `?:` and `unwrap`, a sequence's last statement, a `let`'s body, a `try`, a function
+of `?:` and `unwrap`, a sequence's last statement, a `let`'s body or a
+recursive group's, a `try`, a function
 literal's body against a function type, an array literal's elements against
 an array type; `return`, `break` and `continue` have any type. Any other
 expression is synthesised, and its type injected into `T`. -/
 def Expr.pushes (T : Ty) : Expr → Bool
   | .cond .. | .seq .. | .let_ .. | .tryCatch .. | .tryFinally .. | .ret _ | .break_
-  | .continue_ | .unwrap .. | .caseTag .. => true
+  | .continue_ | .unwrap .. | .caseTag .. | .letrec .. => true
   | .lit (.string s) => decide (T.whnf = .strLit s)
   | .lit (.boolean b) => decide (T.whnf = .boolLit b)
   | .obj ls es ks =>
@@ -1040,6 +1041,8 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
   -- (a fresh variable), `e₃` as the case of the tag (another), which
   -- `Case_{l,t}` relates to `e₁`'s type; an expected type is pushed into
   -- both branches.
+  -- A recursive group isn't inferred yet.
+  | _, _, _, _, .letrec _ _, _ => none
   | Γ, R, rm, ex, .caseTag e₁ d t e₂ e₃, n =>
     match infer Γ R rm none e₁ n with
     | none => none
@@ -1161,6 +1164,7 @@ def Expr.labels : Expr → List String
   | .unwrap a b c => a.labels ++ b.labels ++ c.labels
   | .caseTag a (.field l) _ b c => l :: (a.labels ++ b.labels ++ c.labels)
   | .caseTag a .typeOf _ b c => a.labels ++ b.labels ++ c.labels
+  | .letrec fs e => Expr.labelsList fs ++ e.labels
 /-- `labels`, for a list of expressions. -/
 def Expr.labelsList : List Expr → List String
   | [] => []

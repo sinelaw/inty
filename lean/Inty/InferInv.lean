@@ -1007,6 +1007,9 @@ theorem inferMembers_inv : ∀ (es : List Expr) (ks : List ClassKind), (∀ a �
 theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
   intro e
   induction e using Expr.ind with
+  | letrec fs e _ _ _ =>
+    intro Γ R rm ex n o hRo hex _ _ h
+    simp [infer] at h
   | lit l =>
     intro Γ R rm ex n o hRo hex _ _ h
     simp only [infer, Option.some.injEq] at h; subst h

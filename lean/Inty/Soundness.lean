@@ -1,5 +1,6 @@
 import Inty.Rigid
 import Inty.Clock
+import Inty.Weaken
 
 /-!
 # Type soundness
@@ -2652,6 +2653,107 @@ theorem closure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ : Ty} 
       have hGb := G.call (θ := θ) (ρ := ρ) (τs := τs) (G.mono hW' hGW) hH'.1
       exact (ih hb hC hGb hcells).catchReturn (j := i + 1) (by omega) hW₂
 
+/-- A recursive group's function `f`, of the scheme `s`, at an instance
+`τs` of the group's quantified variables: typed in the context where the
+group has its schemes (`ss`), under the instance's constraints. The rule
+types it where the group is monomorphic, opened at fresh variables; the
+instance substitutes for them, and the context is then made more general
+(`HasTypeS.weaken`): a function of a group that generalises anything
+assigns to none of them. -/
+theorem letrec_member_inst {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty}
+    {rm : Mode} {fs : List Expr} {ss : List Scheme} {a : Nat} {P : List PPred} {F : List Nat}
+    (hl : ss.length = fs.length) (hs : ∀ s ∈ ss, s.arity = a ∧ s.preds = P)
+    (hgen : ∀ m, (∀ x ∈ F, x < m) → ∀ p ∈ fs.zip ss,
+      HasTypeS Sys.wide L (C ++ P.map (·.inst (varBlock m a))) (ss.map (fun s => .mono (s.open m)) ++ Γ)
+        R rm .synth p.1 (p.2.open m))
+    (hw : (a = 0 ∧ P = []) ∨ ∀ j, j < fs.length → Expr.writesList j fs = false)
+    {f : Expr} {s : Scheme} (hp : (f, s) ∈ fs.zip ss) (τs : List Ty) (hτ : τs.length = a) :
+    HasTypeS Sys.wide L (C ++ P.map (·.inst τs)) (ss ++ Γ) R rm .synth f (s.inst τs) := by
+  let m := maxPlusOne (F ++ ctxFtv Γ ++ ctxFtv ss ++ C.flatMap Pred.ftv ++ (R.map Ty.ftv).getD [])
+  have hm : ∀ x, x ∈ F ∨ x ∈ ctxFtv Γ ∨ x ∈ ctxFtv ss ∨ x ∈ C.flatMap Pred.ftv ∨
+      x ∈ (R.map Ty.ftv).getD [] → x < m :=
+    fun x hx => lt_maxPlusOne x (by rcases hx with h | h | h | h | h <;> simp [h])
+  have hss : ∀ s' ∈ ss, ∀ x ∈ s'.ftv, x < m := fun s' hs' x hx =>
+    hm x (.inr (.inr (.inl (List.mem_flatMap.mpr ⟨s', hs', hx⟩))))
+  have hfresh : ∀ x, x < m → (Subst.block m τs).find x = none := fun x hx =>
+    Subst.find_none (fun p hp e => by have := Subst.block_keys p hp; omega)
+  have hsmem := (List.of_mem_zip hp).2
+  have hfmem := (List.of_mem_zip hp).1
+  obtain ⟨has, hPs⟩ := hs s hsmem
+  have h := (hgen m (fun x hx => hm x (.inl hx)) (f, s) hp).subst Sys.wide_substable (Subst.block m τs)
+  have hCσ : C.map (·.subst (Subst.block m τs)) = C := by
+    conv => rhs; rw [← List.map_id C]
+    exact List.map_congr_left (fun c hc => Pred.subst_id (fun x hx =>
+      hfresh x (hm x (.inr (.inr (.inr (.inl (List.mem_flatMap.mpr ⟨c, hc, hx⟩))))))))
+  have hRσ : R.map (·.subst (Subst.block m τs)) = R := by
+    cases R with
+    | none => rfl
+    | some τr =>
+      simp only [Option.map_some, Option.some.injEq]
+      exact Ty.subst_id (fun x hx => hfresh x (hm x (.inr (.inr (.inr (.inr (by simpa using hx)))))))
+  have hPσ : (P.map (·.inst (varBlock m a))).map (·.subst (Subst.block m τs)) = P.map (·.inst τs) := by
+    have := Scheme.openPreds_block s (hss s hsmem) (hτ.trans has.symm)
+    simpa only [Scheme.openPreds, Scheme.instPreds, has, hPs] using this
+  have hΓσ : (ss.map (fun s' => Scheme.mono (s'.open m)) ++ Γ).map (Scheme.subst (Subst.block m τs)) =
+      ss.map (fun s' => Scheme.mono (s'.inst τs)) ++ Γ := by
+    rw [List.map_append, ctx_subst_id (fun x hx => hfresh x (hm x (.inr (.inl hx)))), List.map_map]
+    congr 1
+    refine List.map_congr_left (fun s' hs' => ?_)
+    simp only [Function.comp_apply, Scheme.mono_subst]
+    rw [Scheme.open_block s' (hss s' hs') (hτ.trans (hs s' hs').1.symm)]
+  rw [List.map_append, hCσ, hPσ, hΓσ, hRσ, Scheme.open_block s (hss s hsmem) (hτ.trans has.symm)] at h
+  refine h.weaken ⟨by simp, fun i s₁ s₂ h₁ h₂ => ?_⟩ (RetEq.refl R) (fun _ => rfl)
+  by_cases hi : i < ss.length
+  · rw [List.getElem?_append_left (by simpa using hi), List.getElem?_map,
+      List.getElem?_eq_getElem hi] at h₁
+    rw [List.getElem?_append_left hi, List.getElem?_eq_getElem hi] at h₂
+    simp only [Option.map_some, Option.some.injEq] at h₁ h₂
+    subst h₁ h₂
+    have hmem : ss[i] ∈ ss := List.getElem_mem hi
+    obtain ⟨ha', hP'⟩ := hs _ hmem
+    refine ⟨fun τs₀ hl₀ => ⟨τs, hτ.trans ha'.symm, ?_, fun c hc => ?_⟩, ?_⟩
+    · simp [Scheme.mono, Scheme.inst]; exact TyEq.refl _
+    · refine EntailsS.of_mem (List.mem_append_left _ (List.mem_append_right _ ?_))
+      simpa [Scheme.instPreds, hP'] using hc
+    · rcases hw with ⟨rfl, rfl⟩ | hw
+      · exact .inl fun _ => ⟨ha', hP'⟩
+      · exact .inr (Expr.writesList_false' (hw i (by omega)) f hfmem)
+  · rw [List.getElem?_append_right (by simpa using hi)] at h₁
+    rw [List.getElem?_append_right (by omega)] at h₂
+    simp only [List.length_map] at h₁
+    rw [h₁] at h₂; cases h₂
+    exact ⟨GeneralizesS.refl _ _, .inl id⟩
+
+/-- A recursive group's function, as a closure over the group's cells, has
+its scheme, in any world where the group's cells and the enclosing ones
+have their schemes. -/
+theorem letrec_closure_sound {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty}
+    {rm : Mode} {fs : List Expr} {ss : List Scheme} {a : Nat} {P : List PPred} {F : List Nat}
+    (ihb : ∀ n b, Expr.func n b ∈ fs → RunSound L b) (hl : ss.length = fs.length)
+    (hs : ∀ s ∈ ss, s.arity = a ∧ s.preds = P) (hf : ∀ f ∈ fs, ∃ n b, f = .func n b)
+    (hgen : ∀ m, (∀ x ∈ F, x < m) → ∀ p ∈ fs.zip ss,
+      HasTypeS Sys.wide L (C ++ P.map (·.inst (varBlock m a))) (ss.map (fun s => .mono (s.open m)) ++ Γ)
+        R rm .synth p.1 (p.2.open m))
+    (hw : (a = 0 ∧ P = []) ∨ ∀ j, j < fs.length → Expr.writesList j fs = false)
+    (hC : HoldsOrVarW C) {W : World} {env : Env} (hG : G W (ss ++ Γ) env)
+    {f : Expr} {s : Scheme} (hp : (f, s) ∈ fs.zip ss) (j : Nat) :
+    SchemeV j W s (recClosure env f) := by
+  intro τs hτ hpreds
+  obtain ⟨has, hPs⟩ := hs s (List.of_mem_zip hp).2
+  have hfmem := (List.of_mem_zip hp).1
+  obtain ⟨n, b, rfl⟩ := hf f hfmem
+  have ht := letrec_member_inst hl hs hgen hw hp τs (hτ.trans has)
+  have hC' : HoldsOrVarW (C ++ P.map (·.inst τs)) :=
+    hC.append (by simpa [Scheme.instPreds, hPs] using hpreds)
+  obtain ⟨md₀, τ₀, ht, hl⟩ := ht.top
+  rcases hl with ⟨rfl, he, -⟩ | ⟨h, -⟩ | ⟨h, -⟩
+  · cases ht with
+    | func hlen hb =>
+      subst hlen
+      exact V.tyEq _ he (closure_sound (ihb _ b hfmem) hb hC' j W hG)
+  · cases h
+  · cases h
+
 /-- A function expression's value, of its type. -/
 theorem func_value {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {τ : Ty}
     {n : Nat} {b : Expr} {k : Nat} {W : World} {env : Env} {h : Heap}
@@ -3069,6 +3171,39 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       exact Lands.safe ((V_fn.mp (V.mono hc₂ hW₂ hvf)).2 _ (Nat.le_refl _) W₂ (List.prefix_refl _)
         _ .undefined vs hvs.length (fun i hi => hH₂.mono (by omega)) (by simp)
         (fun i hi => hvs.mono (by omega) (List.prefix_refl _)))
+  | letrec fs e _ ihb ih =>
+    intro k C Γ R rm md W env h τ ht hC hG hH
+    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+    refine Safe.lift hC hτ₀ ?_
+    cases ht with
+    | letrec ss a P F hl hs hf hgen hw _ h₂ =>
+      simp only [run]
+      have hw' := hw.imp_right fun h j hj => (h j hj).1
+      have hW : W <+: W ++ ss.map Cell.scheme := List.prefix_append _ _
+      -- The group's cells, after the enclosing ones.
+      have hGW : G (W ++ ss.map Cell.scheme) (ss ++ Γ) (recEnv h fs.length env) := by
+        rw [recEnv, ← hl]
+        refine G.block ss h.length (fun i hi => ?_) (G.mono hW hG)
+        rw [hH.1, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_map,
+          List.getElem?_eq_getElem hi]
+        rfl
+      -- Each holds its function's closure, of the function's scheme.
+      have hcells : HeapOK k (W ++ ss.map Cell.scheme)
+          (h ++ fs.map (recClosure (recEnv h fs.length env))) := by
+        refine hH.alloc (by simp [hl]) (fun i c v hc hv => ?_)
+        simp only [List.getElem?_map] at hc hv
+        cases hsi : ss[i]? with
+        | none => simp [hsi] at hc
+        | some s =>
+          cases hfi : fs[i]? with
+          | none => simp [hfi] at hv
+          | some f =>
+            simp only [hsi, hfi, Option.map_some, Option.some.injEq] at hc hv
+            subst hc hv
+            have hp : (f, s) ∈ fs.zip ss :=
+              List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hfi, hsi⟩)
+            exact letrec_closure_sound ihb hl hs hf hgen hw' hC hGW hp k
+      exact (ih h₂ hC hGW hcells).weaken (Nat.le_refl k) hW
   | let_ mb ann e₁ e₂ ih₁ ih₂ =>
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top

@@ -671,6 +671,17 @@ def bindFields (p : RanFields) (k : List (String × MemberKind × Value) → Nat
 `this`, stored after the heap `h`, then the closure's. -/
 def callEnv (h : Heap) (n : Nat) (cenv : Env) : Env := List.range' h.length (n + 2) ++ cenv
 
+/-- A recursive group's function, as a closure over `env` (the group's
+cells, then the enclosing ones). Only a function expression is one; the
+typing rule says each is. -/
+def recClosure (env : Env) : Expr → Value
+  | .func n body => .closure env n body
+  | _ => .undefined
+
+/-- The environment of a recursive group of `k` functions made on the heap
+`h`: their cells, the first function's first, then `env`. -/
+def recEnv (h : Heap) (k : Nat) (env : Env) : Env := List.range' h.length k ++ env
+
 mutual
 /-- Run with `clock` calls to spare, in `env`, on the heap `heap`: the
 outcome, the calls still to spare, and the heap after. A clock coming back
@@ -747,6 +758,9 @@ def run (clock : Nat) (env : Env) (heap : Heap) (e : Expr) : Ran :=
   -- The tag is read as `x.l` is (a getter runs), and the value goes in a
   -- new cell, which either branch sees: `x.l === "t"` or `x.l === true`,
   -- strict equality, so a value of another kind is no tag.
+  -- The group's closures, each over all of their cells, are made at once.
+  | .letrec fs e =>
+    run clock (recEnv heap fs.length env) (heap ++ fs.map (recClosure (recEnv heap fs.length env))) e
   | .caseTag e₁ d t e₂ e₃ =>
     bindC (run clock env heap e₁) fun v c₁ h₁ =>
     bindC (match d with

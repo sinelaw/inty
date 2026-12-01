@@ -469,6 +469,24 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | caseTag : HasTypeS S L C Γ R rm .synth e₁ τ₁ → EntailsS S C ⟨.caseTag d t, [τ₁, σ, ρ]⟩ →
       HasTypeS S L C (.mono ρ :: Γ) R rm md e₂ τ → HasTypeS S L C (.mono σ :: Γ) R rm md e₃ τ →
       HasTypeS S L C Γ R rm md (.caseTag e₁ d t e₂ e₃) τ
+  /-- A recursive group of functions `fs`, then `e`, as Hindley–Milner's
+  `letrec`: the functions are typed together, each seeing all of them
+  monomorphically (`ss` opened at fresh type variables, cofinitely, as
+  `let_` does), and `e` sees them generalised, at the schemes `ss`. The
+  group is generalised as one: its schemes quantify the same `a` variables
+  under the same constraints `P`, which each function's typing assumes.
+  A group that generalises anything is never assigned to, in its functions
+  or in `e`. -/
+  | letrec (ss : List Scheme) (a : Nat) (P : List PPred) (F : List Nat) :
+      ss.length = fs.length → (∀ s ∈ ss, s.arity = a ∧ s.preds = P) →
+      (∀ f ∈ fs, ∃ n b, f = .func n b) →
+      (∀ m, (∀ x ∈ F, x < m) → ∀ p ∈ fs.zip ss,
+        HasTypeS S L (C ++ P.map (·.inst (varBlock m a))) (ss.map (fun s => .mono (s.open m)) ++ Γ)
+          R rm .synth p.1 (p.2.open m)) →
+      (a = 0 ∧ P = []) ∨ (∀ j, j < fs.length → Expr.writesList j fs = false ∧ e.writes j = false) →
+      S.anyScheme = true ∨ (∀ s ∈ ss, s.Simple) →
+      HasTypeS S L C (ss ++ Γ) R rm md e τ →
+      HasTypeS S L C Γ R rm md (.letrec fs e) τ
   /-- A type may be replaced by an equal one (`TyEq`): a recursive type by
   its unfolding, or the other way round. -/
   | conv : HasTypeS S L C Γ R rm .synth e τ → TyEq τ τ' → HasTypeS S L C Γ R rm .synth e τ'
@@ -601,6 +619,16 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | caseTag : HasTypeS S L C Γ R rm .synth e₁ τ₁ → EntailsS S C ⟨.caseTag d t, [τ₁, σ, ρ]⟩ →
       HasTypeS S L C (.mono ρ :: Γ) R rm md e₂ τ → HasTypeS S L C (.mono σ :: Γ) R rm md e₃ τ →
       HasTypeTopS S L C Γ R rm md (.caseTag e₁ d t e₂ e₃) τ
+  | letrec (ss : List Scheme) (a : Nat) (P : List PPred) (F : List Nat) :
+      ss.length = fs.length → (∀ s ∈ ss, s.arity = a ∧ s.preds = P) →
+      (∀ f ∈ fs, ∃ n b, f = .func n b) →
+      (∀ m, (∀ x ∈ F, x < m) → ∀ p ∈ fs.zip ss,
+        HasTypeS S L (C ++ P.map (·.inst (varBlock m a))) (ss.map (fun s => .mono (s.open m)) ++ Γ)
+          R rm .synth p.1 (p.2.open m)) →
+      (a = 0 ∧ P = []) ∨ (∀ j, j < fs.length → Expr.writesList j fs = false ∧ e.writes j = false) →
+      S.anyScheme = true ∨ (∀ s ∈ ss, s.Simple) →
+      HasTypeS S L C (ss ++ Γ) R rm md e τ →
+      HasTypeTopS S L C Γ R rm md (.letrec fs e) τ
 
 /-- The narrow system's typing judgement, the one inference implements. -/
 abbrev HasType := HasTypeS Sys.narrow
@@ -672,6 +700,7 @@ theorem HasTypeS.top {S : Sys} (h : HasTypeS S L C Γ R rm md e τ) :
   | litBool hw => exact ⟨_, _, .litBool hw, .refl⟩
   | objCheck hc hn hk hl hL hd he hf => exact ⟨_, _, .objCheck hc hn hk hl hL hd he hf, .refl⟩
   | caseTag h₁ hc h₂ h₃ => exact ⟨_, _, .caseTag h₁ hc h₂ h₃, .refl⟩
+  | letrec ss a P F hl hs hf h₁ hw hsimp h₂ => exact ⟨_, _, .letrec ss a P F hl hs hf h₁ hw hsimp h₂, .refl⟩
   | tryCatch hb hh => exact ⟨_, _, .tryCatch hb hh, .refl⟩
   | tryFinally hb hf => exact ⟨_, _, .tryFinally hb hf, .refl⟩
   | obj hes hks hτs hss hL hargs hm => exact ⟨_, _, .obj hes hks hτs hss hL hargs hm, .refl⟩

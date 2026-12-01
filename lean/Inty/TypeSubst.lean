@@ -188,6 +188,25 @@ theorem ObjCase.subst (σ : Subst) {ls : List String} {es : List Expr} {T P : Ty
     exact .maybeVariant (Ty.whnf_subst_of_app hw σ) (Ty.whnf_subst_of_app hσ σ) hl hi
       (by simp [hP]) (Ty.tagOf_subst ht σ)
 
+/-- A recursive group's opened constraints, substituted. -/
+theorem letrec_preds_subst {σ : Subst} {m : Nat} (hσ : ∀ p ∈ σ, p.1 < m) (C : List Pred)
+    (P : List PPred) (a : Nat) :
+    (C ++ P.map (·.inst (varBlock m a))).map (·.subst σ) =
+      C.map (·.subst σ) ++ (P.map (PPred.subst σ)).map (·.inst (varBlock m a)) := by
+  simp only [List.map_append, List.map_map]
+  congr 1
+  exact List.map_congr_left (fun p _ => PPred.open_subst _ p hσ)
+
+/-- A recursive group's context inside its functions, substituted. -/
+theorem letrec_ctx_subst {σ : Subst} {m : Nat} (hσ : ∀ p ∈ σ, p.1 < m) (ss : List Scheme)
+    (Γ : Ctx) :
+    (ss.map (fun s => Scheme.mono (s.open m)) ++ Γ).map (Scheme.subst σ) =
+      (ss.map (Scheme.subst σ)).map (fun s => Scheme.mono (s.open m)) ++ Γ.map (Scheme.subst σ) := by
+  simp only [List.map_append, List.map_map]
+  congr 1
+  exact List.map_congr_left (fun s _ => by
+    simp only [Function.comp_apply, Scheme.mono_subst, Scheme.open_subst _ hσ])
+
 theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S L C Γ R rm md e τ) :
     HasTypeS S L (C.map (·.subst σ)) (Γ.map (Scheme.subst σ)) (R.map (·.subst σ)) rm md e
       (τ.subst σ) := by
@@ -332,6 +351,22 @@ theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S
   | caseTag _ hc _ _ ih₁ ih₂ ih₃ =>
     exact .caseTag ih₁ (by simpa [Pred.subst] using hc.substS hS σ) (by simpa using ih₂)
       (by simpa using ih₃)
+  | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    refine .letrec (ss.map (Scheme.subst σ)) a (P.map (PPred.subst σ)) (F ++ σ.map Prod.fst)
+      (by simpa using hl) (fun s hs' => ?_) hf (fun m hm p hp => ?_)
+      (hw.imp_left fun h => ⟨h.1, by simp [h.2]⟩)
+      (hsimp.imp id (fun h s hs' => ?_)) (by simpa using ih₂)
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      obtain ⟨h₁, h₂⟩ := hs s₀ hs₀
+      exact ⟨h₁, by simp [Scheme.subst, h₂]⟩
+    · have hσ : ∀ p ∈ σ, p.1 < m := fun p hp => hm p.1 (by simp; exact .inr ⟨_, hp⟩)
+      rw [List.zip_map_right] at hp
+      obtain ⟨⟨f, s₀⟩, hq, rfl⟩ := List.mem_map.mp hp
+      have := ih₁ m (fun x hx => hm x (by simp [hx])) (f, s₀) hq
+      rw [letrec_preds_subst hσ, letrec_ctx_subst hσ, Scheme.open_subst s₀ hσ] at this
+      exact this
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      exact (h s₀ hs₀).subst σ
 
 /-- The narrow system survives substitution. -/
 theorem Sys.narrow_substable : Sys.narrow.Substable where

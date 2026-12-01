@@ -511,4 +511,19 @@ def nullableNum (e body : Expr) : Expr := .let_ false (some (.mono (.nullable .n
 -- parameter's type.
 #guard (inferProgram (.func 1 (.unwrap (.var 0) (num 0) (.var 0)))).isSome
 
+/-- A recursive group: `function isEven(n) { return n === 0 ? true :
+isOdd(n - 1); } function isOdd(n) { return n === 0 ? false : isEven(n - 1);
+} isEven(4)`. In each body, `var 0` is `n`, `var 1` the function itself,
+`var 2` `this`, then `var 3` and `var 4` the group's two functions. -/
+def evenOdd : Expr :=
+  .letrec
+    [.func 1 (.cond (.binop (.strictEq false) (.var 0) (num 0)) (.lit (.boolean true))
+      (.app (.var 4) [.binop .minus (.var 0) (num 1)])),
+     .func 1 (.cond (.binop (.strictEq false) (.var 0) (num 0)) (.lit (.boolean false))
+      (.app (.var 3) [.binop .minus (.var 0) (num 1)]))]
+    (.app (.var 0) [num 4])
+
+#guard match eval 20 [] [] evenOdd with | .ok (.boolean b) => b | _ => false
+#guard match eval 3 [] [] evenOdd with | .timeout => true | _ => false
+
 end Inty.Examples

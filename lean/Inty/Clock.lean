@@ -114,6 +114,7 @@ theorem run_clock_le (clock : Nat) (env : Env) (heap : Heap) (e : Expr) :
     split
     · exact Nat.le_trans (run_clock_le _ _ _ e₃) lt_min_le
     · exact Nat.le_trans (run_clock_le _ _ _ e₂) lt_min_le
+  | .letrec fs e => by rw [run]; exact run_clock_le _ _ _ e
   | .caseTag e₁ .typeOf t e₂ e₃ => by
     rw [run]
     refine bindC_le (run_clock_le clock env heap e₁) fun v _ => ?_
@@ -509,6 +510,7 @@ theorem run_mono (clock : Nat) (env : Env) (heap : Heap) (e : Expr) (k : Nat)
     split at h
     · rename_i hv; simp only [hv, ite_true]; exact run_mono _ _ _ e₂ k h
     · rename_i hv; simp only [hv]; exact run_mono _ _ _ e₃ k h
+  | .letrec fs e => by simp only [run] at hne ⊢; exact run_mono _ _ _ e k hne
   | .caseTag e₁ .typeOf t e₂ e₃ => by
     simp only [run] at hne ⊢
     refine bindC_mono (run_mono clock env heap e₁ k) (fun v _ h => ?_) hne

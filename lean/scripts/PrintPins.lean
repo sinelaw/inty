@@ -66,6 +66,8 @@ open Inty
 #pinEqns Inty.bindArgs
 #pinEqns Inty.bindFields
 #pinEqns Inty.callEnv
+#pinEqns Inty.recEnv
+#pinEqns Inty.recClosure
 #pinEqns Inty.loopNext
 #pinEqns Inty.Value.read
 #pinEqns Inty.Value.typeString
@@ -97,7 +99,7 @@ open Inty
 
 #pinCounts Inty.HasTypeS Inty.LitTy Inty.UnOpTy Inty.BinOpTyS Inty.ObjCase Inty.Expr.IsValue ;
   Inty.run Inty.call Inty.callClosure Inty.getter Inty.own Inty.copyOwn Inty.runArgs
-  Inty.runInits Inty.iterLoop Inty.IterKind.stops Inty.IterKind.keep Inty.IterKind.finish Inty.bindC Inty.bindArgs Inty.bindFields Inty.callEnv Inty.loopNext Inty.Value.read
+  Inty.runInits Inty.iterLoop Inty.IterKind.stops Inty.IterKind.keep Inty.IterKind.finish Inty.bindC Inty.bindArgs Inty.bindFields Inty.callEnv Inty.recEnv Inty.recClosure Inty.loopNext Inty.Value.read
   Inty.Value.typeString Inty.Lit.eval Inty.UnOp.eval Inty.BinOp.eval Inty.BinOp.numeric
   Inty.BinOp.compare Inty.Char.utf16 String.utf16 Inty.unitsLt Inty.Value.strictEq Inty.Expr.writes
   Inty.Expr.writesList Inty.Expr.writesCls Inty.Expr.assignsMutable Inty.Expr.assignsMutableList

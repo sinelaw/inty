@@ -523,16 +523,16 @@ theorem EntailsS.of_inst (h : Inst p) : Entails C p := .inl h.instEq
 
 
 /-- Entailment from more assumptions, each entailed. -/
-theorem EntailsS.cut {C D : List Pred} {p : Pred} (h : Entails (C ++ D) p)
-    (hD : ∀ d ∈ D, Entails C d) : Entails C p := by
+theorem EntailsS.cut {S : Sys} {C D : List Pred} {p : Pred} (h : EntailsS S (C ++ D) p)
+    (hD : ∀ d ∈ D, EntailsS S C d) : EntailsS S C p := by
   rcases h with hi | ⟨q, hq, hpq⟩
   · exact .inl hi
   · rcases List.mem_append.mp hq with hq | hq
     · exact .inr ⟨q, hq, hpq⟩
     · exact (hD q hq).of_predEq hpq.symm
 
-theorem EntailsS.weaken {C D : List Pred} {p : Pred} (h : Entails C p) (hCD : ∀ c ∈ C, c ∈ D) :
-    Entails D p :=
+theorem EntailsS.weaken {S : Sys} {C D : List Pred} {p : Pred} (h : EntailsS S C p)
+    (hCD : ∀ c ∈ C, c ∈ D) : EntailsS S D p :=
   h.elim .inl (fun ⟨q, hq, hpq⟩ => .inr ⟨q, hCD q hq, hpq⟩)
 
 /-- Decides `SlotCopy s r`. -/

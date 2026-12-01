@@ -586,6 +586,7 @@ def Expr.extAnn (L L' : List String) : Expr → Expr
   | .new_ f args => .new_ (f.extAnn L L') (Expr.extAnns L L' args)
   | .unwrap e₁ e₂ e₃ => .unwrap (e₁.extAnn L L') (e₂.extAnn L L') (e₃.extAnn L L')
   | .caseTag e₁ d t e₂ e₃ => .caseTag (e₁.extAnn L L') d t (e₂.extAnn L L') (e₃.extAnn L L')
+  | .letrec fs e => .letrec (Expr.extAnns L L' fs) (e.extAnn L L')
 def Expr.extAnns (L L' : List String) : List Expr → List Expr
   | [] => []
   | e :: es => e.extAnn L L' :: Expr.extAnns L L' es
@@ -1299,6 +1300,32 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   | caseTag _ hc _ _ ih₁ ih₂ ih₃ =>
     exact .caseTag ih₁ (by simpa [Pred.ext, Cls.ext] using hc.extS hS)
       (by simpa [Scheme.mono_ext] using ih₂) (by simpa [Scheme.mono_ext] using ih₃)
+  | @letrec fs _ _ _ _ e _ _ ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    simp only [Expr.extAnn, Expr.extAnns_eq]
+    have hwl : ∀ j, Expr.writesList j (fs.map (Expr.extAnn L L')) = Expr.writesList j fs :=
+      fun j => Expr.writesList_extAnn L L' j (fun e _ i => Expr.writes_extAnn L L' e i)
+    refine .letrec (ss.map (Scheme.ext L L')) a (P.map (PPred.ext L L')) F (by simpa using hl)
+      (fun s hs' => ?_) (fun f hf' => ?_) (fun m hm p hp => ?_)
+      ((hw.imp (fun h => ⟨h.1, by simp [h.2]⟩) (fun h j hj => ?_))) (hsimp.imp id fun h s hs' => ?_)
+      (by simpa using ih₂)
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      obtain ⟨h₁, h₂⟩ := hs s₀ hs₀
+      exact ⟨h₁, by simp [Scheme.ext, h₂]⟩
+    · obtain ⟨f₀, hf₀, rfl⟩ := List.mem_map.mp hf'
+      obtain ⟨n, b, rfl⟩ := hf f₀ hf₀
+      exact ⟨n, _, rfl⟩
+    · rw [List.zip_map] at hp
+      obtain ⟨⟨f, s₀⟩, hq, rfl⟩ := List.mem_map.mp hp
+      have := ih₁ m hm (f, s₀) hq
+      simp only [List.map_append, List.map_map, Function.comp_def, Scheme.mono_ext] at this
+      have hP : ∀ p : PPred, (p.ext L L').inst (varBlock m a) = (p.inst (varBlock m a)).ext L L' :=
+        fun p => by have := PPred.inst_ext L L' (varBlock m a) p; rwa [varBlock_ext] at this
+      simp only [List.map_map, Function.comp_def, Scheme.open_ext, hP, Prod.map_fst, Prod.map_snd]
+      exact this
+    · rw [List.length_map] at hj
+      exact ⟨by rw [hwl]; exact (h j hj).1, by rw [Expr.writes_extAnn]; exact (h j hj).2⟩
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      exact (h s₀ hs₀).ext L L'
 
 /-- In the narrow system, the one inference implements: a derivation over
 the labels `L` is one over `L ++ L'`, for labels `L'` apart from `L`. -/

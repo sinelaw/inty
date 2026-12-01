@@ -442,6 +442,18 @@ theorem HasTypeS.toWideOf {S : Sys} (hS : S.NarrowLike) {L : List String} {C : L
   | objCheck hc hn hk hl hL hd he _ ih => exact .objCheck hc hn hk hl hL hd he ih
   | caseTag _ hc _ _ ih₁ ih₂ ih₃ =>
     exact .caseTag ih₁ (by simpa [Pred.toW] using (hc.narrowOf hS).toW) (by simpa using ih₂) (by simpa using ih₃)
+  | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    refine .letrec (ss.map Scheme.toW) a (P.map PPred.toW) F (by simpa using hl) (fun s hs' => ?_) hf
+      (fun m hm p hp => ?_) (hw.imp_left fun h => ⟨h.1, by simp [h.2]⟩) (.inl rfl) (by simpa using ih₂)
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      obtain ⟨h₁, h₂⟩ := hs s₀ hs₀
+      exact ⟨h₁, by simp [Scheme.toW, h₂]⟩
+    · rw [List.zip_map_right] at hp
+      obtain ⟨⟨f, s₀⟩, hq, rfl⟩ := List.mem_map.mp hp
+      have := ih₁ m hm (f, s₀) hq
+      simp only [List.map_append, List.map_map, Function.comp_def, Scheme.toW_mono] at this
+      simp only [List.map_map, Function.comp_def, Scheme.toW_open, PPred.toW_inst]
+      exact this
 
 /-- A narrow derivation is a wide one, its constraints translated. -/
 theorem HasTypeS.toWide {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm md : Mode}
