@@ -1262,6 +1262,36 @@ mod tests {
         }
     }
 
+    /// `import("x")` is a promise of `x`'s namespace record, resolved as
+    /// the static import of `"x"` is (Rosadore's `web/` check).
+    #[test]
+    fn a_dynamic_import_is_a_promise_of_the_modules_namespace() {
+        let dir = tempdir();
+        write_file(
+            dir.path(),
+            "lib.js",
+            "export function hello(n) { return n + 1; }\nexport const name = \"lib\";\n",
+        );
+        for (main, ok) in [
+            ("import(\"./lib.js\").then((ns) => ns.hello(2));", true),
+            (
+                "import(\"./lib.js\").then((ns) => ns.name.length);",
+                true,
+            ),
+            ("import(\"./lib.js\").then((ns) => ns.hello(\"x\"));", false),
+            ("import(\"./lib.js\").then((ns) => ns.missing);", false),
+            ("import(\"./nowhere.js\");", false),
+        ] {
+            write_file(dir.path(), "main.js", &format!("{main}\n"));
+            let r = check(dir.path(), "main.js");
+            assert_eq!(r.is_ok(), ok, "{main}: {r:?}");
+        }
+        // Printed as written, without the namespace import it reads.
+        let program = crate::frontends::javascript::parse("const p = import(\"./lib.js\");").unwrap();
+        let printed = crate::ast::pretty::print_program(&program);
+        assert_eq!(printed.trim(), "const p = import(\"./lib.js\");", "{printed}");
+    }
+
     /// Two reads of a field of a value an importer gives are reads of the
     /// one field, whichever comes first: what the second does with it
     /// (`.toUpperCase()`) is still asked of the importer's value. Only the

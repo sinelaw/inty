@@ -40,6 +40,10 @@
   start of the body, so `f(1)`, `f(1, 2, 3)` check and `xs` is an array of
   one type. A call passing more than eight is an arity error. Printed as
   written. (It was a parse error.)
+- `import("x")` is a `Promise` of `x`'s namespace record, resolved as the
+  static `import * as ns from "x"` is (`inty.json` paths included); it
+  was a parse error. Only a string literal is taken. `inty bundle` leaves
+  it a dynamic import and doesn't bundle the module.
 
 ### Starlark, and Python lowerings
 

@@ -55,6 +55,26 @@ pub const ITER_KEY: &str = "\x03iter\x03";
 /// can't name it.
 pub const ASYNC_RETURN: &str = "\x04async_return\x04";
 
+/// `import("x")`, as the parser lowers it: `DYNAMIC_IMPORT(ns)`, where
+/// `ns` is a namespace import of `"x"` (`import * as ns from "x"`) the
+/// parser adds to the top of the module, named by
+/// [`dynamic_import_local`]. Typed as a `Promise` of `ns`'s type, the
+/// module's namespace record, resolved as the static import of `"x"` is.
+/// JavaScript source can't name either.
+pub const DYNAMIC_IMPORT: &str = "\x04dynamic_import\x04";
+
+/// The name of the namespace import `import("x")` reads (see
+/// [`DYNAMIC_IMPORT`]).
+pub fn dynamic_import_local(source: &str) -> String {
+    format!("\x04import\x04{source}")
+}
+
+/// The module specifier of the namespace import a `import("x")` adds;
+/// `None` for any other name.
+pub fn dynamic_import_source(local: &str) -> Option<&str> {
+    local.strip_prefix("\x04import\x04")
+}
+
 /// A rest parameter, as the parser lowers it: `function f(a, ...xs)` is
 /// `function f(a, x0?, …, x7?)` ([`REST_PARAMS`] optional parameters,
 /// named by [`rest_param_name`]) whose body starts `var xs =

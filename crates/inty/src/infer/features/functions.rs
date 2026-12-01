@@ -829,6 +829,14 @@ impl InferState {
         if let Some(result) = self.infer_generator_marker(env, callee, arguments, None, span) {
             return result;
         }
+        // `import("x")` (see `crate::types::DYNAMIC_IMPORT`): a promise of
+        // the module's namespace record.
+        if let (Expr::Ident { name, .. }, [namespace]) = (callee, arguments) {
+            if name == crate::types::DYNAMIC_IMPORT {
+                let ty = self.infer_expr(env, namespace)?;
+                return Ok(Type::promise(ty));
+            }
+        }
         // A rest parameter's arguments (see `crate::types::REST_ARGS`):
         // one type, `T`, collected into a `T[]`.
         if let Expr::Ident { name, .. } = callee {

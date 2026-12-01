@@ -97,6 +97,10 @@ pub struct Parser {
     /// identical classes are then distinct types (JS classes are nominal
     /// by default, matching `new`/`instanceof` semantics).
     class_brands: Vec<String>,
+    /// The modules `import("x")` loads, each with its call's span: a
+    /// namespace import of each is added to the top of the program (see
+    /// `crate::types::DYNAMIC_IMPORT`).
+    dynamic_imports: Vec<(String, Span)>,
     /// The spans of the factory functions `class` declarations lowered to
     /// (`Program::class_decls`).
     class_decls: Vec<Span>,
@@ -135,6 +139,7 @@ impl Parser {
             this_annotations_used: crate::fxhash::HashSet::default(),
             class_depth: 0,
             class_brands: Vec::new(),
+            dynamic_imports: Vec::new(),
             class_decls: Vec::new(),
             source,
             base: 0,
@@ -206,6 +211,22 @@ impl Parser {
             statements.last().unwrap().span().end
         };
 
+        // `import("x")`: a namespace import of `"x"`, which the call reads.
+        let mut seen = crate::fxhash::HashSet::default();
+        let hoisted: Vec<Stmt> = std::mem::take(&mut self.dynamic_imports)
+            .into_iter()
+            .filter(|(source, _)| seen.insert(source.clone()))
+            .map(|(source, span)| Stmt::Import {
+                specifiers: vec![ImportSpecifier::Namespace {
+                    local: crate::types::dynamic_import_local(&source),
+                    span,
+                }],
+                source,
+                span,
+            })
+            .collect();
+        statements.splice(0..0, hoisted);
+
         Ok(Program {
             statements,
             span: Span::new(start, end),
@@ -246,6 +267,15 @@ impl Parser {
                 self.next_fn_is_async = true;
                 let decl_result = self.parse_function_declaration();
                 Ok(Self::make_async_function_decl(decl_result?))
+            }
+            // `import("x")…;`: an expression.
+            Token::Import
+                if matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.value),
+                    Some(Token::LParen)
+                ) =>
+            {
+                self.parse_expression_statement()
             }
             Token::Import => self.parse_import_declaration(),
             Token::Export => self.parse_export_declaration(),
@@ -3646,6 +3676,37 @@ impl Parser {
                 self.advance();
                 Ok(Expr::This {
                     span: Span::new(start, self.prev_span().end),
+                })
+            }
+
+            // `import("x")`: see `crate::types::DYNAMIC_IMPORT`.
+            Token::Import => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let Token::String(source) = self.current().clone() else {
+                    return Err(ParseError::Unsupported {
+                        feature: "`import(…)` of a computed specifier: inty resolves the \
+                                  module a string literal names"
+                            .to_string(),
+                        span: self.current_span(),
+                    }
+                    .into());
+                };
+                self.advance();
+                self.expect(&Token::RParen)?;
+                let span = Span::new(start, self.prev_span().end);
+                self.dynamic_imports.push((source.clone(), span));
+                Ok(Expr::Call {
+                    callee: Box::new(Expr::Ident {
+                        name: crate::types::DYNAMIC_IMPORT.to_string(),
+                        span,
+                    }),
+                    arguments: vec![Expr::Ident {
+                        name: crate::types::dynamic_import_local(&source),
+                        span,
+                    }],
+                    keywords: vec![],
+                    span,
                 })
             }
 

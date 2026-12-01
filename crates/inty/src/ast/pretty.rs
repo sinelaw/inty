@@ -87,6 +87,9 @@ fn print_statements(program: &Program) -> String {
         .unwrap();
     }
     for stmt in &program.statements {
+        if matches!(stmt, Stmt::Import { specifiers, .. } if is_dynamic_import(specifiers)) {
+            continue;
+        }
         write_stmt(&mut out, stmt, 0).unwrap();
         writeln!(out).unwrap();
     }
@@ -260,6 +263,24 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
             && arguments.len() == 1 =>
         {
             write_expr(w, &arguments[0], needs_parens)
+        }
+
+        // `import("x")` (see `crate::types::DYNAMIC_IMPORT`).
+        Expr::Call {
+            callee, arguments, ..
+        } if matches!(
+            (callee.as_ref(), arguments.as_slice()),
+            (Expr::Ident { name, .. }, [Expr::Ident { name: ns, .. }])
+                if name == crate::types::DYNAMIC_IMPORT
+                    && crate::types::dynamic_import_source(ns).is_some()
+        ) =>
+        {
+            let Expr::Ident { name: ns, .. } = &arguments[0] else {
+                unreachable!("matched above")
+            };
+            write!(w, "import(")?;
+            write_string(w, crate::types::dynamic_import_source(ns).unwrap_or_default())?;
+            write!(w, ")")
         }
 
         Expr::Call {
@@ -661,6 +682,13 @@ fn write_params(w: &mut impl Write, params: &[crate::ast::Param]) -> fmt::Result
     Ok(())
 }
 
+/// The namespace import an `import("x")` adds to the top of the program
+/// (see `crate::types::DYNAMIC_IMPORT`).
+pub fn is_dynamic_import(specifiers: &[crate::ast::ImportSpecifier]) -> bool {
+    matches!(specifiers, [crate::ast::ImportSpecifier::Namespace { local, .. }]
+        if crate::types::dynamic_import_source(local).is_some())
+}
+
 /// `let xs = REST_ARGS(…)`, which starts the body of a function with a
 /// rest parameter `...xs`: it isn't written (the parameter says it).
 fn is_rest_collection(stmt: &Stmt) -> bool {
@@ -736,6 +764,9 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             }
             write!(w, ";")
         }
+
+        // The namespace import an `import("x")` adds isn't written.
+        Stmt::Import { specifiers, .. } if is_dynamic_import(specifiers) => Ok(()),
 
         Stmt::Import {
             specifiers, source, ..
