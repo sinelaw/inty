@@ -148,6 +148,22 @@ pub(crate) fn read_doc_annotation(
         keyword = c.peek_keyword()?;
         exported = true;
     }
+    // `extend const NAME: {fields}` (see `AnnotationKind::Extend`).
+    if keyword == "extend" && !exported {
+        let saved = c.pos;
+        c.advance(keyword.len());
+        c.skip_whitespace();
+        if c.peek_keyword() == Some("const") {
+            c.advance("const".len());
+            let first = out.annotations.len();
+            c.read_var_annotations(comment_start, &mut out.annotations);
+            for a in &mut out.annotations[first..] {
+                a.kind = AnnotationKind::Extend;
+            }
+            return Some(out);
+        }
+        c.pos = saved;
+    }
     match keyword {
         "var" | "const" | "let" => {
             c.advance(keyword.len());

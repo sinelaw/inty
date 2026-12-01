@@ -16,6 +16,9 @@ export const stdout;
 /** const stderr: Writable */
 export const stderr;
 
-/** const process: {argv: String[], exit: (Number) => Undefined, stdout: Writable, stderr: Writable} */
+/** const env: Dict<String> */
+export const env;
+
+/** const process: {argv: String[], env: Dict<String>, exit: (Number) => Undefined, stdout: Writable, stderr: Writable} */
 const process;
 export default process;

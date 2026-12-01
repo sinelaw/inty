@@ -1431,7 +1431,11 @@ const func = function() { return {id: '123', name: 'hello'}; };";
                 "this",
                 "{a: {b: Number}, m: (this: {…}) => {b: Number}}",
             ),
-            ("max", "max", "(Number, Number) => Number"),
+            (
+                "max",
+                "max",
+                "(Number, Number?, Number?, Number?, Number?, Number?, Number?, Number?) => Number",
+            ),
             ("new", "new", "Map<a, b>"),
             ("a.b;", "a", "{b: Number}"),
             ("b;", "b", "Number"),

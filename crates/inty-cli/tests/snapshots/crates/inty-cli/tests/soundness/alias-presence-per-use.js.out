@@ -6,7 +6,7 @@ exit: 0
 const without = {name: "a"};
 /** const withTag: Opt */
 const withTag = {name: "b", tag: "t"};
-withTag.tag.length.toFixed(0);
+(withTag.tag ?? "").length.toFixed(0);
 without.name.length.toFixed(0);
 All checks passed: crates/inty-cli/tests/soundness/alias-presence-per-use.js (2 symbols) in <time>
 --- stderr

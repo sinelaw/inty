@@ -432,7 +432,7 @@ fn load_extra_libs(
             Some(Ok(text)) => text.to_string(),
             Some(Err(name)) => {
                 eprintln!(
-                    "error: no built-in declarations named '{}' (known: audioworklet, worker)",
+                    "error: no built-in declarations named '{}' (known: audioworklet, worker, node)",
                     name
                 );
                 return Err(ExitCode::from(1));
@@ -592,10 +592,23 @@ fn run_declarations(args: &[String]) -> ExitCode {
     let mut no_stdlib = false;
     let mut no_color = false;
     let mut flavor = inty::declarations::DeclarationFlavor::Inty;
-    for arg in args {
+    let mut extra_libs: Vec<String> = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--lib" => match args.next() {
+                Some(lib) => extra_libs.push(lib.clone()),
+                None => {
+                    eprintln!("error: --lib takes a path");
+                    return ExitCode::from(2);
+                }
+            },
+            _ if arg.starts_with("--lib=") => extra_libs.push(arg["--lib=".len()..].to_string()),
             "--help" | "-h" => {
-                println!("inty declarations <entry.js> [--format=ts|inty]");
+                println!("inty declarations <entry.js> [--format=ts|inty] [--lib <path>]...");
+                println!();
+                println!("--lib loads a declaration file (or `builtin:NAME`) first,");
+                println!("as `inty --lib` does.");
                 println!();
                 println!("Type-check the entry module and emit one");
                 println!("declaration per export to stdout.");
@@ -632,7 +645,7 @@ fn run_declarations(args: &[String]) -> ExitCode {
         }
     };
 
-    let (env, mut state) = if no_stdlib {
+    let (env, state) = if no_stdlib {
         (inty::builtins::initial_env(), InferState::new())
     } else {
         match initial_env_with_stdlib() {
@@ -642,6 +655,18 @@ fn run_declarations(args: &[String]) -> ExitCode {
                 return ExitCode::from(1);
             }
         }
+    };
+
+    let report = |path: &str, source: &str, error: &IntyError| {
+        if no_color {
+            print_error_plain(path, source, error);
+        } else {
+            print_error(path, source, error);
+        }
+    };
+    let (env, mut state) = match load_extra_libs(env, state, &extra_libs, &report) {
+        Ok(r) => r,
+        Err(code) => return code,
     };
 
     // check_module + resolve_constraints together are the heavy
@@ -913,7 +938,8 @@ USAGE:
 OPTIONS:
     --lib <path>         Load an additional declaration file (can be repeated);
                          `builtin:audioworklet` loads the AudioWorklet globals,
-                         `builtin:worker` a dedicated worker's (`self`)
+                         `builtin:worker` a dedicated worker's (`self`),
+                         `builtin:node` Node's (`process`)
     --no-stdlib          Skip the embedded core and DOM declarations
     --no-color           Disable ANSI colors in diagnostic output
     --timings            Report each module's checking time and the slowest

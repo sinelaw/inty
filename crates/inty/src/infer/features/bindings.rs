@@ -278,12 +278,48 @@ impl InferState {
                     if let Some(value) = self.js_dict_value(&receiver) {
                         return Ok(if store_only { value } else { ty });
                     }
+                    // A store through a union (`p.onmessage = f`, `p` a
+                    // worker or a port) stores to each arm's field: the
+                    // value must fit all of them, one type.
+                    if let Type::Union(arms) = self.zonk_head(&receiver) {
+                        let stored = self.fresh_type_var();
+                        for arm in &arms {
+                            let arm = self.zonk_head(arm);
+                            self.require_field_write(&arm, property, span)?;
+                            // The field's own type: an optional one is now
+                            // there, a `T` (a read would give `T |
+                            // Undefined`).
+                            let field = match self.record_field(&arm, property) {
+                                Some(entry) => entry.ty,
+                                None => self.infer_member_on_type(&arm, property, span)?,
+                            };
+                            self.unify(span, &stored, &field)?;
+                        }
+                        return Ok(stored);
+                    }
+                    // An optional field (`f?: T`) is read as `T |
+                    // Undefined`, but a store decides that it is there and
+                    // stores a `T`.
+                    let field = self.record_field(&receiver, property);
                     self.require_field_write(&receiver, property, span)?;
+                    if let (Some(field), true) = (field, store_only) {
+                        return Ok(self.zonk_head(&field.ty));
+                    }
                 }
             }
             _ => {}
         }
         Ok(ty)
+    }
+
+    /// The field `name` of the record `receiver` (or of the record a
+    /// non-nominal alias names), presence and all.
+    fn record_field(&mut self, receiver: &Type, name: &str) -> Option<crate::types::FieldEntry> {
+        let receiver = match self.zonk_head(receiver) {
+            Type::Named(id, args) if !self.is_nominal_type(id) => self.unroll_named(id, &args)?,
+            t => t,
+        };
+        self.row_field_entry(&receiver, name)
     }
 
     /// The value type `V` of a JavaScript `Dict<V>`, the type its entries
@@ -495,14 +531,26 @@ impl InferState {
         let mut new_env = env.clone();
 
         for decl in declarations {
-            // Check if this is a declaration (no init, with type annotation)
-            let is_declaration =
-                decl.init.is_none() && (decl.type_annotation.is_some() || decl.type_ast.is_some());
+            // Check if this is a declaration (no init, with type annotation).
+            // An annotated `let x;` is not: it is a variable, `undefined`
+            // until something is stored in it, so it is `T | Undefined`.
+            let annotated_let = kind == VarKind::Let
+                && decl.init.is_none()
+                && (decl.type_annotation.is_some() || decl.type_ast.is_some());
+            let is_declaration = !annotated_let
+                && decl.init.is_none()
+                && (decl.type_annotation.is_some() || decl.type_ast.is_some());
             // The annotation's variables, and everything the initialiser's
             // inference makes, are one level deeper than the binding: what
             // generalising the binding may quantify.
             let (annotated_type, polymorphic_annotation) =
                 self.deeper(|this| this.declarator_annotation(env, decl))?;
+            let annotated_type = match annotated_type {
+                Some((ty, span)) if annotated_let => {
+                    Some((Type::union(vec![ty, Type::Undefined]), span))
+                }
+                other => other,
+            };
 
             // A polymorphic annotation's scheme, which the binding gets (found
             // at the binding's level: it generalises the annotation).
@@ -520,7 +568,15 @@ impl InferState {
                     annotated_scheme.is_some(),
                 )
             })?;
-            let scheme = if let Some(scheme) = annotated_scheme {
+            let extends = is_declaration
+                && decl
+                    .type_annotation
+                    .as_ref()
+                    .is_some_and(|a| a.kind == crate::ast::AnnotationKind::Extend);
+            let scheme = if extends {
+                let merged = self.extend_declaration(&new_env, decl, &var_type)?;
+                self.generalize(&new_env, &merged)
+            } else if let Some(scheme) = annotated_scheme {
                 scheme
             } else if is_declaration {
                 self.generalize(&new_env, &var_type)
@@ -581,6 +637,60 @@ impl InferState {
         }
 
         Ok((Type::Undefined, new_env))
+    }
+
+    /// `/** extend const NAME: {fields} */ const NAME;`: the record an
+    /// earlier declaration of `NAME` gives it (the standard library's
+    /// `window`), with `fields` (`extra`) added. A field it already has
+    /// must have the same type.
+    fn extend_declaration(
+        &mut self,
+        env: &TypeEnv,
+        decl: &VarDeclarator,
+        extra: &Type,
+    ) -> InferResult<Type> {
+        let span = decl.span;
+        let not_a_record = |what: &str| -> crate::error::IntyError {
+            crate::error::TypeError::Module {
+                message: format!(
+                    "`extend const {}` adds fields to an earlier declaration of a record: {what}",
+                    decl.name
+                ),
+                span,
+            }
+            .into()
+        };
+        if env.lookup(&decl.name).is_none() {
+            return Err(not_a_record("there is none"));
+        }
+        // Read as a use of the name is (a library's declaration may be
+        // loaded at its first use).
+        let existing = self.infer_expr(
+            env,
+            &Expr::Ident {
+                name: decl.name.clone(),
+                span: Span::new(span.start, span.start),
+            },
+        )?;
+        let existing = match self.zonk_head(&existing) {
+            Type::Named(id, args) if !self.is_nominal_type(id) => self
+                .unroll_named(id, &args)
+                .unwrap_or(Type::Named(id, args)),
+            t => t,
+        };
+        let (Type::Row(mut row), Type::Row(extra)) = (existing, self.zonk_head(extra)) else {
+            return Err(not_a_record("its type isn't a record"));
+        };
+        for (name, entry) in extra.props.iter() {
+            match row.props.get(name).cloned() {
+                Some(old) => self.unify(span, &old.ty, &entry.ty)?,
+                None => {
+                    let (name, entry) = (name.clone(), entry.clone());
+                    row.props.edit(|props| props.insert(name, entry));
+                }
+            }
+        }
+        Ok(Type::Row(row))
     }
 
     /// `ty` held through a fresh variable bound to it, when it is compound

@@ -21,7 +21,7 @@ what changed and why.
 | 10| No ergonomic way to seed an empty typed collection   | *resolved*   |
 | 11| No arrow functions                                   | *resolved*   |
 | 12| No `let`                                             | *resolved*   |
-| 13| No destructuring / spread / rest                     | *resolved* (spread in calls, defaults; rest parameters rejected — no variadic calls) |
+| 13| No destructuring / spread / rest                     | *resolved* (spread in calls, defaults; rest parameters collect up to eight arguments of one type) |
 | 14| No `class`                                           | *resolved* (no prototype chain — by design) |
 | 14| No `async`/`await`                                   | *resolved*   |
 | — | Inline `/*: T */` annotations not captured           | *resolved*   |
@@ -291,6 +291,51 @@ the types produced.
    removes a footgun.
 5. **Class extras** (gap 14a continued) — static methods.
 
+## Gaps found by checking all of Rosadore's `web/` (2026-12)
+
+Checking every `.js` in Rosadore's frontend (its `#platform` layer,
+workers and worklet) with inty `6d0b393` found these; see CHANGELOG.md,
+"Fixes from checking all of Rosadore's `web/`", and the regression tests in
+`crates/inty/tests/rosadore_regressions.rs`.
+
+Resolved: reading an optional field (`f?: T`) no longer decides its
+presence (a store still does, and stores a `T`); optional and default parameters are optional to callers; a
+union of records told apart by a discriminant unifies with a copy of
+itself; `async` returns are checked against `Promise<T>`'s `T`, and `new
+Promise` takes the expected type; `e instanceof Error` narrows a caught
+value, and every caught value has one type; rest parameters (up to eight
+arguments of one type); `import("x")`; `extend const` in a declaration
+file; a sibling `.d.js` for a relative import; `inty declarations --lib`;
+`Array.isArray` narrowing; a field store through a union; `/** let x: T */
+let x;`; type parameters in scope in a body's annotations; no "always
+false" warning for `typeof o.m`; `builtin:node`; standard library members
+(promise `then`/`finally`, variadic `Math.min`/`max`/`hypot` and
+`push`, element, window, document and `fetch` members).
+
+Still open:
+
+- `class C extends Base { … }` with a body, for an external base: needs a
+  class lowering that builds the instance from the base's and checks
+  `super(…)`; not attempted.
+- `F.prototype.m = fn`, `importScripts`/classic-script globals, the
+  worker scopes (`builtin:sharedworker`, a two-way `MessagePort`), and
+  `globalThis`.
+- A `.catch` callback that changes the promise's type; `Object.assign` as
+  a spread; a spread of a recursive alias.
+- `a && b` / `a || b` with an operand whose type isn't known yet; a nested
+  `function` declaration seeing an earlier narrowing; a zero-parameter
+  listener inside its own recursive group; narrowing a possibly-missing
+  constructor; `gl?.getExtension("X")?.loseContext()`.
+- A getter filling a plain field; a closed record of `String`s read as a
+  `Dict<String>`; an expected union pushed into an array literal of
+  tuples; a module's `type` aliases leaking to files checked after it.
+- Most of the standard library list (IndexedDB, BroadcastChannel,
+  WebCrypto, WebGL 2, WebCodecs, event constructors, `Reflect.construct`,
+  `navigator.clipboard` as optional, splitting `Element<T>`'s `T`).
+- Rank-1 generic methods in a record (`getProgramParameter<V>`) are by
+  design: a record's field holds a monomorphic type (see
+  docs/type-system.md, "Type parameters").
+
 ## Additions beyond the original list
 
 These weren't in the original 14 but got addressed alongside:
@@ -350,7 +395,8 @@ These weren't in the original 14 but got addressed alongside:
 - **TS-flavor type-annotation extensions** — the type parser now
   accepts the TypeScript syntax migration sources expect alongside
   the inty form:
-  - Optional property `x?: T` desugars to `x: T | Undefined`.
+  - Optional property `x?: T`: a field a value may leave out; reading it
+    gives `T | Undefined` (see docs/type-system.md, "Optional fields").
   - Object types accept either `,` or `;` between properties; a
     trailing separator is allowed.
   - The `readonly` modifier is parsed and erased.

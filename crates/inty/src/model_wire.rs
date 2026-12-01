@@ -791,7 +791,7 @@ impl Cx {
                 return unsupported("a mutually recursive function using `this`");
             }
             for p in params.iter() {
-                if p.optional || p.default.is_some() || p.type_ast.is_some() {
+                if !lowerable_param(p) {
                     return unsupported("an optional or annotated parameter");
                 }
             }
@@ -1373,7 +1373,7 @@ impl Cx {
     ) -> Lowered {
         self.arrow |= arrow;
         for p in params {
-            if p.optional || p.default.is_some() || p.type_ast.is_some() {
+            if !lowerable_param(p) {
                 return unsupported("an optional or annotated parameter");
             }
         }
@@ -2339,6 +2339,24 @@ fn variant(members: &[Type], vars: &HashMap<u32, usize>) -> Lowered {
     }
     out.push(')');
     Ok(out)
+}
+
+/// Whether the model can take the parameter `p`: a plain one, or a
+/// JavaScript parameter with a default (`d = 1000`), which the parser
+/// makes optional and whose default it lowers to a dead `if (false) { d =
+/// 1000; }` in the body. The model has no optional parameters, so such a
+/// parameter is lowered as a required one: the two agree on every call
+/// that passes it, and a call that leaves it out (which inty accepts and
+/// the model rejects) shows as a disagreement rather than being hidden.
+fn lowerable_param(p: &Param) -> bool {
+    p.type_ast.is_none() && p.default.is_none() && (!p.optional || is_js_default(p))
+}
+
+/// A JavaScript parameter with a default (see [`lowerable_param`]): optional,
+/// with no default expression of its own (a Python one keeps it) and not a
+/// rest parameter's slot.
+fn is_js_default(p: &Param) -> bool {
+    p.optional && crate::types::rest_param_of(&p.name).is_none()
 }
 
 #[cfg(test)]

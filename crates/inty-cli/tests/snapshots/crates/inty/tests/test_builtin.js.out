@@ -563,12 +563,6 @@ Error: Type mismatch: expected '{stack: a | b}', found ''c'
  763 │         check_error_pos(e, expected_error, tab[1], tab[2], level);
      │         ───────┬───────  
      │                ╰───────── Expected type: from property access '.stack'
-     │
-     ├─[ crates/inty/tests/test_builtin.js:763:9 ]
-     │
- 759 │         if (!(e instanceof expected_error)) {
-     │               ┬  
-     │               ╰── Found type: from variable 'e'
      │ 
      │ Help: a caught exception may be any value that was thrown, so it can be passed on, tested and rethrown, but not used as a number, string or record; `String(e)` gives its text
      │ 

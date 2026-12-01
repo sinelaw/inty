@@ -485,7 +485,14 @@ fn js_array_method_type(state: &mut InferState, elem: &Type, method: &str) -> Op
     let u = Type::Undefined;
     let arr = Type::array(elem.clone());
     Some(match method {
-        "push" => Type::simple_func(vec![elem.clone()], Type::Number),
+        // `push(a, b?, …)`: up to eight elements.
+        "push" => {
+            let mut params = vec![FuncParam::required(elem.clone())];
+            for _ in 1..8 {
+                params.push(FuncParam::optional(state.fresh_pvar(), elem.clone()));
+            }
+            Type::simple_func_with_params(params, Type::Number)
+        }
         // `pop()` / `shift()`: the removed element, or `undefined` when
         // the array is empty.
         "pop" => Type::simple_func(vec![], Type::union(vec![elem.clone(), u.clone()])),
@@ -813,26 +820,45 @@ pub fn python_list_method_type(state: &mut InferState, elem: &Type, method: &str
 /// the pair once the callback has been checked (`settle_promise_results`).
 pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -> Option<Type> {
     Some(match method {
+        // `then(onFulfilled, onRejected?)`: either callback's result
+        // (a value or a promise) is the new promise's.
         "then" => {
             let u_var = state.fresh_type_var();
             let r_var = state.fresh_type_var();
             state.promise_results.push((r_var.clone(), u_var.clone()));
             let cb = state.callable_row_open(None, vec![inner.clone()], r_var);
-            Type::simple_func(vec![cb], Type::promise(u_var))
+            let rejected_var = state.fresh_type_var();
+            state
+                .promise_results
+                .push((rejected_var.clone(), u_var.clone()));
+            let thrown = state.thrown_type();
+            let on_rejected = state.callable_row_open(None, vec![thrown], rejected_var);
+            let p = state.fresh_pvar();
+            Type::simple_func_with_params(
+                vec![
+                    crate::types::FuncParam::required(cb),
+                    crate::types::FuncParam::optional(p, on_rejected),
+                ],
+                Type::promise(u_var),
+            )
         }
         "catch" => {
-            // (error) => T | Promise<T>. error is a fresh var since inty
-            // has no single "Error" type.
-            let err_var = state.fresh_type_var();
+            // (error) => T | Promise<T>. The error is whatever was thrown,
+            // as a `catch (e)` clause's (see `thrown_type`).
+            let err_var = state.thrown_type();
             let r_var = state.fresh_type_var();
             state.promise_results.push((r_var.clone(), inner.clone()));
             let cb = state.callable_row_open(None, vec![err_var], r_var);
             Type::simple_func(vec![cb], Type::promise(inner.clone()))
         }
-        "finally" => Type::simple_func(
-            vec![Type::simple_func(vec![], Type::Undefined)],
-            Type::promise(inner.clone()),
-        ),
+        // `finally`'s callback's result is ignored.
+        "finally" => {
+            let ignored = state.fresh_type_var();
+            Type::simple_func(
+                vec![Type::simple_func(vec![], ignored)],
+                Type::promise(inner.clone()),
+            )
+        }
         _ => return None,
     })
 }

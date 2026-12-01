@@ -89,6 +89,18 @@ pub enum Narrowing {
     IsInstance(TypeId),
     /// Negation of [`Narrowing::IsInstance`] (the `else` branch).
     IsNotInstance(TypeId),
+    /// `<path> instanceof Error` (or `TypeError`, …, the standard
+    /// library's errors): the value is an error object, of the library's
+    /// `Error` type (held here). A value whose type isn't known (a caught
+    /// value) becomes one; a primitive is ruled out.
+    IsError(Box<Type>),
+    /// Negation of [`Narrowing::IsError`]: rules nothing out (a record may
+    /// or may not be an error object).
+    IsNotError(Box<Type>),
+    /// `Array.isArray(<path>)`: the value is an array (or a tuple).
+    IsArray,
+    /// Negation of [`Narrowing::IsArray`].
+    IsNotArray,
     /// `<path>` tested for truth, as in `if (x)`.
     Truthy,
     /// `!<path>`.
@@ -114,6 +126,10 @@ impl Narrowing {
             Narrowing::PyNotEq(t) => Narrowing::PyEq(t.clone()),
             Narrowing::IsInstance(id) => Narrowing::IsNotInstance(*id),
             Narrowing::IsNotInstance(id) => Narrowing::IsInstance(*id),
+            Narrowing::IsError(t) => Narrowing::IsNotError(t.clone()),
+            Narrowing::IsNotError(t) => Narrowing::IsError(t.clone()),
+            Narrowing::IsArray => Narrowing::IsNotArray,
+            Narrowing::IsNotArray => Narrowing::IsArray,
             Narrowing::Truthy => Narrowing::Falsy,
             Narrowing::Falsy => Narrowing::Truthy,
             Narrowing::AnyOf(ns) => Narrowing::AllOf(ns.iter().map(Narrowing::negate).collect()),
@@ -696,6 +712,9 @@ fn refine_type(ty: &Type, narrowing: &Narrowing, lang: Language) -> Type {
                 {
                     Type::Literal(lit.clone())
                 }
+                // A value of a type not known (a caught value) is an error
+                // object.
+                Narrowing::IsError(error) if matches!(ty, Type::Var(_)) => (**error).clone(),
                 _ => ty.clone(),
             }
         }
@@ -718,6 +737,12 @@ fn member_compatible(ty: &Type, narrowing: &Narrowing, lang: Language) -> bool {
         Narrowing::PyNotEq(single) => ty != single,
         Narrowing::IsInstance(id) => brand_could_match(ty, *id),
         Narrowing::IsNotInstance(id) => !brand_definitely_matches(ty, *id),
+        Narrowing::IsError(_) => !is_primitive(ty) && !matches!(ty, Type::Literal(_)),
+        Narrowing::IsNotError(_) => true,
+        Narrowing::IsArray => {
+            !is_primitive(ty) && !matches!(ty, Type::Literal(_) | Type::Row(_) | Type::Map(_))
+        }
+        Narrowing::IsNotArray => !matches!(ty, Type::Array(_) | Type::Tuple(_)),
         Narrowing::Truthy => could_be_truthy(ty, lang),
         Narrowing::Falsy => could_be_falsy(ty, lang),
         Narrowing::AnyOf(ns) => ns.iter().any(|n| member_compatible(ty, n, lang)),

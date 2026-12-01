@@ -173,6 +173,7 @@ fn emit_module_body(
 
     for stmt in &module.program.statements {
         match stmt {
+            Stmt::Import { specifiers, .. } if pretty::is_dynamic_import(specifiers) => {}
             Stmt::Import {
                 specifiers,
                 source: spec,

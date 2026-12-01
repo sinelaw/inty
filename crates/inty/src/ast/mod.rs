@@ -494,6 +494,10 @@ pub enum AnnotationKind {
     /// declaration of an external class (`class Name;`, without a body):
     /// `content` is what follows the name.
     Class,
+    /// `/** extend const NAME: {fields} */ const NAME;` in a declaration
+    /// file: `fields` added to the record an earlier declaration of
+    /// `NAME` (the standard library's `window`, `navigator`, …) gives it.
+    Extend,
 }
 
 /// Type annotation from comments: /** name: Type */

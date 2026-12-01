@@ -786,7 +786,7 @@ impl<'a> Decorator<'a> {
 
     /// Types printed with each class's instance by the class's name.
     fn pretty(&self) -> PrettyContext {
-        PrettyContext::with_nominal_names(self.state.nominal_names())
+        PrettyContext::with_nominal_names(self.state.nominal_names()).reading_back()
     }
 
     fn scheme_to_annotation(&mut self, scheme: &TypeScheme, span: Span) -> Option<TypeAnnotation> {

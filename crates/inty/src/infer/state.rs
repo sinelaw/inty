@@ -228,6 +228,40 @@ fn unroll_key(id: TypeId, args: &[Type]) -> UnrollKey {
     (id, first)
 }
 
+/// What a pending optional presence (`pending_optional_params`) belongs
+/// to: a function's parameter (its position, from 0) or a record's field.
+#[derive(Clone, Debug)]
+pub(crate) enum OptionalSlot {
+    Param(usize),
+    Field(String),
+}
+
+impl OptionalSlot {
+    /// The expected and found sides of the mismatch when a use that
+    /// `passed` (filled the parameter, wrote the field) or didn't
+    /// disagrees with how the presence was decided since.
+    fn mismatch(&self, passed: bool) -> (String, String) {
+        match (self, passed) {
+            (OptionalSlot::Param(i), true) => (
+                format!("a function that takes argument {}", i + 1),
+                "one that takes fewer".to_string(),
+            ),
+            (OptionalSlot::Param(i), false) => (
+                format!("a function that may be called without argument {}", i + 1),
+                "one that requires it".to_string(),
+            ),
+            (OptionalSlot::Field(f), true) => (
+                format!("a record without the field '{f}' (decided elsewhere)"),
+                format!("one that has '{f}'"),
+            ),
+            (OptionalSlot::Field(f), false) => (
+                format!("a record with the field '{f}' (decided elsewhere)"),
+                format!("one without '{f}'"),
+            ),
+        }
+    }
+}
+
 /// Inference state tracking type variables, substitution, and constraints.
 pub struct InferState {
     /// Counter for generating fresh type variables.
@@ -273,6 +307,24 @@ pub struct InferState {
     /// The rigid variables `catch (e)` gives a caught exception, for the
     /// diagnostic when one is used at a concrete type.
     pub(crate) caught_exceptions: crate::fxhash::HashSet<crate::types::TVarId>,
+    /// The type of every caught value (`catch (e)`, a promise's
+    /// `.catch((e) => …)`): one rigid type, so that the values two
+    /// handlers catch are of one type (`thrown_type`).
+    pub(crate) thrown: Option<crate::types::TVarId>,
+    /// Presence variables of a program's own function's optional
+    /// parameters (`b = 2`, `b?: T`, a rest parameter's): never decided
+    /// absent. A function value standing for one of fewer parameters may
+    /// still be passed the argument (a slot whose type takes fewer
+    /// arguments than it passes, as a callback's often does), and the body
+    /// would then see it at the wrong type. A direct call that leaves the
+    /// argument out doesn't decide the presence (`fill_optional_params`).
+    /// Kept through bindings and copies (instantiation).
+    pub(crate) never_absent: crate::fxhash::HashSet<crate::types::PVarId>,
+    /// A polymorphic function annotation's type parameters, by name, keyed
+    /// by the annotation's span (see `check_function_annotation`, which
+    /// makes them aliases of their skolems inside the body).
+    pub(crate) annotation_type_params:
+        crate::fxhash::HashMap<crate::span::Span, Vec<(String, crate::types::TVarName)>>,
     /// Whether member reads record `last_member_receiver` and
     /// `last_index_container` (while a store's target is checked).
     pub(crate) recording_member_receiver: bool,
@@ -454,6 +506,13 @@ pub struct InferState {
     /// not a type variable, as the object's type holds the member
     /// monomorphically (each use would otherwise fix it).
     pub(crate) member_function: bool,
+    /// The function literal checked next is a field of an object literal
+    /// checked against a record type: a parameter that field's type
+    /// declares optional (`f: (n: Number, m?: Number) => R`) is optional
+    /// to its callers, and `T | Undefined` in the body. (A callback's
+    /// optional parameter, the index of `xs.map`'s, says only that the
+    /// callback may take fewer, so this is set for record fields only.)
+    pub(crate) record_field_function: bool,
     /// Set just before a method with an annotation is inferred, and taken
     /// by it: the annotation's type is called with the method's own
     /// `this` unless it says (`this: T`), as a TypeScript method
@@ -512,7 +571,7 @@ pub struct InferState {
     /// Parameters with an undecided presence (declared optional) that a
     /// call filled (`true`) or skipped (`false`) without deciding them
     /// (`fill_optional_params`): settled by `settle_optional_params`.
-    pub(crate) pending_optional_params: Vec<(crate::types::PVarName, bool, Span)>,
+    pub(crate) pending_optional_params: Vec<(crate::types::PVarName, bool, Span, OptionalSlot)>,
     /// Which declaration each identifier refers to, and which bindings
     /// are never written after their initialiser: the only ones
     /// narrowing refines (see `ast::resolve`).
@@ -885,6 +944,9 @@ impl InferState {
             last_index_container: None,
             last_member_receiver: None,
             caught_exceptions: crate::fxhash::HashSet::default(),
+            thrown: None,
+            never_absent: crate::fxhash::HashSet::default(),
+            annotation_type_params: crate::fxhash::HashMap::default(),
             recording_member_receiver: false,
             imported_roots: Default::default(),
             constraint_reaches: Default::default(),
@@ -922,6 +984,7 @@ impl InferState {
             class_brand_ids: HashMap::default(),
             exhaustive_switches: crate::fxhash::HashSet::default(),
             member_function: false,
+            record_field_function: false,
             annotated_method: false,
             class_decls: crate::fxhash::HashSet::default(),
             reserved_class_ids: HashMap::default(),
@@ -1079,6 +1142,11 @@ impl InferState {
 
     /// Record the origin of a type variable (only if higher priority than existing)
     pub fn record_origin(&mut self, var: TVarName, origin: TypeOrigin) {
+        // The one type of every caught value: where one handler's value
+        // was first used says nothing of another's.
+        if matches!(var, TVarName::Skolem(id) if self.thrown == Some(id)) {
+            return;
+        }
         if let (TVarName::Flex(id), true) = (&var, origin.makes_method()) {
             self.method_origin_vars.push(*id);
             let n = self.method_origin_vars.len();
@@ -1413,6 +1481,25 @@ impl InferState {
     /// flex variables, so we reserve a cell to keep the namespace
     /// dense. The cell stays `Unbound` for the life of the
     /// inference run and is never read.
+    /// The type of a caught value: anything can be thrown, from here or
+    /// from any function called, so it is rigid (a skolem): it can be
+    /// passed on, tested (`e instanceof Error` narrows it to the standard
+    /// library's `Error`) and rethrown, but not used at a concrete type.
+    /// One type for every handler of the program, at the outermost level,
+    /// so the values two `catch` clauses catch can go to one `reject`.
+    pub(crate) fn thrown_type(&mut self) -> Type {
+        if let Some(id) = self.thrown {
+            return Type::Var(TVarName::Skolem(id));
+        }
+        let TVarName::Skolem(id) = self.fresh_skolem() else {
+            unreachable!("fresh_skolem gives a skolem")
+        };
+        self.lower_levels(&Type::Var(TVarName::Skolem(id)), 0);
+        self.caught_exceptions.insert(id);
+        self.thrown = Some(id);
+        Type::Var(TVarName::Skolem(id))
+    }
+
     pub fn fresh_skolem(&mut self) -> TVarName {
         let id = self.var_table.fresh();
         debug_assert_eq!(id, self.name_source, "var_table id must match name_source");
@@ -2616,6 +2703,28 @@ impl InferState {
                 return Ok(());
             }
         }
+        // An optional parameter of the program's own function can't be
+        // absent (see `never_absent`); one bound to another passes that on.
+        if self.never_absent.contains(&pvar.id()) {
+            match &pres {
+                crate::types::Presence::Abs => {
+                    return Err(crate::error::TypeError::TypeMismatch {
+                        expected: "a function that takes no more arguments than this slot \
+                                   passes"
+                            .to_string(),
+                        found: "one with an optional (or default, or rest) parameter, which \
+                                the slot may pass an argument of another type"
+                            .to_string(),
+                        span,
+                    }
+                    .into());
+                }
+                crate::types::Presence::Var(other) => {
+                    self.never_absent.insert(other.id());
+                }
+                crate::types::Presence::Pre => {}
+            }
+        }
         // Direct insert — same destructive-unification discipline as
         // `extend_subst` above; presence chains are followed lazily
         // by `resolve_presence`.
@@ -3186,32 +3295,27 @@ impl InferState {
         use crate::types::Presence;
         let mut keep = Vec::new();
         let mut open = crate::fxhash::HashSet::default();
-        for (v, passed, span) in std::mem::take(&mut self.pending_optional_params) {
+        for (v, passed, span, slot) in std::mem::take(&mut self.pending_optional_params) {
             let wanted = if passed { Presence::Pre } else { Presence::Abs };
             match self.main_subst.resolve_presence(&Presence::Var(v.clone())) {
                 Presence::Var(now) => {
                     if !done {
                         open.insert(now.clone());
-                        keep.push((now, passed, span));
+                        keep.push((now, passed, span, slot));
                     }
                 }
                 decided if decided == wanted => {}
-                _ => self.push_error(
-                    crate::error::TypeError::TypeMismatch {
-                        expected: if passed {
-                            "a function that takes this argument".to_string()
-                        } else {
-                            "a function that may be called without this argument".to_string()
-                        },
-                        found: if passed {
-                            "one that takes fewer".to_string()
-                        } else {
-                            "one that requires it".to_string()
-                        },
-                        span,
-                    }
-                    .into(),
-                ),
+                _ => {
+                    let (expected, found) = slot.mismatch(passed);
+                    self.push_error(
+                        crate::error::TypeError::TypeMismatch {
+                            expected,
+                            found,
+                            span,
+                        }
+                        .into(),
+                    )
+                }
             }
         }
         self.pending_optional_params.extend(keep);

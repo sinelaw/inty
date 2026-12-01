@@ -820,6 +820,31 @@ fn try_extensions(candidate: &Path) -> Option<PathBuf> {
     None
 }
 
+/// A declaration file next to the module a relative import names, which
+/// the checker reads in its place (as for a package import): for
+/// `./x.mjs`, `./x.mjs.d.js`; for `./x.js`, `./x.js.d.js` or `./x.d.js`.
+/// So a vendored module inty can't parse can be given a typed surface
+/// without an import-map name. `None` when there is none, or the import
+/// names a declaration file itself.
+fn sibling_declaration(candidate: &Path) -> Option<PathBuf> {
+    let name = candidate.to_str()?;
+    if name.ends_with(".d.js") {
+        return None;
+    }
+    let ext = candidate.extension()?.to_str()?;
+    if !matches!(ext, "js" | "mjs" | "cjs") {
+        return None;
+    }
+    let mut tries = vec![PathBuf::from(format!("{name}.d.js"))];
+    if let Some(stem) = name.strip_suffix(".js") {
+        tries.push(PathBuf::from(format!("{stem}.d.js")));
+    }
+    tries
+        .into_iter()
+        .find(|p| p.is_file())
+        .and_then(|p| p.canonicalize().ok())
+}
+
 pub(crate) fn resolve_path(base_dir: &Path, source: &str) -> Result<PathBuf, String> {
     // Node built-ins (`node:fs`, `fs`, …) resolve to embedded declarations.
     if let Some((name, _)) = crate::stdlib::builtin_module(source) {
@@ -838,6 +863,9 @@ pub(crate) fn resolve_path(base_dir: &Path, source: &str) -> Result<PathBuf, Str
     // A relative or absolute path names a file.
     let is_path = source.starts_with('.') || raw.is_absolute();
     if is_path {
+        if let Some(p) = sibling_declaration(&direct_candidate) {
+            return Ok(p);
+        }
         if let Some(p) = try_extensions(&direct_candidate) {
             return Ok(p);
         }
@@ -1229,7 +1257,7 @@ mod tests {
     /// of `tag` off a value without one is rejected, as in one file. (A
     /// module dropped the check when it ended, before its importers read
     /// the field, and `shared.tag.length` passed, then threw.) Each value
-    /// of `Opt` has its own: the one with `tag` may be read.
+    /// of `Opt` has its own; a read of `tag` gives `String | Undefined`.
     #[test]
     fn an_importers_read_of_an_optional_field_is_checked_against_the_value() {
         let dir = tempdir();
@@ -1244,8 +1272,12 @@ mod tests {
         );
         for (main, ok) in [
             ("without.name.length;", true),
-            ("with.tag.length;", true),
+            // A read of an optional field gives `String | Undefined`,
+            // whichever value it is read from.
+            ("with.tag.length;", false),
             ("without.tag.length;", false),
+            ("without.tag?.length;", true),
+            ("with.tag?.length;", true),
             ("const get = () => without; get().tag.length;", false),
         ] {
             write_file(
@@ -1256,6 +1288,76 @@ mod tests {
             let r = check(dir.path(), "main.js");
             assert_eq!(r.is_ok(), ok, "{main}: {r:?}");
         }
+    }
+
+    /// A relative import of a module with a declaration file beside it
+    /// (`./vendor/x.mjs` and `./vendor/x.mjs.d.js`, or `./x.js` and
+    /// `./x.d.js`) reads the declarations, as a package import does: a
+    /// vendored module inty can't parse needs no import-map name.
+    #[test]
+    fn a_relative_import_prefers_a_sibling_declaration_file() {
+        let dir = tempdir();
+        std::fs::create_dir_all(dir.path().join("vendor")).unwrap();
+        write_file(
+            dir.path(),
+            "vendor/x.mjs",
+            "this is not ( JavaScript inty reads",
+        );
+        write_file(
+            dir.path(),
+            "vendor/x.mjs.d.js",
+            "/** const term: (String) => Number */\nexport const term;\n",
+        );
+        write_file(dir.path(), "lib.js", "export const n = \"not a number\";\n");
+        write_file(
+            dir.path(),
+            "lib.d.js",
+            "/** const n: Number */\nexport const n;\n",
+        );
+        write_file(
+            dir.path(),
+            "main.js",
+            "import { term } from \"./vendor/x.mjs\";\nimport { n } from \"./lib.js\";\nconst k = term(\"a\") + n;\n",
+        );
+        check(dir.path(), "main.js").expect("the sibling declarations are read");
+        write_file(
+            dir.path(),
+            "main.js",
+            "import { term } from \"./vendor/x.mjs\";\nterm(1);\n",
+        );
+        assert!(check(dir.path(), "main.js").is_err());
+    }
+
+    /// `import("x")` is a promise of `x`'s namespace record, resolved as
+    /// the static import of `"x"` is (Rosadore's `web/` check).
+    #[test]
+    fn a_dynamic_import_is_a_promise_of_the_modules_namespace() {
+        let dir = tempdir();
+        write_file(
+            dir.path(),
+            "lib.js",
+            "export function hello(n) { return n + 1; }\nexport const name = \"lib\";\n",
+        );
+        for (main, ok) in [
+            ("import(\"./lib.js\").then((ns) => ns.hello(2));", true),
+            ("import(\"./lib.js\").then((ns) => ns.name.length);", true),
+            ("import(\"./lib.js\").then((ns) => ns.hello(\"x\"));", false),
+            ("import(\"./lib.js\").then((ns) => ns.missing);", false),
+            ("import(\"./nowhere.js\");", false),
+        ] {
+            write_file(dir.path(), "main.js", &format!("{main}\n"));
+            let r = check(dir.path(), "main.js");
+            assert_eq!(r.is_ok(), ok, "{main}: {r:?}");
+        }
+        // Printed as written, without the namespace import it reads.
+        let program =
+            crate::frontends::javascript::parse("const p = import(\"./lib.js\");").unwrap();
+        let printed = crate::ast::pretty::print_program(&program);
+        assert_eq!(
+            printed.trim(),
+            "const p = import(\"./lib.js\");",
+            "{printed}"
+        );
     }
 
     /// Two reads of a field of a value an importer gives are reads of the

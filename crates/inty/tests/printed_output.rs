@@ -55,7 +55,7 @@ fn a_class_is_printed_as_written_with_its_methods_annotated() {
     assert!(!out.contains("function highlight"), "{out}");
     assert!(!out.contains("function current"), "{out}");
     assert!(
-        out.contains("/** function fetchAll(url: Number, opt: Number) => Promise<Number[]> */"),
+        out.contains("/** function fetchAll(url: Number, opt?: Number) => Promise<Number[]> */"),
         "{out}"
     );
     // A method returning `this` has none: its class's type can't be

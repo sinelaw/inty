@@ -197,7 +197,8 @@
 } */
 
 /** type Element<T> = {
-    value: String, textContent: String, innerHTML: String, outerHTML: String,
+    value: String, textContent: String, innerText: String, innerHTML: String, outerHTML: String,
+    isContentEditable: Boolean, childElementCount: Number,
     className: String, id: String, hidden: Boolean, disabled: Boolean,
     checked: Boolean, autofocus: Boolean, loading: String, tabIndex: Number,
     offsetWidth: Number, offsetHeight: Number, offsetTop: Number, offsetLeft: Number,
@@ -214,8 +215,9 @@
     onscroll: (DomEvent<T>) => Undefined,
     dataset: Dict<String>,
     classList: {
-        add: (String) => Undefined, remove: (String) => Undefined,
-        toggle: (String) => Boolean, contains: (String) => Boolean,
+        add: (a: String, b?: String, c?: String, d?: String, e?: String) => Undefined,
+        remove: (a: String, b?: String, c?: String, d?: String, e?: String) => Undefined,
+        toggle: (token: String, force?: Boolean) => Boolean, contains: (String) => Boolean,
         replace: (String, String) => Boolean
     },
     setAttribute: (String, String) => Undefined,
@@ -253,7 +255,8 @@
     remove: () => Undefined, replaceWith: (T) => Undefined,
     getBoundingClientRect: () => DOMRect,
     getClientRects: () => DOMRect[],
-    scrollIntoView: () => Undefined,
+    scrollIntoView: (options?: Boolean | {behavior?: String, block?: String, inline?: String}) => Undefined,
+    checkVisibility: (options?: {checkOpacity?: Boolean, checkVisibilityCSS?: Boolean}) => Boolean,
     focus: (options?: {preventScroll?: Boolean, focusVisible?: Boolean}) => Undefined,
     blur: () => Undefined,
     click: () => Undefined,
@@ -288,6 +291,8 @@
     scrollBy: (Number, Number) => Undefined, scrollTo: (Number, Number) => Undefined,
     select: () => Undefined,
     selectionStart: Number, selectionEnd: Number,
+    setSelectionRange: (start: Number, end: Number, direction?: String) => Undefined,
+    setRangeText: (replacement: String, start?: Number, end?: Number, selectMode?: String) => Undefined,
     files: {length: Number, item: (Number) => {name: String, size: Number, type: String, lastModified: Number, text: () => Promise<String>} | Null},
     play: () => Promise<Undefined>, pause: () => Undefined, currentTime: Number, paused: Boolean,
     title: String, placeholder: String, type: String, name: String, href: String,
@@ -362,7 +367,8 @@
         activeElement: T | Null,
         title: String,
         cookie: String,
-        location: Location
+        location: Location,
+        execCommand: (command: String, showUI?: Boolean, value?: String) => Boolean
     } */
 const document;
 
@@ -399,6 +405,7 @@ const document;
         alert: (String) => Undefined,
         confirm: (String) => Boolean,
         prompt: (message: String, default?: String) => String | Null,
+        open: (url?: String, target?: String, features?: String) => {closed: Boolean, close: () => Undefined, focus: () => Undefined} | Null,
         matchMedia: (String) => {matches: Boolean, addEventListener: (String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined},
         onpopstate: (T) => Undefined,
         origin: String
@@ -704,7 +711,7 @@ const cancelAnimationFrame;
 // property access.
 // `fetch(url, init?)`; the request body is whatever the program sends
 // (`B`: a string, a `Blob`, `FormData`, …).
-/** const fetch: <T, B>(input: String, init?: {method?: String, headers?: Dict<String>, body?: B}) => Promise<Response<T>> */
+/** const fetch: <T, B, S>(input: String, init?: {method?: String, headers?: Dict<String>, body?: B, signal?: S, cache?: String, credentials?: String, mode?: String, keepalive?: Boolean}) => Promise<Response<T>> */
 const fetch;
 
 // `window.location` and the bare `location` global are aliases for the

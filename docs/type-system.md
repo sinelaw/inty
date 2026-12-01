@@ -140,6 +140,14 @@ function safe(arr) {
 
 For DOM-style APIs that return `null` (not `undefined`), write the long form `Element | Null` explicitly — `?` adds `Undefined` only, matching TypeScript's `?:` convention.
 
+#### Optional fields
+
+A field declared `f?: T` in an annotation may be there or not: its presence is a variable (Rémy's), which each value of the type decides for itself (`{id: "a"}` leaves it out, `{id: "b", at: 2}` writes it).
+
+- **Reading** `o.f` gives `T | Undefined`, as a `Dict`'s entry does, and decides nothing: a function that reads `k.at` can still be called with a `k` that has no `at`. Test it (`const at = k.at; if (at !== undefined) …`) or give it a default (`k.at ?? 0`).
+- **Storing** `o.f = v` decides that the field is there, and takes a `T` (not `undefined`). (It can't leave the field optional: a function storing to its parameter's optional field is instantiated afresh at each call, so a caller could pass a closed record without the field and read it later at another type.)
+- When a use does decide it (passing the value where `f: T` is required, or where the record has no `f`), every value that wrote the field, or left it out, is checked against that decision, and a mismatch names the field: "expected 'a record with the field 'tag' (decided elsewhere)', found 'one without 'tag''".
+
 ### Unions: declared, not guessed
 
 Branches that must produce one value — the two sides of a conditional, the `return`s of a function, the elements of an array literal, the sides of `??` — must have **one type**, as in Hindley–Milner and the Lean model. inty doesn't guess that disagreeing branches form a union: whether such a guess succeeds could depend on what happens to be known about each side at that point, which makes the verdict depend on statement order.
@@ -412,7 +420,7 @@ ancestor of the importing file. The format mirrors tsconfig-paths:
 }
 ```
 
-Resolution order: a relative or absolute path names a file; any other
+Resolution order: a relative or absolute path names a file, or the declaration file beside it when there is one (`./vendor/x.mjs.d.js` for `./vendor/x.mjs`; `./x.js.d.js` or `./x.d.js` for `./x.js`), which the checker reads in its place, so a vendored module inty can't parse needs no import-map name; any other
 specifier goes through the exact-match `paths`, then the wildcard
 `paths` (most specific first), then the nearest `package.json`'s
 `"imports"` (Node's `#name` subpath imports, conditions and `*` patterns
@@ -562,7 +570,7 @@ function f(x) {
 
 ## Type Annotation Syntax
 
-Type annotations are optional — every type is inferred — but can be written for documentation, narrowing (see [Sum Types](#sum-types-discriminated-unions--narrowing-predicate-refinement) above), or to declare ambient bindings in `.d.js` stubs. Some higher-ranked types *require* a type annotation, but I'm hoping these turn out to be rarely needed.
+Type annotations are optional — every type is inferred — but can be written for documentation, narrowing (see [Sum Types](#sum-types-discriminated-unions--narrowing-predicate-refinement) above), or to declare ambient bindings in `.d.js` stubs (`/** const c: T */ const c;`). An annotated `let` without an initialiser, `/** let x: T */ let x;`, is not one: it is a variable holding `undefined` until a value is stored, of type `T | Undefined`. Some higher-ranked types *require* a type annotation, but I'm hoping these turn out to be rarely needed.
 
 Two forms of type annotations:
 
@@ -708,6 +716,8 @@ end();                 // detached
 s.stop();              // on the object
 ```
 
+A parameter written `name?: T` may be left out by a caller: `/** function f(a: Number, b?: Number) => Number */` is called as `f(1)` and `f(1, 2)`. In the body it is `T | Undefined`, unless it has a default (`function f(a, b = 3)`), and a parameter with a default is optional whether or not it is annotated (`function g(a, b = 2) {…} g(1)`). A function literal filling a record's field `f: (n: Number, m?: Number) => R` keeps `m` optional the same way. Such a function can't stand for one of fewer parameters, though: a slot whose type takes fewer arguments may still pass that one at another type (`"abc".replace("b", f)` passes the match's offset), so an optional parameter of the program's own function is never decided absent; only a direct call leaves it out. (A callback's optional parameter, such as the index `xs.map` passes, is always passed: it says only that the callback may take fewer.) In a printed annotation an optional parameter is `name?: T`, or `_?: T` without a name: a bare `T?` is the required `T | Undefined`.
+
 A function that reads `this` doesn't have such a type: `/** const f: (Number) => Number */ const f = function (n) { return this.x + n; };` is rejected, since `f(1)` throws.
 
 - A method says its `this` as a first parameter, as TypeScript's `this: T`: `(this: T, n: Number) => Number` is called on a `T`, which it may read as `this`. An object type whose methods read the object names itself: with `/** type O = {x: Number, m: (this: O, n: Number) => Number} */` and `/** const o: O */`, `m` may read `this.x`, and `o.m(1)` is accepted, but `const g = o.m; g(1)` isn't: `g` is a method, and calling it detached passes `this` = undefined. TypeScript's method signature, `m(n: Number): Number`, which leaves `this` unsaid, is an error that says how to write it.
@@ -779,6 +789,10 @@ One defined as itself (`type Bad = Bad`) is an error.
 
 `/** nominal type InsertIx = Number */` declares a *nominal* type instead: a brand that keeps its identity through unification (an `InsertIx` is not a `TrackIx`, nor a `Number`), while comparisons and field access see through it. See [patterns.md](patterns.md#brand-newtypes).
 
+### Extending a declared record
+
+A declaration file can add fields to a record an earlier declaration gives, instead of redeclaring it whole: `/** extend const window: {splash: Splash | Undefined} */ const window;` gives `window` the standard library's fields and `splash`. A field it already has must keep its type. Each library's extension builds on the ones loaded before it, so several libraries can each add to `window`, `navigator` or `document`. (Within one file, a name is declared once: put its fields in one `extend const`.)
+
 ### Callable rows (functions with statics)
 
 A row may carry a keyless call signature plus named fields. Used for things like `String` and `JSON` in stubs:
@@ -801,16 +815,17 @@ Quick reference for the JavaScript surface inty accepts:
 |----------------|-----------------------------------------------------------------------------------------------------------|
 | Literals       | template literals, regex literals, object property shorthand (`{a, b}`)                                   |
 | Variables      | `var` (function-scoped), `const`, `let` (block-scoped; a `for (const x of …)` binding is the loop body's)  |
-| Functions      | declarations, expressions, arrow functions, method shorthand, default params (`x = 1`), destructuring defaults (`{a = null}`), spread in calls (`f(...arr)`, one argument: the array's element); a function is always truthy, so testing one (`if (isReady)`, `!isReady`, `isReady && …`, `isReady ? … : …`) is an error (`Testable`) |
+| Functions      | declarations, expressions, arrow functions, method shorthand, default params (`x = 1`, which a caller may leave out), destructuring defaults (`{a = null}`), spread in calls (`f(...arr)`, one argument: the array's element); a function is always truthy, so testing one (`if (isReady)`, `!isReady`, `isReady && …`, `isReady ? … : …`) is an error (`Testable`) |
 | Destructuring  | object and array, with defaults; rest patterns (`{a, ...rest}`, `[head, ...tail]`)                        |
+| Rest parameters | `function f(a, ...xs)`: `xs` is an array of the arguments after `a`, all of one type `T`, up to eight of them (lowered to eight optional parameters, so a call passing more is an arity error); a function whose arguments differ in type can't take them as a rest parameter, and a function with a rest parameter can't be passed where fewer than eight arguments are expected (the slot may pass more than its type says, at other types): call it directly |
 | Iteration      | `for`, `while`, `do-while`, `for-in`, `for-of` — see [Iteration](#iteration)                              |
 | Classes        | declarations + `export default class`, instance methods, fields, getters (no setters), private fields (`#x`) (see [Class Bodies](#class-bodies-fields-private-fields-accessors)), external classes declared without a body (`/** class X extends B { … } */ class X;`); no `extends` in a class with a body, no `static` members |
-| Async          | `async`/`await`, `export async function`, desugared via `Promise.resolve`; a promise is always truthy, so testing one (`if (p)`, `!p`, `p && …`, `p ? … : …`) is an error (`Testable`): `await` it |
-| Errors         | `try` / `catch (e)` / `catch {}` (binding optional) / `finally`; `e` may be any thrown value, so its type is opaque: it can be passed on, tested and rethrown, but not used as a number, string or object |
+| Async          | `async`/`await`, `export async function`, desugared via `Promise.resolve`; declared `=> Promise<T>`, each `return` is checked against `T` (a union's arms included), and `new Promise(executor)` where a `Promise<T>` is expected resolves a `T`; a promise is always truthy, so testing one (`if (p)`, `!p`, `p && …`, `p ? … : …`) is an error (`Testable`): `await` it |
+| Errors         | `try` / `catch (e)` / `catch {}` (binding optional) / `finally`; `e` may be any thrown value, so its type is opaque: it can be passed on, tested and rethrown, but not used as a number, string or object; `e instanceof Error` (or `TypeError`, …) narrows it to the library's `Error` (`{name, message, stack}`). Every caught value, a promise's `.catch((e) => …)` callback's included, has the one opaque type |
 | Primitive methods | the `String.prototype` and `Array.prototype` methods (`replace`/`replaceAll` take a string or a function of the match, `(String) => String`: the capture groups and offset JavaScript also passes have pattern-dependent types and aren't modelled — read them from `match`/`exec` instead); on numbers `toFixed`, `toPrecision`, `toExponential`, `toString(radix?)`, `toLocaleString`, `valueOf`; on booleans `toString`, `valueOf` |
 | ASI            | inserted before `return` / `break` / `continue` / `throw` / postfix `++` / `--` when a line terminator separates the next token |
-| Rejected       | `delete` (soft type-time diagnostic pointing at workaround — accepted by the parser, the expression's result is `Type::Error` so the rest of the file still checks); `super.member`, `static` members; rest parameters (`...args`: no variadic calls, take an array) |
-| Modules        | ES `import`/`export` with `inty.json` paths/baseUrl — see [Modules](#modules-es-import--export) above     |
+| Rejected       | `delete` (soft type-time diagnostic pointing at workaround — accepted by the parser, the expression's result is `Type::Error` so the rest of the file still checks); `super.member`, `static` members |
+| Modules        | ES `import`/`export` with `inty.json` paths/baseUrl — see [Modules](#modules-es-import--export) above; `import("x")` of a string literal is a `Promise` of `x`'s namespace record, resolved as `import * as ns from "x"` would be (a computed specifier is rejected); the bundler leaves it a dynamic import |
 | Annotations    | inline `var x /*: T */`, doc-comment `/** var x: T */`, postfix `T?` for `T \| Undefined` — see [../declare.md](../declare.md) |
 
 The Python and Lua frontends accept a smaller surface chosen so every construct

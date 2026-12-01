@@ -50,7 +50,7 @@ exit: 0
 --- stdout
 /** const View: new (μ20, String) => μ19 */
 const View;
-/** const copyTab: <b15> where b15 has {buf: String} => (b15, μ20) => μ19 */
+/** const copyTab: <d15> where d15 has {buf: String} => (d15, μ20) => μ19 */
 const copyTab;
 /** const Pane: new () => μ20 */
 const Pane;

@@ -51,11 +51,15 @@ pub const AUDIO_WORKLET: &str = include_str!("../stdlib/audioworklet.d.js");
 /// request: `inty --lib builtin:worker`.
 pub const WORKER: &str = include_str!("../stdlib/worker.d.js");
 
+/// Node's globals (`process`), for `--lib builtin:node`.
+pub const NODE: &str = include_str!("../stdlib/node.d.js");
+
 /// The embedded declaration file a `--lib builtin:NAME` names.
 pub fn builtin_lib(name: &str) -> Option<&'static str> {
     match name {
         "audioworklet" => Some(AUDIO_WORKLET),
         "worker" => Some(WORKER),
+        "node" => Some(NODE),
         _ => None,
     }
 }

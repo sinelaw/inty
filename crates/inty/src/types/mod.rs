@@ -55,6 +55,50 @@ pub const ITER_KEY: &str = "\x03iter\x03";
 /// can't name it.
 pub const ASYNC_RETURN: &str = "\x04async_return\x04";
 
+/// `import("x")`, as the parser lowers it: `DYNAMIC_IMPORT(ns)`, where
+/// `ns` is a namespace import of `"x"` (`import * as ns from "x"`) the
+/// parser adds to the top of the module, named by
+/// [`dynamic_import_local`]. Typed as a `Promise` of `ns`'s type, the
+/// module's namespace record, resolved as the static import of `"x"` is.
+/// JavaScript source can't name either.
+pub const DYNAMIC_IMPORT: &str = "\x04dynamic_import\x04";
+
+/// The name of the namespace import `import("x")` reads (see
+/// [`DYNAMIC_IMPORT`]).
+pub fn dynamic_import_local(source: &str) -> String {
+    format!("\x04import\x04{source}")
+}
+
+/// The module specifier of the namespace import a `import("x")` adds;
+/// `None` for any other name.
+pub fn dynamic_import_source(local: &str) -> Option<&str> {
+    local.strip_prefix("\x04import\x04")
+}
+
+/// A rest parameter, as the parser lowers it: `function f(a, ...xs)` is
+/// `function f(a, x0?, …, x7?)` ([`REST_PARAMS`] optional parameters,
+/// named by [`rest_param_name`]) whose body starts `var xs =
+/// REST_ARGS(x0, …, x7);`, an array of the arguments passed (see
+/// `infer_rest_args`). So a call passes up to `REST_PARAMS` more
+/// arguments, each of one type. JavaScript source can't name it.
+pub const REST_ARGS: &str = "\x04rest_args\x04";
+
+/// How many arguments a rest parameter takes (see [`REST_ARGS`]).
+pub const REST_PARAMS: usize = 8;
+
+/// The name of the `i`th parameter a rest parameter `name` lowers to.
+pub fn rest_param_name(name: &str, i: usize) -> String {
+    format!("\x04rest{i}\x04{name}")
+}
+
+/// For a parameter a rest parameter lowers to, its position among them
+/// and the rest parameter's name; `None` for any other parameter.
+pub fn rest_param_of(param: &str) -> Option<(usize, &str)> {
+    let rest = param.strip_prefix("\x04rest")?;
+    let (i, name) = rest.split_once('\x04')?;
+    Some((i.parse().ok()?, name))
+}
+
 /// A generator function's body, as the parser lowers it: `function* g()
 /// { … }` is `function g() { return GENERATOR(() => { … }); }`, typed as
 /// an `Iterator<T>` of what its `yield`s give (see `infer_generator`).

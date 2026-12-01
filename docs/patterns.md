@@ -61,6 +61,10 @@ declared later in the same file, or recursively to themselves, so there is
 no need to order them bottom-up or to put classes in a separate file loaded
 first.
 
+A lib that adds to a standard global (a classic script's `window.splash`,
+`navigator.webdriver`) writes `/** extend const window: {splash: Splash |
+Undefined} */ const window;` rather than copying `window` whole.
+
 ## Brand newtypes
 
 *Use `nominal type` instead of empty classes.*
@@ -198,6 +202,13 @@ event you listen for has; a field of another kind reads as `undefined` at
 runtime. Converting native events into a flat record of your own is still
 the way to add computed fields (`targetLeft`) or to keep handlers testable
 with a memory backend.
+
+## Caught errors
+
+*Narrow with `instanceof`.* A caught value is opaque, in `catch (e)` and in
+`.catch((e) => …)` alike; `if (e instanceof Error) e.message` reads it.
+`Object.assign(new Error(m), {near})`-style subclasses read as plain
+`Error` after the test.
 
 ## `.catch((e) => Promise.resolve(false))`
 

@@ -219,7 +219,12 @@ impl InferState {
                         .map(|e| e.ty.clone());
                     self.member_function = matches!(value, Expr::Function { .. });
                     let value_type = match &slot {
-                        Some(slot) => self.check_expr(env, value, slot),
+                        Some(slot) => {
+                            self.record_field_function = matches!(value, Expr::Function { .. });
+                            let t = self.check_expr(env, value, slot);
+                            self.record_field_function = false;
+                            t
+                        }
                         None => self.infer_expr(env, value),
                     };
                     self.member_function = false;
@@ -1196,7 +1201,10 @@ impl InferState {
                         // type; the value only has to fit it (a literal
                         // into a `Number` field is a value flowing, not a
                         // shared slot being reinterpreted).
-                        self.check_expr(env, value, &expected_prop_ty)?;
+                        self.record_field_function = matches!(value, Expr::Function { .. });
+                        let checked = self.check_expr(env, value, &expected_prop_ty);
+                        self.record_field_function = false;
+                        checked?;
                         let slot = self.zonk_head(&expected_prop_ty);
                         props.insert(prop_name, slot);
                     }
@@ -1586,19 +1594,14 @@ impl InferState {
                 // Direct hit in the row's own props is the common case
                 // and avoids creating unnecessary type variables.
                 if let Some(entry) = row.props.get(&PropName(property.to_string())) {
-                    // Property access demands presence: unify the
-                    // field's presence with `Pre`. If the entry was
-                    // presence-polymorphic the variable gets pinned;
-                    // if it was already `Abs` we get a structured
-                    // presence-mismatch error.
-                    self.unify_presence(span, &entry.presence, &crate::types::Presence::Pre)?;
-                    return Ok(self.zonk_head(&entry.ty));
+                    let entry = entry.clone();
+                    return self.read_field_entry(&entry, span);
                 }
                 // Otherwise the property may live in a row reached
                 // through the tail (e.g., a flex tail bound by an
                 // earlier unification to another row).
-                if let Some(prop_type) = self.lookup_property_in_row_tail(row, property) {
-                    return Ok(self.zonk_head_into(prop_type));
+                if let Some(entry) = self.lookup_entry_in_row_tail(row, property) {
+                    return self.read_field_entry(&entry, span);
                 }
                 // If property still not found and row is closed, the
                 // unification fall-through below will report it.
@@ -1630,11 +1633,28 @@ impl InferState {
             // | {kind: "b"}`): read the property from each member, as for
             // the union written out. A row fall-through would try to make
             // the whole union one row.
-            Type::Named(id, args) => {
-                if let Some(unrolled @ Type::Union(_)) = self.unroll_named(*id, args) {
+            Type::Named(id, args) => match self.unroll_named(*id, args) {
+                Some(unrolled @ Type::Union(_)) => {
                     return self.infer_member_on_type(&unrolled, property, span);
                 }
-            }
+                // A record alias with an optional field `property`: read it
+                // from the record, so that the read doesn't decide whether
+                // the field is there (see `read_field_entry`).
+                Some(Type::Row(row))
+                    if row
+                        .props
+                        .get(&PropName(property.to_string()))
+                        .is_some_and(|e| {
+                            matches!(
+                                self.main_subst.resolve_presence(&e.presence),
+                                Presence::Var(_)
+                            )
+                        }) =>
+                {
+                    return self.infer_member_on_type(&Type::Row(row), property, span);
+                }
+                _ => {}
+            },
             _ => {}
         }
 
@@ -1734,6 +1754,25 @@ impl InferState {
         Ok(self.zonk_head_into(result_type))
     }
 
+    /// What reading the field `entry` gives. A present field gives its
+    /// type. An optional one (`f?: T`, a presence variable) gives
+    /// `T | Undefined` in JavaScript, as a `Dict`'s entry does, and leaves
+    /// its presence alone: a read doesn't decide that the field is there,
+    /// so a caller may still leave it out. An absent one is an error.
+    fn read_field_entry(&mut self, entry: &FieldEntry, span: Span) -> InferResult<Type> {
+        let presence = self.main_subst.resolve_presence(&entry.presence);
+        if matches!(presence, Presence::Var(_))
+            && self.language == crate::ast::SourceLanguage::JavaScript
+        {
+            let ty = self.zonk_head(&entry.ty);
+            return Ok(Type::union(vec![ty, Type::Undefined]));
+        }
+        // Otherwise the read demands presence: if it was already `Abs`
+        // that is a structured presence-mismatch error.
+        self.unify_presence(span, &presence, &Presence::Pre)?;
+        Ok(self.zonk_head(&entry.ty))
+    }
+
     /// The field a read of a property of type `ty` needs: present, of any
     /// kind (a field that holds a value, a getter, a class's method).
     pub(crate) fn read_entry(&mut self, ty: Type) -> FieldEntry {
@@ -1756,13 +1795,6 @@ impl InferState {
         }
     }
 
-    /// Look up a property by following row tail chains.
-    /// Returns the property type if found in any row that the tail resolves to.
-    fn lookup_property_in_row_tail(&self, row: &RowType, property: &str) -> Option<Type> {
-        self.lookup_entry_in_row_tail(row, property)
-            .map(|entry| entry.ty)
-    }
-
     /// The field `name` of `ty`, a record (or a variable bound to one),
     /// in its own props or along its tail.
     pub(crate) fn row_field_entry(&mut self, ty: &Type, name: &str) -> Option<FieldEntry> {
@@ -1776,7 +1808,8 @@ impl InferState {
         }
     }
 
-    /// [`Self::lookup_property_in_row_tail`]'s field, presence and all.
+    /// The field `property` in a row reached through `row`'s tail (a flex
+    /// tail bound by an earlier unification to another row), presence and all.
     fn lookup_entry_in_row_tail(&self, row: &RowType, property: &str) -> Option<FieldEntry> {
         use crate::fxhash::HashSet;
         let prop_name = PropName(property.to_string());

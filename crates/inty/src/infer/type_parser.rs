@@ -746,6 +746,12 @@ impl<'a> TypeParser<'a> {
     /// at the param position the surrounding context disambiguates
     /// (a `?` immediately before a `,` or `)` is parameter
     /// optionality; a `?` deeper in the type stays nullable-type).
+    /// Whether the next character after any whitespace is `c` (the
+    /// position is left as it is).
+    fn rest_starts_with_after_whitespace(&self, c: char) -> bool {
+        self.input[self.pos..].trim_start().starts_with(c)
+    }
+
     fn parse_param_anon(&mut self) -> ParseResult<(Type, bool)> {
         let ty = self.parse_type()?;
         self.skip_whitespace();
@@ -1222,6 +1228,16 @@ impl<'a> TypeParser<'a> {
                 // (and arity-check), not silently degrade to a type
                 // variable; otherwise a typo'd or unparameterised alias
                 // would unify with anything.
+                // A type parameter this annotation declares (`<T>`) is
+                // that parameter, whatever alias of the same name is in
+                // scope (an enclosing function's own `T`, see
+                // `check_function_annotation`).
+                // (A type parameter takes no arguments: `Pair<…>` is the
+                // alias.)
+                let applied = self.rest_starts_with_after_whitespace('<');
+                if let (Some(&var_id), false) = (self.type_vars.get(ident), applied) {
+                    return Ok(Type::flex(var_id));
+                }
                 if let Some(aliases) = self.aliases {
                     if let Some(def) = aliases.get(ident).cloned() {
                         let saved_pos = self.pos;

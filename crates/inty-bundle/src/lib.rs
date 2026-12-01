@@ -204,6 +204,10 @@ fn collect_imports(program: &Program) -> Vec<String> {
     let mut out = Vec::new();
     for stmt in &program.statements {
         match stmt {
+            // `import("x")` stays a dynamic import in the bundle: its
+            // module isn't bundled.
+            Stmt::Import { specifiers, .. } if inty::ast::pretty::is_dynamic_import(specifiers) => {
+            }
             Stmt::Import { source, .. } => {
                 let _ = ImportSpecifier::Default {
                     local: String::new(),

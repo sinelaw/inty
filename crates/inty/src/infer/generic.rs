@@ -129,6 +129,9 @@ impl InferState {
         }
         for pvar in &scheme.pvars {
             let fresh = copy.fresh_presence(self);
+            if self.never_absent.contains(&pvar.id()) {
+                self.never_absent.insert(fresh.id());
+            }
             copy.presences.insert(pvar.clone(), fresh);
         }
         let preds = scheme
@@ -396,12 +399,18 @@ impl SchemeCopy {
         }
         if self.quantified_pvars.contains(v) {
             let fresh = self.fresh_presence(state);
+            if state.never_absent.contains(&v.id()) {
+                state.never_absent.insert(fresh.id());
+            }
             self.presences.insert(v.clone(), fresh.clone());
             return Presence::Var(fresh);
         }
         match state.main_subst.resolve_presence(p) {
             Presence::Var(q) if state.var_table.presence_level(q.id()) == GENERIC_LEVEL => {
                 let fresh = self.fresh_presence(state);
+                if state.never_absent.contains(&q.id()) || state.never_absent.contains(&v.id()) {
+                    state.never_absent.insert(fresh.id());
+                }
                 self.presences.insert(q.clone(), fresh.clone());
                 self.presences.insert(v.clone(), fresh.clone());
                 Presence::Var(fresh)

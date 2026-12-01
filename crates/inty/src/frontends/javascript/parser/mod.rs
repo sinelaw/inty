@@ -97,6 +97,10 @@ pub struct Parser {
     /// identical classes are then distinct types (JS classes are nominal
     /// by default, matching `new`/`instanceof` semantics).
     class_brands: Vec<String>,
+    /// The modules `import("x")` loads, each with its call's span: a
+    /// namespace import of each is added to the top of the program (see
+    /// `crate::types::DYNAMIC_IMPORT`).
+    dynamic_imports: Vec<(String, Span)>,
     /// The spans of the factory functions `class` declarations lowered to
     /// (`Program::class_decls`).
     class_decls: Vec<Span>,
@@ -135,6 +139,7 @@ impl Parser {
             this_annotations_used: crate::fxhash::HashSet::default(),
             class_depth: 0,
             class_brands: Vec::new(),
+            dynamic_imports: Vec::new(),
             class_decls: Vec::new(),
             source,
             base: 0,
@@ -206,6 +211,22 @@ impl Parser {
             statements.last().unwrap().span().end
         };
 
+        // `import("x")`: a namespace import of `"x"`, which the call reads.
+        let mut seen = crate::fxhash::HashSet::default();
+        let hoisted: Vec<Stmt> = std::mem::take(&mut self.dynamic_imports)
+            .into_iter()
+            .filter(|(source, _)| seen.insert(source.clone()))
+            .map(|(source, span)| Stmt::Import {
+                specifiers: vec![ImportSpecifier::Namespace {
+                    local: crate::types::dynamic_import_local(&source),
+                    span,
+                }],
+                source,
+                span,
+            })
+            .collect();
+        statements.splice(0..0, hoisted);
+
         Ok(Program {
             statements,
             span: Span::new(start, end),
@@ -246,6 +267,15 @@ impl Parser {
                 self.next_fn_is_async = true;
                 let decl_result = self.parse_function_declaration();
                 Ok(Self::make_async_function_decl(decl_result?))
+            }
+            // `import("x")…;`: an expression.
+            Token::Import
+                if matches!(
+                    self.tokens.get(self.pos + 1).map(|t| &t.value),
+                    Some(Token::LParen)
+                ) =>
+            {
+                self.parse_expression_statement()
             }
             Token::Import => self.parse_import_declaration(),
             Token::Export => self.parse_export_declaration(),
@@ -2239,7 +2269,8 @@ impl Parser {
                     let temp = self.fresh_temp_name();
                     // `{a = 1} = {}`: a default for the whole argument,
                     // typed as a plain parameter's default is (below).
-                    if self.consume_if(&Token::Eq) {
+                    let defaulted = self.consume_if(&Token::Eq);
+                    if defaulted {
                         let default_expr = self.parse_assignment_expression()?;
                         prefix.push(Self::param_default(&temp, pattern_span, default_expr));
                     }
@@ -2261,50 +2292,94 @@ impl Parser {
                     // The synthesised temp has no source name, so we
                     // anchor its span at the pattern's start. Editors
                     // hovering on the pattern still see something.
-                    params.push(Param::new(temp, pattern_span));
+                    params.push(if defaulted {
+                        Param::optional(temp, pattern_span)
+                    } else {
+                        Param::new(temp, pattern_span)
+                    });
                 } else if self.check(&Token::DotDotDot) {
-                    // `...args` rest parameter. inty has no variadic
-                    // call shape: a call passes as many arguments as the
-                    // function type has parameters, and a function with
-                    // fewer parameters stands for one with more, the
-                    // extra arguments ignored. A rest parameter collects
-                    // exactly those extra arguments, so no single type
-                    // for it is right (as one parameter, `f(1)` would
-                    // bind `xs` to `1`, not `[1]`). Rejected, as setters
-                    // are; an array parameter says the same thing.
+                    // `...args` rest parameter, the last: lowered to
+                    // `REST_PARAMS` optional parameters, collected into
+                    // `args` at the start of the body (see
+                    // `crate::types::REST_ARGS`).
                     let dots_span = self.current_span();
                     self.advance();
                     let name = self.expect_ident()?;
-                    return Err(ParseError::Unsupported {
-                        feature: format!(
-                            "a rest parameter (`...{name}`): inty has no variadic calls; take \
-                             an array instead (`function f({name}) {{…}}`, called as `f([a, b])`)"
-                        ),
-                        span: Span::new(dots_span.start, self.prev_span().end),
+                    let span = Span::new(dots_span.start, self.prev_span().end);
+                    if !self.check(&Token::RParen) {
+                        return Err(ParseError::UnexpectedToken {
+                            found: format!("{:?}", self.current()),
+                            expected: ") (a rest parameter is the last)".to_string(),
+                            span: self.current_span(),
+                        }
+                        .into());
                     }
-                    .into());
+                    let names: Vec<String> = (0..crate::types::REST_PARAMS)
+                        .map(|i| crate::types::rest_param_name(&name, i))
+                        .collect();
+                    for n in &names {
+                        params.push(Param::optional(n.clone(), span));
+                    }
+                    let collect = Expr::Call {
+                        callee: Box::new(Expr::Ident {
+                            name: crate::types::REST_ARGS.to_string(),
+                            span,
+                        }),
+                        arguments: names
+                            .iter()
+                            .map(|n| Expr::Ident {
+                                name: n.clone(),
+                                span,
+                            })
+                            .collect(),
+                        keywords: vec![],
+                        span,
+                    };
+                    let name_span = Span::new(dots_span.start + 3, span.end);
+                    prefix.insert(
+                        0,
+                        Stmt::Var {
+                            kind: VarKind::Let,
+                            declarations: vec![VarDeclarator {
+                                name,
+                                init: Some(collect),
+                                type_annotation: None,
+                                type_ast: None,
+                                kind: VarKind::Let,
+                                span: name_span,
+                            }],
+                            span,
+                        },
+                    );
+                    break;
                 } else {
                     let name_span = self.current_span();
                     let name = self.expect_ident()?;
                     let actual_span = Span::new(name_span.start, name_span.start + name.len());
-                    // `param = expr` — default value. inty has no
-                    // notion of optional arguments (call sites must
-                    // match arity exactly), so the default is purely a
-                    // type-level hint: it constrains the parameter's
-                    // type to match the default's type, and type-checks
-                    // the default expression. Lower to a dead `if
+                    // `param = expr` — default value. The parameter is
+                    // optional (`Param::optional`): a call may leave it
+                    // out. The default constrains the parameter's type
+                    // to match the default's type, and type-checks the
+                    // default expression: it lowers to a dead `if
                     // (false) { param = default; }` block at the start
                     // of the body. The branch never executes at runtime
                     // (so the default doesn't clobber the caller's
                     // value when the dynamics interpreter runs the
                     // function), but inference still walks into it,
                     // which unifies the param's type variable with the
-                    // default's type via the assignment.
-                    if self.consume_if(&Token::Eq) {
+                    // default's type via the assignment. Inside the
+                    // body the parameter is the default's type, never
+                    // `undefined`.
+                    let defaulted = self.consume_if(&Token::Eq);
+                    if defaulted {
                         let default_expr = self.parse_assignment_expression()?;
                         prefix.push(Self::param_default(&name, actual_span, default_expr));
                     }
-                    params.push(Param::new(name, actual_span));
+                    params.push(if defaulted {
+                        Param::optional(name, actual_span)
+                    } else {
+                        Param::new(name, actual_span)
+                    });
                 }
 
                 if !self.consume_if(&Token::Comma) {
@@ -3601,6 +3676,37 @@ impl Parser {
                 self.advance();
                 Ok(Expr::This {
                     span: Span::new(start, self.prev_span().end),
+                })
+            }
+
+            // `import("x")`: see `crate::types::DYNAMIC_IMPORT`.
+            Token::Import => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let Token::String(source) = self.current().clone() else {
+                    return Err(ParseError::Unsupported {
+                        feature: "`import(…)` of a computed specifier: inty resolves the \
+                                  module a string literal names"
+                            .to_string(),
+                        span: self.current_span(),
+                    }
+                    .into());
+                };
+                self.advance();
+                self.expect(&Token::RParen)?;
+                let span = Span::new(start, self.prev_span().end);
+                self.dynamic_imports.push((source.clone(), span));
+                Ok(Expr::Call {
+                    callee: Box::new(Expr::Ident {
+                        name: crate::types::DYNAMIC_IMPORT.to_string(),
+                        span,
+                    }),
+                    arguments: vec![Expr::Ident {
+                        name: crate::types::dynamic_import_local(&source),
+                        span,
+                    }],
+                    keywords: vec![],
+                    span,
                 })
             }
 

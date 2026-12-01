@@ -87,6 +87,9 @@ fn print_statements(program: &Program) -> String {
         .unwrap();
     }
     for stmt in &program.statements {
+        if matches!(stmt, Stmt::Import { specifiers, .. } if is_dynamic_import(specifiers)) {
+            continue;
+        }
         write_stmt(&mut out, stmt, 0).unwrap();
         writeln!(out).unwrap();
     }
@@ -161,12 +164,7 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
             // An arrow, as written: it has no `this` of its own.
             if *arrow {
                 write!(w, "(")?;
-                for (i, p) in params.iter().enumerate() {
-                    if i > 0 {
-                        write!(w, ", ")?;
-                    }
-                    write!(w, "{}", p.name)?;
-                }
+                write_params(w, params)?;
                 write!(w, ") => ")?;
                 write_stmt(w, body, 0)?;
                 if needs_parens {
@@ -179,12 +177,7 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
                 write!(w, " {}", n)?;
             }
             write!(w, "(")?;
-            for (i, p) in params.iter().enumerate() {
-                if i > 0 {
-                    write!(w, ", ")?;
-                }
-                write!(w, "{}", p.name)?;
-            }
+            write_params(w, params)?;
             write!(w, ")")?;
             if let Some(ann) = type_annotation {
                 write!(
@@ -270,6 +263,27 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
             && arguments.len() == 1 =>
         {
             write_expr(w, &arguments[0], needs_parens)
+        }
+
+        // `import("x")` (see `crate::types::DYNAMIC_IMPORT`).
+        Expr::Call {
+            callee, arguments, ..
+        } if matches!(
+            (callee.as_ref(), arguments.as_slice()),
+            (Expr::Ident { name, .. }, [Expr::Ident { name: ns, .. }])
+                if name == crate::types::DYNAMIC_IMPORT
+                    && crate::types::dynamic_import_source(ns).is_some()
+        ) =>
+        {
+            let Expr::Ident { name: ns, .. } = &arguments[0] else {
+                unreachable!("matched above")
+            };
+            write!(w, "import(")?;
+            write_string(
+                w,
+                crate::types::dynamic_import_source(ns).unwrap_or_default(),
+            )?;
+            write!(w, ")")
         }
 
         Expr::Call {
@@ -641,12 +655,7 @@ fn write_prop_def(w: &mut impl Write, prop: &PropDef) -> fmt::Result {
             }
             write_prop_key(w, key)?;
             write!(w, "(")?;
-            for (i, p) in params.iter().enumerate() {
-                if i > 0 {
-                    write!(w, ", ")?;
-                }
-                write!(w, "{}", p.name)?;
-            }
+            write_params(w, params)?;
             write!(w, ") ")?;
             write_stmt(w, body, 0)
         }
@@ -657,13 +666,49 @@ fn write_prop_def(w: &mut impl Write, prop: &PropDef) -> fmt::Result {
     }
 }
 
+/// A function's parameters, as written: the ones a rest parameter lowers
+/// to (see `crate::types::REST_ARGS`) are `...name`.
+fn write_params(w: &mut impl Write, params: &[crate::ast::Param]) -> fmt::Result {
+    let mut first = true;
+    for p in params {
+        let name = match crate::types::rest_param_of(&p.name) {
+            Some((0, name)) => format!("...{name}"),
+            Some(_) => continue,
+            None => p.name.clone(),
+        };
+        if !first {
+            write!(w, ", ")?;
+        }
+        first = false;
+        write!(w, "{}", name)?;
+    }
+    Ok(())
+}
+
+/// The namespace import an `import("x")` adds to the top of the program
+/// (see `crate::types::DYNAMIC_IMPORT`).
+pub fn is_dynamic_import(specifiers: &[crate::ast::ImportSpecifier]) -> bool {
+    matches!(specifiers, [crate::ast::ImportSpecifier::Namespace { local, .. }]
+        if crate::types::dynamic_import_source(local).is_some())
+}
+
+/// `let xs = REST_ARGS(…)`, which starts the body of a function with a
+/// rest parameter `...xs`: it isn't written (the parameter says it).
+fn is_rest_collection(stmt: &Stmt) -> bool {
+    matches!(stmt, Stmt::Var { declarations, .. } if matches!(
+        declarations.as_slice(),
+        [crate::ast::VarDeclarator { init: Some(Expr::Call { callee, .. }), .. }]
+            if matches!(callee.as_ref(), Expr::Ident { name, .. } if name == crate::types::REST_ARGS)
+    ))
+}
+
 fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
     let ind = "  ".repeat(indent);
 
     match stmt {
         Stmt::Block { body, .. } => {
             writeln!(w, "{{")?;
-            for s in body {
+            for s in body.iter().filter(|s| !is_rest_collection(s)) {
                 write!(w, "{}", "  ".repeat(indent + 1))?;
                 write_stmt(w, s, indent + 1)?;
                 writeln!(w)?;
@@ -722,6 +767,9 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             }
             write!(w, ";")
         }
+
+        // The namespace import an `import("x")` adds isn't written.
+        Stmt::Import { specifiers, .. } if is_dynamic_import(specifiers) => Ok(()),
 
         Stmt::Import {
             specifiers, source, ..
@@ -835,12 +883,7 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
                     let (is_generator, body) = generator_body(body);
                     let star = if is_generator { "*" } else { "" };
                     write!(w, "export {}function{} {}(", prefix, star, name)?;
-                    for (i, p) in params.iter().enumerate() {
-                        if i > 0 {
-                            write!(w, ", ")?;
-                        }
-                        write!(w, "{}", p.name)?;
-                    }
+                    write_params(w, params)?;
                     write!(w, ") ")?;
                     write_stmt(w, body, indent)
                 }
@@ -1138,12 +1181,7 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
             let (is_generator, body) = generator_body(body);
             let star = if is_generator { "*" } else { "" };
             write!(w, "{}function{} {}(", prefix, star, name)?;
-            for (i, p) in params.iter().enumerate() {
-                if i > 0 {
-                    write!(w, ", ")?;
-                }
-                write!(w, "{}", p.name)?;
-            }
+            write_params(w, params)?;
             write!(w, ") ")?;
             write_stmt(w, body, indent)
         }
