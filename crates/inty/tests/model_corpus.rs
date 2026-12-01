@@ -116,6 +116,20 @@ const FAILING: [&str; 7] = [
     "an interpreter disagrees on getting stuck",
 ];
 
+/// Every program of the corpus is in the model's fragment (it lowers to
+/// the wire format). Checked without the model, so a change to the
+/// frontend that takes a program out of the fragment shows here, not only
+/// where the model is built.
+#[test]
+fn every_corpus_program_lowers() {
+    let text = std::fs::read_to_string(corpus_dir().join("programs.txt")).unwrap();
+    for s in records(&text) {
+        if let Err(why) = lower(&s) {
+            panic!("{why}, in the corpus:\n{s}");
+        }
+    }
+}
+
 #[test]
 fn the_model_agrees_with_inty_on_its_own_programs() {
     let path = corpus_dir().join("programs.txt");
