@@ -286,26 +286,40 @@ impl InferState {
                         for arm in &arms {
                             let arm = self.zonk_head(arm);
                             self.require_field_write(&arm, property, span)?;
-                            let field = self.infer_member_on_type(&arm, property, span)?;
+                            // The field's own type: an optional one is now
+                            // there, a `T` (a read would give `T |
+                            // Undefined`).
+                            let field = match self.record_field(&arm, property) {
+                                Some(entry) => entry.ty,
+                                None => self.infer_member_on_type(&arm, property, span)?,
+                            };
                             self.unify(span, &stored, &field)?;
                         }
                         return Ok(stored);
                     }
                     // An optional field (`f?: T`) is read as `T |
-                    // Undefined` but stores a `T`.
-                    let stored = match self.optional_field(&receiver, property) {
-                        Some((_, entry)) if store_only => Some(self.zonk_head(&entry.ty)),
-                        _ => None,
-                    };
+                    // Undefined`, but a store decides that it is there and
+                    // stores a `T`.
+                    let field = self.record_field(&receiver, property);
                     self.require_field_write(&receiver, property, span)?;
-                    if let Some(stored) = stored {
-                        return Ok(stored);
+                    if let (Some(field), true) = (field, store_only) {
+                        return Ok(self.zonk_head(&field.ty));
                     }
                 }
             }
             _ => {}
         }
         Ok(ty)
+    }
+
+    /// The field `name` of the record `receiver` (or of the record a
+    /// non-nominal alias names), presence and all.
+    fn record_field(&mut self, receiver: &Type, name: &str) -> Option<crate::types::FieldEntry> {
+        let receiver = match self.zonk_head(receiver) {
+            Type::Named(id, args) if !self.is_nominal_type(id) => self.unroll_named(id, &args)?,
+            t => t,
+        };
+        self.row_field_entry(&receiver, name)
     }
 
     /// The value type `V` of a JavaScript `Dict<V>`, the type its entries
