@@ -1129,7 +1129,6 @@ const EXTENDABLE_LIBRARY_CLASSES: &[&str] = &[
     "RangeError",
     "SyntaxError",
     "ReferenceError",
-    "AudioWorkletProcessor",
 ];
 
 /// Mark the function-typed members of an external class's instances (the

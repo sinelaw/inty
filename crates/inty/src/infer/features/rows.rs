@@ -201,6 +201,17 @@ impl InferState {
             _ => None,
         };
         let skip = usize::from(base.is_some());
+        // The members the class writes itself (each may redeclare one of
+        // the base's).
+        let written: std::collections::BTreeSet<PropName> = properties[skip..]
+            .iter()
+            .filter_map(|p| match p {
+                PropDef::Property { key, .. }
+                | PropDef::Method { key, .. }
+                | PropDef::Getter { key, .. } => Some(self.prop_key_to_name(key)),
+                _ => None,
+            })
+            .collect();
         let has_spread = properties[skip..]
             .iter()
             .any(|p| matches!(p, PropDef::Spread { .. }));
@@ -459,6 +470,30 @@ impl InferState {
             }
         }
 
+        // A field of the base's that the class sets: the value only has to
+        // fit the base's type (`this.cur = null` over `cur: Number | Null`),
+        // which the field keeps, as the methods (checked next) see it.
+        if let Some(base) = &base {
+            for (name, entry) in base {
+                let Some(own) = props.get(name).filter(|_| written.contains(name)).cloned() else {
+                    continue;
+                };
+                if own.ty == entry.ty || self.main_subst.resolve_presence(&entry.own).is_abs() {
+                    continue;
+                }
+                let snap = self.snapshot_inference();
+                if self
+                    .quietly(|st| st.subsume(span, &own.ty, &entry.ty))
+                    .is_ok()
+                {
+                    if let Some(e) = props.get_mut(name) {
+                        e.ty = entry.ty.clone();
+                    }
+                } else {
+                    self.restore_snapshot(snap);
+                }
+            }
+        }
         if !deferred.is_empty() {
             // `this` is the object: its fields now (those no method or
             // getter of the same name replaces), its methods as each is
@@ -540,9 +575,25 @@ impl InferState {
         // it; and a spread copies an own field, not a prototype's.)
         if let Some(base) = &base {
             for (name, entry) in base {
-                let Some(own) = props.get(name).cloned() else {
+                let Some(own) = props.get(name).filter(|_| written.contains(name)).cloned() else {
                     continue;
                 };
+                // A method or getter of the base's prototype isn't
+                // overridden: the base's own code (its constructor among
+                // it) would call the class's on an instance whose fields
+                // the class hasn't set yet.
+                if self.main_subst.resolve_presence(&entry.own).is_abs() {
+                    return Err(crate::error::TypeError::TypeMismatch {
+                        expected: format!(
+                            "a class that doesn't override `{}`, a method or getter of its base \
+                             (the base's code may call it before the class's fields are set)",
+                            name.0
+                        ),
+                        found: "an override".to_string(),
+                        span,
+                    }
+                    .into());
+                }
                 if own.ty != entry.ty {
                     self.unify(span, &entry.ty, &own.ty)?;
                 }
