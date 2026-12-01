@@ -57,6 +57,13 @@ fn lower(source: &str) -> Result<String, String> {
     inty::model_wire::lower_program(&program)
 }
 
+/// Everything that keeps the program out of the model; `None` if it
+/// doesn't parse.
+fn blockers(source: &str) -> Option<Vec<String>> {
+    let program = inty::frontends::javascript::parse_source(source).ok()?;
+    Some(inty::model_wire::blockers(&program))
+}
+
 /// inty's verdict on a program: whether it accepts it, as the CLI checks it,
 /// at what type (the head of the type of its completion value, as the model
 /// prints it), and what its interpreter (`dynamics`) makes of it.
@@ -155,7 +162,10 @@ fn the_model_agrees_with_inty_on_its_own_programs() {
     let path = corpus_dir().join("programs.txt");
     if let Some(raw) = std::env::var_os("INTY_CORPUS_RAW") {
         let mut seen = std::collections::BTreeSet::new();
-        let mut why_not: std::collections::BTreeMap<String, usize> = Default::default();
+        // Each reason: the programs it keeps out, and those it alone keeps
+        // out (what handling it would bring in).
+        let mut why_not: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        let mut left_out = 0;
         // The corpus so far, then what the unit tests check now: some of
         // them generate their programs at random, so a program once in
         // the corpus stays (while it's in the fragment).
@@ -165,25 +175,37 @@ fn the_model_agrees_with_inty_on_its_own_programs() {
             .into_iter()
             .chain(records(&std::fs::read_to_string(raw).unwrap()))
             .filter(|s| seen.insert(s.clone()))
-            .filter(|s| match lower(s) {
-                Ok(wire) if too_big.contains(&wire) => {
-                    *why_not.entry("too big for the model".into()).or_default() += 1;
-                    false
+            .filter(|s| {
+                let reasons = match lower(s) {
+                    Ok(wire) if too_big.contains(&wire) => vec!["too big for the model".into()],
+                    Ok(_) => return true,
+                    Err(why) => blockers(s).unwrap_or_else(|| vec![why]),
+                };
+                // (Names and labels apart.)
+                let reasons: std::collections::BTreeSet<String> = reasons
+                    .iter()
+                    .map(|why| why.split('`').step_by(2).collect::<Vec<_>>().join("`…`"))
+                    .collect();
+                left_out += 1;
+                for why in &reasons {
+                    let e = why_not.entry(why.clone()).or_default();
+                    e.0 += 1;
+                    if reasons.len() == 1 {
+                        e.1 += 1;
+                    }
                 }
-                Ok(_) => true,
-                Err(why) => {
-                    // (Names and labels apart.)
-                    let why = why.split('`').step_by(2).collect::<Vec<_>>().join("`…`");
-                    *why_not.entry(why).or_default() += 1;
-                    false
-                }
+                false
             })
             .collect();
         let mut why_not: Vec<_> = why_not.into_iter().collect();
-        why_not.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-        eprintln!("left out of the fragment:");
-        for (why, n) in why_not.iter().take(25) {
-            eprintln!("  {n:5}  {why}");
+        why_not.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
+        eprintln!(
+            "{left_out} programs left out of the fragment; for each reason, the programs it \
+             keeps out, and those it alone keeps out (a reason that stops the lowering hides \
+             any after it, `inty::model_wire::blockers`):"
+        );
+        for (why, (n, alone)) in why_not.iter().take(40) {
+            eprintln!("  {n:5}  {alone:5}  {why}");
         }
         let text: String = kept.iter().map(|s| format!("{s}{SEPARATOR}")).collect();
         std::fs::write(&path, text).unwrap();

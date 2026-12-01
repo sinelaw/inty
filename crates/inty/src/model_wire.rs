@@ -35,10 +35,42 @@ fn unsupported<T>(what: impl Into<String>) -> Result<T, Unsupported> {
 
 /// The program in the wire format, or what keeps it out of the model.
 pub fn lower_program(program: &Program) -> Lowered {
-    let module = read_module(program, &mut |source| {
-        unsupported(format!("an import of `{source}`"))
-    })?;
+    let module = read_module(
+        program,
+        &mut |source| unsupported(format!("an import of `{source}`")),
+        None,
+    )?;
     lower_modules(vec![module])
+}
+
+/// Everything that keeps the program out of the model, where
+/// [`lower_program`] says only the first: empty for a program in the
+/// fragment. The common reasons (a type alias, a class, a name the program
+/// doesn't bind or uses before its declaration, an annotated function, a
+/// declaration without an initialiser, an operator or a template literal,
+/// a property no object has) are each noted and passed over; any other
+/// stops the lowering, and is the last reason given. Reasons can repeat
+/// and each appears once.
+pub fn blockers(program: &Program) -> Vec<String> {
+    let mut found = Vec::new();
+    let module = read_module(
+        program,
+        &mut |source| unsupported(format!("an import of `{source}`")),
+        Some(&mut found),
+    );
+    match module {
+        Ok(module) => {
+            let (r, more) = lower_modules_in(vec![module], true);
+            found.extend(more);
+            if let Err(why) = r {
+                found.push(why);
+            }
+        }
+        Err(why) => found.push(why),
+    }
+    let mut seen = std::collections::HashSet::new();
+    found.retain(|why| seen.insert(why.clone()));
+    found
 }
 
 /// The program whose entry module is the file `path`, with the modules it
@@ -81,17 +113,22 @@ impl Loader {
             return unsupported(format!("a module that doesn't parse ({})", path.display()));
         };
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let module = read_module(&program, &mut |source| {
-            let target = match crate::modules::resolve_path(&dir, source) {
-                Ok(t) => t,
-                Err(_) => return unsupported(format!("an import of `{source}`, not found")),
-            };
-            let name = target.to_string_lossy();
-            if name.starts_with(crate::stdlib::BUILTIN_MODULE_PREFIX) || name.ends_with(".d.js") {
-                return unsupported(format!("an import of `{source}`, a declared module"));
-            }
-            self.load(&target)
-        })?;
+        let module = read_module(
+            &program,
+            &mut |source| {
+                let target = match crate::modules::resolve_path(&dir, source) {
+                    Ok(t) => t,
+                    Err(_) => return unsupported(format!("an import of `{source}`, not found")),
+                };
+                let name = target.to_string_lossy();
+                if name.starts_with(crate::stdlib::BUILTIN_MODULE_PREFIX) || name.ends_with(".d.js")
+                {
+                    return unsupported(format!("an import of `{source}`, a declared module"));
+                }
+                self.load(&target)
+            },
+            None,
+        )?;
         self.modules.push(module);
         let k = self.modules.len() - 1;
         self.index.insert(path, Some(k));
@@ -156,13 +193,21 @@ const DEFAULT: &str = "*default*";
 fn read_module(
     program: &Program,
     resolve: &mut dyn FnMut(&str) -> Result<usize, Unsupported>,
+    mut collect: Option<&mut Vec<String>>,
 ) -> Result<Module, Unsupported> {
+    let mut whole = Vec::new();
     if !program.type_aliases.is_empty() {
-        return unsupported("a type alias");
+        whole.push("a type alias");
     }
     // The parser lowers a class to a factory function.
     if !program.class_brands.is_empty() {
-        return unsupported("a class");
+        whole.push("a class");
+    }
+    for why in whole {
+        match collect.as_deref_mut() {
+            Some(found) => found.push(why.to_string()),
+            None => return unsupported(why),
+        }
     }
     let mut module = Module {
         stmts: Vec::new(),
@@ -306,6 +351,31 @@ fn read_module(
 
 /// The modules, in the order they run, the last the program's entry.
 fn lower_modules(modules: Vec<Module>) -> Lowered {
+    lower_modules_in(modules, false).0
+}
+
+/// [`lower_modules`], and, when `collect`, the reasons [`blockers`] notes
+/// and passes over (the result is then an error only for a reason that
+/// stops the lowering, and the program's wire is of no use).
+fn lower_modules_in(modules: Vec<Module>, collect: bool) -> (Lowered, Vec<String>) {
+    let mut collected = collect.then(Vec::new);
+    let r = lower_modules_with(modules, &mut collected);
+    (r, collected.unwrap_or_default())
+}
+
+/// `why` keeps the program out: noted in `collected` when collecting,
+/// else the error.
+fn note(collected: &mut Option<Vec<String>>, why: String) -> Result<(), Unsupported> {
+    match collected {
+        Some(found) => {
+            found.push(why);
+            Ok(())
+        }
+        None => Err(why),
+    }
+}
+
+fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>) -> Lowered {
     // What a module exports of its own it declares, or imports (inty
     // rejects an export of what it doesn't).
     for m in &modules {
@@ -349,8 +419,11 @@ fn lower_modules(modules: Vec<Module>) -> Lowered {
         module: 0,
         this_users: Vec::new(),
         natives: Vec::new(),
+        collected: collected.take(),
     };
-    let wire = cx.enter_module(0)?;
+    let wire = cx.enter_module(0);
+    *collected = cx.collected.take();
+    let wire = wire?;
     for (m, x) in reexports {
         if !cx.modules[m].table.contains_key(&x) {
             return unsupported(format!("a re-export of `{x}`, which isn't exported"));
@@ -358,24 +431,32 @@ fn lower_modules(modules: Vec<Module>) -> Lowered {
     }
     // A property only a builtin has (`xs.map`, `s.slice`): the model's
     // strings and arrays have only `length`.
-    if let Some(l) = cx.read.iter().find(|l| !cx.defined.contains(l)) {
-        return unsupported(format!(
-            "the property `{l}`, which no object of the program has"
-        ));
+    for l in cx.read.iter().filter(|l| !cx.defined.contains(l)) {
+        note(
+            collected,
+            format!("the property `{l}`, which no object of the program has"),
+        )?;
     }
     // A method of the program's objects that a string or an array has
     // too: which a call means depends on the receiver's type.
-    if let Some(l) = cx.natives.iter().find(|l| cx.defined.contains(l)) {
-        return unsupported(format!(
-            "a method `{l}` of the program's, which strings or arrays have too"
-        ));
+    for l in cx.natives.iter().filter(|l| cx.defined.contains(l)) {
+        note(
+            collected,
+            format!("a method `{l}` of the program's, which strings or arrays have too"),
+        )?;
     }
     // An arrow function isn't a constructor; the model's functions are.
     if cx.arrow && cx.new {
-        return unsupported("`new` in a program with an arrow function");
+        note(
+            collected,
+            "`new` in a program with an arrow function".into(),
+        )?;
     }
     if cx.tested.iter().any(|t| cx.assigned.contains(t)) {
-        return unsupported("a `let` or a parameter taken apart by a test and assigned");
+        note(
+            collected,
+            "a `let` or a parameter taken apart by a test and assigned".into(),
+        )?;
     }
     Ok(wire)
 }
@@ -490,6 +571,9 @@ struct Cx {
     this_users: Vec<usize>,
     /// The natives' names the program calls.
     natives: Vec<String>,
+    /// When collecting what keeps the program out ([`blockers`]), the
+    /// reasons noted and passed over so far.
+    collected: Option<Vec<String>>,
 }
 
 /// What the end of a statement list is.
@@ -508,6 +592,18 @@ enum Tail {
 }
 
 impl Cx {
+    /// `why` keeps the program out: when collecting, noted, and the
+    /// lowering goes on with `fallback` in its place; else the error.
+    fn skip<T>(&mut self, why: impl Into<String>, fallback: T) -> Result<T, Unsupported> {
+        match &mut self.collected {
+            Some(found) => {
+                found.push(why.into());
+                Ok(fallback)
+            }
+            None => Err(why.into()),
+        }
+    }
+
     fn push(&mut self, name: Option<&str>, kind: Kind) {
         self.push_sum(name, kind, None);
     }
@@ -699,7 +795,7 @@ impl Cx {
                 ..
             } => {
                 if type_annotation.is_some() || return_type_ast.is_some() {
-                    return unsupported("an annotated function");
+                    self.skip("an annotated function", ())?;
                 }
                 // (In a nested block, sloppy JavaScript also assigns it to
                 // the function's `var` of that name.)
@@ -789,7 +885,7 @@ impl Cx {
                 unreachable!("a group holds function declarations");
             };
             if type_annotation.is_some() || return_type_ast.is_some() {
-                return unsupported("an annotated function");
+                self.skip("an annotated function", ())?;
             }
             if !self.var_ok {
                 return unsupported("a function declaration in a nested block");
@@ -1014,7 +1110,10 @@ impl Cx {
             }
             Some(e) => self.expr(e)?,
             // (inty gives `let x;` a type its later assignments decide.)
-            None => return unsupported("a declaration without an initialiser"),
+            None => self.skip(
+                "a declaration without an initialiser",
+                "(undef)".to_string(),
+            )?,
         };
         let ann = match &d.type_annotation {
             Some(a) => {
@@ -1446,7 +1545,7 @@ impl Cx {
                 Ok((_, Kind::Namespace(_))) => unsupported("a module's namespace as a value"),
                 Ok((i, _)) => Ok(format!("(var {i})")),
                 Err(_) if name == "undefined" => Ok("(undef)".to_string()),
-                Err(why) => Err(why),
+                Err(why) => self.skip(why, "(undef)".to_string()),
             },
             Expr::This { .. } => self.this(),
             Expr::Array { elements, .. } => {
@@ -1474,7 +1573,7 @@ impl Cx {
                 ..
             } => {
                 if type_annotation.is_some() {
-                    return unsupported("an annotated function");
+                    self.skip("an annotated function", ())?;
                 }
                 self.function(name.as_deref(), params, body, *arrow)
             }
@@ -1593,7 +1692,13 @@ impl Cx {
                     Expr::Lit { .. } => Ok("(undef)".to_string()),
                     a => Ok(format!("(seq {} (undef))", self.expr(a)?)),
                 },
-                op => unsupported(format!("the operator {op:?}")),
+                op => {
+                    // (Its operand, only for what else keeps it out.)
+                    if self.collected.is_some() {
+                        self.expr(argument)?;
+                    }
+                    self.skip(format!("the operator {op:?}"), "(undef)".to_string())
+                }
             },
             Expr::Binary {
                 op, left, right, ..
@@ -1658,7 +1763,13 @@ impl Cx {
                         format!("(let {a} (cond (var 0) (var 0) {b}))")
                     })
                 }
-                op => unsupported(format!("the operator {op:?}")),
+                op => {
+                    if self.collected.is_some() {
+                        self.expr(left)?;
+                        self.expr(right)?;
+                    }
+                    self.skip(format!("the operator {op:?}"), "(undef)".to_string())
+                }
             },
             // `x += e` is `x = x + e`, and so on, for a binding.
             Expr::Assign {
@@ -1740,7 +1851,7 @@ impl Cx {
             }
             Expr::Spread { .. } => unsupported("a spread"),
             Expr::RestArray { .. } | Expr::RestRow { .. } => unsupported("destructuring"),
-            Expr::TemplateLiteral { .. } => unsupported("a template literal"),
+            Expr::TemplateLiteral { .. } => self.skip("a template literal", "(undef)".to_string()),
         }
     }
 
@@ -2399,6 +2510,42 @@ mod tests {
             lower("(function () { 1; });").unwrap(),
             "(func 0 (seq (num 1 0) (undef)))"
         );
+    }
+
+    fn blockers_of(src: &str) -> Vec<String> {
+        blockers(&crate::frontends::javascript::parse_source(src).unwrap())
+    }
+
+    #[test]
+    fn says_everything_that_keeps_a_program_out() {
+        assert!(blockers_of("const x = 1; x + 2;").is_empty());
+        // Each reason once, in the order met; a property no object has is
+        // found at the end.
+        assert_eq!(
+            blockers_of(
+                "/** type P = {a: Number} */ let y; const z = Math.abs(1) | 2; \
+                 const w = Math.max(y, ~z); w.first;"
+            ),
+            vec![
+                "a type alias",
+                "a declaration without an initialiser",
+                "`Math` isn't bound in the program (a builtin)",
+                "the operator BitOr",
+                "the operator BitNot",
+                "the property `abs`, which no object of the program has",
+                "the property `max`, which no object of the program has",
+                "the property `first`, which no object of the program has",
+            ]
+        );
+        // A reason that stops the lowering is the last.
+        assert_eq!(
+            blockers_of("/** const f: () => Number */ function f() { return 1; } switch (f()) {}"),
+            vec!["an annotated function", "`switch`"]
+        );
+        // What `lower_program` says is the first.
+        for src in ["let y; ~y;", "x; let x = 1;", "class C {} 1;"] {
+            assert_eq!(lower(src).unwrap_err(), blockers_of(src)[0], "for {src}");
+        }
     }
 
     #[test]

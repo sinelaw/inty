@@ -59,24 +59,28 @@ that a read comes after one.
 
 ## What keeps programs out
 
-Each program is counted once, under the first blocker `model_wire`
-reports, so the numbers are lower bounds on how often each feature is
-needed. Fixing one blocker can expose another behind it.
+2,261 of the programs inty's unit tests check are outside the model's
+fragment. `inty::model_wire::blockers` lists every reason a program is
+out, not just the first, so each row gives two counts: the programs the
+reason keeps out, and the programs it alone keeps out, which handling it
+would bring in. A reason that stops the lowering (an import, `switch`,
+`for…of`, …) hides any after it, so for those the first count is a
+lower bound.
 
-| Blocker | Programs | Tier |
-|---|---|---|
-| A type alias | 781 | 1 (2 for recursive aliases' wire syntax) |
-| A property read that no object of the program defines | 364 | 1 for the 270 that read a label nothing has; 2/3 for builtin methods |
-| A builtin name (`Math`, `JSON`, `Array`, `Int32Array`, declared globals) | 226 | 2/3 |
-| A name used before its declaration | 196 | 3 |
-| An annotated function | 115 | 1 |
-| An import | 111 | 1 (harness) |
-| A declaration without an initialiser | 109 | 3 |
-| A class | 45 | 3 |
-| `return` outside a function | 40 | 1 (harness) |
-| Bitwise and shift operators, `**`, `++`/`--`, unary `+`, `==`/`!=` | ~80 | 2 |
-| `for…of`, `switch`, `do…while`, `for…in`, `?.` | 31 | 1/2 |
-| Template literals, regexes, destructuring, array spread, optional parameters | ~30 | 2 |
+| Blocker | Keeps out | Alone | Tier |
+|---|---|---|---|
+| A type alias | 795 | 736 | 1 (2 for recursive aliases' wire syntax) |
+| A property read that no object of the program defines | 533 | 371 | 1 for labels nothing has (most of them); 2/3 for builtin methods |
+| A builtin name (`Math`, `JSON`, `Array`, `Int32Array`, declared globals) | 259 | 135 | 2/3 |
+| A name used before its declaration | 220 | 165 | 3 |
+| An annotated function | 144 | 63 | 1 |
+| A declaration without an initialiser | 128 | 56 | 3 |
+| An import | 117 | 111 | 1 (harness) |
+| `return` or `this` outside a function | 68 | 53 | 1 (harness) |
+| `for…of`, `switch`, `do…while`, `for…in`, `?.` | 51 | 31 | 1/2 |
+| A class | 46 | 7 | 3 |
+| Bitwise and shift operators, `++`/`--`, unary `+`, `==`/`!=` | ~85 | ~45 | 2 |
+| Template literals, regexes, array spread, optional parameters | ~40 | ~30 | 2 |
 
 ### Reproducing the counts
 
@@ -84,11 +88,9 @@ needed. Fixing one blocker can expose another behind it.
 cd lean && lake build && cd ..
 # Every program the unit tests check, one record per program:
 INTY_CORPUS_OUT=/tmp/raw.txt cargo test -p inty --lib
+# Regenerate the corpus; prints the tally above:
+INTY_CORPUS_RAW=/tmp/raw.txt cargo test -p inty --test model_corpus -- --nocapture
 ```
-
-Then lower each distinct record with `inty::model_wire::lower_program`,
-inside `catch_unwind`, and tally the `Err` reasons. A throwaway test in
-`crates/inty/tests/` that does this takes about twenty lines.
 
 ## Step 0: the harness, before any new feature
 
@@ -140,7 +142,10 @@ inty and Node.
     can express it only as an `unwrap` and then a test of the function,
     which `Testable` rejects. A fix: a `Testable` instance for an optional
     of a function.
-- Left: report every blocker per program.
+- Done: `model_wire::blockers` lists every reason a program is out, and
+  regenerating the corpus prints the tally above. The table now counts
+  every blocker, where it first counted only the first.
+- Ongoing, with each feature: extend the differential test's generator.
 
 ## Tier 1: lowering only
 
