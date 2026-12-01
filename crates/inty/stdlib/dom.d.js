@@ -405,7 +405,7 @@ const document;
         alert: (String) => Undefined,
         confirm: (String) => Boolean,
         prompt: (message: String, default?: String) => String | Null,
-        open: (url?: String, target?: String, features?: String) => T | Null,
+        open: (url?: String, target?: String, features?: String) => {closed: Boolean, close: () => Undefined, focus: () => Undefined} | Null,
         matchMedia: (String) => {matches: Boolean, addEventListener: (String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined},
         onpopstate: (T) => Undefined,
         origin: String
