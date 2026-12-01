@@ -1,0 +1,212 @@
+# Plan: covering more of inty in the Lean model
+
+This plan comes from an audit that trusted none of the existing docs. It
+rebuilt the model, checked the proofs independently, ran the differential
+tests on fresh seeds, and measured which of inty's own programs the model
+can't express. The measurements are below, with how to reproduce them.
+[ROADMAP.md](ROADMAP.md) lists features. This plan ranks them by what
+they cost and what they unlock.
+
+## Where things stand (audited)
+
+What holds:
+
+- `lake build` checks all 59 modules, with warnings as errors.
+- There is no `sorry`, `axiom`, `admit`, `native_decide` or
+  `implemented_by` in the proofs. `partial def` appears only in the wire
+  parser (`Wire.lean`) and `Main.lean`.
+- An independent `#print axioms` shows the headline theorems use only
+  `propext`, `Classical.choice` and `Quot.sound`.
+- The proofs depend on the semantics. Making `minus` get stuck on
+  `a > 1000` breaks `Soundness.lean` at line 1093.
+- The theorems are about the model, not about inty's Rust checker or
+  JavaScript. The link to those is the differential tests and nothing else.
+
+What doesn't hold:
+
+1. **CI's random differential test uses one fixed seed.** It passes with
+   3,000 programs on the default seed. Two fresh runs of 30,000 programs
+   (seeds `424242` and `987654321`) each fail, with 8 and 7 unexplained
+   accept/reject disagreements between inty and the model. None is a
+   soundness failure. Note that `INTY_DIFF_SEED` is parsed as decimal: a
+   hex value falls back to the default seed without saying so.
+2. **The corpus can't be regenerated.** The documented
+   `INTY_CORPUS_RAW` procedure panics in `model_wire.rs:659`
+   (`assertion failed: n <= later`) on four of the current unit-test
+   programs.
+3. **The model covers about half of inty's own test programs.** Of 4,554
+   distinct programs the unit tests check, 2,334 lower into the model's
+   fragment, 28 don't parse on their own and 4 panic the lowering.
+4. **Out-of-bounds reads.** inty and the model stop with a "fault".
+   JavaScript reads `undefined` and goes on, and can then throw: a
+   generated program the model accepts raises a `TypeError` in Node, and
+   the harness excuses it. "Never stuck" is a guarantee up to faults.
+5. **Strings are sequences of Unicode characters**, not UTF-16 code units,
+   so `length`, indexing, `indexOf` and `charCodeAt` differ from
+   JavaScript outside the Basic Multilingual Plane.
+
+A soundness bug found while measuring, in a feature the model leaves out:
+
+```js
+let s;
+const n = s.length;   // inty: `n: Number`, "All checks passed"
+s = "abc";
+```
+
+Node throws `TypeError: Cannot read properties of undefined (reading
+'length')`. inty types `let x;` by its later assignments and doesn't check
+that a read comes after one.
+
+## What keeps programs out
+
+Each program is counted once, under the first blocker `model_wire`
+reports, so the numbers are lower bounds on how often each feature is
+needed. Fixing one blocker can expose another behind it.
+
+| Blocker | Programs | Tier |
+|---|---|---|
+| A type alias | 781 | 1 (2 for recursive aliases' wire syntax) |
+| A property read that no object of the program defines | 364 | 1 for the 270 that read a label nothing has; 2/3 for builtin methods |
+| A builtin name (`Math`, `JSON`, `Array`, `Int32Array`, declared globals) | 226 | 2/3 |
+| A name used before its declaration | 196 | 3 |
+| An annotated function | 115 | 1 |
+| An import | 111 | 1 (harness) |
+| A declaration without an initialiser | 109 | 3 |
+| A class | 45 | 3 |
+| `return` outside a function | 40 | 1 (harness) |
+| Bitwise and shift operators, `**`, `++`/`--`, unary `+`, `==`/`!=` | ~80 | 2 |
+| `for…of`, `switch`, `do…while`, `for…in`, `?.` | 31 | 1/2 |
+| Template literals, regexes, destructuring, array spread, optional parameters | ~30 | 2 |
+
+### Reproducing the counts
+
+```sh
+cd lean && lake build && cd ..
+# Every program the unit tests check, one record per program:
+INTY_CORPUS_OUT=/tmp/raw.txt cargo test -p inty --lib
+```
+
+Then lower each distinct record with `inty::model_wire::lower_program`,
+inside `catch_unwind`, and tally the `Err` reasons. A throwaway test in
+`crates/inty/tests/` that does this takes about twenty lines.
+
+## Step 0: the harness, before any new feature
+
+Coverage is only worth adding if the tests can show whether it agrees with
+inty and Node.
+
+1. Fix the panic at `model_wire.rs:659`, and regenerate the corpus from
+   the current unit tests.
+2. Run the random differential test on fresh seeds: a scheduled CI job
+   seeded from the run number, which prints the seed on failure. Parse
+   `INTY_DIFF_SEED` as hex too, or reject what it can't parse. Triage the
+   15 disagreements above: each is a fix in inty, a fix in the model, or
+   a documented entry in `known_divergence`.
+3. Make `model_wire` report every blocker of a program, not just the
+   first, and check in the tally script. Then rank features by the
+   programs they would actually unlock.
+4. With each feature, extend the generator in `tests/differential.rs`. A
+   feature the generator never produces is proved about the model but
+   never compared with inty or Node.
+
+## Tier 1: lowering only
+
+No new typing rule or proof case. The theory these need is already in the
+model.
+
+- **Type aliases (781).** inty's aliases are structural and substituted
+  at use (`docs/type-system.md`, "Type aliases"), so `model_wire` can
+  expand non-recursive and generic aliases itself. A recursive alias is an
+  equi-recursive type, which the model has (`Ty.mu`, `Equi.lean`). It
+  needs only wire syntax for `mu` in `Wire.lean`'s `parseTy`.
+- **Labels only read (270 of 364).** Most are generated programs, which
+  inty should reject, that read `.first` on something that isn't a
+  record. The model's records have a slot per label of the program. Add
+  labels that are only read to `L`: `HasType.extLabels` already shows extra
+  labels don't change what is typable. These programs then test that the
+  model rejects them too.
+- **Annotated functions (115).** Lower `/** … */ function f…` to an
+  annotated binding (`letann`). The model has monomorphic and polymorphic
+  annotations (`PolyAnn.lean`). Check that inty checks the body against
+  the annotation as the model's `letPoly` does.
+- **Imports (111).** Multi-module lowering exists (`lower_entry`). The
+  corpus harness lowers each unit-test source on its own, without the
+  files it imports. Give the harness the tests' virtual file systems.
+- **`for…of` over an array, `do…while`.** Lower to `while`. The general
+  `for…of` waits for the `Iterable` class (ROADMAP phase 7).
+
+Caveat: a desugaring done in Rust is unverified, and it becomes part of
+what the guarantee trusts. Keep each one simple, and give each a
+generator arm so Node checks it.
+
+## Tier 2: routine model additions
+
+Each follows the recipe in [README.md](README.md): a typing rule, an
+operator or interpreter arm, an inference arm, one case in each of
+soundness, inference soundness and completeness, and pins in
+`Statements.lean`.
+
+- **Bitwise and shift operators, `**`.** Typing is number to number. The
+  work is modelling ToInt32 and ToUint32 exactly on `Float`, as
+  `Float.jsRem` does for `%`.
+- **`++`/`--` whose value is used, unary `+` on numbers, `==`/`!=`.** Fix
+  `==`'s semantics to the cases inty accepts first.
+- **Builtin methods that don't take a function** (`toFixed`,
+  `toUpperCase`, `trim`, `at`, `push`) and builtin namespaces (`Math`,
+  `JSON`). Follow `Builtins.lean`: a `Prim` arm, its type in
+  `builtinCtx`, its case in the logical relation.
+- **Template literals.** Not pure sugar: interpolating a number needs
+  JavaScript's Number-to-String formatting (shortest round-trip), which
+  `Float.toString` isn't.
+- **Regex literals, `switch` with fall-through, destructuring, optional
+  parameters.** Each needs its semantics decided, then follows the recipe.
+
+## Tier 3: new theory
+
+This is where the model is most useful: the bug above is in one of these.
+
+- **`let x;` without an initialiser (109).** Either give `x` the type
+  `T | undefined` until it is assigned, with narrowing, or add a
+  definite-assignment analysis to the typing rules and prove reads come
+  after an assignment. Do this first. The rule the proof forces is the fix
+  for inty's bug.
+- **Use before declaration, hoisting, mutual recursion (196).** Add
+  recursive binding groups (Hindley–Milner `letrec`: monomorphic within
+  the group, generalised after). inty rejects a read in the temporal dead
+  zone with a separate analysis (`ast/tdz.rs`). Either prove an analysis
+  like it sound, or treat a TDZ read as a fault, as out-of-bounds is. The
+  fault is cheaper but weakens "never stuck", so choose deliberately.
+- **Builtin methods that take a function** (`map`, `filter`, `find`,
+  `Array.from`). `Prim.apply` must call closures, so natives join the
+  interpreter's recursion, the clock and the logical relation. ROADMAP
+  marks these as not planned. They unlock most of the array API.
+- **Classes (45).** The model lowers classes to factories with `new`.
+  inty brands them nominally (`program.class_brands`), so the model needs
+  named types.
+- **Iteration, `Map`/`Set`, generators, `Promise`/`async`.** These are
+  large, `async` most of all, since it needs a semantics for the event loop.
+
+## Keeping the cost down
+
+Inference completeness is the expensive proof: `InferComplete.lean` is
+about 4,800 lines, against about 3,800 in `Soundness.lean`. A feature can
+go into the typing rules, the interpreter and the soundness proof first,
+with inference proved sound but completeness left for later, as
+`polyGap_separates` already does for one case. That keeps the guarantee
+that matters most, and the test oracle, at a fraction of the cost. Record
+each such feature in [GAPS.md](GAPS.md) until its completeness case lands.
+
+## Order
+
+1. Step 0: fix the lowering panic, test on fresh seeds, report all
+   blockers, triage the 15 disagreements.
+2. Tier 1: type aliases, labels only read, imports, annotated functions.
+   This is most of the measured gap, for little Lean.
+3. `let x;` without an initialiser, together with the fix to inty's
+   checker.
+4. Hoisting, mutual recursion and the TDZ.
+5. Tier 2 operators and builtins, as the all-blocker tally ranks them.
+6. Builtin methods that take a function, then classes.
+
+Rank by risk as well as by count: the features left out are where inty's
+bugs are.
