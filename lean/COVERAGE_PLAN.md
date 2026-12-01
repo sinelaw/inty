@@ -74,29 +74,31 @@ mostly assigned in a `try` (12%, 10%). A rule of "declared before used"
 would reject them, so the model grows to cover them in steps instead,
 cheapest first.
 
-1. **Source-order blocks** (next):
+1. **Source-order blocks, the strict rule** (next). The model takes
+   the programs that keep to "declared before used, `let` initialised",
+   and leaves the rest out, measured by the blocker tally; inty itself
+   is unchanged.
    - A binding is read only after its declaration, as the model's
      scoping already is.
    - A run of adjacent function declarations is one recursive group:
      a `letrec` typing rule, monomorphic inside the group and generalised
      after, as in Hindley–Milner. Its closures are made together, before
-     any code runs, so the heap invariant is unchanged. It replaces
-     model_wire's encoding of a group as a function returning a record of
-     its members, an unverified rewrite.
-   - `let x;`: a cell can be uninitialised, and reading one is a fault,
-     as an out-of-bounds read is, listed in `docs/type-system.md`. The
-     heap invariant allows an uninitialised cell. inty's use-before-
-     initialisation pass keeps rejecting the reads that run in place.
-   - Each with its soundness case, its inference case proved sound and
-     complete, pinned statements, the differential generator and the
-     corpus.
+     any code runs, so the semantics gains no new state and the heap
+     invariant is unchanged. It replaces model_wire's encoding of a group
+     as a function returning a record of its members, an unverified
+     rewrite.
+   - `let x;` stays out: modelling it needs cells that can be
+     uninitialised.
+   - Its soundness case, its inference case proved sound and complete,
+     pinned statements, the differential generator and the corpus.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further
    down. This is where the cost is: typing order then differs from
-   evaluation order, and inference completeness must cover it. A
-   function reading a later `let`/`const` comes with it, reusing step
-   1's uninitialised cells.
+   evaluation order, and inference completeness must cover it. With it,
+   uninitialised cells (reading one a documented fault, as an
+   out-of-bounds read is) for a function reading a later `let`/`const`,
+   and for `let x;`.
 3. **The remaining gaps**, each a model change, ordered by the programs
    they bring in: builtins whose methods take a function (`map`,
    `filter`); an `Inject` instance from a case's record into a tagged
