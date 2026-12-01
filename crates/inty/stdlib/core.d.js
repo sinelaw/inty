@@ -198,7 +198,7 @@ const Boolean;
 // settling functions; each construction instantiates T and E fresh.
 /** const Promise: <T, E>{
         ((resolve: (T) => Undefined, reject: (E) => Undefined) => Undefined) => Promise<T>,
-        resolve: (value?: T) => Promise<T>,
+        resolve: (T) => Promise<T>,
         reject: (E) => Promise<T>,
         all: (Promise<T>[]) => Promise<T[]>
     } */
