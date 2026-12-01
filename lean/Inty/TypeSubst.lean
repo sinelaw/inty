@@ -274,6 +274,7 @@ theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S
   | throw_ _ ih => exact .throw_ ih
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | while_ _ hx _ ihc ihb => exact .while_ ihc (by simpa [Pred.subst] using hx.substS hS σ) ihb
+  | forOf _ _ ihe ihb => exact .forOf (by simpa using ihe) (by simpa using ihb)
   | break_ => exact .break_
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa using ihh)

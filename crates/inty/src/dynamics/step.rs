@@ -1564,12 +1564,12 @@ pub fn eval_stmt(
             left, right, body, ..
         } => {
             let r = eval_expr(state, env, right)?;
-            let elems: Vec<Value> = match r {
-                Value::Array(loc) => match state.heap.get(loc) {
-                    Some(Cell::Array(v)) => v.clone(),
-                    _ => return Err(Stuck::NotImplemented("for-of array cell")),
-                },
-                Value::String(s) => s.chars().map(|c| Value::String(c.to_string())).collect(),
+            // An array is read afresh at each step, as JavaScript's array
+            // iterator reads it: what the body adds is iterated too. A
+            // string, which nothing changes, is iterated by code points.
+            let chars: Option<Vec<Value>> = match &r {
+                Value::Array(_) => None,
+                Value::String(s) => Some(s.chars().map(|c| Value::String(c.to_string())).collect()),
                 other => {
                     return Err(Stuck::TypeMismatch {
                         op: "for-of",
@@ -1578,7 +1578,23 @@ pub fn eval_stmt(
                     })
                 }
             };
-            for v in elems {
+            let mut i = 0;
+            loop {
+                let v = match (&r, &chars) {
+                    (_, Some(cs)) => match cs.get(i) {
+                        Some(c) => c.clone(),
+                        None => break,
+                    },
+                    (Value::Array(loc), None) => match state.heap.get(*loc) {
+                        Some(Cell::Array(v)) => match v.get(i) {
+                            Some(x) => x.clone(),
+                            None => break,
+                        },
+                        _ => return Err(Stuck::NotImplemented("for-of array cell")),
+                    },
+                    _ => unreachable!("an array or a string"),
+                };
+                i += 1;
                 let loop_env = bind_for_lhs(state, env, left, v)?;
                 match eval_stmt(state, &loop_env, body)?.0 {
                     StmtOutcome::Normal(_) | StmtOutcome::Continue(None) => continue,

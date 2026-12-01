@@ -17,7 +17,7 @@ mutual
 loop, and defines no getter, in an object literal or a class. A function's
 body never runs in such a program, so it may be anything. -/
 def Expr.noClock : Expr → Bool
-  | .app .. | .new_ .. | .mcall .. | .while_ .. => false
+  | .app .. | .new_ .. | .mcall .. | .while_ .. | .forOf .. => false
   | .lit _ | .var _ | .break_ | .continue_ | .func .. | .ctor .. => true
   -- A group's functions are only made.
   | .letrec _ e => e.noClock
@@ -573,6 +573,7 @@ theorem run_good : ∀ e, NoClockGood e := by
   | new_ f args _ _ => intro hn; simp [Expr.noClock] at hn
   | mcall e l args _ _ => intro hn; simp [Expr.noClock] at hn
   | while_ c body _ _ => intro hn; simp [Expr.noClock] at hn
+  | forOf m e body _ _ => intro hn; simp [Expr.noClock] at hn
   | break_ => intro _ clock env heap hh _; rw [run]; exact ⟨trivial, hh, HeapExt.refl _⟩
   | continue_ => intro _ clock env heap hh _; rw [run]; exact ⟨trivial, hh, HeapExt.refl _⟩
   | let_ mb ann e₁ e₂ ih₁ ih₂ =>

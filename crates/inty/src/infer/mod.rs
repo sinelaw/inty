@@ -1756,7 +1756,12 @@ impl InferState {
             if let Some(element) = element {
                 let element = self.zonk_head(&element);
                 if !matches!(element, Type::Var(_)) {
+                    // The argument is that array, so the parameter is: its
+                    // other constraints (a method read, `xs.find(…)`) are
+                    // decided on it. (Left a variable, they never were, and
+                    // the call's result went unchecked.)
                     expected = Type::array(element);
+                    self.unify(expr.span(), &var, &expected)?;
                 }
             }
         }

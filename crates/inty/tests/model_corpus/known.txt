@@ -132,3 +132,9 @@
 # case; the model reads a variant's fields only once a test of its tag takes
 # it apart (left out on purpose, lean/GAPS.md).
 (letann (fn number (mu 0 (variant s:kind (rec (s:kids (arr (self 0))) (s:kind (strlit s:a))) (rec (s:kind (strlit s:b)) (s:n number))))) (func 1 (casetag (var 0) s:kind s:b (ret (get (get (var 0) s:kids) s:length)) (ret (get (var 0) s:n)))) (letann (fn string (mu 0 (variant s:kind (rec (s:kids (arr (self 0))) (s:kind (strlit s:a))) (rec (s:kind (strlit s:b)) (s:n number))))) (func 1 (ret (get (var 0) s:kind))) (undef)))
+
+# A string iterated by `for … of`: the model's rules type an array's
+# elements only (lean/GAPS.md); its interpreter iterates the string's code
+# points, as inty and JavaScript do.
+(letmut (num 0 0) (seq (forof (str s:a😀b) (assign 1 (plus (var 1) (num 1 0)))) (var 0)))
+(letmut (str s:) (seq (forof (str s:ab) (assign 1 (plus (var 0) (var 1)))) (var 0)))

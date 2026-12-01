@@ -30,6 +30,7 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.throw_` | `infer_stmt` |
 | `HasTypeS.seq` | `infer_stmt_list`, `infer_stmt_list_inner`, `infer_sequence` |
 | `HasTypeS.while_` | `infer_stmt_while`, `infer_stmt_for` (for (init; test; update) body is { init; while (test) { body; update } }, as the front end writes it, where no continue skips the update and no closure sees a loop variable) |
+| `HasTypeS.forOf` | `infer_stmt_for_of`, `require_iterable` (an array's elements; inty also iterates strings, maps and sets, which the model doesn't) |
 | `HasTypeS.break_` | `infer_stmt` |
 | `HasTypeS.continue_` | `infer_stmt` |
 | `HasTypeS.tryCatch` | `infer_stmt_try` |

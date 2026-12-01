@@ -233,6 +233,10 @@ enum Core {
     /// (the first innermost, after its own parameters, itself and `this`),
     /// then the rest, which sees them too; only in statement position.
     LetRec(Vec<(usize, Core)>, Box<Core>),
+    /// `for (const x of e) body` (`for (let x …` if mutable): `e` an array,
+    /// `body` once per element, with it as variable 0; completes with
+    /// `undefined`. Only in statement position.
+    ForOf(bool, Box<Core>, Box<Core>),
 }
 
 /// How a class holds a member.
@@ -518,6 +522,12 @@ fn wire(e: &Core) -> String {
             wire(z)
         ),
         TypeTest(x, t, y, z) => format!("(typetest {} s:{} {} {})", wire(x), t, wire(y), wire(z)),
+        ForOf(m, x, body) => format!(
+            "({} {} {})",
+            if *m { "forofmut" } else { "forof" },
+            wire(x),
+            wire(body)
+        ),
         LetRec(fs, rest) => {
             let fs: Vec<String> = fs
                 .iter()
@@ -533,7 +543,8 @@ fn wire(e: &Core) -> String {
 fn ends_in_statement(e: &Core) -> bool {
     match e {
         Let(_, _, _, rest) | Seq(_, rest) | LetRec(_, rest) => ends_in_statement(rest),
-        Throw(_) | Ret(_) | While(..) | Break | Continue | TryCatch(..) | TryFinally(..) => true,
+        Throw(_) | Ret(_) | While(..) | ForOf(..) | Break | Continue | TryCatch(..)
+        | TryFinally(..) => true,
         Cond(_, t, f) | Unwrap(_, t, f) | CaseTag(_, _, _, t, f, _) | TypeTest(_, _, t, f) => {
             is_stmt(t) || is_stmt(f)
         }
@@ -546,7 +557,7 @@ fn ends_in_statement(e: &Core) -> bool {
 fn is_stmt(e: &Core) -> bool {
     match e {
         Ret(_) | Throw(_) | Seq(..) | Let(..) | While(..) | Break | Continue | TryCatch(..)
-        | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) => true,
+        | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) | ForOf(..) => true,
         Cond(_, t, f) => is_stmt(t) || is_stmt(f),
         _ => false,
     }
@@ -624,7 +635,7 @@ impl Js {
                 format!("{}({})", callee, args.join(", "))
             }
             Let(..) | Ret(_) | Throw(_) | Seq(..) | While(..) | Break | Continue | TryCatch(..)
-            | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) => {
+            | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) | ForOf(..) => {
                 unreachable!("statements only in statement position: {e:?}")
             }
             Assign(i, e) => format!("({} = {})", self.name(*i), self.expr(e)),
@@ -844,6 +855,17 @@ impl Js {
                 self.discard = discard;
                 format!("while ({c}) {{ {body} }} {last}(void 0);")
             }
+            ForOf(m, x, body) => {
+                let x = self.expr(x);
+                let v = self.fresh("v");
+                self.names.push(v.clone());
+                let discard = std::mem::replace(&mut self.discard, true);
+                let body = self.stmts(body, "");
+                self.discard = discard;
+                self.names.pop();
+                let keyword = if *m { "let" } else { "const" };
+                format!("for ({keyword} {v} of {x}) {{ {body} }} {last}(void 0);")
+            }
             Break => "break;".into(),
             Continue => "continue;".into(),
             TryCatch(body, handler) => {
@@ -1039,6 +1061,7 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
             CaseTag(s(x, 0), l.clone(), t.clone(), s(y, 1), s(z, 1), r.clone())
         }
         TypeTest(x, t, y, z) => TypeTest(s(x, 0), t.clone(), s(y, 1), s(z, 1)),
+        ForOf(m, x, y) => ForOf(*m, s(x, 0), s(y, 1)),
         LetRec(fs, rest) => {
             let k = fs.len();
             LetRec(
@@ -1148,6 +1171,7 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
                 .any(|(n, body)| refers_from_inner(body, i + k + n + 2, true))
                 || refers_from_inner(rest, i + k, inner)
         }
+        ForOf(_, x, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i + 1, inner),
         Break | Continue => false,
         Num(..) | Str(_) | Bool(_) | Undef | Null => false,
         Obj(fields) => fields.iter().any(|(_, e)| refers_from_inner(e, i, inner)),
@@ -2484,10 +2508,16 @@ impl Gen {
                     b(self.typed(t, d, scope, true)),
                 ))
             }
-            // A counted loop, then the rest.
+            // A counted loop, or a loop over an array's elements, then the
+            // rest.
             4 => {
                 let rest = self.typed(t, d, scope, true);
-                Some(Seq(b(self.counted_loop(d, scope, false)), b(rest)))
+                let l = if self.rng.chance(50) {
+                    self.for_of(d, scope, false)
+                } else {
+                    self.counted_loop(d, scope, false)
+                };
+                Some(Seq(b(l), b(rest)))
             }
             5 | 6 if in_loop => Some(if self.rng.chance(50) { Break } else { Continue }),
             // Both branches have the type: inty doesn't type a statement's
@@ -2557,6 +2587,44 @@ impl Gen {
         )
     }
 
+    /// `for (const x of xs) body`, over an array of some type, whose body
+    /// may `break` and `continue`, and, for a `let`, assign the element.
+    /// Typed (`any` false) or not.
+    fn for_of(&mut self, d: usize, scope: &mut Vec<Binding>, any: bool) -> Core {
+        let mutable = self.rng.chance(30);
+        let (xs, elem) = if any {
+            (self.any(d, scope, false), Binding::Unknown)
+        } else {
+            let s = self.ty(1);
+            let xs = self.typed(&T::Arr(b2(s.clone())), d, scope, false);
+            (
+                xs,
+                if mutable {
+                    Binding::Mut(s)
+                } else {
+                    Binding::Mono(s)
+                },
+            )
+        };
+        scope.push(if any && mutable {
+            Binding::UnknownMut
+        } else {
+            elem
+        });
+        *self.loops.last_mut().unwrap() += 1;
+        let body = if any {
+            self.any(d, scope, true)
+        } else if self.rng.chance(25) {
+            self.dropped(d, scope)
+        } else {
+            let s = self.ty(1);
+            self.typed(&s, d, scope, true)
+        };
+        *self.loops.last_mut().unwrap() -= 1;
+        scope.pop();
+        ForOf(mutable, b(xs), b(body))
+    }
+
     /// Any program: types aren't tracked, so many are ill typed.
     fn any(&mut self, depth: usize, scope: &mut Vec<Binding>, stmt: bool) -> Core {
         if depth == 0 || self.rng.chance(20) {
@@ -2591,7 +2659,12 @@ impl Gen {
                 }
                 4 => {
                     let rest = self.any(d, scope, true);
-                    return Seq(b(self.counted_loop(d, scope, true)), b(rest));
+                    let l = if self.rng.chance(50) {
+                        self.for_of(d, scope, true)
+                    } else {
+                        self.counted_loop(d, scope, true)
+                    };
+                    return Seq(b(l), b(rest));
                 }
                 5 if in_loop => return if self.rng.chance(50) { Break } else { Continue },
                 // `try`/`catch` only where typed: inty doesn't type a
@@ -3265,6 +3338,8 @@ fn scan_held(
                 .any(|(n, body)| under(held, &vec![None; k + n + 2], body, true))
                 || under(held, &vec![None; k], rest, used)
         }
+        // The body's value is dropped.
+        ForOf(_, x, y) => go(held, x) || under(held, &[None], y, false),
         TryCatch(x, y) => scan_held(x, held, used, hit) || under(held, &[None], y, used),
         Logical(_, x, y) => go(held, x) || under(held, &[None], y, used),
         Unwrap(x, y, z) => {
@@ -3486,6 +3561,7 @@ fn inty_agrees_with_the_lean_model() {
             ("(ge ", "with `>=`"),
             ("(eq ", "with `===`"),
             ("(letrec ", "with a recursive group of functions"),
+            ("(forof", "with a `for … of` loop"),
         ] {
             if wire(&programs[i]).contains(form) {
                 *counts

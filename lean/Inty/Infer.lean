@@ -823,6 +823,22 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
       | some o₂ =>
         some ⟨Subst.compose o₂.σ o₁.σ, .undefined,
           (o₁.preds ++ [Pred.mk .testable [o₁.τ]]).map (·.subst o₂.σ) ++ o₂.preds, o₂.next⟩
+  -- `for … of`: the iterated value is an array of a fresh element type,
+  -- which the body sees; the body's value is dropped, as a loop's is.
+  | Γ, R, rm, _, .forOf _ e body, n =>
+    match infer Γ R rm none e n with
+    | none => none
+    | some o₁ =>
+      match unify o₁.τ (.array (.var o₁.next)) with
+      | none => none
+      | some σu =>
+        match (infer (.mono ((Ty.var o₁.next).subst σu) :: Ctx.subst (Subst.compose σu o₁.σ) Γ)
+            (Ret.subst (Subst.compose σu o₁.σ) R) rm (some .unknown) body (o₁.next + 1)).map
+            (checkEx (some .unknown) body) with
+        | none => none
+        | some o₂ =>
+          some ⟨Subst.compose o₂.σ (Subst.compose σu o₁.σ), .undefined,
+            o₁.preds.map (·.subst (Subst.compose o₂.σ σu)) ++ o₂.preds, o₂.next⟩
   -- `break` and `continue` have any type: the expected one, or a fresh
   -- variable.
   | _, _, _, ex, .break_, n | _, _, _, ex, .continue_, n => some ⟨[], ex.getD (.var n), [], n + 1⟩
@@ -1212,6 +1228,7 @@ def Expr.labels : Expr → List String
   | .caseTag a (.field l) _ b c => l :: (a.labels ++ b.labels ++ c.labels)
   | .caseTag a .typeOf _ b c => a.labels ++ b.labels ++ c.labels
   | .letrec fs e => Expr.labelsList fs ++ e.labels
+  | .forOf _ e body => e.labels ++ body.labels
 /-- `labels`, for a list of expressions. -/
 def Expr.labelsList : List Expr → List String
   | [] => []

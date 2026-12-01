@@ -358,6 +358,12 @@ theorem HasTypeS.weaken {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {
     intro Γ' R' hg hR hRc
     exact .while_ (ihc (hg.sub fun i hw => by simp_all [Expr.writes]) hR hRc) hx
       (ihb (hg.sub fun i hw => by simp_all [Expr.writes]) hR hRc)
+  | @forOf C Γ R rm e σ body m _ _ ihe ihb =>
+    intro Γ' R' hg hR hRc
+    refine .forOf (ihe (hg.sub fun i hw => by simp_all [Expr.writes]) hR hRc) ?_
+    have := hg.prepend (Δ := [.mono σ]) (monos_mono [] [.mono σ] (by simp [Scheme.mono]))
+      (fun i hw => by simp only [Expr.writes, Bool.or_eq_false_iff] at hw; simpa using hw.2)
+    exact ihb (by simpa using this) hR hRc
   | break_ => intros; exact .break_
   | continue_ => intros; exact .continue_
   | tryCatch _ _ ihb ihh =>
@@ -568,6 +574,9 @@ theorem HasTypeS.checkRet {L : List String} {C : List Pred} {Γ : Ctx} {R : Opti
   | caseTag _ hc _ _ ih₁ ih₂ ih₃ =>
     intro ρ' ρ hm hR he hρ
     exact .caseTag (ih₁ hm hR he hρ) hc (ih₂ hm hR he hρ) (ih₃ hm hR he hρ)
+  | forOf _ _ ihe ihb =>
+    intro ρ' ρ hm hR he hρ
+    exact .forOf (ihe hm hR he hρ) (ihb hm hR he hρ)
   | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
     intro ρ' ρ hm hR he hρ
     exact .letrec ss a P F hl hs hf (fun m hm' p hp => ih₁ m hm' p hp hm hR he hρ) hw hsimp

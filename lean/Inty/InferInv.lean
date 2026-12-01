@@ -1600,6 +1600,35 @@ theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
     rcases hp with ⟨q, hq, rfl⟩ | hp
     · exact hσ₂.pred_below ((Pred.Below.testable_append hp₁ hτ₁ q (by simpa using hq)).mono hn₂)
     · exact hp₂ p hp
+  | forOf m e body ihe ihb =>
+    intro Γ R rm ex n o hRo hex hΓ hR h
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σu hu
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨hn₁, hσ₁, hτ₁, hp₁⟩ := ihe (by ret_ok) .none hΓ hR h₁
+    have hβ : (Ty.var o₁.next).Below (o₁.next + 1) := Ty.Below.var (by omega)
+    have hσu := unify_within (hτ₁.mono (Nat.le_succ _))
+      (Ty.Below.app.mpr fun p hp => by simp at hp; subst hp; exact hβ) hu
+    have hσ₁' := (hσ₁.mono (Nat.le_succ _)).compose hσu
+    obtain ⟨hn₂, hσ₂, _, hp₂⟩ := InferInv.check ihb (by ret_ok) (Ex.Closed.some rfl)
+      (Ctx.Below.mono_cons (hσu.subst_below hβ) (hσ₁'.ctx_below (hΓ.mono (by omega))))
+      (hσ₁'.ret_below (hR.mono (by omega))) h₂
+    refine ⟨by dsimp only; omega, (hσ₁'.mono hn₂).compose hσ₂, fun a ha => by simp [Ty.ftv] at ha,
+      ?_⟩
+    intro p hp
+    simp only [List.mem_append, List.mem_map] at hp
+    rcases hp with ⟨q, hq, rfl⟩ | hp
+    · rw [Pred.subst_compose]
+      exact hσ₂.pred_below ((hσu.pred_below ((hp₁ q hq).mono (Nat.le_succ _))).mono hn₂)
+    · exact hp₂ p hp
   | break_ | continue_ =>
     intro Γ R rm ex n o hRo hex _ _ h
     simp only [infer, Option.some.injEq] at h; subst h

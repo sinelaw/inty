@@ -55,6 +55,18 @@
   `true ? [null] : [c ? xs[0] : null]` "Branches have different types". A
   sum whose value is still unknown, or is its own nothing, is that nothing
   where it meets it (`Null | Null` is `Null`).
+- An array literal passed where an iterable is expected now fixes the
+  parameter to that array: with `function f(o) { for (const x of o) { x +
+  1; } return o.find((y) => y > 5); }`, `const r = f([1, 2]);
+  r.toFixed(1)` passed and threw a `TypeError`, as `r`'s type was a
+  variable nothing checked; it is `Number | Undefined`, and the read is
+  an error.
+- A function's truthiness is tested through a recursive type too: `function
+  g(a, b) { b = g; return b ? 1 : 0; }` passed, though a function is
+  always truthy; it is now rejected, as a test of `g` is.
+- `dynamics`, the reference interpreter, iterates an array in `for … of`
+  as JavaScript does, reading it at each step: elements the body appends
+  are iterated too (it iterated a copy).
 
 ### Fixes from checking all of Rosadore's `web/`
 

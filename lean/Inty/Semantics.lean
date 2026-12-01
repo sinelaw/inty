@@ -667,6 +667,17 @@ def bindFields (p : RanFields) (k : List (String × MemberKind × Value) → Nat
   | (.ok fs, c, h) => k fs c h
   | (.error r, c, h) => (r, c, h)
 
+/-- What `for … of` iterates of `v`, its element `i`: an array's, in its
+cell on the heap `h` as it is now; a string's code point `i`, as a string;
+`some none` past the end, and `none` for what isn't iterable. -/
+def Value.elemAt (h : Heap) : Value → Nat → Option (Option Value)
+  | .arr ℓ, i =>
+    match h[ℓ]? with
+    | some (.items vs) => some vs[i]?
+    | _ => none
+  | .string s, i => some ((s.toList[i]?).map fun c => .string (String.singleton c))
+  | _, _ => none
+
 /-- A call's environment: cells for the arguments, the function itself and
 `this`, stored after the heap `h`, then the closure's. -/
 def callEnv (h : Heap) (n : Nat) (cenv : Env) : Env := List.range' h.length (n + 2) ++ cenv
@@ -758,6 +769,9 @@ def run (clock : Nat) (env : Env) (heap : Heap) (e : Expr) : Ran :=
   -- The tag is read as `x.l` is (a getter runs), and the value goes in a
   -- new cell, which either branch sees: `x.l === "t"` or `x.l === true`,
   -- strict equality, so a value of another kind is no tag.
+  -- The array, then each element in turn.
+  | .forOf _ e body =>
+    bindC (run clock env heap e) fun v c₁ h₁ => ofLoop (min c₁ clock) env h₁ v 0 body
   -- The group's closures, each over all of their cells, are made at once.
   | .letrec fs e =>
     run clock (recEnv heap fs.length env) (heap ++ fs.map (recClosure (recEnv heap fs.length env))) e
@@ -839,6 +853,29 @@ decreasing_by
   all_goals first
     | exact lex3_of (Nat.le_refl _) (.inl (by simp <;> omega))
     | exact lex3_of (Nat.min_le_right _ _) (.inl (by simp <;> omega))
+    | exact lex3_left (by omega)
+
+/-- A `for … of` loop over `v`, from its element `i`: the element is found
+now (`Value.elemAt`), so what the body did to an array before is seen;
+past the end, the loop is done; otherwise the body runs with the element in
+a new cell, then, after a tick, the loop goes on from the next element, as
+`while` does. What isn't iterable is a type mismatch. -/
+def ofLoop (clock : Nat) (env : Env) (heap : Heap) (v : Value) (i : Nat) (body : Expr) : Ran :=
+  match v.elemAt heap i with
+  | some (some x) =>
+    match run clock (heap.length :: env) (heap ++ [x]) body with
+    | (.ok _, c₂, h₂) | (.continued, c₂, h₂) =>
+      match _h : min c₂ clock with
+      | 0 => (.timeout, 0, h₂)
+      | c + 1 => ofLoop c env h₂ v (i + 1) body
+    | (.broke, c₂, h₂) => (.ok .undefined, c₂, h₂)
+    | p => p
+  | some none => (.ok .undefined, clock, heap)
+  | none => (.stuck .typeMismatch, clock, heap)
+termination_by (clock, 2 * sizeOf body + 1, 0)
+decreasing_by
+  all_goals first
+    | exact lex3_of (Nat.le_refl _) (.inl (by omega))
     | exact lex3_left (by omega)
 
 /-- Calling `vf` on `args`, with `this` bound to `thisv` (unless `vf` has a
@@ -1022,6 +1059,21 @@ theorem run_while (clock : Nat) (env : Env) (heap : Heap) (test body : Expr) :
     split <;> try rfl
     all_goals (rename_i c₂ h₂ _; generalize min c₂ clock = m; cases m <;> rfl)
   · rfl
+
+/-- `ofLoop`, without the termination proof's dependent match. -/
+theorem ofLoop_eq (clock : Nat) (env : Env) (heap : Heap) (v : Value) (i : Nat) (body : Expr) :
+    ofLoop clock env heap v i body =
+      match v.elemAt heap i with
+      | some (some x) =>
+        loopNext clock (run clock (heap.length :: env) (heap ++ [x]) body) fun c h₂ =>
+          ofLoop c env h₂ v (i + 1) body
+      | some none => (.ok .undefined, clock, heap)
+      | none => (.stuck .typeMismatch, clock, heap) := by
+  rw [ofLoop.eq_def]
+  split <;> try rfl
+  simp only [loopNext]
+  split <;> try rfl
+  all_goals (rename_i c₂ h₂ _; generalize min c₂ clock = m; cases m <;> rfl)
 
 /-- The result of running with `clock` calls to spare. -/
 def eval (clock : Nat) (env : Env) (heap : Heap) (e : Expr) : Result := (run clock env heap e).1

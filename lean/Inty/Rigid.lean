@@ -1032,6 +1032,7 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
   | break_ => exact .break_
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa [Scheme.mono_rsub] using ihh)
+  | forOf _ _ ihe ihb => exact .forOf (by simpa using ihe) (by simpa [Scheme.mono_rsub] using ihb)
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ =>
     exact .unwrap ih₁ (by simpa [Pred.rsub] using hs.rsubS hS) ih₂
       (by simpa [Scheme.mono_rsub] using ih₃)

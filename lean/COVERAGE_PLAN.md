@@ -139,6 +139,21 @@ cheapest first.
      one of the group's) and not; over six seeds of 3,000 programs, 15 to
      32 programs with a group are accepted by both and none disagree but
      for known reasons. Nine corpus programs lower to a group; all agree.
+   - Done: `for … of` over an array, a construct of the model's
+     (`Expr.forOf`), its soundness, inference, inference's soundness and
+     completeness proved. `ofLoop` runs the body once per element, the
+     element in a new cell each time (a closure in the body sees its own),
+     reading the array afresh at each step as JavaScript's array iterator
+     does, a tick per iteration as `while` takes; the rule types the
+     iterated value as an array whose element the body sees. The
+     interpreter iterates a string by code points too, but the rules type
+     only an array (an `Iterable` constraint is a gap, GAPS.md).
+     model_wire writes `for (const x of e)` and `for (let x of e)`; the
+     differential generator makes such loops. The regenerated corpus has
+     9,040 programs (2,193 more), all agreeing but two string loops. Found
+     with it, and fixed in inty: an array literal where an iterable is
+     expected didn't fix the parameter, so a call's result went unchecked
+     (a soundness bug), and `dynamics` iterated a copy of the array.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

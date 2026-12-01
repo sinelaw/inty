@@ -2105,6 +2105,29 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     rw [InferSound.check_ty h₂ hu _ rfl] at hb
     simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at hc hx hb ⊢
     exact .while_ hc hx hb
+  | forOf m e body ihe ihb =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σu hu
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have he := ihe h₁ (by ret_ok) .none _ C hsat.1
+    have hu' : Ex.Closed (some Ty.unknown) := Ex.Closed.some rfl
+    have hb := InferSound.check ihb h₂ (by ret_ok) hu' φ C hsat.2
+    rw [InferSound.check_ty h₂ hu' _ rfl] at hb
+    simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose, Ctx.subst_cons,
+      Scheme.mono_subst] at he hb ⊢
+    replace he := he.conv (((unify_sound hu).subst o₂.σ).subst φ)
+    exact .forOf (by simpa using he) hb
   | break_ =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_pushes (fun _ => rfl)]

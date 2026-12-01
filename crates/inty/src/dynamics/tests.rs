@@ -533,3 +533,19 @@ fn strings_iterate_their_characters() {
         "ba",
     );
 }
+
+#[test]
+fn for_of_reads_the_array_afresh_at_each_step() {
+    // What the body appends is iterated too, as JavaScript's array
+    // iterator does.
+    assert_number(
+        "const xs = [1, 2]; let n = 0; \
+         for (const x of xs) { n = n + x; if (x === 1) { xs[xs.length] = 10; } } n;",
+        13.0,
+    );
+    // A string is iterated by code points.
+    assert_number(
+        "let n = 0; for (const c of \"a😀b\") { n = n + 1; } n;",
+        3.0,
+    );
+}

@@ -7412,3 +7412,17 @@ fn a_recursive_function_type_is_not_testable() {
     )
     .is_ok());
 }
+
+/// An array literal passed where an iterable of a known element type is
+/// expected binds the parameter to the array: the parameter's other
+/// constraints (`o.find(…)`) are then decided on it. They weren't, and the
+/// call's result was a variable nothing checked: `r.toFixed(1)` passed on
+/// `undefined`. Found by the Lean model's corpus.
+#[test]
+fn an_array_literal_where_an_iterable_is_expected_fixes_the_parameter() {
+    let f = "function f(o) { for (const x of o) { x + 1; } return o.find((y) => y > 5); } ";
+    let err = check_program(&format!("{f}const r = f([1, 2]); r.toFixed(1);"), &[])
+        .expect_err("r may be undefined");
+    assert!(err.contains("undefined"), "{err}");
+    assert!(check_program(&format!("{f}const r = f([1, 2]); r ?? 0;"), &[]).is_ok());
+}

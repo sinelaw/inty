@@ -587,6 +587,7 @@ def Expr.extAnn (L L' : List String) : Expr → Expr
   | .unwrap e₁ e₂ e₃ => .unwrap (e₁.extAnn L L') (e₂.extAnn L L') (e₃.extAnn L L')
   | .caseTag e₁ d t e₂ e₃ => .caseTag (e₁.extAnn L L') d t (e₂.extAnn L L') (e₃.extAnn L L')
   | .letrec fs e => .letrec (Expr.extAnns L L' fs) (e.extAnn L L')
+  | .forOf m e body => .forOf m (e.extAnn L L') (body.extAnn L L')
 def Expr.extAnns (L L' : List String) : List Expr → List Expr
   | [] => []
   | e :: es => e.extAnn L L' :: Expr.extAnns L L' es
@@ -1203,6 +1204,9 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   | break_ => exact .break_
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa [Scheme.mono_ext] using ihh)
+  | forOf _ _ ihe ihb =>
+    simp only [Expr.extAnn]
+    exact .forOf (by simpa using ihe) (by simpa [Scheme.mono_ext] using ihb)
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ =>
     exact .unwrap ih₁ (by simpa using hs.extS hS) ih₂ (by simpa [Scheme.mono_ext] using ih₃)
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf

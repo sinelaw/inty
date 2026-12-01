@@ -1444,6 +1444,7 @@ def Expr.monoAnn : Expr → Bool
   | .index e₁ e₂ | .tryCatch e₁ e₂ | .set e₁ _ e₂ => e₁.monoAnn && e₂.monoAnn
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.monoAnnList es
   | .letrec fs e => Expr.monoAnnList fs && e.monoAnn
+  | .forOf _ e body => e.monoAnn && body.monoAnn
 /-- `monoAnn`, for a list of expressions. -/
 def Expr.monoAnnList : List Expr → Bool
   | [] => true
@@ -1493,6 +1494,7 @@ def Expr.PolyOK (L : List String) : Expr → Prop
   | .index e₁ e₂ | .tryCatch e₁ e₂ | .set e₁ _ e₂ => e₁.PolyOK L ∧ e₂.PolyOK L
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.PolyOKList L es
   | .letrec fs e => Expr.PolyOKList L fs ∧ e.PolyOK L
+  | .forOf _ e body => e.PolyOK L ∧ body.PolyOK L
 /-- `PolyOK`, for a list of expressions. -/
 def Expr.PolyOKList (L : List String) : List Expr → Prop
   | [] => True
@@ -4403,6 +4405,64 @@ theorem infer_complete_while_ (L : List String) (c : Expr) (body : Expr) (ihc : 
       o₂.next⟩, by simp only [infer, h₁, h₂], φ₂, hag₁.trans hσ₁ hn₁ hag₂, hτ₀,
       Sat.app (Sat.agree hag₂ hp₁ hsat₁) hsat₂⟩
 
+/-- `for … of`: the typing's array type `array σ` is an instance of what
+inference finds for the iterated value, which inference unifies with an
+array of a fresh variable, standing for `σ`; the body is then checked as
+`while`'s is, with the element at that variable. -/
+theorem infer_complete_forOf (L : List String) (m : Bool) (e body : Expr)
+    (ihe : e.PolyOK L → InferComplete L e) (ihb : body.PolyOK L → InferComplete L body) :
+    (Expr.forOf m e body).PolyOK L → InferComplete L (Expr.forOf m e body) := by
+  intro hm
+  simp only [Expr.PolyOK] at hm
+  replace ihe : InferComplete L e := ihe hm.1
+  replace ihb : InferComplete L body := ihb hm.2
+  intro Γ R rm ex n ψ C md τ' Γ' R' hRo hRc hex hm hΓ hR hC hΓ' hR' ht
+  obtain ⟨hmd, -⟩ := hm
+  rw [exMode_synth (fun _ => rfl)] at hmd; subst hmd
+  obtain ⟨τ₀, hτ₀, ht⟩ := ht.top_synth
+  cases ht with
+  | @forOf _ _ _ _ _ σ _ _ he hb =>
+    obtain ⟨o₁, h₁, φ₁, hag₁, hτ₁, hsat₁⟩ := ihe (by ret_ok) (by ret_eq) .none .none hΓ hR hC hΓ' hR' he
+    obtain ⟨hn₁, hσ₁, hτb₁, hp₁⟩ := infer_inv L e (by ret_ok) .none hΓ hR h₁
+    -- The element's variable stands for `σ`.
+    have hu : TyEq (o₁.τ.subst ((o₁.next, σ) :: φ₁))
+        ((Ty.array (.var o₁.next)).subst ((o₁.next, σ) :: φ₁)) := by
+      rw [Ty.subst_cons_fresh hτb₁]
+      simpa [Ty.subst, Subst.find] using hτ₁
+    obtain ⟨σu, hu', habs⟩ := unify_mgu hu
+    have hβ : (Ty.var o₁.next).Below (o₁.next + 1) := Ty.Below.var (by omega)
+    have hσu := unify_within (hτb₁.mono (Nat.le_succ _))
+      (Ty.Below.app.mpr fun p hp => by simp at hp; subst hp; exact hβ) hu'
+    have hσ₁' := (hσ₁.mono (Nat.le_succ _)).compose hσu
+    have hagu : Agree n (Subst.compose σu o₁.σ) ((o₁.next, σ) :: φ₁) ψ :=
+      (hag₁.fresh hσ₁ hn₁).absorb habs
+    have hΓ₁ := hσ₁'.ctx_below (hΓ.mono (show n ≤ o₁.next + 1 by omega))
+    have hR₁ := hσ₁'.ret_below (hR.mono (show n ≤ o₁.next + 1 by omega))
+    have hel : TyEq σ (((Ty.var o₁.next).subst σu).subst ((o₁.next, σ) :: φ₁)) := by
+      refine TyEq.trans ?_ (habs (.var o₁.next)).symm
+      simp [Ty.subst, Subst.find]; exact TyEq.refl _
+    obtain ⟨o₂, h₂, φ₂, hag₂, _, hsat₂⟩ := InferComplete.check ihb (by ret_ok) (by ret_eq)
+      (Ex.Closed.some rfl) (fun _ h => by cases h; rfl) (ψ := (o₁.next, σ) :: φ₁)
+      (Ctx.Below.mono_cons (hσu.subst_below hβ) hΓ₁) hR₁ hC
+      (by
+        simp only [Ctx.subst_cons, Scheme.mono_subst]
+        exact CtxEq.cons (SchemeEq.of_mono hel) (hΓ'.trans (hagu.ctx hΓ).symm))
+      (hR'.trans (hagu.ret hR).symm) hb
+    -- The iterated value's constraints, through the unifier.
+    have hsat₁' : Sat C (o₁.preds.map (·.subst σu)) ((o₁.next, σ) :: φ₁) :=
+      Sat.absorb habs (Sat.fresh hp₁ hsat₁)
+    have hpu : ∀ p ∈ o₁.preds.map (·.subst σu), p.Below (o₁.next + 1) := fun p hp => by
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      exact hσu.pred_below ((hp₁ q hq).mono (Nat.le_succ _))
+    have hmap : o₁.preds.map (·.subst (Subst.compose o₂.σ σu)) =
+        (o₁.preds.map (·.subst σu)).map (·.subst o₂.σ) := by
+      simp [List.map_map, Function.comp_def, Pred.subst_compose]
+    refine ⟨⟨Subst.compose o₂.σ (Subst.compose σu o₁.σ), .undefined,
+      o₁.preds.map (·.subst (Subst.compose o₂.σ σu)) ++ o₂.preds, o₂.next⟩,
+      by simp only [infer, h₁, hu', h₂], φ₂, hagu.trans hσ₁' (by omega) hag₂, hτ₀, ?_⟩
+    rw [hmap]
+    exact Sat.app (Sat.agree hag₂ hpu hsat₁') hsat₂
+
 theorem infer_complete_break_ (L : List String) :
     (Expr.break_).PolyOK L → InferComplete L (Expr.break_) := by
   intro _
@@ -5026,6 +5086,7 @@ theorem infer_complete_polyOK (L : List String) : ∀ e, e.PolyOK L → InferCom
   | throw_ e ih => exact infer_complete_throw_ L e ih
   | seq e₁ e₂ ih₁ ih₂ => exact infer_complete_seq L e₁ e₂ ih₁ ih₂
   | while_ c body ihc ihb => exact infer_complete_while_ L c body ihc ihb
+  | forOf m e body ihe ihb => exact infer_complete_forOf L m e body ihe ihb
   | break_ => exact infer_complete_break_ L
   | continue_ => exact infer_complete_continue_ L
   | tryCatch body handler ihb ihh => exact infer_complete_tryCatch L body handler ihb ihh

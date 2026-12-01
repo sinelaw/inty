@@ -351,6 +351,15 @@ partial def parseForm (L : Option (List String)) (tag : String) (ts : List Strin
     let (b, rest) ← parseExpr L rest
     let (c, rest) ← parseExpr L rest
     some (.caseTag a .typeOf (.str t) b c, rest)
+  -- `for (const x of e) body` and `for (let x of e) body`.
+  | "forof", rest => do
+    let (e, rest) ← parseExpr L rest
+    let (b, rest) ← parseExpr L rest
+    some (.forOf false e b, rest)
+  | "forofmut", rest => do
+    let (e, rest) ← parseExpr L rest
+    let (b, rest) ← parseExpr L rest
+    some (.forOf true e b, rest)
   -- A recursive group: its functions, then what follows them.
   | "letrec", rest => do
     let (es, rest) ← parseMany L rest
@@ -725,6 +734,20 @@ def verdict (clock : Nat) (line : String) : String :=
   "(app (var 4) (minus (var 0) (num 1 0))))) (func 1 (cond (eq (var 0) (num 0 0)) (bool false) " ++
   "(app (var 3) (minus (var 0) (num 1 0))))) (app (var 0) (num 4 0)))") ==
   "type boolean;value bool true"
+-- `let s = 0; for (const x of [1, 2, 3]) { s = s + x; } s`
+#guard verdict 100 ("(letmut (num 0 0) (seq (forof (arr (num 1 0) (num 2 0) (num 3 0)) " ++
+  "(assign 1 (plus (var 1) (var 0)))) (var 0)))") == s!"type number;value num {(6 : Float).toBits}"
+-- The array is read afresh at each step: pushing in the body is seen, and
+-- the loop runs out of clock.
+#guard verdict 50 ("(let (arr (num 1 0)) (forof (var 0) (setindex (var 1) (get (var 1) s:length) " ++
+  "(num 1 0))))") == "type undefined;timeout"
+-- `break` leaves the loop. A string is iterated by its code points, as
+-- JavaScript does, but typed only as an array: the rules have no string
+-- iteration yet.
+#guard verdict 100 "(forof (arr (num 1 0) (num 2 0)) (break))" == "type undefined;value undef"
+#guard verdict 100 "(letmut (str s:) (seq (forof (str s:ab) (assign 1 (plus (var 0) (var 1)))) (var 0)))" ==
+  "reject;value str s:ba"
+#guard verdict 100 "(forof (num 1 0) (var 0))" == "reject;stuck typeMismatch"
 -- Generalised after the group, monomorphic in it.
 #guard verdict 100 "(letrec (func 1 (var 0)) (seq (app (var 0) (num 1 0)) (app (var 0) (str s:a))))" ==
   "type string;value str s:a"

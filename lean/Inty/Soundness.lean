@@ -2653,6 +2653,74 @@ theorem closure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ : Ty} 
       have hGb := G.call (θ := θ) (ρ := ρ) (τs := τs) (G.mono hW' hGW) hH'.1
       exact (ih hb hC hGb hcells).catchReturn (j := i + 1) (by omega) hW₂
 
+/-- A `for … of` loop over an array of `σ` is safe, from any element on:
+each step reads the array's cell as it is now, whose elements the world
+types; the body runs with the element in a new cell, then, a tick later,
+the loop goes on (by induction on the clock, as for `while`). -/
+theorem ofLoop_sound {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm : Mode}
+    {σ : Ty} {body : Expr} (ihb : RunSound L body)
+    (hb : HasTypeS Sys.wide L C (.mono σ :: Γ) R rm .check body .unknown) (hC : HoldsOrVarW C)
+    {env : Env} {v : Value} :
+    ∀ (c : Nat) (W : World) (h : Heap) (i : Nat), G W Γ env → HeapOK c W h →
+      V c W (.array σ) v → Safe (ofLoop c env h v i body) c W .undefined R := by
+  intro c
+  induction c using Nat.strongRecOn with
+  | _ c ihc =>
+  intro W h i hG hH hv
+  obtain ⟨ℓ, τc, rfl, hW, hσ⟩ := V_array.mp hv
+  obtain ⟨w, hw, hcell⟩ := hH.2 ℓ _ hW
+  obtain ⟨vs, rfl, hvs⟩ := CellV_arr.mp hcell
+  rw [ofLoop_eq]
+  simp only [Value.elemAt, hw]
+  cases hx : vs[i]? with
+  | none => exact Safe.ok (Nat.le_refl _) (List.prefix_refl _) hH (by simp)
+  | some x =>
+    simp only
+    have hxσ : V c W σ x := V.tyEq _ hσ.symm (hvs x (List.mem_of_getElem? hx))
+    -- The element in a new cell.
+    have hW₁ : W <+: W ++ [Cell.mono σ] := List.prefix_append _ _
+    have hcell' : HeapOK c (W ++ [Cell.mono σ]) (h ++ [x]) :=
+      hH.alloc (by simp) (fun j s' v' hs hv' => by
+        match j, hs, hv' with
+        | 0, hs, hv' =>
+          simp at hs hv'; subst hs hv'
+          exact SchemeV.mono_iff.mpr (hxσ.mono (Nat.le_refl _) hW₁)
+        | _ + 1, hs, _ => simp at hs)
+    have hG₁ : G (W ++ [Cell.mono σ]) (.mono σ :: Γ) (h.length :: env) :=
+      ⟨by rw [hH.1]; simp [Cell.mono], G.mono hW₁ hG⟩
+    have hsb := ihb hb hC hG₁ hcell'
+    have hc₂ := run_clock_le c (h.length :: env) (h ++ [x]) body
+    generalize run c (h.length :: env) (h ++ [x]) body = p at hsb hc₂ ⊢
+    obtain ⟨r, c₂, h₂⟩ := p
+    obtain ⟨-, hs⟩ := hsb
+    simp only at hc₂
+    -- The loop again, from the next element, where the body left it.
+    have again : ∀ W₂, W ++ [Cell.mono σ] <+: W₂ → HeapOK c₂ W₂ h₂ →
+        Safe (match min c₂ c with
+          | 0 => (.timeout, 0, h₂)
+          | c' + 1 => ofLoop c' env h₂ (.arr ℓ) (i + 1) body) c W .undefined R := by
+      intro W₂ hW₂ hH₂
+      rw [Nat.min_eq_left hc₂]
+      cases c₂ with
+      | zero => exact ⟨Nat.zero_le _, .inl rfl⟩
+      | succ c' =>
+        exact (ihc c' (by omega) W₂ h₂ (i + 1) (G.mono (hW₁.trans hW₂) hG) (hH₂.mono (by omega))
+          (hv.mono (by omega) (hW₁.trans hW₂))).weaken (by omega) (hW₁.trans hW₂)
+    simp only [loopNext]
+    rcases hs with hs | ⟨W₂, hW₂, hH₂, ⟨v', hv', _⟩ | habr | ⟨v', hv', hret⟩⟩
+    · simp only at hs; subst hs; exact ⟨hc₂, .inl rfl⟩
+    · simp only at hv'; subst hv'; exact again W₂ hW₂ hH₂
+    · simp only at habr
+      cases r
+      case broke => exact Safe.ok hc₂ (hW₁.trans hW₂) hH₂ (by simp)
+      case continued => exact again W₂ hW₂ hH₂
+      all_goals
+        first
+          | exact ⟨hc₂, .inr ⟨W₂, hW₁.trans hW₂, hH₂, .inr (.inl habr)⟩⟩
+          | simp [Result.Abrupt] at habr
+    · simp only at hv'; subst hv'
+      exact ⟨hc₂, .inr ⟨W₂, hW₁.trans hW₂, hH₂, .inr (.inr ⟨v', rfl, hret⟩)⟩⟩
+
 /-- A recursive group's function `f`, of the scheme `s`, at an instance
 `τs` of the group's quantified variables: typed in the context where the
 group has its schemes (`ss`), under the instance's constraints. The rule
@@ -3456,6 +3524,16 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
           · simp only at hv'; subst hv'
             exact ⟨hc₂, .inr ⟨W₂, hW₂, hH₂, .inr (.inr ⟨v', rfl, hret⟩)⟩⟩
         · exact Safe.ok (Nat.le_refl _) (List.prefix_refl _) hH₁ (by simp)
+  | forOf m e body ihe ihb =>
+    intro k C Γ R rm md W env h τ ht hC hG hH
+    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+    refine Safe.lift hC hτ₀ ?_
+    cases ht with
+    | forOf he hb =>
+      simp only [run]
+      refine Safe.bindC (ihe he hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
+      rw [Nat.min_eq_left (run_clock_le k env h e)]
+      exact ofLoop_sound ihb hb hC _ W₁ _ 0 (G.mono hW₁ hG) hH₁ hv
   | break_ =>
     intro k C Γ R rm md W env h τ _ _ _ hH
     simp only [run]

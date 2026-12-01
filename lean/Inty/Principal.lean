@@ -81,6 +81,7 @@ theorem HasTypeS.cutC {S : Sys} {L : List String} {D : List Pred} {Γ : Ctx} {R 
   | break_ => intro C _; exact .break_
   | continue_ => intro C _; exact .continue_
   | tryCatch _ _ ihb ihh => intro C hD; exact .tryCatch (ihb hD) (ihh hD)
+  | forOf _ _ ihe ihb => intro C hD; exact .forOf (ihe hD) (ihb hD)
   | tryFinally _ _ ihb ihf => intro C hD; exact .tryFinally (ihb hD) (ihf hD)
   | obj hes hks hτs hss hL _ hm ih =>
     intro C hD; exact .obj hes hks hτs hss hL (fun p hp => ih p hp hD) hm

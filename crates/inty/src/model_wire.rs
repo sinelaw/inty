@@ -16,8 +16,9 @@
 //! each branch with the binding the model's form makes.
 
 use crate::ast::{
-    AssignOp, BinOp, ChainSegment, ExportDecl, ExportFromKind, Expr, ForInit, ImportSpecifier,
-    Literal, Param, Program, PropDef, PropKey, Stmt, UnaryOp, VarDeclarator, VarKind,
+    AssignOp, BinOp, ChainSegment, ExportDecl, ExportFromKind, Expr, ForInLhs, ForInit,
+    ImportSpecifier, Literal, Param, Program, PropDef, PropKey, Stmt, UnaryOp, VarDeclarator,
+    VarKind,
 };
 use crate::fxhash::HashMap;
 use crate::span::Span;
@@ -1338,6 +1339,32 @@ impl Cx {
                 let c = self.expr(test)?;
                 let b = self.branch(body, Tail::Stmt)?;
                 Ok(format!("(while {c} {b})"))
+            }
+            // `for (const x of e) body`: the model's `forOf`, which binds
+            // each element afresh, as JavaScript does (a closure in the body
+            // sees its own).
+            Stmt::ForOf {
+                left, right, body, ..
+            } => {
+                let ForInLhs::VarDecl(name, ann, _, kind) = left else {
+                    return unsupported("a `for … of` assigning to an existing variable");
+                };
+                if ann.is_some() {
+                    self.skip("an annotated loop variable", ())?;
+                }
+                if *kind == VarKind::Var {
+                    return unsupported("a `var` in a `for … of` loop");
+                }
+                let e = self.expr(right)?;
+                let mutable = *kind != VarKind::Const;
+                self.push(Some(name), if mutable { Kind::Mut } else { Kind::Const });
+                let b = self.branch(body, Tail::Stmt);
+                self.pop(1);
+                Ok(format!(
+                    "({} {e} {})",
+                    if mutable { "forofmut" } else { "forof" },
+                    b?
+                ))
             }
             // `for (init; test; update) body` is `{ init; while (test) {
             // body; update } }`, where no `continue` skips the update and
@@ -2735,6 +2762,21 @@ mod tests {
 
     fn blockers_of(src: &str) -> Vec<String> {
         blockers(&crate::frontends::javascript::parse_source(src).unwrap())
+    }
+
+    #[test]
+    fn lowers_for_of_as_the_models_loop() {
+        assert_eq!(
+            lower("let s = 0; for (const x of [1, 2]) { s = s + x; } s;").unwrap(),
+            "(letmut (num 0 0) (seq (forof (arr (num 1 0) (num 2 0)) (assign 1 (plus (var 1) (var 0)))) \
+             (var 0)))"
+        );
+        assert_eq!(
+            lower("for (let x of [1]) { x = 2; }").unwrap(),
+            "(seq (forofmut (arr (num 1 0)) (assign 0 (num 2 0))) (undef))"
+        );
+        assert!(lower("let x; for (x of [1]) {}").is_err());
+        assert!(lower("for (var x of [1]) {}").is_err());
     }
 
     #[test]

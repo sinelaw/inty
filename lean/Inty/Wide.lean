@@ -411,6 +411,7 @@ theorem HasTypeS.toWideOf {S : Sys} (hS : S.NarrowLike) {L : List String} {C : L
     exact .while_ ihc (by simpa [Pred.toW] using (hx.narrowOf hS).toW) ihb
   | break_ => exact .break_
   | continue_ => exact .continue_
+  | forOf _ _ ihe ihb => exact .forOf ihe (by simpa using ihb)
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa using ihh)
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ => exact .unwrap ih₁ (by simpa [Pred.toW] using (hs.narrowOf hS).toW) ih₂ (by simpa using ih₃)
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf
