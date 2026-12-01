@@ -298,8 +298,8 @@ workers and worklet) with inty `6d0b393` found these; see CHANGELOG.md,
 "Fixes from checking all of Rosadore's `web/`", and the regression tests in
 `crates/inty/tests/rosadore_regressions.rs`.
 
-Resolved: reading or storing an optional field (`f?: T`) no longer decides
-its presence; optional and default parameters are optional to callers; a
+Resolved: reading an optional field (`f?: T`) no longer decides its
+presence (a store still does, and stores a `T`); optional and default parameters are optional to callers; a
 union of records told apart by a discriminant unifies with a copy of
 itself; `async` returns are checked against `Promise<T>`'s `T`, and `new
 Promise` takes the expected type; `e instanceof Error` narrows a caught
@@ -309,7 +309,7 @@ file; a sibling `.d.js` for a relative import; `inty declarations --lib`;
 `Array.isArray` narrowing; a field store through a union; `/** let x: T */
 let x;`; type parameters in scope in a body's annotations; no "always
 false" warning for `typeof o.m`; `builtin:node`; standard library members
-(promise `then`/`finally`/`resolve`, variadic `Math.min`/`max`/`hypot` and
+(promise `then`/`finally`, variadic `Math.min`/`max`/`hypot` and
 `push`, element, window, document and `fetch` members).
 
 Still open:

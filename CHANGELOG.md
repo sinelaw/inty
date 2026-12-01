@@ -8,9 +8,10 @@
   decides that the field is there: a function reading `k.at` with `k: {id:
   String, at?: Number}` can be called with `{id: "a"}` ("missing field
   'at'" before), and `s.say.length` on an optional `say` is an error
-  (it passed). Storing `cfg.n = 1` to an optional field takes a `T` and
-  keeps the field optional. A presence conflict names the field ("a
-  record with the field 'tag'") instead of reading as an arity error.
+  (it passed). Storing `o.f = v` still decides the field is there, and
+  now stores a `T` (`o.f = undefined` is rejected). A presence conflict
+  names the field ("a record with the field 'tag'") instead of reading as
+  an arity error.
 - Optional and default parameters are optional to callers: `function
   g(a, b = 2) {…} g(1)` and `/** function f(a: Number, b?: Number) */ …
   f(1)` no longer give "takes 2 arguments, but 1 is passed". In the body
@@ -19,6 +20,10 @@
   instead of taking the literal's arity. A printed annotation writes an
   optional parameter `name?: T` (`T?` read back as `T | Undefined`), so a
   function with a default now gets one.
+  An optional parameter of the program's own function (default, `?` or
+  rest) is never decided absent: such a function can't be passed where a
+  function of fewer parameters is expected, since that slot may still pass
+  the argument at another type.
 - Two copies of a union of records with the same field names, told apart
   by a discriminant (`{t: "a", g?: Number} | {t: "b"} | {t: "c"}`), unify
   member by member, matched by the discriminant: "expected '(M) =>
@@ -38,7 +43,8 @@
 - Rest parameters: `function f(a, ...xs)` (and an arrow's, a method's)
   is lowered to eight optional parameters collected into `xs: T[]` at the
   start of the body, so `f(1)`, `f(1, 2, 3)` check and `xs` is an array of
-  one type. A call passing more than eight is an arity error. Printed as
+  one type. A call passing more than eight is an arity error, and such a
+  function can't be a callback of a slot taking fewer. Printed as
   written. (It was a parse error.)
 - `import("x")` is a `Promise` of `x`'s namespace record, resolved as the
   static `import * as ns from "x"` is (`inty.json` paths included); it
@@ -56,13 +62,12 @@
 - `inty declarations` takes `--lib <path>` (repeatable, `builtin:NAME`
   too), loaded before the module as `inty --lib` loads it.
 - Standard library: a promise's `then(onFulfilled, onRejected?)` takes a
-  rejection callback, `finally`'s callback may return anything, and
-  `Promise.resolve()` needs no argument. `Math.min`/`max`/`hypot` and an
+  rejection callback, and `finally`'s callback may return anything. `Math.min`/`max`/`hypot` and an
   array's `push` take up to eight arguments. An element's `innerText`,
   `isContentEditable`, `childElementCount`, `checkVisibility`,
   `setSelectionRange`, `setRangeText`, `scrollIntoView(options)`;
   `classList.add`/`remove` take up to five classes and `toggle` a
-  `force`; `window.open`, `document.execCommand`; `fetch`'s `signal`,
+  `force`; `window.open` (a window proxy: `closed`, `close`, `focus`), `document.execCommand`; `fetch`'s `signal`,
   `cache`, `credentials`, `mode` and `keepalive`.
 - `/** let x: T */ let x;` is a variable, `T | Undefined` until a value is
   stored (it read as a constant declaration: "Cannot assign to constant
@@ -77,7 +82,8 @@
   false, to the others): `S[] | R` and `T[] | Undefined`.
 - A polymorphic function annotation's type parameters are in scope in the
   annotations inside its body (`/** const ys: T[] */`), as the body's
-  rigid types ("unknown type 'T'" before).
+  rigid types ("unknown type 'T'" before); a nested annotation's own
+  `<T>` is its own.
 - `--lib builtin:node` declares Node's global `process` (`argv`, `env`,
   `exit`, `stdout`, `stderr`); `node:process` exports `env` too.
 

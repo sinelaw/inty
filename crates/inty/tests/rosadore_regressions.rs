@@ -64,20 +64,38 @@ fn reading_an_optional_field_leaves_it_optional() {
     assert!(e.contains("undefined"), "{e}");
 }
 
-// Storing to an optional field of an annotated record keeps it optional.
+// Storing to an optional field decides that it is there, and stores a
+// `T`, not `undefined`. (Keeping the field optional across a store isn't
+// sound: a function storing to its parameter's optional field is
+// instantiated afresh at each call, so a caller could pass a closed record
+// without the field and read it later at another type.)
 #[test]
 fn storing_to_an_optional_field() {
-    ok("
+    let e = err("
         /** const cfg: {codec: String, n?: Number} */
         const cfg = {codec: \"x\"};
         cfg.n = 1;
     ");
-    let e = err("
+    assert!(e.contains("'n'"), "{e}");
+    ok("
         /** const cfg: {codec: String, n?: Number} */
-        const cfg = {codec: \"x\"};
-        cfg.n = \"one\";
+        const cfg = {codec: \"x\", n: 2};
+        cfg.n = 3;
     ");
-    assert!(e.contains("String") || e.contains("Number"), "{e}");
+    err("
+        /** const cfg: {codec: String, n?: Number} */
+        const cfg = {codec: \"x\", n: 2};
+        cfg.n = undefined;
+    ");
+    err("
+        /** function f(k: {id: String, at?: Number}) => Number */
+        function f(k) { k.at = 3; return 1; }
+        /** function g(k: {id: String, at?: String}) => String */
+        function g(k) { const a = k.at; if (a === undefined) return \"\"; return a.toUpperCase(); }
+        const o = {id: \"x\"};
+        f(o);
+        g(o);
+    ");
 }
 
 // A presence conflict names the field, rather than reading as an arity
@@ -302,8 +320,9 @@ fn stdlib_promise_math_and_push() {
         const m = Math.max(1, 2, 3) + Math.min(4) + Math.hypot(3, 4, 5);
         const p = Promise.resolve(1).then((n) => n + 1, (e) => 0);
         const q = Promise.resolve(2).finally(() => 1);
-        const r = Promise.resolve();
     ");
+    // `Promise.resolve()` would be a `Promise<T>` of any `T`.
+    err("Promise.resolve().then((s) => s.toUpperCase());");
     err("[1].push(2, \"x\");");
 }
 
@@ -320,6 +339,7 @@ fn stdlib_element_window_document_and_fetch() {
         }
         const ok = document.execCommand(\"copy\");
         const w = window.open(\"about:blank\");
+        if (w !== null) w.focus();
         const c = new AbortController();
         fetch(\"/x\", {signal: c.signal, cache: \"no-store\", credentials: \"include\"});
     ");
@@ -444,4 +464,72 @@ fn builtin_node_declares_process() {
     assert!(state.take_errors().is_empty());
     // Without it, there is no `process`.
     assert!(check(src).is_err());
+}
+
+// A program's own function with an optional, default or rest parameter
+// can't stand for one of fewer parameters: a slot taking fewer arguments
+// may still pass that one (`replace` passes the offset), at another type.
+// Called directly, the argument may still be left out.
+#[test]
+fn an_optional_parameter_is_never_decided_absent() {
+    err("
+        function f(s, flag = \"x\") { return s + flag.toUpperCase(); }
+        \"abc\".replace(\"b\", f);
+    ");
+    err("
+        function f(s, flag = \"x\") { return s + flag.toUpperCase(); }
+        /** function apply(h: (String, Number) => String) => String */
+        function apply(h) { return h(\"a\", 1); }
+        /** function one(h: (String) => String) => String */
+        function one(h) { return apply(h); }
+        one(f);
+    ");
+    err("
+        /** function f(s: String, flag?: String) => String */
+        function f(s, flag) { return flag === undefined ? s : s + flag; }
+        /** function one(h: (String) => String) => String */
+        function one(h) { return h(\"a\"); }
+        one(f);
+    ");
+    err("
+        const out = \"abc\".replace(\"b\", (...xs) => {
+          const y = xs[1];
+          if (y === undefined) return \"\";
+          return y.toUpperCase();
+        });
+    ");
+    ok("function f(s, flag = \"x\") { return s + flag; } f(\"a\"); f(\"a\", \"b\");");
+}
+
+// A store through a union of records whose field is optional stores a
+// `T`, not `undefined`.
+#[test]
+fn a_store_through_a_union_to_an_optional_field() {
+    err("
+        /** type A = {a?: Number, k: \"p\"} */
+        /** type B = {a?: Number, k: \"q\"} */
+        /** function f(x: A | B) => Undefined */
+        function f(x) { x.a = undefined; }
+    ");
+}
+
+// A nested annotation's own `<T>` isn't the enclosing function's `T`.
+#[test]
+fn a_nested_annotations_type_parameter_is_its_own() {
+    ok("
+        /** function outer<T>(x: T) => T */
+        function outer(x) {
+          /** function inner<T>(y: T) => T */
+          function inner(y) { return y; }
+          const n = inner(5);
+          const s = inner(\"s\");
+          return x;
+        }
+    ");
+}
+
+// `window.open` gives a window proxy, not an element.
+#[test]
+fn window_open_is_not_an_element() {
+    err("const w = window.open(\"u\"); if (w !== null) w.classList.add(\"x\");");
 }
