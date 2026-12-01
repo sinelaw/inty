@@ -61,6 +61,10 @@ declared later in the same file, or recursively to themselves, so there is
 no need to order them bottom-up or to put classes in a separate file loaded
 first.
 
+A lib that adds to a standard global (a classic script's `window.splash`,
+`navigator.webdriver`) writes `/** extend const window: {splash: Splash |
+Undefined} */ const window;` rather than copying `window` whole.
+
 ## Brand newtypes
 
 *Use `nominal type` instead of empty classes.*

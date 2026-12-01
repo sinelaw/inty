@@ -260,3 +260,36 @@ fn rest_parameters() {
     assert!(printed.contains("function f(a, ...xs)"), "{printed}");
     assert!(!printed.contains("rest"), "{printed}");
 }
+
+// `/** extend const window: {…} */ const window;` adds fields to the
+// standard library's `window` (or any earlier record declaration) instead
+// of redeclaring it whole (two libs' extensions compose).
+#[test]
+fn extend_const_adds_fields_to_a_declared_global() {
+    ok("
+        /** type Splash = {hide: () => Undefined} */
+        /** extend const window: {splash: Splash | Undefined, build: String} */
+        const window;
+        /** extend const navigator: {webdriver: Boolean} */
+        const navigator;
+        const s = window.splash;
+        if (s) s.hide();
+        const n = window.build.length + window.innerWidth;
+        const w = navigator.webdriver;
+    ");
+    err("
+        /** extend const window: {splash: Number} */
+        const window;
+        window.nope;
+    ");
+    // A field it has keeps its type.
+    err("
+        /** extend const window: {innerWidth: String} */
+        const window;
+    ");
+    // There must be a record to extend.
+    err("
+        /** extend const nothing: {a: Number} */
+        const nothing;
+    ");
+}

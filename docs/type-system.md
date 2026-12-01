@@ -789,6 +789,10 @@ One defined as itself (`type Bad = Bad`) is an error.
 
 `/** nominal type InsertIx = Number */` declares a *nominal* type instead: a brand that keeps its identity through unification (an `InsertIx` is not a `TrackIx`, nor a `Number`), while comparisons and field access see through it. See [patterns.md](patterns.md#brand-newtypes).
 
+### Extending a declared record
+
+A declaration file can add fields to a record an earlier declaration gives, instead of redeclaring it whole: `/** extend const window: {splash: Splash | Undefined} */ const window;` gives `window` the standard library's fields and `splash`. A field it already has must keep its type. Each library's extension builds on the ones loaded before it, so several libraries can each add to `window`, `navigator` or `document`. (Within one file, a name is declared once: put its fields in one `extend const`.)
+
 ### Callable rows (functions with statics)
 
 A row may carry a keyless call signature plus named fields. Used for things like `String` and `JSON` in stubs:

@@ -529,7 +529,15 @@ impl InferState {
                     annotated_scheme.is_some(),
                 )
             })?;
-            let scheme = if let Some(scheme) = annotated_scheme {
+            let extends = is_declaration
+                && decl
+                    .type_annotation
+                    .as_ref()
+                    .is_some_and(|a| a.kind == crate::ast::AnnotationKind::Extend);
+            let scheme = if extends {
+                let merged = self.extend_declaration(&new_env, decl, &var_type)?;
+                self.generalize(&new_env, &merged)
+            } else if let Some(scheme) = annotated_scheme {
                 scheme
             } else if is_declaration {
                 self.generalize(&new_env, &var_type)
@@ -590,6 +598,60 @@ impl InferState {
         }
 
         Ok((Type::Undefined, new_env))
+    }
+
+    /// `/** extend const NAME: {fields} */ const NAME;`: the record an
+    /// earlier declaration of `NAME` gives it (the standard library's
+    /// `window`), with `fields` (`extra`) added. A field it already has
+    /// must have the same type.
+    fn extend_declaration(
+        &mut self,
+        env: &TypeEnv,
+        decl: &VarDeclarator,
+        extra: &Type,
+    ) -> InferResult<Type> {
+        let span = decl.span;
+        let not_a_record = |what: &str| -> crate::error::IntyError {
+            crate::error::TypeError::Module {
+                message: format!(
+                    "`extend const {}` adds fields to an earlier declaration of a record: {what}",
+                    decl.name
+                ),
+                span,
+            }
+            .into()
+        };
+        if env.lookup(&decl.name).is_none() {
+            return Err(not_a_record("there is none"));
+        }
+        // Read as a use of the name is (a library's declaration may be
+        // loaded at its first use).
+        let existing = self.infer_expr(
+            env,
+            &Expr::Ident {
+                name: decl.name.clone(),
+                span: Span::new(span.start, span.start),
+            },
+        )?;
+        let existing = match self.zonk_head(&existing) {
+            Type::Named(id, args) if !self.is_nominal_type(id) => {
+                self.unroll_named(id, &args).unwrap_or(Type::Named(id, args))
+            }
+            t => t,
+        };
+        let (Type::Row(mut row), Type::Row(extra)) = (existing, self.zonk_head(extra)) else {
+            return Err(not_a_record("its type isn't a record"));
+        };
+        for (name, entry) in extra.props.iter() {
+            match row.props.get(name).cloned() {
+                Some(old) => self.unify(span, &old.ty, &entry.ty)?,
+                None => {
+                    let (name, entry) = (name.clone(), entry.clone());
+                    row.props.edit(|props| props.insert(name, entry));
+                }
+            }
+        }
+        Ok(Type::Row(row))
     }
 
     /// `ty` held through a fresh variable bound to it, when it is compound

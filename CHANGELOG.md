@@ -44,6 +44,11 @@
   static `import * as ns from "x"` is (`inty.json` paths included); it
   was a parse error. Only a string literal is taken. `inty bundle` leaves
   it a dynamic import and doesn't bundle the module.
+- `/** extend const window: {splash: Splash | Undefined} */ const window;`
+  in a declaration file adds fields to the record an earlier declaration
+  gives (the standard library's `window`, `navigator`, `document`),
+  instead of copying it whole; libraries' extensions compose rather than
+  the last loaded winning.
 
 ### Starlark, and Python lowerings
 
