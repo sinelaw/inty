@@ -2883,6 +2883,13 @@ impl InferState {
         // Called detached unless it says otherwise, as for a monomorphic
         // annotation (`infer_function_expecting`).
         let ann_ty = crate::infer::lower::annotation_this(&ann_ty, &Type::ArrowThis);
+        self.annotation_type_params.insert(
+            annotation_span,
+            var_map
+                .iter()
+                .map(|(name, id)| (name.clone(), TVarName::Flex(*id)))
+                .collect(),
+        );
         Ok(Some((self.generalize(env, &ann_ty), annotation_span)))
     }
 
@@ -2914,7 +2921,39 @@ impl InferState {
             arrow: false,
             span,
         };
-        self.check_expr(env, &func, &rigid_ty)?;
+        // Inside the body, an annotation may name the type parameters
+        // (`/** const ys: T[] */`): each is an alias of its skolem there.
+        let mut shadowed = Vec::new();
+        if let Some(names) = self.annotation_type_params.get(&ann_span).cloned() {
+            for (name, var) in names {
+                let Some(skolem) = scheme
+                    .vars
+                    .iter()
+                    .position(|v| *v == var)
+                    .and_then(|i| skolems.get(i))
+                else {
+                    continue;
+                };
+                let alias = crate::infer::state::AliasDef {
+                    params: vec![],
+                    body: Type::Var(skolem.clone()),
+                    nominal_id: None,
+                    rec_id: None,
+                    open_arity: false,
+                    class: false,
+                    param_places: vec![],
+                };
+                shadowed.push((name.clone(), self.type_aliases.insert(name, alias)));
+            }
+        }
+        let checked = self.check_expr(env, &func, &rigid_ty);
+        for (name, previous) in shadowed.into_iter().rev() {
+            match previous {
+                Some(previous) => self.type_aliases.insert(name, previous),
+                None => self.type_aliases.remove(&name),
+            };
+        }
+        checked?;
         self.simplify_has_props()?;
         self.reject_escaped_skolems(&env_free_before, skolems.clone(), ann_span)?;
         // What the body's declarations and expressions were found to be

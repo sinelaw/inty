@@ -73,6 +73,11 @@
 - A store to a field through a union (`p.onmessage = f`, `p: Worker<…> |
   MessagePort<…>`) stores to each arm's field, of one type ("not an
   instance of FieldWrite" before).
+- `Array.isArray(x)` narrows `x` to its union's array members (and, when
+  false, to the others): `S[] | R` and `T[] | Undefined`.
+- A polymorphic function annotation's type parameters are in scope in the
+  annotations inside its body (`/** const ys: T[] */`), as the body's
+  rigid types ("unknown type 'T'" before).
 
 ### Starlark, and Python lowerings
 

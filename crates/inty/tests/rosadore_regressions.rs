@@ -392,3 +392,40 @@ fn a_field_write_through_a_union() {
         function f(p) { p.n = 3; return undefined; }
     ");
 }
+
+// `Array.isArray(x)` narrows a union to its array members (and, false, to
+// the rest).
+#[test]
+fn array_is_array_narrows() {
+    ok("
+        /** function f(x: String[] | Number) => Number */
+        function f(x) { if (Array.isArray(x)) return x.length; return x; }
+        /** function g(x: Number[] | Undefined) => Number */
+        function g(x) { if (Array.isArray(x)) return x.length; return 0; }
+        /** function h(x: {a: Number} | String[]) => Number */
+        function h(x) { return Array.isArray(x) ? x.length : x.a; }
+    ");
+    err("
+        /** function f(x: String[] | Number) => Number */
+        function f(x) { if (Array.isArray(x)) return x; return 0; }
+    ");
+}
+
+// A function's type parameters are in scope in annotations in its body.
+#[test]
+fn type_parameters_are_in_scope_in_the_body() {
+    ok("
+        /** function f<T>(xs: T[]) => T[] */
+        function f(xs) { /** const ys: T[] */ const ys = xs.slice(); return ys; }
+    ");
+    err("
+        /** function g<T>(x: T) => Number */
+        function g(x) { /** const n: T */ const n = 3; return 1; }
+    ");
+    // Not outside it.
+    err("
+        /** function f<T>(xs: T[]) => T[] */
+        function f(xs) { return xs; }
+        /** const z: T */ const z = 1;
+    ");
+}

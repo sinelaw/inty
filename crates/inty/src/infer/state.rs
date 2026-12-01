@@ -311,6 +311,11 @@ pub struct InferState {
     /// `.catch((e) => …)`): one rigid type, so that the values two
     /// handlers catch are of one type (`thrown_type`).
     pub(crate) thrown: Option<crate::types::TVarId>,
+    /// A polymorphic function annotation's type parameters, by name, keyed
+    /// by the annotation's span (see `check_function_annotation`, which
+    /// makes them aliases of their skolems inside the body).
+    pub(crate) annotation_type_params:
+        crate::fxhash::HashMap<crate::span::Span, Vec<(String, crate::types::TVarName)>>,
     /// Whether member reads record `last_member_receiver` and
     /// `last_index_container` (while a store's target is checked).
     pub(crate) recording_member_receiver: bool,
@@ -932,6 +937,7 @@ impl InferState {
             last_member_receiver: None,
             caught_exceptions: crate::fxhash::HashSet::default(),
             thrown: None,
+            annotation_type_params: crate::fxhash::HashMap::default(),
             recording_member_receiver: false,
             imported_roots: Default::default(),
             constraint_reaches: Default::default(),
