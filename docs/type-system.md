@@ -570,7 +570,7 @@ function f(x) {
 
 ## Type Annotation Syntax
 
-Type annotations are optional — every type is inferred — but can be written for documentation, narrowing (see [Sum Types](#sum-types-discriminated-unions--narrowing-predicate-refinement) above), or to declare ambient bindings in `.d.js` stubs. Some higher-ranked types *require* a type annotation, but I'm hoping these turn out to be rarely needed.
+Type annotations are optional — every type is inferred — but can be written for documentation, narrowing (see [Sum Types](#sum-types-discriminated-unions--narrowing-predicate-refinement) above), or to declare ambient bindings in `.d.js` stubs (`/** const c: T */ const c;`). An annotated `let` without an initialiser, `/** let x: T */ let x;`, is not one: it is a variable holding `undefined` until a value is stored, of type `T | Undefined`. Some higher-ranked types *require* a type annotation, but I'm hoping these turn out to be rarely needed.
 
 Two forms of type annotations:
 

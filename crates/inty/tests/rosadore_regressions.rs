@@ -324,3 +324,19 @@ fn stdlib_element_window_document_and_fetch() {
         fetch(\"/x\", {signal: c.signal, cache: \"no-store\", credentials: \"include\"});
     ");
 }
+
+// `/** let x: T */ let x;` is a variable, `undefined` until stored to:
+// `T | Undefined`, and assignable (it was a constant).
+#[test]
+fn an_annotated_let_without_initialiser_is_a_variable() {
+    ok("
+        /** let x: Number */
+        let x;
+        x = 3;
+        function later() { x = 4; }
+        /** function use() => Number */
+        function use() { return x ?? 0; }
+    ");
+    err("/** let x: Number */ let x; const y = x + 1;");
+    err("/** let x: Number */ let x; x = \"s\";");
+}

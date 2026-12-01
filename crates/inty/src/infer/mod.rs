@@ -876,6 +876,10 @@ impl InferState {
         // As `infer_stmt_var` reads the annotation: checked against an
         // initialiser, a function type says what `this` it is called
         // with; a declaration keeps its.
+        // An annotated `let x;` is `T | Undefined` (see `infer_stmt_var`).
+        if decl.init.is_none() && decl.kind == VarKind::Let {
+            return Some(Type::union(vec![ty, Type::Undefined]));
+        }
         Some(if decl.init.is_some() {
             crate::infer::lower::annotation_this(&ty, &Type::ArrowThis)
         } else {

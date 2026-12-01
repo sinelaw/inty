@@ -64,6 +64,9 @@
   `classList.add`/`remove` take up to five classes and `toggle` a
   `force`; `window.open`, `document.execCommand`; `fetch`'s `signal`,
   `cache`, `credentials`, `mode` and `keepalive`.
+- `/** let x: T */ let x;` is a variable, `T | Undefined` until a value is
+  stored (it read as a constant declaration: "Cannot assign to constant
+  'x'"). A `const` or `var` declared so is still an external declaration.
 
 ### Starlark, and Python lowerings
 

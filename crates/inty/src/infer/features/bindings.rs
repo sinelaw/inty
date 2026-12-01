@@ -504,14 +504,26 @@ impl InferState {
         let mut new_env = env.clone();
 
         for decl in declarations {
-            // Check if this is a declaration (no init, with type annotation)
-            let is_declaration =
-                decl.init.is_none() && (decl.type_annotation.is_some() || decl.type_ast.is_some());
+            // Check if this is a declaration (no init, with type annotation).
+            // An annotated `let x;` is not: it is a variable, `undefined`
+            // until something is stored in it, so it is `T | Undefined`.
+            let annotated_let = kind == VarKind::Let
+                && decl.init.is_none()
+                && (decl.type_annotation.is_some() || decl.type_ast.is_some());
+            let is_declaration = !annotated_let
+                && decl.init.is_none()
+                && (decl.type_annotation.is_some() || decl.type_ast.is_some());
             // The annotation's variables, and everything the initialiser's
             // inference makes, are one level deeper than the binding: what
             // generalising the binding may quantify.
             let (annotated_type, polymorphic_annotation) =
                 self.deeper(|this| this.declarator_annotation(env, decl))?;
+            let annotated_type = match annotated_type {
+                Some((ty, span)) if annotated_let => {
+                    Some((Type::union(vec![ty, Type::Undefined]), span))
+                }
+                other => other,
+            };
 
             // A polymorphic annotation's scheme, which the binding gets (found
             // at the binding's level: it generalises the annotation).
