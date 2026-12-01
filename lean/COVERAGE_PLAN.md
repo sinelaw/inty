@@ -142,8 +142,15 @@ cheapest first.
      only kind the wire verdict checks and runs with the builtins in
      scope; it leaves out a callback of other than one parameter and a
      program with a `map` of its own. inty's `dynamics` gained `map` too,
-     which the corpus test runs. Next, the same way: `filter`, `find`,
-     `some`, `every`, `forEach`.
+     which the corpus test runs.
+   - Done: `filter`, `find`, `some`, `every`, `forEach`. `Prim.arrMap`
+     became `Prim.arrIter k`, an iteration of the kind `k`, run by one
+     loop, `iterLoop`: the kind says where it stops (`find` and `some` at
+     the first truthy result, `every` at the first falsy one, as
+     JavaScript does), what it keeps, and what it gives. One proof,
+     `Prim.arrIter_sound`, covers the six, at the types inty gives them
+     (the tests' callbacks give a `Boolean`, `forEach`'s `undefined`).
+     They are builtins 2 to 7; inty's `dynamics` has them too.
 4. **Linking the proofs to inty itself** (a separate track): the proofs
    are about the model, which inty's checker and model_wire are only
    tested against. A first link: inty runs the proved-sound Lean

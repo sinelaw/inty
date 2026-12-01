@@ -715,6 +715,11 @@ const BUILTIN_METHODS: &[(&str, &str)] = &[
     ("array", "slice"),
     ("array", "indexOf"),
     ("array", "map"),
+    ("array", "filter"),
+    ("array", "find"),
+    ("array", "some"),
+    ("array", "every"),
+    ("array", "forEach"),
     ("number", "toFixed"),
     ("number", "toString"),
 ];
@@ -809,26 +814,46 @@ fn apply_builtin(
             let loc = state.heap.alloc(Cell::Array(items[a..b].to_vec()));
             Ok(Value::Array(loc))
         }
-        // The callback on each element in order, outside any receiver, with
-        // the index and the array, as JavaScript passes them; a new array of
-        // what it gives. A throw in the callback leaves `map`.
-        (Some(Value::Array(loc)), "map") => {
+        // An iteration: the callback on each element in order, outside any
+        // receiver, with the index and the array, as JavaScript passes them.
+        // `map` gives a new array of its results and `filter` one of the
+        // elements it holds truthy; `find` the first such element, or
+        // `undefined`; `some` whether there is one and `every` whether
+        // every result is truthy, each stopping at the first that decides;
+        // `forEach` `undefined`. A throw in the callback leaves the method.
+        (
+            Some(Value::Array(loc)),
+            m @ ("map" | "filter" | "find" | "some" | "every" | "forEach"),
+        ) => {
             arity(1, 1)?;
             let items = match state.heap.get(loc) {
                 Some(Cell::Array(v)) => v.clone(),
                 _ => return Err(Stuck::NotImplemented("array loc not Array cell")),
             };
             let f = args[0].clone();
-            let mut out = Vec::with_capacity(items.len());
+            let mut out = Vec::new();
             for (i, item) in items.into_iter().enumerate() {
-                out.push(apply(
+                let w = apply(
                     state,
                     f.clone(),
                     None,
-                    vec![item, Value::Number(i as f64), Value::Array(loc)],
-                )?);
+                    vec![item.clone(), Value::Number(i as f64), Value::Array(loc)],
+                )?;
+                match m {
+                    "map" => out.push(w),
+                    "filter" if w.truthy() => out.push(item),
+                    "find" if w.truthy() => return Ok(item),
+                    "some" if w.truthy() => return Ok(Value::Boolean(true)),
+                    "every" if !w.truthy() => return Ok(Value::Boolean(false)),
+                    _ => {}
+                }
             }
-            Ok(Value::Array(state.heap.alloc(Cell::Array(out))))
+            Ok(match m {
+                "map" | "filter" => Value::Array(state.heap.alloc(Cell::Array(out))),
+                "some" => Value::Boolean(false),
+                "every" => Value::Boolean(true),
+                _ => Value::Undefined,
+            })
         }
         (Some(Value::Array(loc)), "indexOf") => {
             arity(1, 1)?;

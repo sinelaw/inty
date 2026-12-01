@@ -199,9 +199,17 @@ fn builtin_property(l: &str) -> bool {
         || crate::builtins::boolean_method_type(l).is_some()
 }
 
-/// `map`'s position in the model's builtins' context (`builtinCtx` in
-/// `lean/Inty/Builtins.lean`): `Boolean`, `Math.abs`, then `map`.
-const BUILTIN_MAP: usize = 2;
+/// The array's iteration methods the model has as builtins, by their
+/// positions in its builtins' context (`builtinCtx` in
+/// `lean/Inty/Builtins.lean`): after `Boolean` and `Math.abs`.
+const ITERATIONS: &[(&str, usize)] = &[
+    ("map", 2),
+    ("filter", 3),
+    ("find", 4),
+    ("some", 5),
+    ("every", 6),
+    ("forEach", 7),
+];
 
 /// The name an `export default` of what isn't a named function binds.
 const DEFAULT: &str = "*default*";
@@ -1791,19 +1799,24 @@ impl Cx {
                             self.exprs(arguments)?
                         ))
                     }
-                    // `xs.map(f)`: the builtin `map` (`builtinCtx` in
-                    // `lean/Inty/Builtins.lean`), the model's variable past
-                    // the program's binders, applied to the array and the
+                    // `xs.map(f)`, `xs.filter(f)`, …: the builtin of that
+                    // name (`ITERATIONS`), the model's variable past the
+                    // program's binders, applied to the array and the
                     // callback. Noted as a native, so a program whose own
-                    // objects have a `map` is left out (which `map` a call
-                    // means would depend on the receiver's type).
+                    // objects have a member of that name is left out (which
+                    // one a call means would depend on the receiver's type).
                     Expr::Member {
                         object, property, ..
-                    } if property == "map" && arguments.len() == 1 => {
+                    } if arguments.len() == 1 && ITERATIONS.iter().any(|(m, _)| m == property) => {
+                        let k = ITERATIONS
+                            .iter()
+                            .find(|(m, _)| m == property)
+                            .map(|(_, k)| *k)
+                            .expect("an iteration");
                         if let Expr::Function { params, .. } = &arguments[0] {
                             if params.len() != 1 {
                                 return unsupported(format!(
-                                    "`map` with a callback of {} parameters",
+                                    "`{property}` with a callback of {} parameters",
                                     params.len()
                                 ));
                             }
@@ -1813,7 +1826,7 @@ impl Cx {
                         let callback = self.expr(&arguments[0])?;
                         Ok(format!(
                             "(app (var {}) {array} {callback})",
-                            self.builtin(BUILTIN_MAP)
+                            self.builtin(k)
                         ))
                     }
                     Expr::Member {
@@ -2825,13 +2838,33 @@ mod tests {
             "(let (num 1 0) (get (var 0) s:first))"
         );
         assert_eq!(
-            lower("const xs = [1]; xs.filter((x) => x);").unwrap_err(),
-            "the property `filter`, which only a builtin has"
+            lower("const xs = [1]; xs.reduce((x) => x);").unwrap_err(),
+            "the property `reduce`, which only a builtin has"
         );
         // An alias unused, or used where there's no annotation, is nothing.
         assert_eq!(
             lower("/** type P = {a: Number} */ 1;").unwrap(),
             "(num 1 0)"
+        );
+    }
+
+    #[test]
+    fn calls_the_iteration_builtins() {
+        assert_eq!(
+            lower("const xs = [1, 2]; xs.filter((x) => x > 1);").unwrap(),
+            "(builtins (let (arr (num 1 0) (num 2 0)) (app (var 4) (var 0) (func 1 (ret (gt (var 0) (num 1 0)))))))"
+        );
+        assert_eq!(
+            lower("const xs = [1, 2]; xs.find((x) => x > 1);").unwrap(),
+            "(builtins (let (arr (num 1 0) (num 2 0)) (app (var 5) (var 0) (func 1 (ret (gt (var 0) (num 1 0)))))))"
+        );
+        assert_eq!(
+            lower("const xs = [1, 2]; xs.forEach((x) => { x; });").unwrap(),
+            "(builtins (let (arr (num 1 0) (num 2 0)) (app (var 8) (var 0) (func 1 (seq (var 0) (undef))))))"
+        );
+        assert_eq!(
+            lower("const xs = [1]; xs.some((x, i) => i > 0);").unwrap_err(),
+            "`some` with a callback of 2 parameters"
         );
     }
 

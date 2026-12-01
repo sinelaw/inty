@@ -7,7 +7,8 @@
 //! lacks, counted over the files: a measure of what the model covers, and a
 //! list of what to model next. A file in the fragment is checked by both
 //! inty and the model, which must agree on accepting it, but for the
-//! disagreements `tests/model_corpus/known.txt` lists, with their reasons.
+//! disagreements `tests/model_corpus/known.txt` and `known_examples.txt` list,
+//! with their reasons.
 
 use inty::builtins::initial_env;
 use inty::infer::InferState;
@@ -127,10 +128,12 @@ fn the_model_on_inty_examples() {
     let verdicts = run_lines(Command::new(model), "inty-model", input, lowered.len());
     // A disagreement the corpus test lists as known (an example can be one
     // of inty's unit-test programs too) is excused, with its reason there.
-    let known_text = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/model_corpus/known.txt"),
-    )
-    .unwrap_or_default();
+    // (`known_examples.txt` lists those of examples that aren't corpus
+    // programs, which known.txt can't: the corpus test checks each of its
+    // entries is one.)
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/model_corpus");
+    let known_text = std::fs::read_to_string(dir.join("known.txt")).unwrap_or_default()
+        + &std::fs::read_to_string(dir.join("known_examples.txt")).unwrap_or_default();
     let known: Vec<&str> = known_text
         .lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())

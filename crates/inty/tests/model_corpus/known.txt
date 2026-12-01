@@ -1,6 +1,5 @@
 # Disagreements between inty and the Lean model on inty's own programs
 # (tests/model_corpus.rs), each a program's wire line after its reason.
-
 # A test of a tag no case of the sum has: inty warns that the branch is
 # dead; the model's Case has no instance.
 (letann (fn number (variant s:kind (rec (s:kind (strlit s:circle)) (s:r number)) (rec (s:kind (strlit s:square)) (s:s number)))) (func 1 (casetag (var 0) s:kind s:circle (casetag (var 0) s:kind s:triangle (ret (get (var 0) s:s)) (ret (num 0 0))) (ret (get (var 0) s:r)))) (undef))
@@ -97,6 +96,10 @@
 (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (cond (not (var 0)) (throw (str s:none)) (ret (get (var 0) s:x))))) (undef)))
 (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (let (app (var 3) (num 2 0)) (seq (cond (let (eq (var 1) (null)) (cond (var 0) (var 0) (eq (var 1) (null)))) (ret (num 0 0)) (undef)) (ret (plus (get (var 1) s:x) (get (var 0) s:x))))))) (undef)))
 (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (ret (get (var 0) s:x))))) (let (func 0 (letmut (num 1 0) (seq (assign 0 (num 2 0)) (ret (var 0))))) (undef))))
+(builtins (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (seq (app (var 11) (arr (num 1 0) (num 2 0)) (func 1 (letmut (var 0) (seq (assign 0 (plus (var 0) (num 1 0))) (undef))))) (ret (get (var 0) s:x)))))) (undef))))
+(builtins (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (ret (get (var 0) s:x))))) (let (func 0 (seq (app (var 11) (arr (num 1 0) (num 2 0)) (func 1 (letmut (var 0) (seq (assign 0 (plus (var 0) (num 1 0))) (undef))))) (ret (num 0 0)))) (undef)))))
+(builtins (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (ret (get (var 0) s:x))))) (let (func 0 (seq (app (var 11) (arr (num 1 0) (num 2 0)) (func 1 (letmut (var 0) (seq (assign 0 (plus (var 0) (num 1 0))) (undef))))) (ret (num 0 0)))) (undef)))))
+(builtins (letmut (arr (num 1 0) (num 2 0) (num 3 0)) (letmut (app (var 5) (var 0) (func 1 (ret (gt (var 0) (num 0 0))))) (letmut (cond (eq (typeof (var 0)) (str s:undefined)) (num 0 0) (var 0)) (undef)))))
 
 # A test model_wire doesn't take apart: `typeof x === "undefined"` of an
 # optional, `||` of two tag tests (`s.kind === "row" || s.kind ===
@@ -122,6 +125,7 @@
 # function that uses no `this`, callable on an object or detached; the
 # model's method call needs the field's `this` to be the receiver.
 (letann (rec (s:stop (fn undefined))) (obj (field s:stop (func 0 (ret (undef))))) (letann (fn undefined (fn undefined)) (func 1 (seq (set (var 3) s:stop (var 0)) (undef))) (let (get (var 1) s:stop) (seq (app (var 0)) (letann (fn undefined (fn undefined)) (func 1 (seq (app (var 0)) (undef))) (seq (app (var 0) (get (var 3) s:stop)) (seq (mcall (var 3) s:stop) (seq (app (var 2) (func 0 (ret (undef)))) (let (num 1 0) (undef))))))))))
+(builtins (letpoly 1 (fn (rec (s:items (arr (tv 0))) (s:on (fn undefined (tv 0)))) (arr (tv 0))) (func 1 (ret (obj (field s:items (var 0)) (field s:on (func 1 (undef)))))) (letpoly 1 (fn undefined (rec (s:items (arr (tv 0))) (s:on (fn undefined (tv 0))))) (func 1 (seq (app (var 11) (get (var 0) s:items) (func 1 (ret (mcall (var 3) s:on (var 0))))) (undef))) (letann (fn (arr (variant s:kind (rec (s:kind (strlit s:a)) (s:x number)) (rec (s:kind (strlit s:b)) (s:y string))))) (func 0 (ret (arr (obj (field s:kind (str s:a)) (field s:x (num 1 0)))))) (let (app (var 0)) (app (var 2) (spread (app (var 3) (var 0)) (obj (field s:on (func 1 (seq (cond (eq (get (var 0) s:kind) (str s:b)) (get (get (var 0) s:y) s:length) (undef)) (undef))))))))))))
 
 # A field every case of a variant has, read without a test of the tag
 # (`t.kind` on `{kind: "a", …} | {kind: "b", …}`): inty reads it off each

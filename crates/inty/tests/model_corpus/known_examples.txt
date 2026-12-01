@@ -1,0 +1,10 @@
+# Disagreements between inty and the Lean model on the examples
+# (tests/model_examples.rs) that aren't programs of the corpus, each an
+# example's wire line after its reason. The examples test excuses these and
+# those known.txt lists.
+
+# examples/playground/features/nullable.js: a binding whose sum comes from
+# inference (`arr.find(…)` is `Number | Undefined`), then tested by its
+# `typeof`: model_wire takes apart only what an annotation says is a sum
+# (known.txt has the corpus's programs of this reason).
+(builtins (letmut (arr (num 1 0) (num 2 0) (num 3 0)) (letmut (app (var 5) (var 0) (func 1 (ret (gt (var 0) (num 0 0))))) (letmut (unwrap (var 0) (num 0 0) (var 0)) (letmut (cond (eq (typeof (var 1)) (str s:undefined)) (num 0 0) (var 1)) (undef))))))

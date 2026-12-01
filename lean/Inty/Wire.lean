@@ -629,6 +629,22 @@ def verdict (clock : Nat) (line : String) : String :=
   "reject;stuck typeMismatch"
 #guard verdict 100 "(app (var 2) (arr (num 1 0)) (func 1 (ret (var 0))))" ==
   "reject;stuck undefinedVariable"
+-- `filter` (3), `find` (4), `some` (5), `every` (6), `forEach` (7).
+#guard verdict 100 "(builtins (app (var 3) (arr (num 1 0) (num 2 0)) (func 1 (ret (gt (var 0) (num 1 0))))))" ==
+  "type array;value arr"
+#guard verdict 100 "(builtins (app (var 4) (arr (num 1 0) (num 2 0)) (func 1 (ret (gt (var 0) (num 1 0))))))" ==
+  s!"type optional;value num {(2 : Float).toBits}"
+#guard verdict 100 "(builtins (app (var 4) (arr (num 1 0)) (func 1 (ret (gt (var 0) (num 5 0))))))" ==
+  "type optional;value undef"
+#guard verdict 100 "(builtins (app (var 5) (arr (num 1 0) (num 2 0)) (func 1 (ret (gt (var 0) (num 1 0))))))" ==
+  "type boolean;value bool true"
+#guard verdict 100 "(builtins (app (var 6) (arr (num 1 0) (num 2 0)) (func 1 (ret (gt (var 0) (num 1 0))))))" ==
+  "type boolean;value bool false"
+#guard verdict 100 "(builtins (app (var 7) (arr (num 1 0)) (func 1 (ret (undef)))))" ==
+  "type undefined;value undef"
+-- A test's callback gives a `Boolean`, as inty types it.
+#guard verdict 100 "(builtins (app (var 3) (arr (num 1 0)) (func 1 (ret (var 0)))))" ==
+  "reject;value arr"
 -- A string's and an array's methods, natives by their number of arguments.
 #guard verdict 100 "(mcall (str s:hello) s:slice/1 (num 1 0))" == "type string;value str s:ello"
 #guard verdict 100 "(get (mcall (arr (num 1 0) (num 2 0)) s:slice/1 (num 1 0)) s:length)" ==

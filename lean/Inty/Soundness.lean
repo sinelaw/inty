@@ -1552,15 +1552,15 @@ theorem readSlot_sound {l : String} {ls : List String} {fs : List Ty} {s k σ : 
 A native function has its type because of what it does (`Prim.apply`), not
 by a typing derivation: each is related to its type by its definition. -/
 
-/-- A call of a native other than `map`, which calls back: a tick, then
-what `Prim.apply` gives. -/
-theorem call_prim {p : Prim} (hp : p ≠ .arrMap) (c : Nat) (h : Heap) (thisv : Value)
+/-- A call of a native that doesn't call back: a tick, then what
+`Prim.apply` gives. -/
+theorem call_prim {p : Prim} (hp : p.callsBack = false) (c : Nat) (h : Heap) (thisv : Value)
     (args : List Value) :
     call (c + 1) h (.prim p) thisv args = ((p.apply h thisv args).1, c, (p.apply h thisv args).2) := by
   rw [call.eq_def]; split
   · rename_i h'; cases h'
   · rename_i h'; cases h'
-  · rename_i h'; cases h'; exact absurd rfl hp
+  · rename_i k h'; cases h'; simp [Prim.callsBack] at hp
   · rename_i p' h'; cases h'; rfl
   · rename_i hn; exact absurd rfl (hn p)
 
@@ -1572,7 +1572,7 @@ theorem call_prim_zero (h : Heap) (p : Prim) (thisv : Value) (args : List Value)
 heap of the world, gives a value of `ρ` and leaves the heap as it is, has
 its function type. A call takes a tick. -/
 theorem Prim.pure_sound {p : Prim} {θ ρ : Ty} {τs : List Ty} {k : Nat} {W : World}
-    (hpm : p ≠ .arrMap) (hθ : ¬ TyEq θ .newTarget)
+    (hpm : p.callsBack = false) (hθ : ¬ TyEq θ .newTarget)
     (hp : ∀ i (W : World) h thisv args, HeapOK i W h → V i W θ thisv → VList i W τs args →
       ∃ v, p.apply h thisv args = (.ok v, h) ∧ V i W ρ v) :
     V k W (.fn θ τs ρ) (.prim p) := by

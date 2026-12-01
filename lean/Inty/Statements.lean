@@ -594,17 +594,36 @@ example : Ty.TV τ a ↔ ∃ n, (τ.approx n).HasVar a := Iff.rfl
 example : ∀ {τ : Ty} {a : Nat}, a ∈ τ.tv ↔ τ.TV a := Ty.mem_tv
 
 /-- The builtins' types, which their soundness proofs establish: `Boolean`,
-`Math.abs`, and `map : <a, b>(a[], (a) => b) => b[]`. -/
+`Math.abs`, and the array's iteration methods as functions of the array
+and the callback, as inty types them. -/
 example : builtinCtx =
     [⟨1, .fn .undefined [.bound 0] .boolean, []⟩, .mono (.fn .undefined [.number] .number),
       ⟨2, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] (.bound 1)]
-        (.app .array [.bound 1]), []⟩] :=
+        (.app .array [.bound 1]), []⟩,
+      ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .boolean]
+        (.app .array [.bound 0]), []⟩,
+      ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .boolean]
+        (.app (.maybe .undefined) [.bound 0]), []⟩,
+      ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .boolean] .boolean, []⟩,
+      ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .boolean] .boolean, []⟩,
+      ⟨1, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] .undefined]
+        .undefined, []⟩] :=
   rfl
 
-/-- `map`'s soundness: its native has its type at every instance. -/
-example : ∀ {a b : Ty} {k : Nat} {W : World},
-    V k W (.fn .undefined [.array a, .fn .undefined [a] b] (.array b)) (.prim .arrMap) :=
-  Prim.arrMap_sound
+/-- The iteration methods' soundness: the native of each kind has its type,
+on an array of `a` and a callback from `a` to the kind's type. -/
+example : ∀ {k : IterKind} {a b : Ty} {kk : Nat} {W : World},
+    V kk W (.fn .undefined [.array a, .fn .undefined [a] (k.cbTy b)] (k.retTy a b))
+      (.prim (.arrIter k)) :=
+  Prim.arrIter_sound
+
+/-- What each kind wants of its callback and gives. -/
+example : (IterKind.cbTy .map b, IterKind.cbTy .filter b, IterKind.cbTy .find b,
+    IterKind.cbTy .some b, IterKind.cbTy .every b, IterKind.cbTy .forEach b) =
+    (b, .boolean, .boolean, .boolean, .boolean, .undefined) := rfl
+example : (IterKind.retTy .map a b, IterKind.retTy .filter a b, IterKind.retTy .find a b,
+    IterKind.retTy .some a b, IterKind.retTy .every a b, IterKind.retTy .forEach a b) =
+    (.array b, .array a, .optional a, .boolean, .boolean, .undefined) := rfl
 
 /-- An object literal's field written as a method is a function expression
 whose `this` is the literal's type, up to unfolding; a getter's is too, of
@@ -1493,25 +1512,26 @@ example : ∀ (clock : Nat) (h : Heap) (thisv : Value) (args : List Value) (cenv
       call clock h (Value.bound (Value.closure cenv n body) t) thisv args =
         callClosure clock h (Value.closure cenv n body) cenv n body t args :=
   @call.eq_2
-example : ∀ (h : Heap) (thisv : Value) (args : List Value), call 0 h (Value.prim Prim.arrMap) thisv args = (Result.timeout, 0, h) :=
+example : ∀ (h : Heap) (thisv : Value) (args : List Value) (k : IterKind),
+      call 0 h (Value.prim (Prim.arrIter k)) thisv args = (Result.timeout, 0, h) :=
   @call.eq_3
-example : ∀ (h : Heap) (thisv : Value) (n ℓ : Nat) (f : Value),
-      call (Nat.succ n) h (Value.prim Prim.arrMap) thisv [Value.arr ℓ, f] =
+example : ∀ (h : Heap) (thisv : Value) (k : IterKind) (n ℓ : Nat) (f : Value),
+      call (Nat.succ n) h (Value.prim (Prim.arrIter k)) thisv [Value.arr ℓ, f] =
         match h[ℓ]? with
         | some (Value.items vs) =>
-          bindArgs (mapLoop n h f vs []) fun ws c' h' =>
-            (Result.ok (Value.arr (List.length h')), c', h' ++ [Value.items ws])
+          bindArgs (iterLoop k n h f vs []) fun xs c' h' =>
+            (Prod.fst (IterKind.finish k xs h'), c', Prod.snd (IterKind.finish k xs h'))
         | x => (Result.stuck Stuck.typeMismatch, n, h) :=
   @call.eq_4
-example : ∀ (h : Heap) (thisv : Value) (args : List Value) (n : Nat),
+example : ∀ (h : Heap) (thisv : Value) (args : List Value) (k : IterKind) (n : Nat),
       (∀ (ℓ : Nat) (f : Value), args = [Value.arr ℓ, f] → False) →
-        call (Nat.succ n) h (Value.prim Prim.arrMap) thisv args = (Result.stuck Stuck.typeMismatch, n, h) :=
+        call (Nat.succ n) h (Value.prim (Prim.arrIter k)) thisv args = (Result.stuck Stuck.typeMismatch, n, h) :=
   @call.eq_5
 example : ∀ (h : Heap) (thisv : Value) (args : List Value) (p : Prim),
-      (p = Prim.arrMap → False) → call 0 h (Value.prim p) thisv args = (Result.timeout, 0, h) :=
+      (∀ (k : IterKind), p = Prim.arrIter k → False) → call 0 h (Value.prim p) thisv args = (Result.timeout, 0, h) :=
   @call.eq_6
 example : ∀ (h : Heap) (thisv : Value) (args : List Value) (p : Prim) (n : Nat),
-      (p = Prim.arrMap → False) →
+      (∀ (k : IterKind), p = Prim.arrIter k → False) →
         call (Nat.succ n) h (Value.prim p) thisv args =
           (Prod.fst (Prim.apply p h thisv args), n, Prod.snd (Prim.apply p h thisv args)) :=
   @call.eq_7
@@ -1519,7 +1539,7 @@ example : ∀ (clock : Nat) (h : Heap) (vf thisv : Value) (args : List Value),
       (∀ (cenv : List Nat) (n : Nat) (body : Inty.Expr), vf = Value.closure cenv n body → False) →
         (∀ (cenv : List Nat) (n : Nat) (body : Inty.Expr) (t : Value),
             vf = Value.bound (Value.closure cenv n body) t → False) →
-          (vf = Value.prim Prim.arrMap → False) →
+          (∀ (k : IterKind), vf = Value.prim (Prim.arrIter k) → False) →
             (∀ (p : Prim), vf = Value.prim p → False) →
               call clock h vf thisv args = (Result.stuck Stuck.notCallable, clock, h) :=
   @call.eq_8
@@ -1598,15 +1618,50 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (es : List Inty.Expr) (ks 
             es = head :: es_1 → ks = head_1 :: ks_1 → False) →
           runInits clock env heap es ks = (Except.ok [], clock, heap) :=
   @runInits.eq_3
-example : ∀ (clock : Nat) (h : Heap) (f : Value) (acc : List Value),
-      mapLoop clock h f [] acc = (Except.ok (List.reverse acc), clock, h) :=
-  @mapLoop.eq_1
-example : ∀ (clock : Nat) (h : Heap) (f : Value) (acc : List Value) (v : Value) (vs_2 : List Value),
-      mapLoop clock h f (v :: vs_2) acc =
+example : ∀ (k : IterKind) (clock : Nat) (h : Heap) (f : Value) (acc : List Value),
+      iterLoop k clock h f [] acc = (Except.ok (List.reverse acc), clock, h) :=
+  @iterLoop.eq_1
+example : ∀ (k : IterKind) (clock : Nat) (h : Heap) (f : Value) (acc : List Value) (v : Value) (vs_2 : List Value),
+      iterLoop k clock h f (v :: vs_2) acc =
         match call clock h f Value.undefined [v] with
-        | (Result.ok w, c₁, h₁) => mapLoop (min c₁ clock) h₁ f vs_2 (w :: acc)
+        | (Result.ok w, c₁, h₁) =>
+          if IterKind.stops k w = true then (Except.ok [v], c₁, h₁)
+          else iterLoop k (min c₁ clock) h₁ f vs_2 (List.reverse (IterKind.keep k v w) ++ acc)
         | (r, c₁, h₁) => (Except.error r, c₁, h₁) :=
-  @mapLoop.eq_2
+  @iterLoop.eq_2
+example : ∀ (x : Value), IterKind.stops IterKind.find x = Value.truthy x :=
+  @IterKind.stops.eq_1
+example : ∀ (x : Value), IterKind.stops IterKind.some x = Value.truthy x :=
+  @IterKind.stops.eq_2
+example : ∀ (x : Value), IterKind.stops IterKind.every x = !Value.truthy x :=
+  @IterKind.stops.eq_3
+example : ∀ (x : IterKind) (x_1 : Value),
+      (x = IterKind.find → False) →
+        (x = IterKind.some → False) → (x = IterKind.every → False) → IterKind.stops x x_1 = false :=
+  @IterKind.stops.eq_4
+example : ∀ (x x_1 : Value), IterKind.keep IterKind.map x x_1 = [x_1] :=
+  @IterKind.keep.eq_1
+example : ∀ (x x_1 : Value), IterKind.keep IterKind.filter x x_1 = if Value.truthy x_1 = true then [x] else [] :=
+  @IterKind.keep.eq_2
+example : ∀ (x : IterKind) (x_1 x_2 : Value),
+      (x = IterKind.map → False) → (x = IterKind.filter → False) → IterKind.keep x x_1 x_2 = [] :=
+  @IterKind.keep.eq_3
+example : ∀ (x : List Value) (x_1 : Heap),
+      IterKind.finish IterKind.map x x_1 = (Result.ok (Value.arr (List.length x_1)), x_1 ++ [Value.items x]) :=
+  @IterKind.finish.eq_1
+example : ∀ (x : List Value) (x_1 : Heap),
+      IterKind.finish IterKind.filter x x_1 = (Result.ok (Value.arr (List.length x_1)), x_1 ++ [Value.items x]) :=
+  @IterKind.finish.eq_2
+example : ∀ (x : List Value) (x_1 : Heap),
+      IterKind.finish IterKind.find x x_1 = (Result.ok (Option.getD (List.head? x) Value.undefined), x_1) :=
+  @IterKind.finish.eq_3
+example : ∀ (x : List Value) (x_1 : Heap), IterKind.finish IterKind.some x x_1 = (Result.ok (Value.boolean !List.isEmpty x), x_1) :=
+  @IterKind.finish.eq_4
+example : ∀ (x : List Value) (x_1 : Heap),
+      IterKind.finish IterKind.every x x_1 = (Result.ok (Value.boolean (List.isEmpty x)), x_1) :=
+  @IterKind.finish.eq_5
+example : ∀ (x : List Value) (x_1 : Heap), IterKind.finish IterKind.forEach x x_1 = (Result.ok Value.undefined, x_1) :=
+  @IterKind.finish.eq_6
 example : ∀ (k : Value → Nat → Heap → Ran) (v : Value) (c : Nat) (h : Heap), bindC (Result.ok v, c, h) k = k v c h :=
   @bindC.eq_1
 example : ∀ (p : Ran) (k : Value → Nat → Heap → Ran),
@@ -2214,7 +2269,10 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #equations copyOwn 2
 #equations runArgs 2
 #equations runInits 3
-#equations mapLoop 2
+#equations iterLoop 2
+#equations IterKind.stops 4
+#equations IterKind.keep 3
+#equations IterKind.finish 6
 #equations bindC 2
 #equations bindArgs 2
 #equations bindFields 2

@@ -201,8 +201,8 @@ theorem call_clock_le (clock : Nat) (h : Heap) (vf thisv : Value) (args : List V
     · rename_i c
       split
       · split
-        · exact bindArgs_le (Nat.le_trans (mapLoop_clock_le _ _ _ _ _) (Nat.le_succ c))
-            (fun _ _ => Nat.le_trans (mapLoop_clock_le _ _ _ _ _) (Nat.le_succ c))
+        · exact bindArgs_le (Nat.le_trans (iterLoop_clock_le _ _ _ _ _ _) (Nat.le_succ c))
+            (fun _ _ => Nat.le_trans (iterLoop_clock_le _ _ _ _ _ _) (Nat.le_succ c))
         · simp
       · simp
   · split <;> simp
@@ -213,18 +213,22 @@ decreasing_by
     | exact lex3_left (by omega)
     | exact lex3_of (Nat.le_refl _) (.inr ⟨rfl, by omega⟩)
 
-theorem mapLoop_clock_le (clock : Nat) (h : Heap) (f : Value) (vs acc : List Value) :
-    (mapLoop clock h f vs acc).2.1 ≤ clock := by
+theorem iterLoop_clock_le (k : IterKind) (clock : Nat) (h : Heap) (f : Value) (vs acc : List Value) :
+    (iterLoop k clock h f vs acc).2.1 ≤ clock := by
   match vs with
-  | [] => simp [mapLoop]
+  | [] => simp [iterLoop]
   | v :: vs =>
-    rw [mapLoop]
+    rw [iterLoop]
     have he := call_clock_le clock h f .undefined [v]
     generalize call clock h f .undefined [v] = q at he ⊢
     obtain ⟨r, c₁, h₁⟩ := q
     simp only at he
     cases r
-    case ok w => exact Nat.le_trans (mapLoop_clock_le (min c₁ clock) h₁ f vs (w :: acc)) lt_min_le
+    case ok w =>
+      simp only
+      split
+      · exact he
+      · exact Nat.le_trans (iterLoop_clock_le k (min c₁ clock) h₁ f vs _) lt_min_le
     all_goals simpa using he
 termination_by (clock, 0, 2 + vs.length)
 decreasing_by
@@ -659,7 +663,7 @@ theorem call_mono (clock : Nat) (h : Heap) (vf thisv : Value) (args : List Value
         split
         · rename_i vs hvs
           simp only [hvs] at hne ⊢
-          exact bindArgs_mono (fun hne' => mapLoop_mono c h f vs [] k hne')
+          exact bindArgs_mono (fun hne' => iterLoop_mono _ c h f vs [] k hne')
             (fun _ _ _ => rfl) hne
         · simp [Ran.addClock]
       · simp [Ran.addClock]
@@ -674,13 +678,13 @@ decreasing_by
     | exact lex3_left (by omega)
     | exact lex3_of (Nat.le_refl _) (.inr ⟨rfl, by omega⟩)
 
-theorem mapLoop_mono (clock : Nat) (h : Heap) (f : Value) (vs acc : List Value) (k : Nat)
-    (hne : (mapLoop clock h f vs acc).1 ≠ .error .timeout) :
-    mapLoop (clock + k) h f vs acc = (mapLoop clock h f vs acc).addClock k := by
+theorem iterLoop_mono (it : IterKind) (clock : Nat) (h : Heap) (f : Value) (vs acc : List Value)
+    (k : Nat) (hne : (iterLoop it clock h f vs acc).1 ≠ .error .timeout) :
+    iterLoop it (clock + k) h f vs acc = (iterLoop it clock h f vs acc).addClock k := by
   match vs with
-  | [] => simp [mapLoop, RanArgs.addClock]
+  | [] => simp [iterLoop, RanArgs.addClock]
   | v :: vs =>
-    simp only [mapLoop] at hne ⊢
+    simp only [iterLoop] at hne ⊢
     have hc := call_clock_le clock h f .undefined [v]
     have ihe := call_mono clock h f .undefined [v] k
     generalize call clock h f .undefined [v] = q at hne hc ihe ⊢
@@ -690,8 +694,12 @@ theorem mapLoop_mono (clock : Nat) (h : Heap) (f : Value) (vs acc : List Value) 
     | ok w =>
       rw [ihe (by simp)]
       simp only [Ran.addClock] at hne ⊢
-      rw [min_add_clamp k hc]
-      exact mapLoop_mono (min c₁ clock) h₁ f vs (w :: acc) k hne
+      split
+      · rfl
+      · rename_i hs
+        simp only [hs] at hne
+        rw [min_add_clamp k hc]
+        exact iterLoop_mono it (min c₁ clock) h₁ f vs _ k hne
     | timeout => simp at hne
     | _ => rw [ihe (by simp)]; rfl
 termination_by (clock, 0, 2 + vs.length)

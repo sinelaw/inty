@@ -22,6 +22,17 @@ test oracle against the Rust implementation.
 
 namespace Inty
 
+/-- The kinds of an array's iteration methods the model has, each a native
+that calls back (`Prim.arrIter`). -/
+inductive IterKind where
+  | map
+  | filter
+  | find
+  | some
+  | every
+  | forEach
+  deriving DecidableEq, Repr
+
 /-- Native functions: values a program can call that no expression of the
 calculus denotes. Their types come from what they do, not from a typing
 derivation (`Inty.Soundness`). -/
@@ -45,14 +56,20 @@ inductive Prim where
   | arrSlice (n : Nat)
   /-- An array's `indexOf`. -/
   | arrIndexOf
-  /-- `Array.prototype.map`, called as a function of the array and the
-  callback (`map(xs, f)`): the callback on each element in order, outside
-  any receiver, and a new array of what it gives. JavaScript passes the
-  callback the index and the array too, which a callback of one parameter
-  ignores. A call of it calls back, so `call` runs it (`mapLoop`), not
-  `Prim.apply`. -/
-  | arrMap
+  /-- An array's iteration method of the kind `k` (`Array.prototype.map`,
+  `filter`, `find`, `some`, `every`, `forEach`), called as a function of
+  the array and the callback (`map(xs, f)`): the callback on each element
+  in order, outside any receiver, until the kind stops. JavaScript passes
+  the callback the index and the array too, which a callback of one
+  parameter ignores. A call of it calls back, so `call` runs it
+  (`iterLoop`), not `Prim.apply`. -/
+  | arrIter (k : IterKind)
   deriving DecidableEq, Repr
+
+/-- Whether a native calls back, which `call` runs itself. -/
+def Prim.callsBack : Prim → Bool
+  | .arrIter _ => true
+  | _ => false
 
 /-- How an object holds a property: an own value, an own getter, or, for
 a class's instance, a method or a getter on its prototype, which a spread
@@ -175,6 +192,33 @@ def Value.truthy : Value → Bool
   | .boolean b => b
   | .undefined | .null => false
   | .closure .. | .prim _ | .bound .. | .obj _ | .fields _ | .arr _ | .items _ => true
+
+/-- Whether an array's iteration stops at an element whose callback gave
+`w`: `find` and `some` at the first truthy result, `every` at the first
+falsy one. -/
+def IterKind.stops : IterKind → Value → Bool
+  | .find, w | .some, w => w.truthy
+  | .every, w => !w.truthy
+  | _, _ => false
+
+/-- What an array's iteration keeps of the element `v` whose callback gave
+`w`: `map` the result, `filter` the element if the result is truthy. -/
+def IterKind.keep : IterKind → Value → Value → List Value
+  | .map, _, w => [w]
+  | .filter, v, w => if w.truthy then [v] else []
+  | _, _, _ => []
+
+/-- What an array's iteration method gives, from what the loop kept (or the
+one element it stopped at), on the heap `h`: a new array of them for `map`
+and `filter`, the element found or `undefined` for `find`, whether it
+stopped for `some`, whether it didn't for `every`, and `undefined` for
+`forEach`. -/
+def IterKind.finish : IterKind → List Value → Heap → Result × Heap
+  | .map, xs, h | .filter, xs, h => (.ok (.arr h.length), h ++ [.items xs])
+  | .find, xs, h => (.ok (xs.head?.getD .undefined), h)
+  | .some, xs, h => (.ok (.boolean !xs.isEmpty), h)
+  | .every, xs, h => (.ok (.boolean xs.isEmpty), h)
+  | .forEach, _, h => (.ok .undefined, h)
 
 /-- Whether a value is nothing, `null` or `undefined`: what `x == null`
 tests. -/
@@ -792,9 +836,9 @@ def call (clock : Nat) (h : Heap) (vf thisv : Value) (args : List Value) : Ran :
   | .closure cenv n body => callClosure clock h vf cenv n body thisv args
   | .bound (.closure cenv n body) t =>
     callClosure clock h (.closure cenv n body) cenv n body t args
-  -- `map(xs, f)`: a tick, then the callback on each element, and the
-  -- results in a new array.
-  | .prim .arrMap =>
+  -- `map(xs, f)` and the other iterations: a tick, then the callback on
+  -- each element until the kind stops, and what the kind makes of it.
+  | .prim (.arrIter k) =>
     match clock with
     | 0 => (.timeout, 0, h)
     | c + 1 =>
@@ -802,7 +846,7 @@ def call (clock : Nat) (h : Heap) (vf thisv : Value) (args : List Value) : Ran :
       | [.arr ℓ, f] =>
         match h[ℓ]? with
         | some (.items vs) =>
-          bindArgs (mapLoop c h f vs []) fun ws c' h' => (.ok (.arr h'.length), c', h' ++ [.items ws])
+          bindArgs (iterLoop k c h f vs []) fun xs c' h' => ((k.finish xs h').1, c', (k.finish xs h').2)
         | _ => (.stuck .typeMismatch, c, h)
       | _ => (.stuck .typeMismatch, c, h)
   | .prim p =>
@@ -816,15 +860,18 @@ decreasing_by
     | exact lex3_left (by omega)
     | exact lex3_of (Nat.le_refl _) (.inr ⟨rfl, by omega⟩)
 
-/-- `map`'s loop: the callback `f` on each element of `vs` in order,
-outside any receiver, its results after those in `acc` (latest first), or
-the first outcome that isn't a value. -/
-def mapLoop (clock : Nat) (h : Heap) (f : Value) (vs acc : List Value) : RanArgs :=
+/-- An array's iteration of the kind `k`: the callback `f` on each element
+of `vs` in order, outside any receiver, keeping what the kind keeps after
+`acc` (latest first); the element it stops at, alone; or the first outcome
+that isn't a value. -/
+def iterLoop (k : IterKind) (clock : Nat) (h : Heap) (f : Value) (vs acc : List Value) : RanArgs :=
   match vs with
   | [] => (.ok acc.reverse, clock, h)
   | v :: vs =>
     match call clock h f .undefined [v] with
-    | (.ok w, c₁, h₁) => mapLoop (min c₁ clock) h₁ f vs (w :: acc)
+    | (.ok w, c₁, h₁) =>
+      if k.stops w then (.ok [v], c₁, h₁)
+      else iterLoop k (min c₁ clock) h₁ f vs ((k.keep v w).reverse ++ acc)
     | (r, c₁, h₁) => (.error r, c₁, h₁)
 termination_by (clock, 0, 2 + vs.length)
 decreasing_by
