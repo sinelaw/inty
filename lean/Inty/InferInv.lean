@@ -305,6 +305,35 @@ theorem letScheme_below {n : Nat} {gen : Bool} {Γ₁ : Ctx} {R₁ : Option Ty} 
         (Pred.normHead_ftv (List.mem_flatMap.mpr ⟨r, hr, Ty.gen_ftv ha⟩))
   · exact ⟨fun a ha => hτ a (by simpa [Scheme.mono_ftv] using ha), hp⟩
 
+/-- A recursive group's schemes, and the constraints left outside them,
+mention only variables below `n` if its types and constraints do. -/
+theorem groupSchemes_below {n : Nat} {gen : Bool} {Γ₁ : Ctx} {R₁ : Option Ty} {τs : List Ty}
+    {preds : List Pred} (hτ : ∀ τ ∈ τs, τ.Below n) (hp : ∀ p ∈ preds, p.Below n) :
+    (∀ s ∈ (groupSchemes gen Γ₁ R₁ τs preds).1, ∀ a ∈ s.ftv, a < n) ∧
+      ∀ p ∈ (groupSchemes gen Γ₁ R₁ τs preds).2, p.Below n := by
+  simp only [groupSchemes]
+  split
+  · refine ⟨fun s hs a ha => ?_, fun p hp' => hp p (List.mem_filter.mp hp').1⟩
+    obtain ⟨τ, hτs, rfl⟩ := List.mem_map.mp hs
+    simp only [generalize, Scheme.ftv, List.mem_append, List.mem_flatMap, List.mem_map] at ha
+    rcases ha with ha | ⟨_, ⟨q, hq, rfl⟩, ha⟩
+    · exact hτ τ hτs a (Ty.gen_ftv ha)
+    · simp only [PPred.ftv, Pred.gen, List.flatMap_map, List.mem_flatMap] at ha
+      obtain ⟨r, hr, ha⟩ := ha
+      obtain ⟨q₀, hq₀, rfl⟩ := hq
+      exact hp q₀ (List.mem_filter.mp hq₀).1 a
+        (Pred.normHead_ftv (List.mem_flatMap.mpr ⟨r, hr, Ty.gen_ftv ha⟩))
+  · refine ⟨fun s hs a ha => ?_, hp⟩
+    obtain ⟨τ, hτs, rfl⟩ := List.mem_map.mp hs
+    exact hτ τ hτs a (by simpa [Scheme.mono_ftv] using ha)
+
+theorem Ctx.Below.append {n : Nat} {ss : List Scheme} {Γ : Ctx}
+    (hs : ∀ s ∈ ss, ∀ a ∈ s.ftv, a < n) (h : Ctx.Below n Γ) : Ctx.Below n (ss ++ Γ) := fun a ha => by
+  simp only [ctxFtv, List.flatMap_append, List.mem_append, List.mem_flatMap] at ha
+  rcases ha with ⟨s, hs', ha⟩ | ha
+  · exact hs s hs' a ha
+  · exact h a (List.mem_flatMap.mpr ha)
+
 theorem Ctx.Below.cons {n : Nat} {s : Scheme} {Γ : Ctx} (hs : ∀ a ∈ s.ftv, a < n)
     (h : Ctx.Below n Γ) : Ctx.Below n (s :: Γ) := fun a ha => by
   simp only [ctxFtv, List.flatMap_cons, List.mem_append] at ha
@@ -1007,9 +1036,60 @@ theorem inferMembers_inv : ∀ (es : List Expr) (ks : List ClassKind), (∀ a �
 theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
   intro e
   induction e using Expr.ind with
-  | letrec fs e _ _ _ =>
-    intro Γ R rm ex n o hRo hex _ _ h
-    simp [infer] at h
+  | letrec fs e ihf _ ihe =>
+    intro Γ R rm ex n o hRo hex hΓ hR h
+    simp only [infer] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    obtain ⟨hn₁, hσ₁, hτs₁, hp₁⟩ := inferArgs_inv fs ihf hRo .none
+      (Ctx.Below.append_mono varBlock_below (hΓ.mono (by omega))) (hR.mono (by omega)) h₁
+    have hβ : ∀ τ ∈ varBlock n fs.length, τ.Below o₁.next := fun τ hτ =>
+      (varBlock_below τ hτ).mono hn₁
+    split at h
+    · cases h
+    rename_i σu hu
+    have hσu := unify_within
+      (Ty.Below.fn.mpr ⟨fun a ha => by simp [Ty.ftv] at ha, fun τ hτ => by
+        obtain ⟨β, hβ', rfl⟩ := List.mem_map.mp hτ; exact hσ₁.subst_below (hβ β hβ'),
+        fun a ha => by simp [Ty.ftv] at ha⟩)
+      (Ty.Below.fn.mpr ⟨fun a ha => by simp [Ty.ftv] at ha, hτs₁, fun a ha => by simp [Ty.ftv] at ha⟩) hu
+    split at h
+    · cases h
+    rename_i σi preds₁ himp
+    obtain ⟨hσi, hpi⟩ := improveAll_inv _ (fun p hp => by
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp; exact hσu.pred_below (hp₁ q hq)) himp
+    have hσ₁' := (hσ₁.compose hσu).compose hσi
+    have hgs := groupSchemes_below (gen := Expr.groupGeneralises fs e)
+      (Γ₁ := Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ)
+      (R₁ := Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R)
+      (τs := (varBlock n fs.length).map (·.subst (Subst.compose σi (Subst.compose σu o₁.σ))))
+      (fun τ hτ => by obtain ⟨β, hβ', rfl⟩ := List.mem_map.mp hτ; exact hσ₁'.subst_below (hβ β hβ'))
+      hpi
+    generalize groupSchemes (Expr.groupGeneralises fs e)
+      (Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ)
+      (Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R)
+      ((varBlock n fs.length).map (·.subst (Subst.compose σi (Subst.compose σu o₁.σ)))) preds₁ = gs
+      at h hgs
+    obtain ⟨ss, rest⟩ := gs
+    split at h
+    rotate_left
+    · cases h
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨hn₂, hσ₂, hτ₂, hp₂⟩ := InferInv.check ihe (by ret_ok) hex
+      (Ctx.Below.append hgs.1 (hσ₁'.ctx_below (hΓ.mono (by omega))))
+      (hσ₁'.ret_below (hR.mono (by omega))) h₂
+    refine ⟨by dsimp only; omega, (hσ₁'.mono hn₂).compose hσ₂, hτ₂, ?_⟩
+    intro p hp
+    simp only [List.mem_append, List.mem_map] at hp
+    rcases hp with ⟨q, hq, rfl⟩ | hp
+    · exact hσ₂.pred_below ((hgs.2 q hq).mono hn₂)
+    · exact hp₂ p hp
   | lit l =>
     intro Γ R rm ex n o hRo hex _ _ h
     simp only [infer, Option.some.injEq] at h; subst h

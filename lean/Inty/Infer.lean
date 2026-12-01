@@ -366,6 +366,29 @@ def letScheme (gen : Bool) (Γ₁ : Ctx) (R₁ : Option Ty) (τ₁ : Ty) (preds 
       preds.filter (fun c => !c.tv.any (· ∈ ᾱ)))
   else (.mono τ₁, preds)
 
+/-- A recursive group's schemes, of its functions' types `τs`, and the
+constraints left outside them: as `letScheme`, generalising the variables
+of all the types at once, so each scheme quantifies the same variables
+under the same constraints. -/
+def groupSchemes (gen : Bool) (Γ₁ : Ctx) (R₁ : Option Ty) (τs : List Ty) (preds : List Pred) :
+    List Scheme × List Pred :=
+  if gen then
+    let ᾱ := genVars Γ₁ R₁ (.fn .undefined τs .undefined) preds
+    (τs.map fun τ => generalize ᾱ τ ((preds.filter (fun c => c.tv.any (· ∈ ᾱ))).map Pred.normHead),
+      preds.filter (fun c => !c.tv.any (· ∈ ᾱ)))
+  else (τs.map .mono, preds)
+
+/-- Whether an expression is a function expression, as each of a recursive
+group's must be. -/
+def Expr.isFunc : Expr → Bool
+  | .func _ _ => true
+  | _ => false
+
+/-- Whether a recursive group of functions `fs`, then `e`, may be
+generalised: nothing assigns to the group's functions. -/
+def Expr.groupGeneralises (fs : List Expr) (e : Expr) : Bool :=
+  (List.range fs.length).all fun j => !Expr.writesList j fs && !e.writes j
+
 /-- An object literal's fields' slots, from their kinds, expressions and
 types (as `FieldSlot`), and the `this` type of each method and getter;
 `none` if one of those isn't a function expression, or a getter has
@@ -1041,8 +1064,32 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
   -- (a fresh variable), `e₃` as the case of the tag (another), which
   -- `Case_{l,t}` relates to `e₁`'s type; an expected type is pushed into
   -- both branches.
-  -- A recursive group isn't inferred yet.
-  | _, _, _, _, .letrec _ _, _ => none
+  -- A recursive group: each function's type is a fresh variable, which the
+  -- functions see; inferred together, each is unified with its variable,
+  -- then, the constraints on known types decided, the group is generalised
+  -- as one (`groupSchemes`), as a `let` is.
+  | Γ, R, rm, ex, .letrec fs e, n =>
+    if !fs.all Expr.isFunc then none else
+    match inferArgs ((varBlock n fs.length).map .mono ++ Γ) R rm none fs (n + fs.length) with
+    | none => none
+    | some o₁ =>
+      match unify (Ty.fn .undefined ((varBlock n fs.length).map (·.subst o₁.σ)) .undefined)
+          (Ty.fn .undefined o₁.τs .undefined) with
+      | none => none
+      | some σu =>
+        match improveAll false o₁.preds.length (o₁.preds.map (·.subst σu)) with
+        | none => none
+        | some (σi, preds₁) =>
+          let σ₁ := Subst.compose σi (Subst.compose σu o₁.σ)
+          let (ss, rest) := groupSchemes (Expr.groupGeneralises fs e) (Ctx.subst σ₁ Γ)
+            (Ret.subst σ₁ R) ((varBlock n fs.length).map (·.subst σ₁)) preds₁
+          if ss.all (fun s => s.preds.all (PPred.isSimple s.arity)) then
+            match (infer (ss ++ Ctx.subst σ₁ Γ) (Ret.subst σ₁ R) rm ex e o₁.next).map
+                (checkEx ex e) with
+            | none => none
+            | some o₂ =>
+              some ⟨Subst.compose o₂.σ σ₁, o₂.τ, rest.map (·.subst o₂.σ) ++ o₂.preds, o₂.next⟩
+          else none
   | Γ, R, rm, ex, .caseTag e₁ d t e₂ e₃, n =>
     match infer Γ R rm none e₁ n with
     | none => none

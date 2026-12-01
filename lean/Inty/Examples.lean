@@ -525,5 +525,12 @@ def evenOdd : Expr :=
 
 #guard match eval 20 [] [] evenOdd with | .ok (.boolean b) => b | _ => false
 #guard match eval 3 [] [] evenOdd with | .timeout => true | _ => false
+#guard inferProgram evenOdd == some .boolean
+-- `function id(x) { return x; } id(1); id("s")`: generalised after the group.
+#guard inferProgram (.letrec [.func 1 (.var 0)]
+  (.seq (.app (.var 0) [num 1]) (.app (.var 0) [str "s"]))) == some .string
+-- `function f(x) { f(1); return f("s"); }`: monomorphic inside it.
+#guard inferProgram (.letrec [.func 1 (.seq (.app (.var 3) [num 1]) (.app (.var 3) [str "s"]))]
+  (num 0)) == none
 
 end Inty.Examples

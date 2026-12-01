@@ -928,7 +928,26 @@ theorem infer_pushes {T : Ty} (hT : T.ftv = []) : ∀ {e : Expr} {Γ : Ctx} {R :
         · cases h
       · cases h
     · cases h
-  | letrec fs e _ _ _ => intro _ _ _ _ _ h _; simp [infer] at h
+  | letrec fs e _ _ ihe =>
+    intro Γ R rm n o h _
+    simp only [infer] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    rotate_left
+    · cases h
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨o₂', h₂', rfl⟩ := Option.map_eq_some_iff.mp h₂
+    exact checkEx_ty (ihe h₂')
   | _ => intro _ _ _ _ _ _ hp; simp [Expr.pushes] at hp
 
 /-- Inferring `e` against `ex`, as its caller sees it (`checkEx`): the
@@ -1362,6 +1381,11 @@ theorem HasTypeS.spread_subst {L : List String} {C : List Pred} {Γ : Ctx} {R : 
   obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
   exact hm q hq
 
+theorem CtxEq.append_left (Δ : Ctx) {Γ Γ' : Ctx} (h : CtxEq Γ Γ') : CtxEq (Δ ++ Γ) (Δ ++ Γ') := by
+  induction Δ with
+  | nil => simpa using h
+  | cons s Δ ih => exact CtxEq.cons (SchemeEq.refl s) ih
+
 /-- Soundness of Algorithm W: the inferred type, under the inferred
 substitution and any further substitution that resolves the class
 constraints, is a valid typing. -/
@@ -1732,9 +1756,159 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
       simp only [InferSound.check_ty h₂ hex T rfl, InferSound.check_ty h₃ hex T rfl,
         Ty.closed_subst hT] at he₂ he₃ ⊢
       exact .unwrap hc hs he₂ he₃
-  | letrec fs e _ _ _ =>
-    intro Γ R rm ex n o h
-    simp [infer] at h
+  | letrec fs e ihf _ ihe =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_pushes (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i hfun
+    simp only [Bool.not_eq_true', Bool.not_eq_false] at hfun
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σu hu
+    split at h
+    · cases h
+    rename_i σi preds₁ himp
+    -- Each function, typed where the group's functions have the types
+    -- inference found, under any substitution satisfying what improvement
+    -- left.
+    have hm : ∀ ψ C', Sat C' preds₁ ψ → ∀ p ∈ fs.zip
+        ((varBlock n fs.length).map (·.subst (Subst.compose σi (Subst.compose σu o₁.σ)))),
+        HasType L C' (((varBlock n fs.length).map
+            (·.subst (Subst.compose σi (Subst.compose σu o₁.σ)))).map (fun τ => Scheme.mono (τ.subst ψ)) ++
+          Ctx.subst ψ (Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ))
+          (Ret.subst ψ (Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R)) rm .synth p.1
+          (p.2.subst ψ) := by
+      intro ψ C' hψ p hp
+      have hsat₁ : Sat C' o₁.preds (Subst.compose (Subst.compose ψ σi) σu) :=
+        Sat.map.mp (improveAll_sound _ himp hψ)
+      obtain ⟨hlen, hargs⟩ := inferArgs_sound fs ihf h₁ (by ret_ok) .none _ C' hsat₁
+      have hu' := (unify_sound hu).subst (Subst.compose ψ σi)
+      simp only [Ty.subst_fn, List.map_map, Function.comp_def] at hu'
+      obtain ⟨-, -, hcomp⟩ := TyEq.app_iff.mp hu'
+      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hp
+      obtain ⟨hfi, hτi⟩ := List.getElem?_zip_eq_some.mp hi
+      have hil : i < fs.length := (List.getElem?_eq_some_iff.mp hfi).1
+      have hiτ : i < o₁.τs.length := hlen ▸ hil
+      have hβ : (varBlock n fs.length)[i]? = some (.var (n + i)) := by
+        simp [varBlock, hil]
+      simp only [List.getElem?_map, hβ, Option.map_some, Option.some.injEq] at hτi
+      have hty := hargs (p.1, (o₁.τs[i]).subst (Subst.compose (Subst.compose ψ σi) σu))
+        (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hfi, by simp [hiτ]⟩))
+      have heq := hcomp (((Ty.var (n + i)).subst o₁.σ).subst σu |>.subst (Subst.compose ψ σi),
+          (o₁.τs[i].subst σu).subst (Subst.compose ψ σi))
+        (List.mem_of_getElem? (i := i + 2) (by
+          simp [List.getElem?_zip_eq_some, hβ, hiτ, Ty.subst_compose]))
+      rw [← hτi]
+      simp only [Ctx.subst_compose, Ret.subst_compose, Ty.subst_compose, Ex.mode] at hty heq ⊢
+      refine (hty.conv heq.symm).weaken ?_ (RetEq.refl _) (fun _ => rfl)
+      simp only [Ctx.subst, List.map_append, List.map_map, Function.comp_def, Scheme.mono_subst]
+      exact (CtxEq.refl _).ctxGen
+    generalize hσ₁ : Subst.compose σi (Subst.compose σu o₁.σ) = σ₁ at hm h ⊢
+    generalize hgs : groupSchemes (Expr.groupGeneralises fs e) (Ctx.subst σ₁ Γ) (Ret.subst σ₁ R)
+      ((varBlock n fs.length).map (·.subst σ₁)) preds₁ = gs at h
+    obtain ⟨ss, rest⟩ := gs
+    split at h
+    rotate_left
+    · cases h
+    rename_i hcheck
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have he₂ := InferSound.check ihe h₂ (by ret_ok) hex φ C hsat.2
+    simp only [Ctx.subst_compose, Ret.subst_compose]
+    generalize hΓ₁ : Ctx.subst σ₁ Γ = Γ₁ at hm hgs he₂ ⊢
+    generalize hR₁ : Ret.subst σ₁ R = R₁ at hm hgs he₂ h₂ ⊢
+    generalize hτs : (varBlock n fs.length).map (·.subst σ₁) = τs₁ at hm hgs
+    have hτl : τs₁.length = fs.length := by rw [← hτs]; simp [varBlock]
+    have hRo₁ : RetOk rm R₁ := hR₁ ▸ hRo.subst σ₁
+    have hfun' : ∀ f ∈ fs, ∃ k b, f = .func k b := fun f hf => by
+      have := List.all_eq_true.mp hfun f hf
+      cases f <;> simp_all [Expr.isFunc]
+    have hsimp : ∀ s ∈ ss, s.Simple := fun s hs =>
+      Scheme.simple_of_check (List.all_eq_true.mp hcheck s hs)
+    simp only [groupSchemes] at hgs
+    split at hgs
+    · -- Generalised: rename the generalised variables to the block at `m`.
+      rename_i hg
+      simp only [Prod.mk.injEq] at hgs; obtain ⟨rfl, rfl⟩ := hgs
+      let ᾱ := genVars Γ₁ R₁ (.fn .undefined τs₁ .undefined) preds₁
+      let G := (preds₁.filter (fun c => c.tv.any (· ∈ ᾱ))).map Pred.normHead
+      let φ₀ := Subst.compose φ o₂.σ
+      have hw : ∀ j, j < fs.length → Expr.writesList j fs = false ∧ e.writes j = false := by
+        intro j hj
+        have := List.all_eq_true.mp hg j (List.mem_range.mpr hj)
+        simpa using this
+      refine .letrec ((τs₁.map fun τ => generalize ᾱ τ G).map (Scheme.subst φ₀)) ᾱ.length
+        (G.map (fun c => (Pred.gen ᾱ c).subst φ₀)) [] (by simp [hτl])
+        (fun s hs => ?_) hfun' (fun m _ p hp => ?_) (.inr hw) (.inr fun s hs => ?_) ?_
+      · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨τ, -, rfl⟩ := List.mem_map.mp hs₀
+        simp [generalize, Scheme.subst, Function.comp_def]
+      · let ψ := renameBlock ᾱ m ++ φ₀
+        have hout : ∀ a, a ∈ ctxTv Γ₁ ++ Ret.tv R₁ → a ∉ ᾱ := fun _ ha => genVars_not_env ha
+        have hfind : ∀ a, a ∉ ᾱ → TyEq ((Ty.var a).subst ψ) ((Ty.var a).subst φ₀) := fun a ha => by
+          simp only [ψ, Ty.subst, renameBlock_append_find m _ ha]; exact TyEq.refl _
+        have hΓ : CtxEq (Ctx.subst ψ Γ₁) (Ctx.subst φ₀ Γ₁) := Ctx.subst_congr_tv (fun a ha =>
+          hfind a (hout a (List.mem_append_left _ ha)))
+        have hR : RetEq (Ret.subst ψ R₁) (Ret.subst φ₀ R₁) := Ret.subst_congr_tv (fun a ha =>
+          hfind a (hout a (List.mem_append_right _ ha)))
+        rw [List.zip_map_right, List.zip_map_right] at hp
+        obtain ⟨⟨f, τ⟩, hq, rfl⟩ := List.mem_map.mp (by simpa only [List.map_map] using hp)
+        have hty := hm ψ (C ++ G.map (·.subst ψ)) (fun c hc => ?_) (f, τ) hq
+        · simp only [Function.comp_apply, Prod.map_fst, Prod.map_snd, id]
+          rw [← generalize_open ᾱ m φ₀ τ G]
+          have hP : (G.map fun c => (Pred.gen ᾱ c).subst φ₀).map (·.inst (varBlock m ᾱ.length)) =
+              G.map (·.subst ψ) := by
+            have := generalize_openPreds ᾱ m φ₀ τ G
+            simp only [Scheme.openPreds, Scheme.instPreds, Scheme.subst, generalize, List.map_map,
+              Function.comp_def] at this ⊢
+            exact this.symm
+          rw [hP]
+          have hctx : (τs₁.map fun τ => Scheme.mono (τ.subst ψ)) =
+              ((τs₁.map fun τ => generalize ᾱ τ G).map (Scheme.subst φ₀)).map
+                (fun s => Scheme.mono (s.open m)) := by
+            simp only [List.map_map, Function.comp_def, ← generalize_open ᾱ m φ₀]
+            rfl
+          rw [← hctx]
+          refine hty.weaken (CtxEq.append_left _ (by simpa [φ₀] using hΓ)).ctxGen
+            (by simpa [φ₀] using hR)
+            (fun hm' => by simpa using hRo₁.ret_eq (Subst.compose φ o₂.σ) ψ hm')
+        · by_cases hg' : c.tv.any (· ∈ ᾱ) = true
+          · exact EntailsS.of_predEq ((Pred.normHead_predEq c).subst ψ).symm (EntailsS.of_mem
+              (List.mem_append_right _ (List.mem_map_of_mem (List.mem_map_of_mem
+                (List.mem_filter.mpr ⟨hc, hg'⟩)))))
+          · have hr : c ∈ preds₁.filter (fun c => !c.tv.any (· ∈ ᾱ)) :=
+              List.mem_filter.mpr ⟨hc, by simpa using hg'⟩
+            have hc' : PredEq (c.subst ψ) (c.subst φ₀) := Pred.subst_predEq_congr_tv (fun a ha =>
+              hfind a (fun hα => hg' (List.any_eq_true.mpr ⟨a, ha, by simpa using hα⟩)))
+            exact EntailsS.of_predEq hc'.symm ((hsat.1 c hr).append_right _)
+      · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨τ, hτ, rfl⟩ := List.mem_map.mp hs₀
+        exact (hsimp _ (List.mem_map_of_mem hτ)).subst φ₀
+      · simpa [φ₀, Ctx.subst, Function.comp_def] using he₂
+    · simp only [Prod.mk.injEq] at hgs; obtain ⟨rfl, rfl⟩ := hgs
+      let φ₀ := Subst.compose φ o₂.σ
+      refine .letrec ((τs₁.map Scheme.mono).map (Scheme.subst φ₀)) 0 [] [] (by simp [hτl])
+        (fun s hs => ?_) hfun' (fun m _ p hp => ?_) (.inl ⟨rfl, rfl⟩) (.inr fun s hs => ?_) ?_
+      · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨τ, -, rfl⟩ := List.mem_map.mp hs₀
+        simp [Scheme.mono, Scheme.subst]
+      · rw [List.zip_map_right, List.zip_map_right] at hp
+        obtain ⟨⟨f, τ⟩, hq, rfl⟩ := List.mem_map.mp (by simpa only [List.map_map] using hp)
+        have hty := hm φ₀ C hsat.1 (f, τ) hq
+        simp only [φ₀, Ctx.subst_compose, Ret.subst_compose, Ty.subst_compose] at hty
+        simpa [φ₀, Ctx.subst, Function.comp_def, Scheme.mono_subst, Ty.subst_compose] using hty
+      · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨τ, hτ, rfl⟩ := List.mem_map.mp hs₀
+        exact (hsimp _ (List.mem_map_of_mem hτ)).subst φ₀
+      · simpa [φ₀, Ctx.subst, Function.comp_def] using he₂
   | caseTag e₁ l t e₂ e₃ ih₁ ih₂ ih₃ =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_pushes (fun _ => rfl)]

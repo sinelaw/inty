@@ -107,15 +107,22 @@ cheapest first.
      the wide one), which is the context the group's cells have in the
      world, and `closure_sound` does the rest. The rule's cases in
      substitution, rigid substitution, label weakening, weakening, the
-     cut, the wide translation and `noClock` are proved. Inference doesn't
-     take a group yet (`infer` gives `none`), and completeness is stated
-     for programs without one (`Expr.monoAnn`, `Expr.PolyOK`); model_wire
-     still writes a group as a function returning a record of its members.
-   - Next: inference (each function at a fresh variable, unified with what
-     its literal infers, then the group generalised as one), its soundness
-     and completeness; then model_wire writes adjacent function
-     declarations as a `letrec`, and the wire format and the generator
-     take it.
+     cut, the wide translation and `noClock` are proved.
+   - Done, part 2: inference, proved sound. Each function's type is a
+     fresh variable the functions see; they are inferred together
+     (`inferArgs`), each unified with its variable, the constraints on
+     known types decided, and the group generalised as one
+     (`groupSchemes`: the variables of all its types at once, each
+     scheme over the same variables and constraints), unless something
+     assigns to a function of it (`Expr.groupGeneralises`). Each must be
+     a function expression (`Expr.isFunc`). Soundness renames the
+     generalised variables to a fresh block, as for `let`; the freshness
+     invariants (`InferInv`) hold. Completeness is still stated for
+     programs without a group (`Expr.monoAnn`, `Expr.PolyOK`), and
+     model_wire still writes a group as a function returning a record.
+   - Next: inference's completeness for a group; then model_wire writes
+     adjacent function declarations as a `letrec`, and the wire format and
+     the generator take it.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further
