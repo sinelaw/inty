@@ -29,6 +29,9 @@ pub(super) enum SetField {
     /// would be calling it with the instance as `this` or passing it on
     /// before the instance is complete, so it isn't read.
     Arrow,
+    /// A method or getter of a derived class (one of a class that doesn't
+    /// extend is never set). It would run on the incomplete instance.
+    Member,
 }
 
 fn unsupported(class: &str, what: &str, span: Span) -> crate::error::IntyError {
@@ -80,6 +83,14 @@ pub(super) fn rewrite(
             Some(SetField::Arrow) => Err(unsupported(
                 class,
                 &format!("reading the arrow-function field `this.{}`", property),
+                span,
+            )),
+            Some(SetField::Member) => Err(unsupported(
+                class,
+                &format!(
+                    "reading `this.{}`, a method or getter of the class",
+                    property
+                ),
                 span,
             )),
             // A derived class (see `crate::types::EXTEND_BASE`): a field

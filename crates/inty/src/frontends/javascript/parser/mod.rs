@@ -1860,6 +1860,30 @@ impl Parser {
             field_annotations.insert(field.clone(), ann.clone());
         }
 
+        // The base is named inside the factory (`new B(…)` and the
+        // instance's `EXTEND_BASE(B, …)`), where the constructor's
+        // parameters and declarations are in scope; in JavaScript
+        // `super(…)` reaches the class's own base whatever they are named.
+        if let Some((base, base_span)) = &base {
+            let shadows = ctor_params.iter().any(|p| &p.name == base)
+                || ctor_stmts
+                    .iter()
+                    .flat_map(|(_, st)| class_fields::declared_names(st))
+                    .any(|n| &n == base);
+            if shadows {
+                return Err(ParseError::Unsupported {
+                    feature: format!(
+                        "a constructor parameter or declaration of class `{}` named `{}`, \
+                         like the class's base (inty reads the base inside the constructor): \
+                         rename it",
+                        name, base
+                    ),
+                    span: *base_span,
+                }
+                .into());
+            }
+        }
+
         // A derived class: its constructor's leading `super(args)` makes
         // the base's instance first (the statements before it, which
         // can't use `this`, run before it), then the fields are set (see
@@ -1897,6 +1921,16 @@ impl Parser {
                     let (_, super_stmt) = &rest[0];
                     let args = is_super(super_stmt).expect("found above");
                     let super_span = super_stmt.span();
+                    // Its arguments are evaluated before there is a `this`.
+                    if args.iter().any(crate::ast::free_idents::mentions_this) {
+                        return Err(ParseError::Unsupported {
+                            feature: "`this` in the arguments of `super(…)` (a ReferenceError \
+                                      in JavaScript)"
+                                .to_string(),
+                            span: super_span,
+                        }
+                        .into());
+                    }
                     for (_, st) in std::mem::take(&mut ctor_stmts) {
                         if crate::ast::free_idents::mentions_this_in_stmt(&st) {
                             return Err(ParseError::Unsupported {
@@ -1960,6 +1994,12 @@ impl Parser {
                 class_fields::BASE_FIELDS.to_string(),
                 class_fields::SetField::Value(crate::types::SUPER_LOCAL.to_string()),
             );
+            // A method or getter of the class isn't read off the base: on
+            // the instance it is the class's own, which may read a field
+            // not set yet.
+            for member in &member_names {
+                set.insert(member.clone(), class_fields::SetField::Member);
+            }
         }
         let mut ctor_stmts = ctor_stmts.into_iter().peekable();
         for (i, (field, mut value, at, line_annotation)) in field_sets.into_iter().enumerate() {
