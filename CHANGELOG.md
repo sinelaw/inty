@@ -55,6 +55,21 @@
   `true ? [null] : [c ? xs[0] : null]` "Branches have different types". A
   sum whose value is still unknown, or is its own nothing, is that nothing
   where it meets it (`Null | Null` is `Null`).
+- A value converted to a string or a number must convert without throwing
+  (`Stringable`): `` `${o}` ``, `String(o)`, `Number(o)` and `[o].join()`
+  passed with `o = { toString: 1 }`, or a `toString` returning an object,
+  and threw a `TypeError`. An object converts only through a `toString()`
+  or `valueOf()` its type declares, returning a primitive (a class's
+  `toString()` method, an `Error`'s): one whose type doesn't declare it
+  may still have one of its own, as a record holds more than its type
+  says. A function or a promise doesn't convert either (a forgotten call
+  or `await`). What is thrown or rejected must convert, so a caught
+  exception does (`String(e)`). A generic function that converts its
+  parameter says so: `<a> where Stringable a => (a) => String`, and an
+  annotation's type parameter writes it the same way (`/** function
+  show<T> where Stringable T => (x: T) => String */`). A constraint left
+  pending on an annotation's type parameter is now decided, with its
+  reason, rather than reported as an escaped skolem.
 - An array literal passed where an iterable is expected now fixes the
   parameter to that array: with `function f(o) { for (const x of o) { x +
   1; } return o.find((y) => y > 5); }`, `const r = f([1, 2]);

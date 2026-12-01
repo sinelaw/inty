@@ -777,6 +777,10 @@ impl PrettyContext {
                 write!(w, "Testable ")?;
                 self.write_type(w, &pred.types[0], true)?;
             }
+            ClassName::Stringable => {
+                write!(w, "Stringable ")?;
+                self.write_type(w, &pred.types[0], true)?;
+            }
             ClassName::FieldWrite => {
                 write!(w, "FieldWrite ")?;
                 for (i, t) in pred.types.iter().enumerate() {
@@ -951,6 +955,7 @@ impl Display for ClassName {
             ClassName::Iterable => write!(f, "Iterable"),
             ClassName::IndexWrite => write!(f, "IndexWrite"),
             ClassName::Testable => write!(f, "Testable"),
+            ClassName::Stringable => write!(f, "Stringable"),
             ClassName::FieldWrite => write!(f, "FieldWrite"),
             ClassName::HasProp => write!(f, "HasProp"),
             ClassName::Inject => write!(f, "Inject"),

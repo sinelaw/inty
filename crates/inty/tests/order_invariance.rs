@@ -884,13 +884,6 @@ fn rename(t: &str, from: &[String], perm: &[usize], to: &[String]) -> String {
     out
 }
 
-/// `t` with each of `vars` written `to`.
-fn rename_all(t: &str, vars: &[String], to: &str) -> String {
-    let to: Vec<String> = vars.iter().map(|_| to.to_string()).collect();
-    let perm: Vec<usize> = (0..vars.len()).collect();
-    rename(t, vars, &perm, &to)
-}
-
 /// `t` with the top-level entries of each brace group sorted (innermost
 /// first), and the constraints of its `where` clause sorted.
 fn canonical(t: &str) -> String {

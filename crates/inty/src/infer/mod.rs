@@ -2552,7 +2552,10 @@ impl InferState {
             }
 
             Stmt::Throw { argument, .. } => {
-                let _throw_type = self.infer_expr(env, argument)?;
+                let thrown = self.infer_expr(env, argument)?;
+                // What is caught is converted to a string freely (`${e}`,
+                // `String(e)`): see `ClassName::Stringable`.
+                self.require_stringable(&thrown, argument.span())?;
                 // throw doesn't really have a type, but we use Undefined
                 Ok((Type::Undefined, env.clone()))
             }

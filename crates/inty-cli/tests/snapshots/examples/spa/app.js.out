@@ -65,7 +65,7 @@ function byId(id) {
   if (el === null) throw new Error(`no element with id "${id}"`);
   return el;
 }
-/** function renderTodoItem<a, b, c, d, e, g, h, j, k, m, n, p, q, s> where Testable d, a has {id: b, text: c, done: d}, c has {replaceAll: {(String, String) => e | g}}, e has {replaceAll: {(String, String) => h | j}}, h has {replaceAll: {(String, String) => k | m}}, k has {replaceAll: {(String, String) => n | p}}, n has {replaceAll: {(String, String) => q | s}} => (a) => String */
+/** function renderTodoItem<a, b, c, d, e, g, h, j, k, m, n, p, q, s> where Testable d, Stringable b, Stringable q, a has {id: b, text: c, done: d}, c has {replaceAll: {(String, String) => e | g}}, e has {replaceAll: {(String, String) => h | j}}, h has {replaceAll: {(String, String) => k | m}}, k has {replaceAll: {(String, String) => n | p}}, n has {replaceAll: {(String, String) => q | s}} => (a) => String */
 function renderTodoItem(todo) {
   const $destr$0 = todo, id = $destr$0.id, text = $destr$0.text, done = $destr$0.done;
   /** const liClass: String */

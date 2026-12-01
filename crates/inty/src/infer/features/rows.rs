@@ -1682,6 +1682,12 @@ impl InferState {
             }
             Type::Array(elem_ty) => {
                 if let Some(ty) = self.array_member_type(elem_ty, property) {
+                    // `join` and `toString` convert each element.
+                    if language == SourceLanguage::JavaScript
+                        && matches!(property, "join" | "toString")
+                    {
+                        self.require_stringable(elem_ty, span)?;
+                    }
                     return Ok(ty);
                 }
             }

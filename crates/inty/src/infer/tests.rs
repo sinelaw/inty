@@ -7413,6 +7413,47 @@ fn a_recursive_function_type_is_not_testable() {
     .is_ok());
 }
 
+/// A value converted to a string must convert without throwing
+/// (`Stringable`): `{ toString: 1 }`, or a `toString` returning an object,
+/// throws a `TypeError` in a template literal, `String(x)`, `Number(x)` or
+/// an array's `join`, all of which passed. A record whose type doesn't
+/// declare `toString` may still hold one (an annotation's `{x: Number}`
+/// takes `{x: 1, toString: 1}`), so only a declared `toString()` or
+/// `valueOf()` returning a primitive makes an object convert.
+#[test]
+fn a_value_converted_to_a_string_must_convert() {
+    for src in [
+        "const o = { toString: 1 }; const s = `${o}`;",
+        "const o = { toString: () => ({}) }; const s = `${o}`;",
+        "const o = { toString: 1 }; const s = String(o);",
+        "const o = { toString: 1 }; const n = Number(o);",
+        "const o = { toString: 1 }; const s = [o].join(\",\");",
+        "const o = { toString: 1 }; const s = [o].toString();",
+        "/** function f(o: {x: Number}) => String */ function f(o) { return `${o}`; }",
+        "function f(o) { return `${o.y}`; } f({ y: { toString: 1 } });",
+        "const f = () => 1; const s = `${f}`;",
+        "throw { toString: 1 };",
+        "/** function f<T>(x: T) => String */ function f(x) { return String(x); }",
+    ] {
+        let err = check_with_stdlib(src, &[]).expect_err(src);
+        assert!(err.contains("Stringable"), "{src}: {err}");
+    }
+    for src in [
+        "const s = `${1} ${\"a\"} ${true} ${null} ${undefined} ${[1, 2]} ${[[\"a\"], [\"b\"]]}`;",
+        "const o = { toString: () => \"o\" }; const s = `${o}`;",
+        "const o = { valueOf: () => 5 }; const n = Number(o) + 1;",
+        "class V { constructor(x) { this.x = x; } toString() { return `v${this.x}`; } } const s = `${new V(1)}`;",
+        "try { throw new Error(\"x\"); } catch (e) { const s = `failed: ${e}` + String(e); }",
+        "/** function f<T> where Stringable T => (x: T) => String */ function f(x) { return String(x); } f(1); f([\"a\"]);",
+    ] {
+        check_with_stdlib(src, &[]).unwrap_or_else(|e| panic!("{src}: {e}"));
+    }
+    assert_eq!(
+        check_with_stdlib("function show(x) { return `<${x}>`; }", &["show"]).unwrap(),
+        vec!["<a> where Stringable a => (a) => String".to_string()]
+    );
+}
+
 /// An array literal passed where an iterable of a known element type is
 /// expected binds the parameter to the array: the parameter's other
 /// constraints (`o.find(…)`) are then decided on it. They weren't, and the

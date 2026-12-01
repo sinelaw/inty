@@ -1015,6 +1015,13 @@ impl InferState {
         for (prop_name, entry) in &row.props {
             match self.array_member_type(elem, &prop_name.0) {
                 Some(ty) => {
+                    // `join` and `toString` convert each element (see
+                    // `infer_member_on_type`).
+                    if self.language == crate::ast::SourceLanguage::JavaScript
+                        && matches!(prop_name.0.as_str(), "join" | "toString")
+                    {
+                        self.add_constraint(crate::types::TypePred::stringable(elem.clone()), span);
+                    }
                     if self
                         .unify_presence(span, &entry.presence, &crate::types::Presence::Pre)
                         .is_err()

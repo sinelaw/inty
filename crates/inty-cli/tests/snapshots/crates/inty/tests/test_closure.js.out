@@ -15,7 +15,7 @@ var log_str = "";
 function log(str) {
   log_str += str + ",";
 }
-/** function f<a, b, c, d>(a, b, c) => (d) => Undefined */
+/** function f<a, b, c, d> where Stringable a, Stringable b, Stringable c, Stringable d => (c, a, b) => (d) => Undefined */
 function f(a, b, c) {
   /** var x: Number */
   var x = 10;

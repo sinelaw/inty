@@ -3567,12 +3567,17 @@ impl InferState {
                 .filter(|pred| {
                     if !matches!(
                         pred.class,
-                        ClassName::IndexWrite | ClassName::FieldWrite | ClassName::Testable
+                        ClassName::IndexWrite
+                            | ClassName::FieldWrite
+                            | ClassName::Testable
+                            | ClassName::Stringable
                     ) {
                         return true;
                     }
                     let ty = self.zonk_head(&pred.types[0]);
-                    if matches!(ty, Type::Var(_)) {
+                    // (On a skolem, an annotation's type parameter, it is
+                    // decided: kept, the skolem would escape the scheme.)
+                    if matches!(ty, Type::Var(TVarName::Flex(_))) {
                         return true;
                     }
                     let span = pred.origin.unwrap_or_default();
@@ -3583,6 +3588,9 @@ impl InferState {
                         }
                         None if pred.class == ClassName::Testable => {
                             self.resolve_testable(&ty, span)
+                        }
+                        None if pred.class == ClassName::Stringable => {
+                            self.resolve_stringable(&ty, span)
                         }
                         None => self.resolve_index_write(&ty, span),
                     };

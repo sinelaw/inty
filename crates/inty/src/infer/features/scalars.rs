@@ -57,10 +57,12 @@ impl InferState {
         expressions: &[Expr],
         _span: Span,
     ) -> InferResult<Type> {
-        // Infer the type of each interpolated expression
-        // In JavaScript, any value can be converted to string via template literal
+        // Each interpolated value is converted to a string, which throws
+        // for an object without a `toString` that returns a primitive
+        // (`ClassName::Stringable`).
         for expr in expressions {
-            self.infer_expr(env, expr)?;
+            let ty = self.infer_expr(env, expr)?;
+            self.require_stringable(&ty, expr.span())?;
         }
         // Template literals always produce String
         Ok(Type::String)

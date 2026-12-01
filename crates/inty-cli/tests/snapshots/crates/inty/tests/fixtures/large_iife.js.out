@@ -47,7 +47,7 @@ function snapshot() {
 function summary() {
   return `${state.label}:${state.count}`;
 }
-/** function label_of<a>(a) => String */
+/** function label_of<a> where Stringable a => (a) => String */
 function label_of(prefix) {
   return `${prefix}:${state.label}`;
 }
@@ -95,7 +95,7 @@ function combined() {
 function describe() {
   return `${summary()} ${label_of("@")}`;
 }
-/** function with_prefix<a>(a) => String */
+/** function with_prefix<a> where Stringable a => (a) => String */
 function with_prefix(p) {
   return `${label_of(p)} count=${state.count}`;
 }

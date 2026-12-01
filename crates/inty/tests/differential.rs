@@ -2969,6 +2969,9 @@ fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features)
         if text.contains("constraint not satisfied: Testable") {
             features.insert("testable");
         }
+        if text.contains("constraint not satisfied: Stringable") {
+            features.insert("stringable");
+        }
     }
     (typing, features)
 }
@@ -3064,6 +3067,12 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
             if features.contains("testable") && features.contains("empty array read") =>
         {
             Some("an empty array's element left with constraints no type meets (the model accepts)")
+        }
+        // inty requires what is thrown to convert to a string (a caught
+        // value is converted freely: `ClassName::Stringable`); the model's
+        // `throw` takes any value, as it converts nothing to a string.
+        (Typing::Reject, Typing::Type(_)) if features.contains("stringable") => {
+            Some("a thrown value that doesn't convert to a string (the model accepts)")
         }
         // The model can't take a truthiness test of a nullable or optional
         // function: the generator writes it as an `unwrap`, then a test of

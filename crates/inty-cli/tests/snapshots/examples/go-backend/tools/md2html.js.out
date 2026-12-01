@@ -658,7 +658,7 @@ function renderBlocks(lines, tight, out) {
     }
   }
 }
-/** function titleOf<a, c, e, f, h, i, j, l, n, o, q, r, t, v> where a has {indexOf: {(String) => Number | c}, length: Number, charCodeAt: {(Number) => Number | e}, charCodeAt: {(Number) => f | h}, slice: {(Number, i) => j | l}, indexOf: {(String, Number) => i | n}, indexOf: {(String, Number) => Number | v}}, j has {length: Number, charCodeAt: {(Number) => o | q}, slice: {(Number, Number) => r | t}} => (a) => String */
+/** function titleOf<a, c, e, f, h, i, j, l, n, o, q, r, t, v> where Stringable r, a has {indexOf: {(String) => Number | c}, length: Number, charCodeAt: {(Number) => Number | e}, charCodeAt: {(Number) => f | h}, slice: {(Number, i) => j | l}, indexOf: {(String, Number) => i | n}, indexOf: {(String, Number) => Number | v}}, j has {length: Number, charCodeAt: {(Number) => o | q}, slice: {(Number, Number) => r | t}} => (a) => String */
 function titleOf(html) {
   /** let open: Number */
   let open = html.indexOf("<h");
