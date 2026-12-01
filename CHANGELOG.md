@@ -49,6 +49,10 @@
   gives (the standard library's `window`, `navigator`, `document`),
   instead of copying it whole; libraries' extensions compose rather than
   the last loaded winning.
+- A relative import reads a declaration file beside the module it names
+  when there is one (`./vendor/x.mjs.d.js` for `./vendor/x.mjs`,
+  `./x.d.js` for `./x.js`), as a package import does: a vendored module
+  inty can't parse no longer needs an import-map name.
 
 ### Starlark, and Python lowerings
 

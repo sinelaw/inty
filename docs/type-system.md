@@ -420,7 +420,7 @@ ancestor of the importing file. The format mirrors tsconfig-paths:
 }
 ```
 
-Resolution order: a relative or absolute path names a file; any other
+Resolution order: a relative or absolute path names a file, or the declaration file beside it when there is one (`./vendor/x.mjs.d.js` for `./vendor/x.mjs`; `./x.js.d.js` or `./x.d.js` for `./x.js`), which the checker reads in its place, so a vendored module inty can't parse needs no import-map name; any other
 specifier goes through the exact-match `paths`, then the wildcard
 `paths` (most specific first), then the nearest `package.json`'s
 `"imports"` (Node's `#name` subpath imports, conditions and `*` patterns
