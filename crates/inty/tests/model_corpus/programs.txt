@@ -33877,3 +33877,303 @@ export const o = { m(y) { const r = y.k; const s = y.k.toUpperCase(); return r; 
 
 export const o = { m(y) { const s = y.k.toUpperCase(); const r = y.k; return r; } };
 
+/** function render(String) => Undefined */
+function render(s) {}
+/** function g({palette: String | Null}) => Undefined */
+function g(reg) { if (reg.palette) render(reg.palette); }
+
+/** function render(String) => Undefined */
+function render(s) {}
+/** function g({palette: String | Null}) => Undefined */
+function g(reg) { const p = reg.palette; if (p) render(p); }
+
+/** type Pane = {title: String, rows: Number[]} */
+/** function show(p: {view: {title: String, rows: {size: Number}}}) => Number */
+function show(p) { return p.view.rows.size; }
+/** const pane: Pane */
+const pane = {title: "a", rows: [1, 2]};
+/** const w: {view: Pane} */
+const w = {view: pane};
+show(w);
+
+/** type P = {f: (String, Number) => Undefined} */
+/** function g(p: P) => Undefined */
+function g(p) { p.f("a", 1); }
+const base = { f: (_s, _i) => {} };
+g({ f: (s) => { s.length; } });
+
+/** type P = {f: (String, Number) => Undefined} */
+/** function g(p: P) => Undefined */
+function g(p) { p.f("a", 1); }
+const base = { f: (_s, _i) => {} };
+g({ ...base, f: (s) => { s.length; } });
+
+/** type P = {f: (String, Number) => Undefined} */
+/** function g(p: P) => Undefined */
+function g(p) { p.f("a", 1); }
+const base = { f: (_s, _i) => {} };
+g({ ...base, f: () => {} });
+
+/** type P = {f: (String, Number) => Undefined} */
+/** function g(p: P) => Undefined */
+function g(p) { p.f("a", 1); }
+const base = { f: (_s, _i) => {} };
+g({ ...base, f: (s) => { s * 2; } });
+
+/** type P = {f: (String, Number) => Undefined} */
+/** function g(p: P) => Undefined */
+function g(p) { p.f("a", 1); }
+const base = { f: (_s, _i) => {} };
+g({ ...base, f: 5 });
+
+/** type P = {f: (String, Number) => Undefined} */
+/** function g(p: P) => Undefined */
+function g(p) { p.f("a", 1); }
+const base = { f: (_s, _i) => {} };
+g({ ...base, f: (s, i, j) => { j.x; } });
+
+/** function next(p: Number) => Number | Null */
+function next(p) { return p > 9 ? null : p + 1; }
+function f() { for (let o = next(0); o !== null; o = next(o)) { const k = o + 1; } }
+
+/** type P = {f: (String, Number) => Undefined} */
+/** function g(p: P) => Undefined */
+function g(p) { p.f("a", 1); }
+const base = { f: (_s, _i) => {} };
+g({ f: (s) => {}, ...{ f: 1 } });
+
+/** type P = {f: (String, Number) => Undefined} */
+/** function g(p: P) => Undefined */
+function g(p) { p.f("a", 1); }
+const base = { f: (_s, _i) => {} };
+g({ ...{}, h: 1 });
+
+/** function next(p: Number) => Number | Null */
+function next(p) { return p > 9 ? null : p + 1; }
+function f() { let o = next(0); for (; o !== null; o = next(o)) { const k = o + 1; } }
+
+/** function next(p: Number) => Number | Null */
+function next(p) { return p > 9 ? null : p + 1; }
+function f() { for (let o = next(0); o !== null; o = next(o)) { o = null; const k = o + 1; } }
+
+/** function k(Boolean) => {x: Number} | String */
+function k(b) { return b ? {x: 1} : "str"; }
+
+/** function next(p: Number) => Number | Null */
+function next(p) { return p > 9 ? null : p + 1; }
+function f() { let o = next(0); o = null; for (; o !== null; o = next(o)) { const k = o + 1; } }
+
+/** function next(p: Number) => Number | Null */
+function next(p) { return p > 9 ? null : p + 1; }
+function f() { for (let o = next(0); o !== null; o = next(o), o + 1) { const k = o + 1; } }
+
+/** const s: { stop: () => Undefined } */
+const s = { stop: () => undefined };
+/** function set(stop: () => Undefined) => Undefined */
+function set(stop) { s.stop = stop; }
+const end = s.stop;
+end();
+/** function call(f: () => Undefined) => Undefined */
+function call(f) { f(); }
+call(s.stop);
+s.stop();
+set(function () { return undefined; });
+const r = 1;
+
+/** function f(String | Number) => Number */
+function f(v) { return 1; }
+const a = f("s") + f(2);
+
+/** function call((Number) => Number) => Number */
+function call(g) { return g(1); }
+const o = { x: 1, m(n) { return this.x + n; } };
+const r = call(o.m);
+
+/** function call((Number) => Number) => Number */
+function call(g) { return g(1); }
+const r = call((n) => n * 2);
+
+/** function area(s: {kind: "circle", r: Number} | {kind: "square", s: Number}) => Number */
+function area(shape) { if (shape.kind === "circle") { return shape.r; } else { return shape.s; } } /** var c: {kind: "circle", r: Number} */ var c = { kind: "circle", r: 10 }; var n = area(c);
+
+/** function f(Boolean) => Number | String */
+function f(b) { if (b) { return 1; } return "a"; }
+const r = f(true);
+
+/** function g(String | Null) => String | Number */
+function g(s) { return s ?? 42; }
+const q = g("a");
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); if (q !== null) { q = p(2); }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); const a = q === null ? 0 : q.x;
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); const a = null === q ? 0 : q.x;
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); let a = 0; if (q === null) { a = 0; } else { a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); const r = p(2); if (!(q === null || r === null)) { const a = q.x + r.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); const r = p(2); if (!(q === null) && !(r === null)) { const a = q.x + r.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+/** function h(q: {x: Number} | Null) => Number */
+function h(q) { let s = 0; for (; q !== null && s < 3; s = s + q.x) {} return s; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+/** function h(q: {x: Number} | Null) => Number */
+function h(q) { let s = 0; while (q !== null && s < 3) { s = s + q.x; } return s; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); if (q !== null) { const a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+let q = p(1); if (q !== null) { const a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+let q = p(1); const a = q !== null ? (q = p(0), q.x) : 0;
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+let q = p(1); function f(a, b) { return a; } if (q !== null) { if (f(q = p(0), q.x)) {} }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+let q = p(1); const reset = () => { q = null; }; if (q !== null) { reset(); const a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function f() { const q = p(1); try { if (q === null) return 0; } catch (e) { return q.x; } return 1; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function f() { const q = p(1); if (q === null) return 0; try { g(); } catch (e) { return q.x; } return q.x; } function g() {}
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function a() { const q = p(1); if (q === null) return 0; return q.x; }
+function b() { let q = 0; const f = () => { q = 1; }; f(); return q; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); if (q !== null) { const g = () => q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+/** function h(q: {x: Number} | Null) => Number */
+function h(q) { let s = 0; for (let i = 0; q !== null && i < q.x; i = i + q.x) { s += q.x; } return s; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+/** function h(q: {x: Number} | Null) => Number */
+function h(q) { let n = 0; while (q !== null && n < q.x) { n += 1; } return n; }
+
+/** type S = {kind: "row", children: Number[]} | {kind: "col", children: Number[]} | {kind: "leaf", v: String} */
+/** function f(S) => Number */
+function f(spec) { if (spec.kind === "row" || spec.kind === "col") return spec.children.length; return spec.v.length; }
+/** function g(S) => Number */
+function g(spec) { if (spec.kind !== "row" && spec.kind !== "col") return spec.v.length; return spec.children.length; }
+/** function h(String | Number | Boolean) => Number */
+function h(x) { if (typeof x === "string" || typeof x === "number") { return 1; } return x ? 1 : 0; }
+
+/** type S = {kind: "row", children: Number[]} | {kind: "col", children: Number[]} | {kind: "leaf", v: String} */
+/** function f(S) => Number */
+function f(spec) { if (spec.kind === "row" || spec.kind === "leaf") return spec.children.length; return 0; }
+
+/** type S = {kind: "row", children: Number[]} | {kind: "col", children: Number[]} | {kind: "leaf", v: String} */
+/** function f(S, S) => Number */
+function f(a, b) { if (a.kind === "row" || b.kind === "col") return a.children.length; return 0; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); const a = q.x;
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); if (q === null) { const a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const a = p(1); const b = p(2); if (a !== null || b !== null) { const c = a.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+let q = p(1); if (q !== null) { q = p(0); const a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+let q = p(1); if (q !== null) { while (q.x > 0) { q = p(q.x - 1); } }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+let q = p(1); let g = () => 0; if (q !== null) { g = () => q.x; } q = null;
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function f() { let q = p(1); try { if (q === null) return 0; q = p(0); return 1; } catch (e) { return q.x; } }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); if (q != null) { const a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); if (q) { const a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); if (q === null) { } else { const a = q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); const a = q !== null && q.x > 0;
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const q = p(1); const a = q === null || q.x > 0;
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+const a = p(1); const b = p(2); if (a !== null && b !== null) { const c = a.x + b.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function f() { const q = p(1); if (q === null) return 0; return q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function f() { const q = p(1); if (!q) throw 'none'; return q.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function f() { const a = p(1); const b = p(2); if (a === null || b === null) return 0; return a.x + b.x; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+let q = p(1); if (q !== null) { q = p(0); }
+
+/** function f(s: String | Null) => String */ function f(s) { return s ?? "x"; } var v = f("a");
+
+/** function f(s: String | Null) => String | Number */ function f(s) { return s ?? 42; } var v = f("a");
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function a() { const q = p(1); if (q === null) return 0; return q.x; }
+function b() { let r = 0; const f = () => { r = 1; }; f(); return r; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function a() { const q = p(1); if (q === null) return 0; return q.x; }
+function b() { var q = 1; q = 2; return q; }
+
+/** function p(x: Number) => {x: Number} | Null */ function p(x) { return x > 0 ? { x: x } : null; }
+function a() { const q = p(1); if (q === null) return 0; return q.x; }
+function b() { var r = 1; r = 2; return r; }
+
+/** function add(a: Number, b: Number) => Number */ function add(a, b) { return a + b; }
+
+/** function area(s: {kind: "circle", r: Number} | {kind: "square", s: Number}) => Number */
+function area(shape) { if (shape.kind === "circle") { return shape.r; } else { return shape.s; } } var a = area({ kind: "circle", r: 10 }); var b = area({ kind: "square", s:  5 });
+
+/** function area(s: {kind: "circle", r: Number} | {kind: "square", s: Number}) => Number */
+function area(shape) { if (shape.kind === "circle") { return shape.r; } else { return shape.s; } } var t = area({ kind: "circle", q: 1 });
+
+/** function area(shape: {kind: "circle", r: Number} | {kind: "square", s: Number}) => Number */
+function area(shape) { if (shape.kind === "circle") { return shape.r; } else { return shape.s; } }
+
+/** function f(x: String | undefined) => Number */
+function f(x) { if (typeof x === "undefined") { return 0; } else { return x.length; } }
+
+/** function area(shape: {kind: "circle", r: Number} | {kind: "square", s: Number}) => Number */
+function area(shape) { if (shape.kind === "circle") { return shape.r; } else if (shape.kind === "triangle") { return 0; } else { return shape.s; } }
+
+/** function run(editor: {n: String, say: (String) => Undefined}) => Undefined */
+function run(editor) { editor.say("hi"); }
+const editor = { n: "", say(text) { this.n = text; } };
+run(editor);
+
+/** function area(s: {kind: "circle", r: Number} | {kind: "square", s: Number}) => Number */
+function area(shape) { if (shape.kind === "circle") { return shape.r; } else { return shape.s; } } var c = { kind: "circle", r: 10 }; var n = area(c);
+
+/** function area(s: {kind: "circle", r: Number} | {kind: "square", s: Number}) => Number */
+function area(shape) { if (shape.kind === "circle") { return shape.r; } else { return shape.s; } } var k = "circle"; var oops = area({ kind: k, s: 5 });
+

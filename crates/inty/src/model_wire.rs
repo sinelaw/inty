@@ -444,6 +444,7 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
         this_users: Vec::new(),
         natives: Vec::new(),
         collected: collected.take(),
+        param_sums: Vec::new(),
     };
     let wire = cx.enter_module(0);
     *collected = cx.collected.take();
@@ -509,6 +510,42 @@ struct Binder {
 }
 
 /// A declared sum a test takes apart.
+/// The sum a binding of the type `t` (in the wire format) holds, if any:
+/// what a test of it can take apart in the model.
+fn sum_of(t: &str) -> Option<Sum> {
+    if t.starts_with("(variant") {
+        Some(Sum::Variant)
+    } else if t.starts_with("(sum") {
+        Some(Sum::Typeof)
+    } else if t.starts_with("(nullable") || t.starts_with("(optional") {
+        Some(Sum::Maybe)
+    } else {
+        None
+    }
+}
+
+/// The parameter types of a function type `(fn R P₀ …)` in the wire
+/// format, or `None` if `t` isn't one.
+fn fn_params(t: &str) -> Option<Vec<&str>> {
+    let inner = t.strip_prefix("(fn ")?.strip_suffix(')')?;
+    // Its top-level parts: the result, then the parameters.
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0usize, 0usize);
+    for (i, c) in inner.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ' ' if depth == 0 => {
+                parts.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inner[start..]);
+    Some(parts.split_off(1))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Sum {
     /// A variant tagged by a field: `x.l === "t"`.
@@ -602,6 +639,9 @@ struct Cx {
     /// When collecting what keeps the program out ([`blockers`]), the
     /// reasons noted and passed over so far.
     collected: Option<Vec<String>>,
+    /// The sums the parameters of the function about to be lowered hold,
+    /// from its annotation: what a test of a parameter can take apart.
+    param_sums: Vec<Option<Sum>>,
 }
 
 /// What the end of a statement list is.
@@ -620,6 +660,21 @@ enum Tail {
 }
 
 impl Cx {
+    /// An annotation's type, read with the module's aliases. Its record
+    /// labels are the program's too.
+    fn annotation(&mut self, content: &str) -> Result<Ann, Unsupported> {
+        let ann = annotation(content, &self.modules[self.module].aliases)?;
+        let t = match &ann {
+            Ann::Mono(t) | Ann::Poly(_, t) => t,
+        };
+        for tok in t.split(['(', ')', ' ']) {
+            if let Some(l) = tok.strip_prefix("s:") {
+                self.defined.push(l.to_string());
+            }
+        }
+        Ok(ann)
+    }
+
     /// `why` keeps the program out: when collecting, noted, and the
     /// lowering goes on with `fallback` in its place; else the error.
     fn skip<T>(&mut self, why: impl Into<String>, fallback: T) -> Result<T, Unsupported> {
@@ -822,15 +877,29 @@ impl Cx {
                 return_type_ast,
                 ..
             } => {
-                if type_annotation.is_some() || return_type_ast.is_some() {
+                // `/** function f(x: T) => U */`: the parser keeps the
+                // function type, `(x: T) => U`, which the function is
+                // checked against, as an annotated `const` is.
+                if return_type_ast.is_some() {
                     self.skip("an annotated function", ())?;
                 }
+                let ann = match type_annotation {
+                    Some(a) => Some(self.annotation(&a.content)?),
+                    None => None,
+                };
                 // (In a nested block, sloppy JavaScript also assigns it to
                 // the function's `var` of that name.)
                 if !self.var_ok {
                     return unsupported("a function declaration in a nested block");
                 }
                 self.unlater(name);
+                if let Some(Ann::Mono(t) | Ann::Poly(_, t)) = &ann {
+                    self.param_sums = fn_params(t)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(sum_of)
+                        .collect();
+                }
                 let f = self.function_named(Some(name), Kind::FnName, params, body, false)?;
                 self.push(Some(name), Kind::FnName);
                 if crate::ast::free_idents::mentions_this_in_stmt(body) {
@@ -838,7 +907,12 @@ impl Cx {
                 }
                 let rest = self.rest(rest, tail, falls_off);
                 self.pop(1);
-                Ok(format!("(let {f} {})", rest?))
+                let rest = rest?;
+                Ok(match ann {
+                    None => format!("(let {f} {rest})"),
+                    Some(Ann::Mono(t)) => format!("(letann {t} {f} {rest})"),
+                    Some(Ann::Poly(n, t)) => format!("(letpoly {n} {t} {f} {rest})"),
+                })
             }
             // An early exit, `if (v.kind !== "a") { return …; } rest`: the
             // rest runs only where the test fails, so it is that branch of
@@ -1144,28 +1218,12 @@ impl Cx {
             )?,
         };
         let ann = match &d.type_annotation {
-            Some(a) => {
-                let ann = annotation(&a.content, &self.modules[self.module].aliases)?;
-                // An annotation's record labels are the program's too.
-                let t = match &ann {
-                    Ann::Mono(t) | Ann::Poly(_, t) => t,
-                };
-                for tok in t.split(['(', ')', ' ']) {
-                    if let Some(l) = tok.strip_prefix("s:") {
-                        self.defined.push(l.to_string());
-                    }
-                }
-                Some(ann)
-            }
+            Some(a) => Some(self.annotation(&a.content)?),
             None => None,
         };
         // The sum the binding declares, or an alias's (`const w = v`).
         let sum = match &ann {
-            Some(Ann::Mono(t)) if t.starts_with("(variant") => Some(Sum::Variant),
-            Some(Ann::Mono(t)) if t.starts_with("(sum") => Some(Sum::Typeof),
-            Some(Ann::Mono(t)) if t.starts_with("(nullable") || t.starts_with("(optional") => {
-                Some(Sum::Maybe)
-            }
+            Some(Ann::Mono(t)) => sum_of(t),
             Some(_) => None,
             None => match &d.init {
                 Some(Expr::Ident { name, .. }) => self.binder(name).ok().and_then(|(_, b)| b.sum),
@@ -1518,8 +1576,9 @@ impl Cx {
         self.push(name, kind);
         self.depth += 1;
         let var_ok = std::mem::replace(&mut self.var_ok, true);
-        for p in params.iter().rev() {
-            self.push(Some(&p.name), Kind::Mut);
+        let sums = std::mem::take(&mut self.param_sums);
+        for (i, p) in params.iter().enumerate().rev() {
+            self.push_sum(Some(&p.name), Kind::Mut, sums.get(i).copied().flatten());
         }
         let b = match body {
             Stmt::Block { body, .. } => self.block(body, Tail::Body),
@@ -2606,6 +2665,28 @@ mod tests {
     }
 
     #[test]
+    fn checks_an_annotated_function_declaration_against_its_type() {
+        assert_eq!(
+            lower("/** function add(a: Number, b: Number) => Number */ function add(a, b) { return a + b; } add(1, 2);")
+                .unwrap(),
+            "(letann (fn number number number) (func 2 (ret (plus (var 0) (var 1)))) \
+             (app (var 0) (num 1 0) (num 2 0)))"
+        );
+        assert_eq!(
+            lower("/** function id<T>(x: T) => T */ function id(x) { return x; } id(1);").unwrap(),
+            "(letpoly 1 (fn (tv 0) (tv 0)) (func 1 (ret (var 0))) (app (var 0) (num 1 0)))"
+        );
+        // A parameter holds the sum its annotation declares, which a test
+        // takes apart.
+        assert_eq!(
+            lower("/** function f(x: String | Null) => Number */ function f(x) { return x ? x.length : 0; }")
+                .unwrap(),
+            "(letann (fn number (nullable string)) \
+             (func 1 (ret (unwrap (var 0) (num 0 0) (cond (var 0) (get (var 0) s:length) (num 0 0))))) (undef))"
+        );
+    }
+
+    #[test]
     fn says_everything_that_keeps_a_program_out() {
         assert!(blockers_of("const x = 1; x + 2;").is_empty());
         // Each reason once, in the order met; a property no object has is
@@ -2625,8 +2706,8 @@ mod tests {
         );
         // A reason that stops the lowering is the last.
         assert_eq!(
-            blockers_of("/** const f: () => Number */ function f() { return 1; } switch (f()) {}"),
-            vec!["an annotated function", "`switch`"]
+            blockers_of("let y; switch (y) {}"),
+            vec!["a declaration without an initialiser", "`switch`"]
         );
         // What `lower_program` says is the first.
         for src in ["let y; ~y;", "x; let x = 1;", "class C {} 1;"] {

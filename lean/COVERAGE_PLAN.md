@@ -157,6 +157,26 @@ inty and Node.
   have a slot for every label a program reads, so only a builtin's
   property (`xs.map`, `n.toFixed`, by inty's own method tables) keeps a
   program out now. 334 programs came in, 6,748 in all, all agreeing.
+- Done (Tier 1): annotated function declarations. `/** function f(x: T)
+  => U */` is an annotated binding of the function, `letpoly` when
+  generic, and each parameter holds the sum its type declares, so a test
+  of it narrows. 77 programs came in, 6,825 in all. The model rejects 41
+  of them, all recorded in `known.txt`:
+  - 6: **the model doesn't check a call's arguments against the
+    parameters.** `f("a")` with `f(s: String | Null)` is rejected: a
+    call synthesises its arguments, so one case can't go where the sum is
+    expected. inty checks arguments everywhere. This is the most useful
+    next model change (Tier 2): an `app` rule that checks the arguments
+    against a known function type, with its soundness and inference
+    cases.
+  - 22: a binding whose sum comes from inference (`const q = p(1); if (q
+    !== null) …`). model_wire takes apart only bindings an annotation
+    declares a sum, and the model's plain test doesn't narrow.
+  - 6: tests model_wire doesn't take apart (`typeof x === "undefined"`,
+    `||` of tag tests, `&&` in a loop's test).
+  - 3: a function literal with fewer parameters than its expected type;
+    1: a plain function type's field called as a method; 1: a test of a
+    tag no case has.
 
 ## Tier 1: lowering only
 

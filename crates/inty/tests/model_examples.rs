@@ -6,7 +6,8 @@
 //! prints how many do, and, for the others, the first construct the model
 //! lacks, counted over the files: a measure of what the model covers, and a
 //! list of what to model next. A file in the fragment is checked by both
-//! inty and the model, which must agree on accepting it.
+//! inty and the model, which must agree on accepting it, but for the
+//! disagreements `tests/model_corpus/known.txt` lists, with their reasons.
 
 use inty::builtins::initial_env;
 use inty::infer::InferState;
@@ -124,6 +125,16 @@ fn the_model_on_inty_examples() {
     // The model and inty agree on accepting each file in the fragment.
     let input: String = lowered.iter().map(|(_, w)| format!("{w}\n")).collect();
     let verdicts = run_lines(Command::new(model), "inty-model", input, lowered.len());
+    // A disagreement the corpus test lists as known (an example can be one
+    // of inty's unit-test programs too) is excused, with its reason there.
+    let known_text = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/model_corpus/known.txt"),
+    )
+    .unwrap_or_default();
+    let known: Vec<&str> = known_text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .collect();
     let disagreements: Vec<String> = lowered
         .iter()
         .zip(&verdicts)
@@ -131,7 +142,7 @@ fn the_model_on_inty_examples() {
             let (typing, _) = parse_model_line(line);
             let model = typing != Typing::Reject;
             let inty = inty_accepts(f);
-            (model != inty).then(|| {
+            (model != inty && !known.contains(&w.as_str())).then(|| {
                 format!(
                     "{}: inty {}, the model {}\n  wire: {w}",
                     f.display(),
