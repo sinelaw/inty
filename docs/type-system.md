@@ -350,17 +350,19 @@ either: inty has no type for the object it would fill in.
 Base { … }` with a body is taken when `Base` is a class declared without
 one: an external class (below), here or in the module it is imported
 from, or one of the library's constructors that are classes (`Error`,
-`TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`,
-`AudioWorkletProcessor`). A function declared without a body isn't one
+`TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`; the
+AudioWorklet scope declares `AudioWorkletProcessor` as an external
+class). A function declared without a body isn't one
 (`new` on it needn't make an instance a subclass can extend), nor is a
 re-exported name (`export { B } from …`; import it from its own
 module). It is sugar for extension, not subtyping:
 
 - the instance has every member of a `Base` instance (its prototype's
-  included) and the class's own; a member the class redeclares must have
-  the base's type (the base's own code may read it) and be of the same
-  kind, an own field or one of the prototype, writable or not (a field
-  set over the base's getter throws);
+  included) and the class's own. The class may set a field the base has
+  (to a value of the base's type, which the field keeps: `this.cur =
+  null` over `cur: Number | Null`), but not override a method or getter
+  of the base's prototype: the base's own code, its constructor among it,
+  would call the class's on an instance whose fields aren't set yet;
 - the constructor starts with `super(args)`, checked against `Base`'s
   constructor as `new Base(args)` is; neither its arguments nor the
   statements before it can use `this` (a `ReferenceError` in JavaScript),
@@ -372,7 +374,17 @@ module). It is sugar for extension, not subtyping:
   base's instance (not a method or getter of the class's own, which would
   run on the incomplete instance);
 - a `Sub` is not a `Base`: it has more fields, and a record's type says
-  which it has.
+  which it has. So a caught error narrowed by `e instanceof Error` (which
+  may be a subclass's, or a host's with more fields) has `Error`'s fields
+  and possibly others: it can be read, rethrown, passed to a function that
+  reads fields or to a generic `reject`, but not where the closed `Error`
+  record is declared.
+- the base's declaration is trusted, as any declaration is: a method it
+  declares returning a record (a fluent `add: (n: Number) => {n: Number}`
+  that returns `this`) gives that record on a subclass's instance too,
+  without the subclass's fields. Declare such a base's methods with their
+  `this` (`add: (this: Builder, n: Number) => Builder`), which a
+  subclass's instance doesn't fit.
 
 ```javascript
 class Failure extends Error {

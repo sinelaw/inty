@@ -232,7 +232,21 @@ fn instanceof_error_narrows_a_caught_value() {
           }
         }
     ");
+    // Narrowed, a caught error has the library's `Error` fields and
+    // possibly more (a subclass's, a host's): it goes to a function that
+    // reads fields, a generic `reject`, a `throw`, but not where the closed
+    // `Error` record is declared, which says it has no others.
     ok("
+        function describe(e) { return e.name + \": \" + e.message; }
+        /** function run(g: () => Number) => Promise<Number> */
+        function run(g) {
+          return new Promise((resolve, reject) => {
+            try { resolve(g()); }
+            catch (e) { if (e instanceof TypeError) { describe(e); reject(e); } else throw e; }
+          });
+        }
+    ");
+    err("
         /** function h(g: () => Number, rej: (Error) => Undefined) => Undefined */
         function h(g, rej) {
           try { g(); } catch (e) { if (e instanceof TypeError) rej(e); }
@@ -678,11 +692,93 @@ fn class_extends_review_findings() {
         class B;
         class C extends B { constructor() { const B = 5; super(); } }
     ");
-    // Still fine: overriding a base method with a method.
-    ok("
+    // Overriding a base method isn't taken (the base's code may call it
+    // before the class's fields are set: see the second review's tests).
+    err("
         /** class B { run: (n: Number) => Number } */
         class B;
         class C extends B { constructor() { super(); this.k = 2; } run(n) { return n * this.k; } }
         const r = new C().run(3);
     ");
+}
+
+// Second review of `class C extends B`.
+#[test]
+fn class_extends_second_review_findings() {
+    // A thrown subclass instance, narrowed by `instanceof Error`, isn't the
+    // closed `Error` record: a spread doesn't take its other fields to be
+    // absent.
+    err("
+        class Coded extends Error { constructor(m) { super(m); this.code = \"E42\"; } }
+        function f() {
+          try { throw new Coded(\"x\"); }
+          catch (e) { if (e instanceof Error) { const o = {code: 5, ...e}; return o.code.toFixed(1); } return \"\"; }
+        }
+    ");
+    err("
+        class Coded extends Error { constructor(m) { super(m); this.code = \"E42\"; } }
+        const p = Promise.reject(new Coded(\"m\"))
+            .catch((e) => (e instanceof Error ? {code: 5, ...e}.code.toFixed(1) : \"\"));
+    ");
+    // A base's method or getter isn't overridden: the base's own code (its
+    // constructor) may call it before the class's fields are set.
+    err("
+        /** class Widget { html: String, render: () => String } */
+        class Widget;
+        class Label extends Widget {
+          constructor(text) { super(); this.text = text; }
+          render() { return \"<b>\" + this.text.toUpperCase() + \"</b>\"; }
+        }
+    ");
+    // `AudioWorkletProcessor`'s `port` is a read-only accessor.
+    let e = check_with_audioworklet(
+        "class P extends AudioWorkletProcessor {
+          constructor() { super(); const ch = new MessageChannel(); this.port = ch.port1; }
+          process(inputs, outputs) { return true; }
+        }",
+    )
+    .unwrap_err();
+    assert!(e.contains("port"), "{e}");
+    check_with_audioworklet(
+        "class Gain extends AudioWorkletProcessor {
+          constructor() { super(); this.gain = 1; this.port.postMessage(this.gain); }
+          process(inputs, outputs) { this.port.postMessage(this.gain); return this.gain > 0; }
+        }
+        registerProcessor(\"gain\", Gain);",
+    )
+    .unwrap();
+    // A base field set to a value that fits its type, which it keeps.
+    ok("
+        /** class B { cur: Number | Null } */
+        class B;
+        class C extends B {
+          constructor() { super(); this.cur = null; }
+          set1() { this.cur = 3; return this.cur ?? 0; }
+        }
+        const c = new C(); const n = c.set1() + (c.cur ?? 1);
+    ");
+    err("
+        /** class B { cur: Number | Null } */
+        class B;
+        class C extends B { constructor() { super(); this.cur = \"s\"; } }
+    ");
+}
+
+/// Check `src` with the AudioWorklet global scope loaded.
+fn check_with_audioworklet(src: &str) -> Result<(), String> {
+    let program = parse(src).map_err(|e| format!("parse error: {}", e))?;
+    let (env, mut state) = initial_env_with_stdlib().map_err(|e| format!("stdlib: {}", e))?;
+    let env = inty::stdlib::load_lib(&mut state, env, inty::stdlib::AUDIO_WORKLET)
+        .map_err(|e| e.to_string())?;
+    let result = state.infer_program_with_env(&env, &program);
+    let errors = state.take_errors();
+    if !errors.is_empty() {
+        return Err(errors
+            .iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    result.map_err(|e| e.to_string())?;
+    state.resolve_constraints().map_err(|e| e.to_string())
 }
