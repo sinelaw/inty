@@ -549,3 +549,27 @@ fn for_of_reads_the_array_afresh_at_each_step() {
         3.0,
     );
 }
+
+#[test]
+fn numbers_are_written_as_javascript_writes_them() {
+    use super::step::js_number_to_string as s;
+    for (n, want) in [
+        (1.0, "1"),
+        (-0.0, "0"),
+        (0.1 + 0.2, "0.30000000000000004"),
+        (123.456, "123.456"),
+        (1e21, "1e+21"),
+        (1e20, "100000000000000000000"),
+        (1.5e-7, "1.5e-7"),
+        (0.000001, "0.000001"),
+        (-2.5, "-2.5"),
+        (f64::INFINITY, "Infinity"),
+        (f64::NEG_INFINITY, "-Infinity"),
+        (f64::NAN, "NaN"),
+        (5e-324, "5e-324"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"),
+    ] {
+        assert_eq!(s(n), want, "{n:?}");
+    }
+    assert_string("`${1e21} ${-0} ${1 / 0}`", "1e+21 0 Infinity");
+}

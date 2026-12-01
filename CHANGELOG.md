@@ -64,6 +64,11 @@
 - A function's truthiness is tested through a recursive type too: `function
   g(a, b) { b = g; return b ? 1 : 0; }` passed, though a function is
   always truthy; it is now rejected, as a test of `g` is.
+- `dynamics` writes a number as JavaScript does where it makes a string of
+  it (a template literal, `n.toString()`): `1e21` is `1e+21`, `-0` is `0`,
+  `1 / 0` is `Infinity`, and a tie between two shortest digit strings
+  takes the even one (it wrote Rust's forms: `1000000000000000000000`,
+  `-0`, `inf`). Checked against Node on 20,000 random numbers.
 - `dynamics`, the reference interpreter, iterates an array in `for … of`
   as JavaScript does, reading it at each step: elements the body appends
   are iterated too (it iterated a copy).

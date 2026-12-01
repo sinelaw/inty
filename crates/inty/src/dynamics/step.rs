@@ -1348,9 +1348,62 @@ fn loose_equal(l: &Value, r: &Value) -> bool {
     strict_equal(l, r) || (nothing(l) && nothing(r))
 }
 
+/// A number as JavaScript writes it (`Number::toString`): the shortest
+/// digits that read back as the number, written out in full from 1e-6 up
+/// to 1e21 and in exponent form outside, `-0` as `0`, and `NaN`,
+/// `Infinity`, `-Infinity` by name.
+pub fn js_number_to_string(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".into();
+    }
+    if n == 0.0 {
+        return "0".into();
+    }
+    if n.is_infinite() {
+        return if n > 0.0 { "Infinity" } else { "-Infinity" }.into();
+    }
+    if n < 0.0 {
+        return format!("-{}", js_number_to_string(-n));
+    }
+    // Rust's `{:e}` writes the shortest digits that read back as `n`,
+    // `d.ddde±x`; of two as short and as close, JavaScript takes the even
+    // one, as formatting with that many digits does (it rounds exactly, a
+    // tie to even).
+    let shortest = format!("{n:e}");
+    let k = shortest
+        .split_once('e')
+        .expect("an exponent")
+        .0
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .count();
+    let s = format!("{:.*e}", k - 1, n);
+    let (mantissa, exp) = s.split_once('e').expect("an exponent");
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = digits.len() as i64;
+    let e: i64 = exp.parse().expect("an integer exponent");
+    // The value is 0.digits × 10^p.
+    let p = e + 1;
+    if k <= p && p <= 21 {
+        format!("{digits}{}", "0".repeat((p - k) as usize))
+    } else if 0 < p && p <= 21 {
+        format!("{}.{}", &digits[..p as usize], &digits[p as usize..])
+    } else if -6 < p && p <= 0 {
+        format!("0.{}{digits}", "0".repeat((-p) as usize))
+    } else {
+        let sign = if p - 1 >= 0 { "+" } else { "-" };
+        let x = (p - 1).abs();
+        if k == 1 {
+            format!("{digits}e{sign}{x}")
+        } else {
+            format!("{}.{}e{sign}{x}", &digits[..1], &digits[1..])
+        }
+    }
+}
+
 fn value_to_string(v: &Value) -> String {
     match v {
-        Value::Number(n) => n.to_string(),
+        Value::Number(n) => js_number_to_string(*n),
         Value::String(s) => s.clone(),
         Value::Boolean(b) => b.to_string(),
         Value::Null => "null".to_string(),
