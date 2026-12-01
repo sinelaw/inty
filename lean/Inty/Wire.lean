@@ -1,5 +1,4 @@
-import Inty.Infer
-import Inty.Semantics
+import Inty.Builtins
 
 /-!
 # Wire format for differential testing
@@ -542,14 +541,16 @@ def tyWire : Ty → String
     | _ => "other"
   | _ => "other"
 
-/-- Inference's verdict: `type T`, or `reject`, which includes a constraint
+/-- Inference's verdict, with the builtins in scope (`builtinCtx`, as the
+program runs with them) if it is written `(builtins e)`, and none
+otherwise: `type T`, or `reject`, which includes a constraint
 no type could satisfy (`Plus` on `undefined`, or on a function; a property
 an object doesn't have) and a program failing the scope checks (an
 assignment to a `const`, a `break` outside a loop). A constraint left on a
 type variable is harmless, and inty leaves it in place; `T` keeps the
 variable, as inty's type does. -/
-def inferVerdict (L : List String) (e : Expr) : String :=
-  match inferIn L [] e with
+def inferVerdict (L : List String) (e : Expr) (builtins : Bool) : String :=
+  match inferIn L (if builtins then builtinCtx else []) e with
   | none => "reject"
   | some τ => s!"type {tyWire τ}"
 
@@ -579,8 +580,8 @@ def stuckWire : Stuck → String
   | .readOnly => "readOnly"
 
 /-- The interpreter's verdict: `value V`, `stuck R`, or `timeout`. -/
-def evalVerdict (clock : Nat) (e : Expr) : String :=
-  match eval clock [] [] e with
+def evalVerdict (clock : Nat) (e : Expr) (builtins : Bool) : String :=
+  match (if builtins then eval clock builtinEnv builtinHeap e else eval clock [] [] e) with
   | .ok v => s!"value {valueWire v}"
   | .stuck s => s!"stuck {stuckWire s}"
   | .timeout => "timeout"
@@ -595,9 +596,15 @@ def evalVerdict (clock : Nat) (e : Expr) : String :=
 
 /-- The answer to one line. -/
 def verdict (clock : Nat) (line : String) : String :=
+  -- `(builtins e)`: `e` is checked and run with the builtins in scope; any
+  -- other program with none, so a variable it doesn't bind is unbound.
+  let (builtins, line) :=
+    if line.startsWith "(builtins " ∧ line.endsWith ")" then
+      (true, ((line.drop 10).dropEnd 1).toString)
+    else (false, line)
   match parse line with
   | none => "error unparsable"
-  | some (L, e) => s!"{inferVerdict L e};{evalVerdict clock e}"
+  | some (L, e) => s!"{inferVerdict L e builtins};{evalVerdict clock e builtins}"
 
 #guard verdict 100 "(app (func 1 (var 0)) (num 15 1))" ==
   s!"type number;value num {(1.5 : Float).toBits}"
@@ -613,6 +620,15 @@ def verdict (clock : Nat) (line : String) : String :=
 -- want one argument per parameter (optional parameters come with phase 10).
 #guard verdict 100 "(app (func 0 (str s:a)) (num 1 0))" == "reject;value str s:a"
 #guard verdict 100 "(app (num 1 0" == "error unparsable"
+-- A program written `(builtins e)` runs with the builtins in scope
+-- (`builtinCtx`): `map` is the variable 2 of a program that binds nothing.
+-- Without it, the variable is unbound.
+#guard verdict 100 "(builtins (app (var 2) (arr (num 1 0) (num 2 0)) (func 1 (ret (plus (var 0) (var 0))))))" ==
+  "type array;value arr"
+#guard verdict 100 "(builtins (app (var 2) (arr (num 1 0)) (func 1 (ret (plus (var 0) (str s:a))))))" ==
+  "reject;stuck typeMismatch"
+#guard verdict 100 "(app (var 2) (arr (num 1 0)) (func 1 (ret (var 0))))" ==
+  "reject;stuck undefinedVariable"
 -- A string's and an array's methods, natives by their number of arguments.
 #guard verdict 100 "(mcall (str s:hello) s:slice/1 (num 1 0))" == "type string;value str s:ello"
 #guard verdict 100 "(get (mcall (arr (num 1 0) (num 2 0)) s:slice/1 (num 1 0)) s:length)" ==

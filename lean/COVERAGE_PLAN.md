@@ -130,6 +130,20 @@ cheapest first.
      `const o: {v: Number, w: Number | Null} | Null = {v: 1, w: null}` and
      a recursive list's `next: {v: 2, next: null}` are typed; a literal
      with a field of the wrong type is still rejected.
+   - Done: `map`, the first builtin that calls back. Its native
+     (`Prim.arrMap`) is run by `call` through `mapLoop`, in the
+     interpreter's recursion, a tick per callback, with the clock lemmas
+     extended. It is a builtin, `map : <a, b>(a[], (a) => b) => b[]` in
+     `builtinCtx`, proved sound by `Prim.arrMap_sound` (the callback's own
+     `V_fn` carried through the elements, the result a new array cell), so
+     typing and inference are unchanged and `inferIn_builtins_never_stuck`
+     covers programs using it. model_wire writes `xs.map(f)` as the
+     builtin applied to `xs` and `f`, and such a program `(builtins …)`, the
+     only kind the wire verdict checks and runs with the builtins in
+     scope; it leaves out a callback of other than one parameter and a
+     program with a `map` of its own. inty's `dynamics` gained `map` too,
+     which the corpus test runs. Next, the same way: `filter`, `find`,
+     `some`, `every`, `forEach`.
 4. **Linking the proofs to inty itself** (a separate track): the proofs
    are about the model, which inty's checker and model_wire are only
    tested against. A first link: inty runs the proved-sound Lean

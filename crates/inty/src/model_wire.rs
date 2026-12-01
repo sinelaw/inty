@@ -199,6 +199,10 @@ fn builtin_property(l: &str) -> bool {
         || crate::builtins::boolean_method_type(l).is_some()
 }
 
+/// `map`'s position in the model's builtins' context (`builtinCtx` in
+/// `lean/Inty/Builtins.lean`): `Boolean`, `Math.abs`, then `map`.
+const BUILTIN_MAP: usize = 2;
+
 /// The name an `export default` of what isn't a named function binds.
 const DEFAULT: &str = "*default*";
 
@@ -446,6 +450,7 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
         natives: Vec::new(),
         collected: collected.take(),
         param_sums: Vec::new(),
+        builtins: false,
     };
     let wire = cx.enter_module(0);
     *collected = cx.collected.take();
@@ -488,7 +493,12 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
             "a `let` or a parameter taken apart by a test and assigned".into(),
         )?;
     }
-    Ok(wire)
+    // (A program using a builtin is checked and run with them in scope.)
+    Ok(if cx.builtins {
+        format!("(builtins {wire})")
+    } else {
+        wire
+    })
 }
 
 /// A binder in scope, innermost last.
@@ -649,6 +659,9 @@ struct Cx {
     /// The sums the parameters of the function about to be lowered hold,
     /// from its annotation: what a test of a parameter can take apart.
     param_sums: Vec<Option<Sum>>,
+    /// Whether the program uses a builtin of the model's (`map`): it is
+    /// then written `(builtins …)`, to be checked and run with them.
+    builtins: bool,
 }
 
 /// What the end of a statement list is.
@@ -691,6 +704,13 @@ impl Cx {
         let (_, b) = self.binder(name).ok()?;
         let t = b.ann?;
         Some(fn_params(&t)?.into_iter().map(str::to_string).collect())
+    }
+
+    /// The de Bruijn index of the builtin at position `k` of the model's
+    /// builtins' context: past every binder of the program in scope.
+    fn builtin(&mut self, k: usize) -> usize {
+        self.builtins = true;
+        self.scope.iter().filter(|b| b.kind.bound()).count() + k
     }
 
     /// `why` keeps the program out: when collecting, noted, and the
@@ -1771,6 +1791,31 @@ impl Cx {
                             self.exprs(arguments)?
                         ))
                     }
+                    // `xs.map(f)`: the builtin `map` (`builtinCtx` in
+                    // `lean/Inty/Builtins.lean`), the model's variable past
+                    // the program's binders, applied to the array and the
+                    // callback. Noted as a native, so a program whose own
+                    // objects have a `map` is left out (which `map` a call
+                    // means would depend on the receiver's type).
+                    Expr::Member {
+                        object, property, ..
+                    } if property == "map" && arguments.len() == 1 => {
+                        if let Expr::Function { params, .. } = &arguments[0] {
+                            if params.len() != 1 {
+                                return unsupported(format!(
+                                    "`map` with a callback of {} parameters",
+                                    params.len()
+                                ));
+                            }
+                        }
+                        self.natives.push(property.clone());
+                        let array = self.expr(object)?;
+                        let callback = self.expr(&arguments[0])?;
+                        Ok(format!(
+                            "(app (var {}) {array} {callback})",
+                            self.builtin(BUILTIN_MAP)
+                        ))
+                    }
                     Expr::Member {
                         object, property, ..
                     } => {
@@ -2780,13 +2825,37 @@ mod tests {
             "(let (num 1 0) (get (var 0) s:first))"
         );
         assert_eq!(
-            lower("const xs = [1]; xs.map((x) => x);").unwrap_err(),
-            "the property `map`, which only a builtin has"
+            lower("const xs = [1]; xs.filter((x) => x);").unwrap_err(),
+            "the property `filter`, which only a builtin has"
         );
         // An alias unused, or used where there's no annotation, is nothing.
         assert_eq!(
             lower("/** type P = {a: Number} */ 1;").unwrap(),
             "(num 1 0)"
+        );
+    }
+
+    #[test]
+    fn calls_the_map_builtin() {
+        // `xs.map(f)` is the builtin `map` (the model's variable past the
+        // program's binders, 2 among the builtins) of the array and `f`.
+        assert_eq!(
+            lower("const xs = [1, 2]; xs.map((x) => x + 1);").unwrap(),
+            "(builtins (let (arr (num 1 0) (num 2 0)) (app (var 3) (var 0) (func 1 (ret (plus (var 0) (num 1 0)))))))"
+        );
+        assert_eq!(
+            lower("function f(xs) { return xs.map((x) => x * 2); }").unwrap(),
+            "(builtins (let (func 1 (ret (app (var 5) (var 0) (func 1 (ret (times (var 0) (num 2 0))))))) (undef)))"
+        );
+        // A callback of other than one parameter, or a program with a `map`
+        // of its own, stays out.
+        assert_eq!(
+            lower("const xs = [1]; xs.map((x, i) => x + i);").unwrap_err(),
+            "`map` with a callback of 2 parameters"
+        );
+        assert_eq!(
+            lower("const o = {map: (f) => 1}; const xs = [1]; xs.map((x) => x);").unwrap_err(),
+            "a method `map` of the program's, which strings or arrays have too"
         );
     }
 
@@ -2997,7 +3066,7 @@ mod tests {
             "(mcall (arr (num 1 0) (num 2 0)) s:indexOf/1 (num 2 0))"
         );
         assert!(lower("\"abc\".indexOf(\"b\", 1);").is_err());
-        assert!(lower("\"abc\".map(1);").is_err());
+        assert!(lower("\"abc\".trim(1);").is_err());
         // A program whose objects have such a method too.
         assert!(lower("const o = {slice: function (a) { return a; }}; o.slice(1);").is_err());
     }

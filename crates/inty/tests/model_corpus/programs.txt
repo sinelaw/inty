@@ -34201,3 +34201,27 @@ function size(t) { if (t.kind === "b") return t.n; return t.kids.length; }
 /** function tag(t: T) => String */
 function tag(t) { return t.kind; }
 
+const o = { x: 1, m(n) { return this.x + n; } };
+const r = [1, 2].map(o.m);
+
+const r = [1, 2].map(function (n) { return n + 1; });
+
+const r = [1, 2].map((n) => n * 2);
+
+const o = { x: 1, m(n) { return this.x + n; } };
+const r = [1, 2].map((n) => o.m(n));
+
+function f(raw) { return ((raw.c ?? {}).off ?? []).map((x) => x); }
+
+/** type Opts = {off: String[]?} */
+/** function decode(c: Opts?) => String[] */
+function decode(c) {
+if (!c) return [];
+return (c.off ?? []).map((x) => x);
+}
+/** function f(raw: {c: Opts?}) => String[] */
+function f(raw) { return decode(raw.c); }
+const r = 1;
+
+"abc".map(1);
+

@@ -714,6 +714,7 @@ const BUILTIN_METHODS: &[(&str, &str)] = &[
     ("string", "indexOf"),
     ("array", "slice"),
     ("array", "indexOf"),
+    ("array", "map"),
     ("number", "toFixed"),
     ("number", "toString"),
 ];
@@ -807,6 +808,27 @@ fn apply_builtin(
             let (a, b) = slice_bounds(&args, items.len())?;
             let loc = state.heap.alloc(Cell::Array(items[a..b].to_vec()));
             Ok(Value::Array(loc))
+        }
+        // The callback on each element in order, outside any receiver, with
+        // the index and the array, as JavaScript passes them; a new array of
+        // what it gives. A throw in the callback leaves `map`.
+        (Some(Value::Array(loc)), "map") => {
+            arity(1, 1)?;
+            let items = match state.heap.get(loc) {
+                Some(Cell::Array(v)) => v.clone(),
+                _ => return Err(Stuck::NotImplemented("array loc not Array cell")),
+            };
+            let f = args[0].clone();
+            let mut out = Vec::with_capacity(items.len());
+            for (i, item) in items.into_iter().enumerate() {
+                out.push(apply(
+                    state,
+                    f.clone(),
+                    None,
+                    vec![item, Value::Number(i as f64), Value::Array(loc)],
+                )?);
+            }
+            Ok(Value::Array(state.heap.alloc(Cell::Array(out))))
         }
         (Some(Value::Array(loc)), "indexOf") => {
             arity(1, 1)?;
