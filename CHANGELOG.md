@@ -53,6 +53,8 @@
   when there is one (`./vendor/x.mjs.d.js` for `./vendor/x.mjs`,
   `./x.d.js` for `./x.js`), as a package import does: a vendored module
   inty can't parse no longer needs an import-map name.
+- `inty declarations` takes `--lib <path>` (repeatable, `builtin:NAME`
+  too), loaded before the module as `inty --lib` loads it.
 
 ### Starlark, and Python lowerings
 
