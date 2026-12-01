@@ -562,7 +562,22 @@ impl InferState {
                 // members are: unify them member by member. Members that
                 // could match more than one way (a variable, two of one
                 // kind) leave it to set equality above.
-                let key = Type::union_member_key;
+                // A record's key includes its discriminants (fields of a
+                // literal type), so `{t: "b"}` and `{t: "c"}` are told apart.
+                let key = |t: &Type| {
+                    let discriminants: Vec<(String, String)> = match t {
+                        Type::Row(row) => row
+                            .props
+                            .iter()
+                            .filter_map(|(k, e)| match &e.ty {
+                                Type::Literal(lit) => Some((k.0.clone(), format!("{lit:?}"))),
+                                _ => None,
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    (Type::union_member_key(t), discriminants)
+                };
                 let unique = |m: &[Type]| {
                     let keys: std::collections::BTreeSet<_> = m.iter().map(key).collect();
                     keys.len() == m.len() && !m.iter().any(|t| matches!(t, Type::Var(_)))

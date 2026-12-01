@@ -19,6 +19,10 @@
   instead of taking the literal's arity. A printed annotation writes an
   optional parameter `name?: T` (`T?` read back as `T | Undefined`), so a
   function with a default now gets one.
+- Two copies of a union of records with the same field names, told apart
+  by a discriminant (`{t: "a", g?: Number} | {t: "b"} | {t: "c"}`), unify
+  member by member, matched by the discriminant: "expected '(M) =>
+  Undefined', found '(M) => Undefined'" is gone.
 
 ### Starlark, and Python lowerings
 

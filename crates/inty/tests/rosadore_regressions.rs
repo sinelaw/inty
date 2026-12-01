@@ -144,3 +144,26 @@ fn a_record_fields_optional_parameter_stays_optional() {
     // A callback's optional index is passed: it is a `Number`.
     ok("[1, 2].forEach((x, i) => { const k = i + x; });");
 }
+
+// Two copies of a union of records told apart by a discriminant, one with
+// an optional field, unify member by member.
+#[test]
+fn a_union_of_three_records_with_an_optional_field_unifies_with_itself() {
+    ok("
+        /** type M = {t: \"a\", g?: Number} | {t: \"b\"} | {t: \"c\"} */
+        /** function mk<I>() => (I) => Undefined */
+        function mk() { return (m) => undefined; }
+        /** const b: (M) => Undefined */
+        const b = mk();
+    ");
+    ok("
+        /** type S<N, K> = {tag: N, put: (key?: K) => K} */
+        /** type Box<T> = {v: (T) => Undefined} */
+        /** function mk<I>() => Box<I> */
+        function mk() { return {v: (x) => undefined}; }
+        /** const b: Box<S<\"a\", Number> | S<\"b\", String>> */
+        const b = mk();
+        /** const c: Box<S<\"a\", Number> | S<\"b\", String>> */
+        const c = b;
+    ");
+}
