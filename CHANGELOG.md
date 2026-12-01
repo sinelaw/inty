@@ -23,6 +23,12 @@
   by a discriminant (`{t: "a", g?: Number} | {t: "b"} | {t: "c"}`), unify
   member by member, matched by the discriminant: "expected '(M) =>
   Undefined', found '(M) => Undefined'" is gone.
+- An `async` function's returns are checked against the `T` of its
+  declared `Promise<T>`, as a synchronous function's are against its
+  result: `async function a(x) { if (x < 0) return null; return x; }`
+  declared `=> Promise<Number | Null>` passes ("Branches have different
+  types" before). `new Promise(executor)` where a `Promise<T>` is expected
+  resolves a `T`, so `r(1); r(null)` fits `Promise<Number | Null>`.
 
 ### Starlark, and Python lowerings
 

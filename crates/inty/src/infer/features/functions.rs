@@ -2073,6 +2073,22 @@ impl InferState {
         arguments: &[Expr],
         span: Span,
     ) -> InferResult<Type> {
+        self.infer_new_expecting(env, callee, arguments, None, span)
+    }
+
+    /// `new F(…)` where a `Promise<T>` may be expected (`return new
+    /// Promise(…)` in a function declared to return one): a constructor
+    /// of promises gives a `Promise<T>`, so its executor's `resolve` takes
+    /// a `T`, and `resolve(1); resolve(null)` fit `Promise<Number | Null>`
+    /// rather than the first deciding it.
+    pub(in crate::infer) fn infer_new_expecting(
+        &mut self,
+        env: &TypeEnv,
+        callee: &Expr,
+        arguments: &[Expr],
+        expected: Option<&Type>,
+        span: Span,
+    ) -> InferResult<Type> {
         if let Some(result) = self.infer_typed_array_new(env, callee, arguments, span) {
             return result;
         }
@@ -2099,6 +2115,13 @@ impl InferState {
         let expected_func =
             self.callable_row_open(Some(this_type), params.clone(), result_type.clone());
         self.unify(span, &callee_type, &expected_func)?;
+        if let Some(expected) = expected {
+            if let (Type::Promise(made), Type::Promise(wanted)) =
+                (self.zonk_head(&result_type), self.zonk_head(expected))
+            {
+                self.unify(span, &made, &wanted)?;
+            }
+        }
 
         // `...expr` (Expr::Spread) in argument position unwraps the inner
         // array to its element type and is treated as a single argument —

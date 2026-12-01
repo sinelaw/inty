@@ -64,6 +64,8 @@ Beside the rules: `Expr.assignsMutable` is `check_assignment_target`;
 | inty | Why |
 |---|---|
 | `infer_array_from` | `Array.from` with a map function (the standard library and iteration: remaining) |
+| `check_promise_expr` | an `async` body's returns checked against the `T` of an expected `Promise<T>`, and `new Promise(…)` made a `Promise<T>` (promises and `async`: not in the model) |
+| `infer_new_expecting` | `new Promise(…)` where a `Promise<T>` is expected (the same) |
 | `infer_typed_array_new` | `new` of a typed array, whose parameters its first argument's type picks (typed arrays and the standard library: not in the model) |
 | `check_identity_call` | a call of a function giving back its argument, `<a>(a) => a`, checked against what is expected through its argument (calls are synthesised in the model) |
 | `infer_generator_marker` | a generator (`function*`, `yield`, `yield*`), lowered to calls the model doesn't have (generators: not in the model) |

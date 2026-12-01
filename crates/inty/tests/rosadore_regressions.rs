@@ -167,3 +167,34 @@ fn a_union_of_three_records_with_an_optional_field_unifies_with_itself() {
         const c = b;
     ");
 }
+
+// An async function's returns are checked against the `T` of its declared
+// `Promise<T>`, as a synchronous function's are against its result.
+#[test]
+fn async_returns_fit_the_annotated_union() {
+    ok("
+        /** function a(x: Number) => Promise<Number | Null> */
+        async function a(x) { if (x < 0) return null; return x; }
+    ");
+    ok("
+        /** const o: {m: (x: Number) => Promise<Number | Null>} */
+        const o = {m: async (x) => { if (x < 0) return null; return x; }};
+    ");
+    err("
+        /** function a(x: Number) => Promise<Number | Null> */
+        async function a(x) { if (x < 0) return \"no\"; return x; }
+    ");
+}
+
+// `new Promise` where a `Promise<T>` is expected resolves a `T`.
+#[test]
+fn new_promise_takes_the_expected_type() {
+    ok("
+        /** function a() => Promise<Number | Null> */
+        function a() { return new Promise((r) => { r(1); r(null); }); }
+    ");
+    err("
+        /** function a() => Promise<Number | Null> */
+        function a() { return new Promise((r) => { r(\"s\"); }); }
+    ");
+}

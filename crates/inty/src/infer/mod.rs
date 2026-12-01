@@ -1574,6 +1574,94 @@ impl InferState {
     /// Falls back to synthesis + subsume whenever the expected type
     /// is a fresh variable, a primitive, or anything else where
     /// pushing-down has no purchase.
+    /// Where a `Promise<T>` is expected: an `async` body as the parser
+    /// lowers it, `Promise.resolve((() => { … })())`, checks its
+    /// `return`s against `T` (each subsumed, as a synchronous body's are
+    /// against its declared result), and `new Promise(executor)` makes a
+    /// `Promise<T>`. `None` for anything else.
+    fn check_promise_expr(
+        &mut self,
+        env: &TypeEnv,
+        expr: &Expr,
+        expected: &Type,
+    ) -> Option<InferResult<Type>> {
+        let Type::Promise(value) = self.zonk_head(expected) else {
+            return None;
+        };
+        match expr {
+            Expr::New {
+                callee,
+                arguments,
+                span,
+            } if matches!(callee.as_ref(), Expr::Ident { name, .. } if name == "Promise") => {
+                let r = self.infer_new_expecting(env, callee, arguments, Some(expected), *span);
+                Some(r.and_then(|t| {
+                    self.subsume(*span, &t, expected)?;
+                    Ok(t)
+                }))
+            }
+            Expr::Call {
+                callee,
+                arguments,
+                keywords,
+                span,
+            } if keywords.is_empty() => {
+                let Expr::Member {
+                    object, property, ..
+                } = callee.as_ref()
+                else {
+                    return None;
+                };
+                if property != "resolve"
+                    || !matches!(object.as_ref(), Expr::Ident { name, .. } if name == "Promise")
+                {
+                    return None;
+                }
+                let [Expr::Call {
+                    callee: iife,
+                    arguments: no_args,
+                    keywords: no_keywords,
+                    ..
+                }] = arguments.as_slice()
+                else {
+                    return None;
+                };
+                let Expr::Function {
+                    name: None,
+                    params,
+                    body,
+                    type_annotation: None,
+                    arrow: true,
+                    span: fn_span,
+                } = iife.as_ref()
+                else {
+                    return None;
+                };
+                if !params.is_empty() || !no_args.is_empty() || !no_keywords.is_empty() {
+                    return None;
+                }
+                let _ = span;
+                Some((|| {
+                    // The `Promise.resolve` the program sees (an error if
+                    // it has none).
+                    self.infer_expr(env, callee)?;
+                    self.check_function_literal(
+                        env,
+                        None,
+                        params,
+                        body,
+                        vec![],
+                        (*value).clone(),
+                        true,
+                        *fn_span,
+                    )?;
+                    Ok(Type::Promise(value.clone()))
+                })())
+            }
+            _ => None,
+        }
+    }
+
     pub fn check_expr(&mut self, env: &TypeEnv, expr: &Expr, expected: &Type) -> InferResult<Type> {
         let ty = self.check_expr_inner(env, expr, expected)?;
         // Recorded as `infer_expr` records what it synthesises (and that,
@@ -1625,6 +1713,9 @@ impl InferState {
                     }
                 }
             }
+        }
+        if let Some(r) = self.check_promise_expr(env, expr, expected) {
+            return r;
         }
         // Only these push what is expected into them; anything else is
         // synthesised and subsumed, which resolves `expected` as far as
