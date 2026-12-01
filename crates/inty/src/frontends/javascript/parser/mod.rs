@@ -2239,7 +2239,8 @@ impl Parser {
                     let temp = self.fresh_temp_name();
                     // `{a = 1} = {}`: a default for the whole argument,
                     // typed as a plain parameter's default is (below).
-                    if self.consume_if(&Token::Eq) {
+                    let defaulted = self.consume_if(&Token::Eq);
+                    if defaulted {
                         let default_expr = self.parse_assignment_expression()?;
                         prefix.push(Self::param_default(&temp, pattern_span, default_expr));
                     }
@@ -2261,7 +2262,11 @@ impl Parser {
                     // The synthesised temp has no source name, so we
                     // anchor its span at the pattern's start. Editors
                     // hovering on the pattern still see something.
-                    params.push(Param::new(temp, pattern_span));
+                    params.push(if defaulted {
+                        Param::optional(temp, pattern_span)
+                    } else {
+                        Param::new(temp, pattern_span)
+                    });
                 } else if self.check(&Token::DotDotDot) {
                     // `...args` rest parameter. inty has no variadic
                     // call shape: a call passes as many arguments as the
@@ -2287,24 +2292,30 @@ impl Parser {
                     let name_span = self.current_span();
                     let name = self.expect_ident()?;
                     let actual_span = Span::new(name_span.start, name_span.start + name.len());
-                    // `param = expr` — default value. inty has no
-                    // notion of optional arguments (call sites must
-                    // match arity exactly), so the default is purely a
-                    // type-level hint: it constrains the parameter's
-                    // type to match the default's type, and type-checks
-                    // the default expression. Lower to a dead `if
+                    // `param = expr` — default value. The parameter is
+                    // optional (`Param::optional`): a call may leave it
+                    // out. The default constrains the parameter's type
+                    // to match the default's type, and type-checks the
+                    // default expression: it lowers to a dead `if
                     // (false) { param = default; }` block at the start
                     // of the body. The branch never executes at runtime
                     // (so the default doesn't clobber the caller's
                     // value when the dynamics interpreter runs the
                     // function), but inference still walks into it,
                     // which unifies the param's type variable with the
-                    // default's type via the assignment.
-                    if self.consume_if(&Token::Eq) {
+                    // default's type via the assignment. Inside the
+                    // body the parameter is the default's type, never
+                    // `undefined`.
+                    let defaulted = self.consume_if(&Token::Eq);
+                    if defaulted {
                         let default_expr = self.parse_assignment_expression()?;
                         prefix.push(Self::param_default(&name, actual_span, default_expr));
                     }
-                    params.push(Param::new(name, actual_span));
+                    params.push(if defaulted {
+                        Param::optional(name, actual_span)
+                    } else {
+                        Param::new(name, actual_span)
+                    });
                 }
 
                 if !self.consume_if(&Token::Comma) {

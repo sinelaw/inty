@@ -452,6 +452,7 @@ impl InferState {
         // parameter's default, takes it.)
         let member = std::mem::take(&mut self.member_function);
         let method = std::mem::take(&mut self.annotated_method);
+        let record_field = std::mem::take(&mut self.record_field_function);
         // A body says whether a function is a method: one that mentions
         // `this` reads it. Recorded, so that a call that met this
         // function's `this` before it was known calls it on its receiver
@@ -486,6 +487,46 @@ impl InferState {
 
         let ret_type = self.fresh_type_var();
 
+        let parsed_annotation = type_annotation.as_ref().and_then(|annotation| {
+            let annotation_span = Span::new(annotation.span.start, annotation.span.end);
+            let parsed = parse_type_annotation_with_pvars(
+                &annotation.content,
+                annotation_span,
+                annotation.content_start,
+                self.next_var_id(),
+                self.next_pvar_id(),
+                &self.type_aliases,
+            );
+            self.annotation_or_report(parsed)
+                .map(|parsed| (annotation_span, parsed))
+        });
+        // A parameter the annotation declares optional (`b?: T`) is
+        // optional to callers, and inside the body it is `T | Undefined`
+        // unless it has a default (`b = e`).
+        // So is one the expected type declares optional (a literal checked
+        // against a record's `f: (n: Number, m?: Number) => R`).
+        let expected_optional: Vec<bool> = match &expected {
+            Some((ps, _)) if record_field => ps
+                .iter()
+                .map(|p| matches!(p.presence, crate::types::Presence::Var(_)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let annotated_optional: Vec<bool> = match &parsed_annotation {
+            Some((_, (annotated, _, _))) => match extract_callable(annotated) {
+                Some((_, ps, _)) => ps
+                    .iter()
+                    .map(|p| matches!(p.presence, crate::types::Presence::Var(_)))
+                    .collect(),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        let optional_at = |i: usize| {
+            annotated_optional.get(i).copied().unwrap_or(false)
+                || expected_optional.get(i).copied().unwrap_or(false)
+        };
+
         // Build the function type up front so the body can refer to it
         // (recursion via `name`) and so any annotation can be unified
         // against it before the body is checked. Parameters with a
@@ -494,8 +535,9 @@ impl InferState {
         let mut func_params: Vec<crate::types::FuncParam> = params
             .iter()
             .zip(param_types.iter())
-            .map(|(param, ty)| {
-                let fp = if param.optional {
+            .enumerate()
+            .map(|(idx, (param, ty))| {
+                let fp = if param.optional || optional_at(idx) {
                     crate::types::FuncParam::optional(self.fresh_pvar(), ty.clone())
                 } else {
                     crate::types::FuncParam::required(ty.clone())
@@ -511,7 +553,17 @@ impl InferState {
         if let Some((expected_params, ret)) = expected {
             for (i, ep) in expected_params.iter().enumerate() {
                 match param_types.get(i) {
-                    Some(ty) if !params[i].optional => self.unify(params[i].span, ty, &ep.ty)?,
+                    Some(ty) if !params[i].optional => {
+                        self.unify(params[i].span, ty, &ep.ty)?;
+                        // An optional one's presence is the expected one's.
+                        if optional_at(i) {
+                            self.unify_presence(
+                                params[i].span,
+                                &func_params[i].presence,
+                                &ep.presence,
+                            )?;
+                        }
+                    }
                     Some(_) => {}
                     // A required argument the literal ignores. (An
                     // optional one is simply absent from its type.)
@@ -568,19 +620,6 @@ impl InferState {
             self.unify(span, &ret_type, ret)?;
         }
 
-        let parsed_annotation = type_annotation.as_ref().and_then(|annotation| {
-            let annotation_span = Span::new(annotation.span.start, annotation.span.end);
-            let parsed = parse_type_annotation_with_pvars(
-                &annotation.content,
-                annotation_span,
-                annotation.content_start,
-                self.next_var_id(),
-                self.next_pvar_id(),
-                &self.type_aliases,
-            );
-            self.annotation_or_report(parsed)
-                .map(|parsed| (annotation_span, parsed))
-        });
         if let Some((annotation_span, (annotated_type, var_map, next_pvar))) = parsed_annotation {
             if let Some(&max) = var_map.values().max() {
                 self.bump_var_id_to(max + 1);
@@ -634,7 +673,13 @@ impl InferState {
             )?;
         }
 
-        for (param, ty) in params.iter().zip(param_types.iter()) {
+        for (idx, (param, ty)) in params.iter().zip(param_types.iter()).enumerate() {
+            let ty = if optional_at(idx) && !param.optional {
+                Type::union(vec![ty.clone(), Type::Undefined])
+            } else {
+                ty.clone()
+            };
+            let ty = &ty;
             body_env = self.bind(
                 &body_env,
                 param.span,

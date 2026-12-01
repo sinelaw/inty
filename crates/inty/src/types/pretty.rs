@@ -66,6 +66,10 @@ pub struct PrettyContext {
     /// Annotations: a function's parameters with their names, when they
     /// are known (`(label: String, hint?: String) => R`).
     param_names: bool,
+    /// Annotations the checker reads back: an optional parameter without
+    /// a name is written `_?: T`, since a bare `T?` reads back as the
+    /// required `T | Undefined`. Diagnostics keep the shorter `T?`.
+    reads_back: bool,
 }
 
 impl PrettyContext {
@@ -86,6 +90,7 @@ impl PrettyContext {
             aliases: Vec::new(),
             hide_row_args: false,
             param_names: false,
+            reads_back: false,
         }
     }
 
@@ -96,6 +101,12 @@ impl PrettyContext {
     }
 
     /// Print a function's parameters with their names, where known.
+    /// Print for an annotation the checker reads back (see the field).
+    pub fn reading_back(mut self) -> Self {
+        self.reads_back = true;
+        self
+    }
+
     pub fn showing_param_names(mut self) -> Self {
         self.param_names = true;
         self
@@ -578,18 +589,16 @@ impl PrettyContext {
                 self.write_type(w, &param.ty, false)?;
                 continue;
             }
+            // An optional parameter is written `T?` in a diagnostic, and
+            // `_?: T` in an annotation read back (see `reads_back`). An
+            // absent one (`Presence::Abs`) is written the same way;
+            // surface syntax has no "absent slot in the middle".
+            let optional = !matches!(param.presence, Presence::Pre);
+            if optional && self.reads_back {
+                write!(w, "{}?: ", param.name.as_deref().unwrap_or("_"))?;
+            }
             self.write_type(w, &param.ty, false)?;
-            // Surface optionality on the type — `?` follows
-            // the type in inty's source syntax so an
-            // optional `Number` prints as `Number?`. Skip
-            // the suffix for `Presence::Pre` (the common
-            // case) and for `Presence::Abs` (which makes
-            // the param effectively absent — the printer
-            // could omit it entirely but the position is
-            // still part of the signature and surface
-            // syntax doesn't have a representation for
-            // "absent slot in the middle").
-            if !matches!(param.presence, Presence::Pre) {
+            if optional && !self.reads_back {
                 write!(w, "?")?;
             }
         }

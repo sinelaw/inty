@@ -134,7 +134,7 @@ impl TidyEnv {
                 let params = params
                     .iter()
                     .map(|p| super::ty::FuncParam {
-                        presence: p.presence.clone(),
+                        presence: self.rename_presence(&p.presence),
                         ty: self.tidy_type(&p.ty),
                         name: p.name.clone(),
                     })

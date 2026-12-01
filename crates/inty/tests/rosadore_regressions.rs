@@ -95,3 +95,52 @@ fn a_presence_conflict_names_the_field() {
     assert!(e.contains("'tag'"), "{e}");
     assert!(!e.contains("a function that"), "{e}");
 }
+
+// A parameter with a default (`b = 2`) may be left out by a caller; in
+// the body it is the default's type.
+#[test]
+fn a_default_parameter_is_optional() {
+    ok("function g(a, b = 2) { return a + b; } g(1); g(1, 5);");
+    ok("const k = (x, y = \"s\") => y + x; k(\"a\"); k(\"a\", \"b\");");
+    ok("function h({a} = {a: 1}) { return a; } h(); h({a: 2});");
+    err("function g(a, b = 2) { return a + b; } g(1, \"x\");");
+}
+
+// An annotated optional parameter (`b?: T`) may be left out by a caller,
+// and reads as `T | Undefined` in the body (unless it has a default).
+#[test]
+fn an_annotated_optional_parameter() {
+    ok("
+        /** function f(a: Number, b?: Number) => Number */
+        function f(a, b) { return b === undefined ? a : a + b; }
+        f(1); f(1, 2);
+    ");
+    ok("
+        /** function f(a: Number, b?: Number) => Number */
+        function f(a, b = 3) { return a + b; }
+        f(1); f(1, 2);
+    ");
+    let e = err("
+        /** function f(a: Number, b?: Number) => Number */
+        function f(a, b) { return a + b; }
+    ");
+    assert!(e.contains("Undefined"), "{e}");
+}
+
+// A record's function field with an optional parameter, filled by a
+// literal taking both, may still be called without it.
+#[test]
+fn a_record_fields_optional_parameter_stays_optional() {
+    ok("
+        /** const r: {f: (n: Number, m?: Number) => Number} */
+        const r = {f: (n, m) => m === undefined ? n : n + m};
+        r.f(1);
+        r.f(1, 2);
+    ");
+    err("
+        /** const r: {f: (n: Number, m?: Number) => Number} */
+        const r = {f: (n, m) => n + m};
+    ");
+    // A callback's optional index is passed: it is a `Number`.
+    ok("[1, 2].forEach((x, i) => { const k = i + x; });");
+}

@@ -488,6 +488,13 @@ pub struct InferState {
     /// not a type variable, as the object's type holds the member
     /// monomorphically (each use would otherwise fix it).
     pub(crate) member_function: bool,
+    /// The function literal checked next is a field of an object literal
+    /// checked against a record type: a parameter that field's type
+    /// declares optional (`f: (n: Number, m?: Number) => R`) is optional
+    /// to its callers, and `T | Undefined` in the body. (A callback's
+    /// optional parameter, the index of `xs.map`'s, says only that the
+    /// callback may take fewer, so this is set for record fields only.)
+    pub(crate) record_field_function: bool,
     /// Set just before a method with an annotation is inferred, and taken
     /// by it: the annotation's type is called with the method's own
     /// `this` unless it says (`this: T`), as a TypeScript method
@@ -957,6 +964,7 @@ impl InferState {
             class_brand_ids: HashMap::default(),
             exhaustive_switches: crate::fxhash::HashSet::default(),
             member_function: false,
+            record_field_function: false,
             annotated_method: false,
             class_decls: crate::fxhash::HashSet::default(),
             reserved_class_ids: HashMap::default(),

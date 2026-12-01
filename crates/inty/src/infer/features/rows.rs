@@ -219,7 +219,12 @@ impl InferState {
                         .map(|e| e.ty.clone());
                     self.member_function = matches!(value, Expr::Function { .. });
                     let value_type = match &slot {
-                        Some(slot) => self.check_expr(env, value, slot),
+                        Some(slot) => {
+                            self.record_field_function = matches!(value, Expr::Function { .. });
+                            let t = self.check_expr(env, value, slot);
+                            self.record_field_function = false;
+                            t
+                        }
                         None => self.infer_expr(env, value),
                     };
                     self.member_function = false;
@@ -1196,7 +1201,10 @@ impl InferState {
                         // type; the value only has to fit it (a literal
                         // into a `Number` field is a value flowing, not a
                         // shared slot being reinterpreted).
-                        self.check_expr(env, value, &expected_prop_ty)?;
+                        self.record_field_function = matches!(value, Expr::Function { .. });
+                        let checked = self.check_expr(env, value, &expected_prop_ty);
+                        self.record_field_function = false;
+                        checked?;
                         let slot = self.zonk_head(&expected_prop_ty);
                         props.insert(prop_name, slot);
                     }

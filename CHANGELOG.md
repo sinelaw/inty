@@ -11,6 +11,14 @@
   (it passed). Storing `cfg.n = 1` to an optional field takes a `T` and
   keeps the field optional. A presence conflict names the field ("a
   record with the field 'tag'") instead of reading as an arity error.
+- Optional and default parameters are optional to callers: `function
+  g(a, b = 2) {…} g(1)` and `/** function f(a: Number, b?: Number) */ …
+  f(1)` no longer give "takes 2 arguments, but 1 is passed". In the body
+  an annotated `b?: T` without a default is `T | Undefined` (it was `T`).
+  A literal filling a record's `f: (n, m?) => R` keeps `m` optional
+  instead of taking the literal's arity. A printed annotation writes an
+  optional parameter `name?: T` (`T?` read back as `T | Undefined`), so a
+  function with a default now gets one.
 
 ### Starlark, and Python lowerings
 

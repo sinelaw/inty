@@ -716,6 +716,8 @@ end();                 // detached
 s.stop();              // on the object
 ```
 
+A parameter written `name?: T` may be left out by a caller: `/** function f(a: Number, b?: Number) => Number */` is called as `f(1)` and `f(1, 2)`. In the body it is `T | Undefined`, unless it has a default (`function f(a, b = 3)`), and a parameter with a default is optional whether or not it is annotated (`function g(a, b = 2) {…} g(1)`). A function literal filling a record's field `f: (n: Number, m?: Number) => R` keeps `m` optional the same way. (A callback's optional parameter, such as the index `xs.map` passes, is always passed: it says only that the callback may take fewer.) In a printed annotation an optional parameter is `name?: T`, or `_?: T` without a name: a bare `T?` is the required `T | Undefined`.
+
 A function that reads `this` doesn't have such a type: `/** const f: (Number) => Number */ const f = function (n) { return this.x + n; };` is rejected, since `f(1)` throws.
 
 - A method says its `this` as a first parameter, as TypeScript's `this: T`: `(this: T, n: Number) => Number` is called on a `T`, which it may read as `this`. An object type whose methods read the object names itself: with `/** type O = {x: Number, m: (this: O, n: Number) => Number} */` and `/** const o: O */`, `m` may read `this.x`, and `o.m(1)` is accepted, but `const g = o.m; g(1)` isn't: `g` is a method, and calling it detached passes `this` = undefined. TypeScript's method signature, `m(n: Number): Number`, which leaves `this` unsaid, is an error that says how to write it.
@@ -809,7 +811,7 @@ Quick reference for the JavaScript surface inty accepts:
 |----------------|-----------------------------------------------------------------------------------------------------------|
 | Literals       | template literals, regex literals, object property shorthand (`{a, b}`)                                   |
 | Variables      | `var` (function-scoped), `const`, `let` (block-scoped; a `for (const x of …)` binding is the loop body's)  |
-| Functions      | declarations, expressions, arrow functions, method shorthand, default params (`x = 1`), destructuring defaults (`{a = null}`), spread in calls (`f(...arr)`, one argument: the array's element); a function is always truthy, so testing one (`if (isReady)`, `!isReady`, `isReady && …`, `isReady ? … : …`) is an error (`Testable`) |
+| Functions      | declarations, expressions, arrow functions, method shorthand, default params (`x = 1`, which a caller may leave out), destructuring defaults (`{a = null}`), spread in calls (`f(...arr)`, one argument: the array's element); a function is always truthy, so testing one (`if (isReady)`, `!isReady`, `isReady && …`, `isReady ? … : …`) is an error (`Testable`) |
 | Destructuring  | object and array, with defaults; rest patterns (`{a, ...rest}`, `[head, ...tail]`)                        |
 | Iteration      | `for`, `while`, `do-while`, `for-in`, `for-of` — see [Iteration](#iteration)                              |
 | Classes        | declarations + `export default class`, instance methods, fields, getters (no setters), private fields (`#x`) (see [Class Bodies](#class-bodies-fields-private-fields-accessors)), external classes declared without a body (`/** class X extends B { … } */ class X;`); no `extends` in a class with a body, no `static` members |
