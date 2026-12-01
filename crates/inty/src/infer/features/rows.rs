@@ -186,12 +186,27 @@ impl InferState {
         // defining a method runs no code, so checking them later changes
         // nothing else. With a spread, which may replace members written
         // before it, the members are checked where they are written.
-        let has_spread = properties
+        // A derived class's instance starts with its base's (see
+        // `crate::types::EXTEND_BASE`): not a spread, which would leave its
+        // prototype's members out.
+        let base = match properties.first() {
+            Some(PropDef::Spread {
+                argument: Expr::Call {
+                    callee, arguments, ..
+                },
+                ..
+            }) if matches!(callee.as_ref(), Expr::Ident { name, .. } if name == crate::types::EXTEND_BASE) => {
+                Some(self.extended_base(env, arguments)?)
+            }
+            _ => None,
+        };
+        let skip = usize::from(base.is_some());
+        let has_spread = properties[skip..]
             .iter()
             .any(|p| matches!(p, PropDef::Spread { .. }));
         let mut deferred: Vec<usize> = Vec::new();
 
-        let mut props: BTreeMap<PropName, FieldEntry> = BTreeMap::new();
+        let mut props: BTreeMap<PropName, FieldEntry> = base.clone().unwrap_or_default();
         let mut row_tail: RowTail = RowTail::Closed;
         // True if any spread was processed — even a closed-row spread
         // counts; the result is closed but `row_tail` may have been
@@ -203,7 +218,7 @@ impl InferState {
         // since the operand may have them too.
         let mut waiting_spread: Option<TVarName> = None;
 
-        for (i, prop) in properties.iter().enumerate() {
+        for (i, prop) in properties.iter().enumerate().skip(skip) {
             match prop {
                 PropDef::Property {
                     key,
@@ -516,6 +531,18 @@ impl InferState {
         if let Some(base) = waiting_spread.take() {
             (props, row_tail) = self.merge_written_fields(span, base, props)?;
         }
+        // A member the class redeclares has the base's type: the base's
+        // own code (a library's) may still read it.
+        if let Some(base) = &base {
+            for (name, entry) in base {
+                if let Some(own) = props.get(name) {
+                    if own.ty != entry.ty {
+                        let own = own.ty.clone();
+                        self.unify(span, &entry.ty, &own)?;
+                    }
+                }
+            }
+        }
         let final_row = match row_tail {
             RowTail::Open(var) => RowType::open_entries(props, var),
             // Closed and Recursive both produce a closed row at the
@@ -544,6 +571,50 @@ impl InferState {
     }
 
     /// The name of a method or getter member.
+    /// The members of a derived class's base instance (see
+    /// `crate::types::EXTEND_BASE`), from `EXTEND_BASE(B, instance)`: every
+    /// field of `instance`'s type, its prototype's included. `B` must be
+    /// declared without a body (an external class, a library's
+    /// constructor): a checked class's methods would run with this class's
+    /// instance, which has more fields, as `this`.
+    fn extended_base(
+        &mut self,
+        env: &TypeEnv,
+        arguments: &[Expr],
+    ) -> InferResult<BTreeMap<PropName, FieldEntry>> {
+        let [Expr::Ident {
+            name: base,
+            span: base_span,
+        }, instance] = arguments
+        else {
+            unreachable!("the parser writes EXTEND_BASE(B, instance)");
+        };
+        let key = self.key_of(*base_span, base);
+        let declared = env.lookup_key(&key).is_some_and(|b| b.ambient);
+        if !declared {
+            return Err(crate::error::TypeError::InvalidSyntax {
+                message: format!(
+                    "`{base}` isn't a class or constructor declared without a body, so a class \
+                     can't extend it: a class's methods are checked with its own instance as \
+                     `this`, and would run on this one's (declare the base, \
+                     `/** class {base} {{ … }} */ class {base};`, or use a factory function)"
+                ),
+                span: *base_span,
+            }
+            .into());
+        }
+        let ty = self.infer_expr(env, instance)?;
+        let ty = match self.zonk(&ty) {
+            Type::Named(id, args) => self
+                .unroll_named(id, &args)
+                .unwrap_or(Type::Named(id, args)),
+            t => t,
+        };
+        let row = self.coerce_to_row(&ty, *base_span)?;
+        let props = std::sync::Arc::unwrap_or_clone(row.props.into_map());
+        Ok(props)
+    }
+
     fn member_name(&self, prop: &PropDef) -> Option<PropName> {
         match prop {
             PropDef::Method { key, .. } | PropDef::Getter { key, .. } => {

@@ -91,6 +91,9 @@ pub struct Parser {
     /// `this.#x` from inside a callback that's still inside the class
     /// body is legal.
     class_depth: usize,
+    /// Parsing the constructor of a class that extends a base: `super(…)`
+    /// is read there (see `crate::types::EXTEND_BASE`).
+    in_derived_ctor: bool,
     /// Names of `class` declarations lowered to factory functions, in
     /// declaration order. Surfaced on `Program::class_brands` so inference
     /// brands each class's instance row nominally — two structurally
@@ -138,6 +141,7 @@ impl Parser {
             in_generator: false,
             this_annotations_used: crate::fxhash::HashSet::default(),
             class_depth: 0,
+            in_derived_ctor: false,
             class_brands: Vec::new(),
             dynamic_imports: Vec::new(),
             class_decls: Vec::new(),
@@ -1229,23 +1233,28 @@ impl Parser {
         // Record the class for nominal branding (see `class_brands`).
         self.class_brands.push(name.clone());
 
-        // Reject `extends Parent`: a class's methods are checked with its
-        // instance as `this`, so a base's methods aren't safe on a
-        // subclass's instances. Only an external class's declaration
-        // (`/** class Name extends Base { … } */ class Name;`) extends.
-        if self.check(&Token::Extends) {
-            let span = self.current_span();
-            return Err(ParseError::UnexpectedToken {
-                found: "extends".to_string(),
-                expected: "{ (class inheritance is not supported — only an external class \
-                    declared without a body, `/** class Name extends Base { … } */ class \
-                    Name;`, extends another; see examples/spa/gaps.md § 'By design' for \
-                    the factory-function workaround)"
-                    .to_string(),
-                span,
-            }
-            .into());
-        }
+        // `extends Base`: only a base declared without a body (an external
+        // class or constructor, a library's) is taken, which inference
+        // checks (see `crate::types::EXTEND_BASE`): a checked base's
+        // methods would run on this class's instances, which have more
+        // fields than the base's own.
+        let base: Option<(String, Span)> = if self.consume_if(&Token::Extends) {
+            let at = self.current_span();
+            let Token::Ident(base) = self.current().clone() else {
+                return Err(ParseError::UnexpectedToken {
+                    found: format!("{:?}", self.current()),
+                    expected: "the name of the base class (an external class or a library's \
+                               constructor) after `extends`"
+                        .to_string(),
+                    span: at,
+                }
+                .into());
+            };
+            self.advance();
+            Some((base, at))
+        } else {
+            None
+        };
 
         self.expect(&Token::LBrace)?;
 
@@ -1255,6 +1264,13 @@ impl Parser {
         self.class_depth += 1;
 
         let mut ctor_params: Vec<Param> = Vec::new();
+        // Whether the class writes a constructor (a derived class's must
+        // call `super(…)`; the implicit one does).
+        let mut has_ctor = false;
+        // How many fields were set before the constructor's own lines (the
+        // class-body fields written above it): a derived constructor's
+        // `this.x = …` before its `super(…)` is an error.
+        let mut ctor_fields_start = 0;
         // Each field's settings, in the order JavaScript runs them: the
         // class-body fields' initialisers, then the constructor's
         // `this.NAME = …` lines. (name, value, span, and a constructor
@@ -1684,8 +1700,13 @@ impl Parser {
                 self.next_fn_is_async = true;
             }
             self.next_fn_is_generator = is_generator;
-            let body_stmt =
-                Self::prepend_param_destructuring(self.parse_function_body_block()?, prefix);
+            let derived = std::mem::replace(
+                &mut self.in_derived_ctor,
+                key_name == "constructor" && base.is_some(),
+            );
+            let body = self.parse_function_body_block();
+            self.in_derived_ctor = derived;
+            let body_stmt = Self::prepend_param_destructuring(body?, prefix);
             let member_span = Span::new(member_start, self.prev_span().end);
             let body_stmt = if is_async {
                 *Self::wrap_body_in_promise_resolve(Box::new(body_stmt), member_span)
@@ -1696,6 +1717,8 @@ impl Parser {
             };
 
             if key_name == "constructor" {
+                has_ctor = true;
+                ctor_fields_start = field_sets.len();
                 ctor_params = params;
                 // Extract field initialisations from the constructor body.
                 let stmts = match &body_stmt {
@@ -1837,6 +1860,94 @@ impl Parser {
             field_annotations.insert(field.clone(), ann.clone());
         }
 
+        // A derived class: its constructor's leading `super(args)` makes
+        // the base's instance first (the statements before it, which
+        // can't use `this`, run before it), then the fields are set (see
+        // `crate::types::EXTEND_BASE`).
+        let mut body_stmts: Vec<Stmt> = Vec::new();
+        let mut ctor_stmts = ctor_stmts;
+        if let Some((base, base_span)) = &base {
+            let is_super = |st: &Stmt| -> Option<Vec<Expr>> {
+                match st {
+                    Stmt::Expr {
+                        expression:
+                            Expr::Call {
+                                callee, arguments, ..
+                            },
+                        ..
+                    } if matches!(callee.as_ref(), Expr::Ident { name, .. } if name == crate::types::SUPER_CALL) => {
+                        Some(arguments.clone())
+                    }
+                    _ => None,
+                }
+            };
+            let at = ctor_stmts.iter().position(|(_, st)| is_super(st).is_some());
+            let (args, super_span) = match at {
+                Some(i) if ctor_stmts[i].0 > ctor_fields_start => {
+                    return Err(ParseError::Unsupported {
+                        feature: "`this` before `super(…)` in a derived class's constructor (a \
+                                  ReferenceError in JavaScript)"
+                            .to_string(),
+                        span: ctor_stmts[i].1.span(),
+                    }
+                    .into());
+                }
+                Some(i) => {
+                    let rest = ctor_stmts.split_off(i);
+                    let (_, super_stmt) = &rest[0];
+                    let args = is_super(super_stmt).expect("found above");
+                    let super_span = super_stmt.span();
+                    for (_, st) in std::mem::take(&mut ctor_stmts) {
+                        if crate::ast::free_idents::mentions_this_in_stmt(&st) {
+                            return Err(ParseError::Unsupported {
+                                feature: "`this` before `super(…)` in a derived class's \
+                                          constructor (a ReferenceError in JavaScript)"
+                                    .to_string(),
+                                span: st.span(),
+                            }
+                            .into());
+                        }
+                        body_stmts.push(st);
+                    }
+                    ctor_stmts = rest.into_iter().skip(1).collect();
+                    (args, super_span)
+                }
+                // No constructor: the implicit one calls `super()`. (One
+                // that never calls it is an error, as in JavaScript.)
+                None if !has_ctor => (vec![], *base_span),
+                None => {
+                    return Err(ParseError::Unsupported {
+                        feature: format!(
+                            "a constructor of class `{}`, which extends `{}`, without a \
+                             leading `super(…)` statement",
+                            name, base
+                        ),
+                        span,
+                    }
+                    .into());
+                }
+            };
+            body_stmts.push(Stmt::Var {
+                kind: VarKind::Const,
+                declarations: vec![VarDeclarator {
+                    name: crate::types::SUPER_LOCAL.to_string(),
+                    init: Some(Expr::New {
+                        callee: Box::new(Expr::Ident {
+                            name: base.clone(),
+                            span: *base_span,
+                        }),
+                        arguments: args,
+                        span: super_span,
+                    }),
+                    type_annotation: None,
+                    type_ast: None,
+                    kind: VarKind::Const,
+                    span: super_span,
+                }],
+                span: super_span,
+            });
+        }
+
         // Set the fields one by one, as JavaScript does, each value kept
         // in a local, and build the instance from the last value of each:
         // `const $field$0 = …; …; return {x: $field$0, …, methods};`.
@@ -1844,7 +1955,12 @@ impl Parser {
             crate::fxhash::HashMap::default();
         let mut order: Vec<String> = Vec::new();
         let mut last: crate::fxhash::HashMap<String, PropDef> = crate::fxhash::HashMap::default();
-        let mut body_stmts: Vec<Stmt> = Vec::new();
+        if base.is_some() {
+            set.insert(
+                class_fields::BASE_FIELDS.to_string(),
+                class_fields::SetField::Value(crate::types::SUPER_LOCAL.to_string()),
+            );
+        }
         let mut ctor_stmts = ctor_stmts.into_iter().peekable();
         for (i, (field, mut value, at, line_annotation)) in field_sets.into_iter().enumerate() {
             while let Some((_, mut st)) = ctor_stmts.next_if(|(before, _)| *before == i) {
@@ -1941,6 +2057,56 @@ impl Parser {
             })
             .collect();
         all_props.extend(method_props);
+        if let Some((base, base_span)) = &base {
+            all_props.insert(
+                0,
+                PropDef::Spread {
+                    argument: Expr::Call {
+                        callee: Box::new(Expr::Ident {
+                            name: crate::types::EXTEND_BASE.to_string(),
+                            span: *base_span,
+                        }),
+                        arguments: vec![
+                            Expr::Ident {
+                                name: base.clone(),
+                                span: *base_span,
+                            },
+                            Expr::Ident {
+                                name: crate::types::SUPER_LOCAL.to_string(),
+                                span: *base_span,
+                            },
+                        ],
+                        keywords: vec![],
+                        span: *base_span,
+                    },
+                    span: *base_span,
+                },
+            );
+            // `super(…)` anywhere else (a second call, one in a nested
+            // function or a method) isn't taken.
+            let stray = body_stmts
+                .iter()
+                .chain(std::iter::once(&Stmt::Expr {
+                    expression: Expr::Object {
+                        properties: all_props.clone(),
+                        span,
+                    },
+                    span,
+                }))
+                .any(|st| {
+                    crate::ast::free_idents::free_identifiers_in_stmt(st)
+                        .contains(crate::types::SUPER_CALL)
+                });
+            if stray {
+                return Err(ParseError::Unsupported {
+                    feature: "`super(…)` other than as the leading statement of a derived \
+                              class's constructor"
+                        .to_string(),
+                    span,
+                }
+                .into());
+            }
+        }
         body_stmts.push(Stmt::Return {
             argument: Some(Expr::Object {
                 properties: all_props,
@@ -3675,6 +3841,22 @@ impl Parser {
             Token::This => {
                 self.advance();
                 Ok(Expr::This {
+                    span: Span::new(start, self.prev_span().end),
+                })
+            }
+
+            // `super(args)` in a derived class's constructor (see
+            // `crate::types::EXTEND_BASE`).
+            Token::Super
+                if self.in_derived_ctor
+                    && matches!(
+                        self.tokens.get(self.pos + 1).map(|t| &t.value),
+                        Some(Token::LParen)
+                    ) =>
+            {
+                self.advance();
+                Ok(Expr::Ident {
+                    name: crate::types::SUPER_CALL.to_string(),
                     span: Span::new(start, self.prev_span().end),
                 })
             }

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Classes extending an external base
+
+- `class C extends B { … }` with a body is taken when `B` is declared
+  without one (`Error`, `AudioWorkletProcessor`, an external class): the
+  instance is `B`'s record, prototype members included, extended by the
+  class's members, with a redeclared member keeping `B`'s type;
+  `super(args)`, the constructor's leading statement, is checked as `new
+  B(args)`; the methods see `this` as that record, and a field the class
+  hasn't set reads the base's. A checked base is still rejected (its
+  methods would run on the subclass's instance). A `C` isn't a `B`.
+  `this` before `super(…)`, a constructor without it, `super(…)`
+  elsewhere and `super.m()` are errors; `inty bundle` refuses such a
+  class.
+- Whether a base is declared without a body is now the binding's, kept
+  through imports, not its name's: a checked class imported under the
+  name of an external class some other module declared was taken as
+  external (by `/** class C extends B … */` declarations too).
+
 ### Fixes from checking all of Rosadore's `web/`
 
 - Reading an optional field (`f?: T`) gives `T | Undefined` and no longer

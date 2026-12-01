@@ -400,10 +400,11 @@ fn b12_undefined_callbacks() {
     "#);
 }
 
-// 21. `class … extends Base` is rejected: inty has no inheritance. A
-// base method is checked with the base's instance as `this`, whose type
-// says which fields it lacks, so running it on a subclass instance isn't
-// safe (here `{label: 5, ...this}.label` would be the subclass's string).
+// 21. `class … extends Base` of a checked class is rejected: a base
+// method is checked with the base's instance as `this`, whose type says
+// which fields it lacks, so running it on a subclass instance isn't safe
+// (here `{label: 5, ...this}.label` would be the subclass's string). Only
+// a base declared without a body may be extended.
 #[test]
 fn b21_class_extends_rejected() {
     let e = err("
@@ -411,7 +412,7 @@ fn b21_class_extends_rejected() {
         class Sub extends Base { constructor() { super(); this.label = \"x\"; } }
         const r = new Sub().m();
     ");
-    assert!(e.contains("class inheritance is not supported"), "{e}");
+    assert!(e.contains("declared without a body"), "{e}");
 }
 
 // 19/20. Typed DOM events and the web platform declarations a real app
@@ -491,12 +492,12 @@ const c = structuredClone({ a: 1 });
     err(r##"const r = "a1".match(/\d/); const n = r.length;"##);
 }
 
-// 20. The AudioWorklet global scope. A processor class would `extends
-// AudioWorkletProcessor`, which only an external class's declaration
-// may: a class with a body can't extend another.
+// 20. The AudioWorklet global scope. A processor class extends
+// `AudioWorkletProcessor`, a library's constructor (declared without a
+// body), as a class with a body or as an external class's declaration.
 #[test]
 fn b20_audio_worklet() {
-    let e = check_with_lib(
+    check_with_lib(
         inty::stdlib::AUDIO_WORKLET,
         r##"class Gain extends AudioWorkletProcessor {
   process(inputs, outputs, parameters) { return true; }
@@ -504,8 +505,7 @@ fn b20_audio_worklet() {
 registerProcessor("gain", Gain);
 "##,
     )
-    .unwrap_err();
-    assert!(e.contains("class inheritance is not supported"), "{e}");
+    .unwrap();
     check_with_lib(
         inty::stdlib::AUDIO_WORKLET,
         r##"/** class Gain extends AudioWorkletProcessor { gain: Number } */

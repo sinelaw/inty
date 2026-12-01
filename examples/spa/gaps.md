@@ -41,7 +41,7 @@ what changed and why.
 | — | Bare-specifier imports (`@hotwired/stimulus`, `controllers/foo`) | *resolved* (`inty.json` paths/baseUrl) |
 | — | `Date` global                                         | *resolved* (single pragmatic signature) |
 | — | Arrow `this` inheritance / `let` per-iteration / `var` function-scope | **out of scope** (see "By design" below) |
-| — | `class extends` / `super` / static methods           | **out of scope** (see "By design" below) |
+| — | `class extends` (of an external base: *resolved*) / `super.m()` / static methods | **out of scope** (see "By design" below) |
 
 ## Resolved
 
@@ -249,8 +249,9 @@ getters are on the prototype, so a spread doesn't copy them and a store
 to one is rejected; and a class is called only with `new`. See
 [type-system.md § Class Bodies](../../docs/type-system.md#class-bodies-fields-private-fields-accessors).
 
-Not covered, by design: `extends`/`super` in a class with a body, static
-methods, setters, and constructor statements beyond `this.FIELD = EXPR;`.
+Not covered, by design: `extends` of a checked class (one with a body;
+an external base is extended, see docs/type-system.md, "Extending an
+external base"), `super.method()`, static methods and setters.
 
 ### 14b. No `async`/`await` *(resolved)*
 
@@ -314,9 +315,6 @@ false" warning for `typeof o.m`; `builtin:node`; standard library members
 
 Still open:
 
-- `class C extends Base { … }` with a body, for an external base: needs a
-  class lowering that builds the instance from the base's and checks
-  `super(…)`; not attempted.
 - `F.prototype.m = fn`, `importScripts`/classic-script globals, the
   worker scopes (`builtin:sharedworker`, a two-way `MessagePort`), and
   `globalThis`.
@@ -463,10 +461,13 @@ inheritance model. Classes lower to factory functions returning an
 object literal; that literal has no `__proto__`, no constructor
 link, no dynamic dispatch through `prototype`. Consequently:
 
- * `class Child extends Parent` — no way to express "Child's
-   instance is also a Parent-shaped thing" without subtyping, which
-   we don't have.
- * `super(...)` / `super.method()` — same root.
+ * `class Child extends Parent` of a checked `Parent` — no way to
+   express "Child's instance is also a Parent-shaped thing" without
+   subtyping, which we don't have. (A parent declared without a body,
+   a library's, is extended: the child's instance is the parent's
+   record extended, and no checked method runs on it.)
+ * `super.method()` — same root. (`super(…)` in a derived
+   constructor is the base's `new`.)
  * `static` class members — modelling `Foo.bar` requires
    function-with-properties (a function value that also carries a
    row of static fields). We reject `static` at parse time with a

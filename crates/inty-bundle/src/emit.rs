@@ -104,6 +104,20 @@ pub fn emit_bundle(
             path: path.clone(),
         })?;
 
+        // A class extending a base (see `inty::types::EXTEND_BASE`) is
+        // lowered for checking only: emitted, its instance would lose the
+        // base's prototype.
+        if module.program.statements.iter().any(|st| {
+            inty::ast::free_idents::free_identifiers_in_stmt(st).contains(inty::types::EXTEND_BASE)
+        }) {
+            return Err(EmitError::Unsupported {
+                message: "a class that extends a base (`class C extends B { … }`) can't be \
+                          bundled yet"
+                    .to_string(),
+                path: path.clone(),
+            });
+        }
+
         let is_entry = path == entry;
         if is_entry {
             // The entry module's body runs in the outer IIFE so its

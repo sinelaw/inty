@@ -241,9 +241,10 @@ requires what failed), each module is checked once per run, and
 *Now checkable.* An AudioWorklet module can be checked with
 `--lib builtin:audioworklet`, which declares `AudioWorkletProcessor`,
 `registerProcessor`, `sampleRate`, `currentTime` and `currentFrame`;
-`class P extends AudioWorkletProcessor { … }` is supported. A class
-constructor may only assign fields (`this.x = …`) after `super(…)`; keep
-any other set-up in methods.
+`class P extends AudioWorkletProcessor { … }` with a body is checked: the
+instance has the base's `port` and the class's members, and the
+constructor starts with `super()`. (The `Reflect.construct` constructor
+function, or an external class declaration, is no longer needed.)
 
 ## Iterables declared as arrays
 

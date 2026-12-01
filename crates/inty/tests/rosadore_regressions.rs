@@ -533,3 +533,92 @@ fn a_nested_annotations_type_parameter_is_its_own() {
 fn window_open_is_not_an_element() {
     err("const w = window.open(\"u\"); if (w !== null) w.classList.add(\"x\");");
 }
+
+// `class C extends B { … }` with a body, for a base declared without one
+// (a library's constructor, an external class): sugar for extension. The
+// instance has the base's members and the class's; `super(…)` is checked
+// against the base's constructor; the methods see `this` as that record;
+// a member the class redeclares keeps the base's type.
+#[test]
+fn a_class_with_a_body_extends_an_external_base() {
+    ok("
+        class Failure extends Error {
+          constructor(message, near) {
+            super(message);
+            this.near = near;
+          }
+          where() { return this.message + \" near \" + this.near; }
+        }
+        const f = new Failure(\"bad\", \"x\");
+        const s = f.where() + f.stack;
+        const k = f.message.length;
+    ");
+    ok("
+        /** class Base { size: Number, grow: (n: Number) => Number } */
+        class Base;
+        class Big extends Base {
+          constructor(label) { super(); this.label = label; this.first = this.size; }
+          describe() { return this.label + String(this.grow(2)); }
+        }
+        const b = new Big(\"L\");
+        const n = b.size + b.describe().length + b.first;
+    ");
+    // No constructor: the implicit one calls `super()`.
+    ok("class F extends Error {} const e = new F(); const t = e.message.length;");
+    // A class-body field reads a base field after `super(…)` set it.
+    ok("class F extends Error { len = this.message.length; } const n = new F().len;");
+    // (The implicit constructor takes no arguments: one that forwards them
+    // is written out.)
+    err("class F extends Error {} const e = new F(\"m\");");
+    ok("class F extends Error { constructor(m) { super(m); } } const e = new F(\"m\");");
+}
+
+#[test]
+fn class_extends_soundness() {
+    // A checked base: its methods would run on the subclass's instance.
+    let e = err("
+        class A { constructor() { this.x = 1; } m() { return this.x; } }
+        class B extends A { constructor() { super(); this.y = \"s\"; } }
+    ");
+    assert!(e.contains("declared without a body"), "{e}");
+    let e = err("
+        function A() { return {x: 1}; }
+        class B extends A {}
+    ");
+    assert!(e.contains("declared without a body"), "{e}");
+    // A checked class shadowing a library's external one of the same name.
+    let e = err("
+        /** class B { a: Number } */
+        class B;
+        function f() {
+          class B { constructor() { this.a = 1; } }
+          class C extends B {}
+          return new C();
+        }
+    ");
+    assert!(e.contains("declared without a body"), "{e}");
+    // `this` before `super(…)` (a ReferenceError), and no `super(…)`.
+    err("class F extends Error { constructor(m) { this.k = 1; super(m); } }");
+    err("class F extends Error { constructor(m) { const k = this; super(m); } }");
+    err("class F extends Error { constructor(m) { this.k = 1; } }");
+    err("class F extends Error { constructor() { } }");
+    // `super(…)` elsewhere.
+    err("class F extends Error { constructor(m) { super(m); super(m); } }");
+    err("class F extends Error { constructor(m) { super(m); } m() { super(1); } }");
+    err("class F extends Error { constructor(m) { super(m); } m() { return super.message; } }");
+    // `super(…)` is checked against the base's constructor.
+    err("class F extends Error { constructor(m) { super(m, 2, 3); } }");
+    err("class F extends Error { constructor(m) { super(1); } }");
+    // A redeclared member keeps the base's type.
+    err("class F extends Error { constructor(m) { super(m); this.message = 3; } }");
+    err("class F extends Error { stack() { return 1; } }");
+    // A base field it doesn't have.
+    err("class F extends Error { constructor(m) { super(m); this.k = this.nope; } }");
+    // Extension, not subtyping: a subclass's instance isn't the base's.
+    err("
+        class F extends Error { constructor(m) { super(m); this.near = 1; } }
+        /** function take(e: Error) => String */
+        function take(e) { return e.message; }
+        take(new F(\"m\"));
+    ");
+}
