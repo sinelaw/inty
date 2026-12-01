@@ -57,6 +57,61 @@ Node throws `TypeError: Cannot read properties of undefined (reading
 'length')`. inty types `let x;` by its later assignments and doesn't check
 that a read comes after one.
 
+## The goal, and the plan toward it
+
+The goal is machine-checked proofs for the whole of inty's language, not
+wider testing. Steps 0 and Tier 1 below widened what the model is
+*tested* against; from here on, each step adds theory to the Lean
+model: a typing rule, its semantics, and its cases in soundness and
+inference.
+
+inty's language stays as it is. Measured on Rosadore (123 source files)
+and Fresh (93), JavaScript that inty is meant to check uses forward
+references and `let x;` throughout: a function using one declared
+further down, past other statements (37% and 13% of files), a function
+reading a `let`/`const` declared below it (17%, 18%), and `let x;`,
+mostly assigned in a `try` (12%, 10%). A rule of "declared before used"
+would reject them, so the model grows to cover them in steps instead,
+cheapest first.
+
+1. **Source-order blocks** (next):
+   - A binding is read only after its declaration, as the model's
+     scoping already is.
+   - A run of adjacent function declarations is one recursive group:
+     a `letrec` typing rule, monomorphic inside the group and generalised
+     after, as in Hindley–Milner. Its closures are made together, before
+     any code runs, so the heap invariant is unchanged. It replaces
+     model_wire's encoding of a group as a function returning a record of
+     its members, an unverified rewrite.
+   - `let x;`: a cell can be uninitialised, and reading one is a fault,
+     as an out-of-bounds read is, listed in `docs/type-system.md`. The
+     heap invariant allows an uninitialised cell. inty's use-before-
+     initialisation pass keeps rejecting the reads that run in place.
+   - Each with its soundness case, its inference case proved sound and
+     complete, pinned statements, the differential generator and the
+     corpus.
+2. **Dependency-ordered generalisation**: a block's bindings generalised
+   in the order of their strongly connected components, as inty does
+   (`docs/scc-inference.md`), so a function may use one declared further
+   down. This is where the cost is: typing order then differs from
+   evaluation order, and inference completeness must cover it. A
+   function reading a later `let`/`const` comes with it, reusing step
+   1's uninitialised cells.
+3. **The remaining gaps**, each a model change, ordered by the programs
+   they bring in: builtins whose methods take a function (`map`,
+   `filter`); an `Inject` instance from a case's record into a tagged
+   variant; recursive aliases (`mu` in the wire format); nominal classes;
+   iteration.
+4. **Linking the proofs to inty itself** (a separate track): the proofs
+   are about the model, which inty's checker and model_wire are only
+   tested against. A first link: inty runs the proved-sound Lean
+   inference on each program it accepts in the fragment, so that program
+   carries a machine-checked guarantee; model_wire and Lean's compiler
+   stay trusted.
+
+Throughout, soundness comes first, and a feature's inference
+completeness may follow it, recorded in GAPS.md until it lands.
+
 ## What keeps programs out
 
 2,261 of the programs inty's unit tests check are outside the model's
