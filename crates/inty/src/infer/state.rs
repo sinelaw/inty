@@ -307,6 +307,10 @@ pub struct InferState {
     /// The rigid variables `catch (e)` gives a caught exception, for the
     /// diagnostic when one is used at a concrete type.
     pub(crate) caught_exceptions: crate::fxhash::HashSet<crate::types::TVarId>,
+    /// The type of every caught value (`catch (e)`, a promise's
+    /// `.catch((e) => …)`): one rigid type, so that the values two
+    /// handlers catch are of one type (`thrown_type`).
+    pub(crate) thrown: Option<crate::types::TVarId>,
     /// Whether member reads record `last_member_receiver` and
     /// `last_index_container` (while a store's target is checked).
     pub(crate) recording_member_receiver: bool,
@@ -927,6 +931,7 @@ impl InferState {
             last_index_container: None,
             last_member_receiver: None,
             caught_exceptions: crate::fxhash::HashSet::default(),
+            thrown: None,
             recording_member_receiver: false,
             imported_roots: Default::default(),
             constraint_reaches: Default::default(),
@@ -1122,6 +1127,11 @@ impl InferState {
 
     /// Record the origin of a type variable (only if higher priority than existing)
     pub fn record_origin(&mut self, var: TVarName, origin: TypeOrigin) {
+        // The one type of every caught value: where one handler's value
+        // was first used says nothing of another's.
+        if matches!(var, TVarName::Skolem(id) if self.thrown == Some(id)) {
+            return;
+        }
         if let (TVarName::Flex(id), true) = (&var, origin.makes_method()) {
             self.method_origin_vars.push(*id);
             let n = self.method_origin_vars.len();
@@ -1456,6 +1466,25 @@ impl InferState {
     /// flex variables, so we reserve a cell to keep the namespace
     /// dense. The cell stays `Unbound` for the life of the
     /// inference run and is never read.
+    /// The type of a caught value: anything can be thrown, from here or
+    /// from any function called, so it is rigid (a skolem): it can be
+    /// passed on, tested (`e instanceof Error` narrows it to the standard
+    /// library's `Error`) and rethrown, but not used at a concrete type.
+    /// One type for every handler of the program, at the outermost level,
+    /// so the values two `catch` clauses catch can go to one `reject`.
+    pub(crate) fn thrown_type(&mut self) -> Type {
+        if let Some(id) = self.thrown {
+            return Type::Var(TVarName::Skolem(id));
+        }
+        let TVarName::Skolem(id) = self.fresh_skolem() else {
+            unreachable!("fresh_skolem gives a skolem")
+        };
+        self.lower_levels(&Type::Var(TVarName::Skolem(id)), 0);
+        self.caught_exceptions.insert(id);
+        self.thrown = Some(id);
+        Type::Var(TVarName::Skolem(id))
+    }
+
     pub fn fresh_skolem(&mut self) -> TVarName {
         let id = self.var_table.fresh();
         debug_assert_eq!(id, self.name_source, "var_table id must match name_source");

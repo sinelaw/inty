@@ -29,6 +29,12 @@
   declared `=> Promise<Number | Null>` passes ("Branches have different
   types" before). `new Promise(executor)` where a `Promise<T>` is expected
   resolves a `T`, so `r(1); r(null)` fits `Promise<Number | Null>`.
+- `e instanceof Error` (and `TypeError`, `RangeError`, …, when the name
+  is the standard library's) narrows `e` to the library's `Error`: a
+  caught value's `e.message` reads after the test. Every caught value has
+  one opaque type, so two `catch (e)` clauses can pass theirs to one
+  `reject`, and a promise's `.catch((e) => …)` callback gets the same type
+  (it was a fresh variable, so `e.message` passed untested).
 
 ### Starlark, and Python lowerings
 

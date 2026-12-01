@@ -234,8 +234,6 @@ Error: Type mismatch: expected 'String', found ''a'
  262 │         assert(e, "hello", "catch");
      │                ┬  
      │                ╰── Type mismatch: expected 'String', found ''a'
-     │                │  
-     │                ╰── Found type: from variable 'e'
      │ 
      │ Help: a caught exception may be any value that was thrown, so it can be passed on, tested and rethrown, but not used as a number, string or record; `String(e)` gives its text
      │ 
@@ -267,10 +265,8 @@ Error: Type mismatch: expected 'String', found ''a'
      ╭─[ crates/inty/tests/test_loop.js:301:9 ]
      │
  301 │         s += e;
-     │         ───┬─┬  
+     │         ───┬──  
      │            ╰──── Type mismatch: expected 'String', found ''a'
-     │              │  
-     │              ╰── Found type: from variable 'e'
      │ 
      │ Help: a caught exception may be any value that was thrown, so it can be passed on, tested and rethrown, but not used as a number, string or record; `String(e)` gives its text
      │ 
@@ -291,10 +287,8 @@ Error: Type mismatch: expected 'String', found ''a'
      ╭─[ crates/inty/tests/test_loop.js:352:9 ]
      │
  352 │         s += e;
-     │         ───┬─┬  
+     │         ───┬──  
      │            ╰──── Type mismatch: expected 'String', found ''a'
-     │              │  
-     │              ╰── Found type: from variable 'e'
      │ 
      │ Help: a caught exception may be any value that was thrown, so it can be passed on, tested and rethrown, but not used as a number, string or record; `String(e)` gives its text
      │ 
@@ -306,10 +300,8 @@ Error: Type mismatch: expected 'String', found ''a'
      ╭─[ crates/inty/tests/test_loop.js:369:13 ]
      │
  369 │             s += e;
-     │             ───┬─┬  
+     │             ───┬──  
      │                ╰──── Type mismatch: expected 'String', found ''a'
-     │                  │  
-     │                  ╰── Found type: from variable 'e'
      │ 
      │ Help: a caught exception may be any value that was thrown, so it can be passed on, tested and rethrown, but not used as a number, string or record; `String(e)` gives its text
      │ 

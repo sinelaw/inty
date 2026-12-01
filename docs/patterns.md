@@ -199,6 +199,13 @@ runtime. Converting native events into a flat record of your own is still
 the way to add computed fields (`targetLeft`) or to keep handlers testable
 with a memory backend.
 
+## Caught errors
+
+*Narrow with `instanceof`.* A caught value is opaque, in `catch (e)` and in
+`.catch((e) => …)` alike; `if (e instanceof Error) e.message` reads it.
+`Object.assign(new Error(m), {near})`-style subclasses read as plain
+`Error` after the test.
+
 ## `.catch((e) => Promise.resolve(false))`
 
 *No longer needed.* A `then` or `catch` callback may return a value or a

@@ -199,11 +199,57 @@ impl InferState {
         Some((path, Narrowing::IsInstance(id)))
     }
 
+    /// Recognise `<path> instanceof Error` (or one of the standard
+    /// library's other error constructors, `TypeError`, `RangeError`, …)
+    /// as narrowing the value to the library's `Error`. Only when the
+    /// name is the library's (not a binding of the program's own) and the
+    /// library declares `Error`.
+    fn extract_instanceof_error(&self, env: &TypeEnv, test: &Expr) -> Option<(Path, Narrowing)> {
+        let Expr::Binary {
+            op: BinOp::Instanceof,
+            left,
+            right,
+            ..
+        } = test
+        else {
+            return None;
+        };
+        let Expr::Ident { name, span } = right.as_ref() else {
+            return None;
+        };
+        if !matches!(
+            name.as_str(),
+            "Error"
+                | "TypeError"
+                | "RangeError"
+                | "SyntaxError"
+                | "ReferenceError"
+                | "EvalError"
+                | "URIError"
+        ) {
+            return None;
+        }
+        // The library's own binding: a global, not shadowed.
+        if !matches!(self.key_of(*span, name), crate::infer::env::Key::Name(_)) {
+            return None;
+        }
+        env.lookup_key(&self.key_of(*span, name))?;
+        let error = self.stdlib_aliases.get("Error")?;
+        if !error.params.is_empty() || error.nominal_id.is_some() {
+            return None;
+        }
+        let path = path_from_expr(left)?;
+        Some((path, Narrowing::IsError(Box::new(error.body.clone()))))
+    }
+
     /// The narrowing one comparison establishes, if any: `typeof`,
     /// `isinstance`, or `<path> OP e` read by the type of `e` (see
     /// [`Narrowing`]). Both operand orders are recognised.
     fn fact_of(&self, env: &TypeEnv, test: &Expr) -> Option<(Path, Narrowing)> {
-        if let Some(fact) = typeof_fact(test).or_else(|| self.extract_isinstance(test)) {
+        if let Some(fact) = typeof_fact(test)
+            .or_else(|| self.extract_isinstance(test))
+            .or_else(|| self.extract_instanceof_error(env, test))
+        {
             return Some(fact);
         }
         let Expr::Binary {
@@ -865,17 +911,10 @@ impl InferState {
         let unsure_env = body_env.with_narrowings_of(env);
 
         if let Some(catch) = handler {
-            // Anything can be thrown, from here or from any function
-            // called, so the caught value's type is rigid (a skolem): it
-            // can be passed on, tested and rethrown, but not used at a
-            // concrete type. A flexible variable would let `e - 1` pin it
-            // to `Number` whatever was thrown. The handler runs against
-            // the try-body's environment.
-            let caught = self.fresh_skolem();
-            if let crate::types::TVarName::Skolem(id) = caught {
-                self.caught_exceptions.insert(id);
-            }
-            let param_type = Type::Var(caught);
+            // Anything can be thrown: the caught value's type is rigid
+            // (see `thrown_type`). The handler runs against the try-body's
+            // environment.
+            let param_type = self.thrown_type();
             let catch_env = self.bind(
                 &unsure_env,
                 catch.span,

@@ -821,9 +821,9 @@ pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -
             Type::simple_func(vec![cb], Type::promise(u_var))
         }
         "catch" => {
-            // (error) => T | Promise<T>. error is a fresh var since inty
-            // has no single "Error" type.
-            let err_var = state.fresh_type_var();
+            // (error) => T | Promise<T>. The error is whatever was thrown,
+            // as a `catch (e)` clause's (see `thrown_type`).
+            let err_var = state.thrown_type();
             let r_var = state.fresh_type_var();
             state.promise_results.push((r_var.clone(), inner.clone()));
             let cb = state.callable_row_open(None, vec![err_var], r_var);

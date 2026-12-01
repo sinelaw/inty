@@ -198,3 +198,41 @@ fn new_promise_takes_the_expected_type() {
         function a() { return new Promise((r) => { r(\"s\"); }); }
     ");
 }
+
+// `e instanceof Error` (or `TypeError`, …) narrows a caught value to the
+// standard library's `Error`; every caught value has one type, so two
+// handlers can pass theirs to one `reject`, and a promise's `.catch`
+// callback gets the same.
+#[test]
+fn instanceof_error_narrows_a_caught_value() {
+    ok("
+        /** function f(g: () => Number) => String */
+        function f(g) {
+          try { g(); return \"ok\"; } catch (e) {
+            if (e instanceof Error) return e.message;
+            return String(e);
+          }
+        }
+    ");
+    ok("
+        /** function h(g: () => Number, rej: (Error) => Undefined) => Undefined */
+        function h(g, rej) {
+          try { g(); } catch (e) { if (e instanceof TypeError) rej(e); }
+        }
+    ");
+    ok("
+        function two(g, rej) {
+          try { g(); } catch (e) { rej(e); }
+          try { g(); } catch (e) { rej(e); }
+        }
+    ");
+    ok("const p = Promise.resolve(1).catch((e) => (e instanceof Error ? e.message.length : 0));");
+    // Untested, it is opaque, in a `catch` clause and a `.catch` alike.
+    err("try { f(); } catch (e) { e.message; } function f() {}");
+    err("const p = Promise.resolve(1).catch((e) => e.message.length);");
+    // A local `Error` isn't the library's.
+    err("
+        function Error() { return {message: 1}; }
+        try { } catch (e) { if (e instanceof Error) e.message.length; }
+    ");
+}
