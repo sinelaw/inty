@@ -1828,7 +1828,17 @@ impl InferState {
         // Only its head decides (and a row's call signature): resolving
         // it whole would write out a large type (an element's) as a tree.
         let original = ty;
-        let ty = self.zonk_head(ty);
+        let mut ty = self.zonk_head(ty);
+        // A recursive type (`Type::Named`, as a function that takes itself
+        // has: `function g(a, b) { b = g; … }`) by its unfolding: it is a
+        // function as much as its body is.
+        for _ in 0..8 {
+            let Type::Named(id, args) = &ty else { break };
+            match self.unroll_named(*id, args) {
+                Some(unrolled) => ty = self.zonk_head(&unrolled),
+                None => break,
+            }
+        }
         // A row may carry a call signature whose presence isn't decided
         // yet (a spread of an operand not known yet): it waits, as on a
         // variable.

@@ -2918,9 +2918,12 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
         (Typing::Type(_), Typing::Reject) if features.contains("logical") => {
             Some("`&&` or `||` of two types inty joins (left out on purpose)")
         }
-        (Typing::Reject | Typing::Type(_), Typing::Type(_))
-            if features.contains("typeof object") =>
-        {
+        // inty keeps a record case after `typeof x !== "object"` (a declared
+        // record type may describe a function with fields), where the model,
+        // whose records are objects, takes it out: inty may then reject
+        // what the model types, or type as a union what the model types as
+        // its other cases (testing a function's truthiness, say).
+        (_, _) if features.contains("typeof object") => {
             Some("a record case kept after `typeof x !== \"object\"`")
         }
         _ => None,
@@ -3032,6 +3035,28 @@ fn reads_this_with_function_annotation(e: &Core) -> bool {
     };
     scan_held(e, &mut Vec::new(), true, &reads_this)
         && scan_held(e, &mut Vec::new(), true, &annotated)
+}
+
+/// Whether a function literal with fewer parameters than an annotation's
+/// function type reaches it, as an element of an array read by an index or
+/// a branch of a conditional: inty lets such a function stand for the type
+/// (JavaScript ignores the extra arguments); the model's function types take
+/// one argument per parameter. (One checked against the annotation directly
+/// is spotted by its own type, in `inty_typing`.)
+fn annotates_fewer_params(e: &Core) -> bool {
+    fn reaches_fewer(e: &Core, arity: usize) -> bool {
+        match e {
+            Func(n, _) => *n < arity,
+            Index(a, _) => matches!(&**a, Arr(es) if es.iter().any(|e| reaches_fewer(e, arity))),
+            Cond(_, a, b) => reaches_fewer(a, arity) || reaches_fewer(b, arity),
+            Let(_, _, _, body) | Seq(_, body) => reaches_fewer(body, arity),
+            _ => false,
+        }
+    }
+    scan_held(e, &mut Vec::new(), true, &|e, _, _| match e {
+        Let(_, Some(T::Arrow(ps, _)), init, _) => reaches_fewer(init, ps.len()),
+        _ => false,
+    })
 }
 
 /// Whether `e` tests a value's `typeof` against `"object"`.
@@ -3194,6 +3219,9 @@ fn inty_agrees_with_the_lean_model() {
         }
         if tests_typeof_object(core) {
             features.insert("typeof object");
+        }
+        if annotates_fewer_params(core) {
+            features.insert("fewer parameters");
         }
         if js.contains(" && ") || js.contains(" || ") {
             features.insert("logical");

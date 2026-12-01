@@ -7391,3 +7391,25 @@ fn a_sum_of_a_value_not_yet_known_meets_its_nothing() {
     let err = check_program(src, &[]).expect_err("s may be null");
     assert!(err.contains("Null"), "{err}");
 }
+
+/// A function's truthiness is tested through a recursive type too: a
+/// function that assigns itself to its parameter gives the parameter a
+/// recursive function type, whose test always comes out the same (it
+/// passed: `Testable` looked at the named type, not its unfolding). Found
+/// by the Lean model's differential test. A recursive record is still
+/// tested.
+#[test]
+fn a_recursive_function_type_is_not_testable() {
+    for src in [
+        "const f = function g(a, b) { return (b = g) ? 1 : 0; };",
+        "const f = function g(a, b) { b = g; return b ? 1 : 0; };",
+    ] {
+        let err = check_program(src, &[]).expect_err("a function is always truthy");
+        assert!(err.contains("Testable"), "{src}: {err}");
+    }
+    assert!(check_program(
+        "/** type L = {v: Number, next: L | Null} */ /** const l: L */ const l = {v: 1, next: null}; const t = l ? 1 : 0;",
+        &[]
+    )
+    .is_ok());
+}
