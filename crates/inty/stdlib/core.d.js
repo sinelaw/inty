@@ -25,7 +25,7 @@
     } */
 const console;
 
-/** const Math: {PI: Number, E: Number, LN2: Number, LN10: Number, LOG2E: Number, LOG10E: Number, SQRT2: Number, abs: (Number) => Number, floor: (Number) => Number, ceil: (Number) => Number, round: (Number) => Number, trunc: (Number) => Number, sign: (Number) => Number, sqrt: (Number) => Number, cbrt: (Number) => Number, pow: (Number, Number) => Number, min: (Number, Number) => Number, max: (Number, Number) => Number, hypot: (Number, Number) => Number, log: (Number) => Number, log2: (Number) => Number, log10: (Number) => Number, exp: (Number) => Number, expm1: (Number) => Number, log1p: (Number) => Number, sin: (Number) => Number, cos: (Number) => Number, tan: (Number) => Number, asin: (Number) => Number, acos: (Number) => Number, atan: (Number) => Number, atan2: (Number, Number) => Number, sinh: (Number) => Number, cosh: (Number) => Number, tanh: (Number) => Number, random: () => Number, imul: (Number, Number) => Number, fround: (Number) => Number, clz32: (Number) => Number} */
+/** const Math: {PI: Number, E: Number, LN2: Number, LN10: Number, LOG2E: Number, LOG10E: Number, SQRT2: Number, abs: (Number) => Number, floor: (Number) => Number, ceil: (Number) => Number, round: (Number) => Number, trunc: (Number) => Number, sign: (Number) => Number, sqrt: (Number) => Number, cbrt: (Number) => Number, pow: (Number, Number) => Number, min: (a: Number, b?: Number, c?: Number, d?: Number, e?: Number, f?: Number, g?: Number, h?: Number) => Number, max: (a: Number, b?: Number, c?: Number, d?: Number, e?: Number, f?: Number, g?: Number, h?: Number) => Number, hypot: (a: Number, b?: Number, c?: Number, d?: Number, e?: Number, f?: Number, g?: Number, h?: Number) => Number, log: (Number) => Number, log2: (Number) => Number, log10: (Number) => Number, exp: (Number) => Number, expm1: (Number) => Number, log1p: (Number) => Number, sin: (Number) => Number, cos: (Number) => Number, tan: (Number) => Number, asin: (Number) => Number, acos: (Number) => Number, atan: (Number) => Number, atan2: (Number, Number) => Number, sinh: (Number) => Number, cosh: (Number) => Number, tanh: (Number) => Number, random: () => Number, imul: (Number, Number) => Number, fround: (Number) => Number, clz32: (Number) => Number} */
 const Math;
 
 // High-resolution monotonic clock (milliseconds), as in browsers and Node.
@@ -198,7 +198,7 @@ const Boolean;
 // settling functions; each construction instantiates T and E fresh.
 /** const Promise: <T, E>{
         ((resolve: (T) => Undefined, reject: (E) => Undefined) => Undefined) => Promise<T>,
-        resolve: (T) => Promise<T>,
+        resolve: (value?: T) => Promise<T>,
         reject: (E) => Promise<T>,
         all: (Promise<T>[]) => Promise<T[]>
     } */

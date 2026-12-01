@@ -55,6 +55,15 @@
   inty can't parse no longer needs an import-map name.
 - `inty declarations` takes `--lib <path>` (repeatable, `builtin:NAME`
   too), loaded before the module as `inty --lib` loads it.
+- Standard library: a promise's `then(onFulfilled, onRejected?)` takes a
+  rejection callback, `finally`'s callback may return anything, and
+  `Promise.resolve()` needs no argument. `Math.min`/`max`/`hypot` and an
+  array's `push` take up to eight arguments. An element's `innerText`,
+  `isContentEditable`, `childElementCount`, `checkVisibility`,
+  `setSelectionRange`, `setRangeText`, `scrollIntoView(options)`;
+  `classList.add`/`remove` take up to five classes and `toggle` a
+  `force`; `window.open`, `document.execCommand`; `fetch`'s `signal`,
+  `cache`, `credentials`, `mode` and `keepalive`.
 
 ### Starlark, and Python lowerings
 

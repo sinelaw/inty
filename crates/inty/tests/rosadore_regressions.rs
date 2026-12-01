@@ -293,3 +293,34 @@ fn extend_const_adds_fields_to_a_declared_global() {
         const nothing;
     ");
 }
+
+// Standard library additions the report asked for.
+#[test]
+fn stdlib_promise_math_and_push() {
+    ok("
+        const xs = [1]; xs.push(2, 3, 4); xs.push(5);
+        const m = Math.max(1, 2, 3) + Math.min(4) + Math.hypot(3, 4, 5);
+        const p = Promise.resolve(1).then((n) => n + 1, (e) => 0);
+        const q = Promise.resolve(2).finally(() => 1);
+        const r = Promise.resolve();
+    ");
+    err("[1].push(2, \"x\");");
+}
+
+#[test]
+fn stdlib_element_window_document_and_fetch() {
+    ok("
+        const el = document.getElementById(\"x\");
+        if (el) {
+          el.classList.add(\"a\", \"b\"); el.classList.remove(\"a\"); el.classList.toggle(\"c\", true);
+          const t = el.innerText.length + el.childElementCount;
+          el.scrollIntoView({block: \"nearest\"}); el.scrollIntoView();
+          const v = el.checkVisibility() && el.isContentEditable;
+          el.setRangeText(\"x\", 0, 1, \"end\");
+        }
+        const ok = document.execCommand(\"copy\");
+        const w = window.open(\"about:blank\");
+        const c = new AbortController();
+        fetch(\"/x\", {signal: c.signal, cache: \"no-store\", credentials: \"include\"});
+    ");
+}
