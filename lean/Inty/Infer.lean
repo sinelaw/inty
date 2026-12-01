@@ -438,9 +438,10 @@ def arrTarget : Option Ty → Option (Ty × Ty)
   | none => none
 
 /-- The record an object literal with the labels `ls` and the expressions
-`es` is checked against, if `T` is expected of it: `T` itself, a record, or
-the case of a variant `T` the literal's tag picks. -/
-def objTarget (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
+`es` is checked against, if `T` is expected of it, a record or a variant:
+`T` itself, a record, or the case of a variant `T` the literal's tag
+picks. -/
+def objTargetOf (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
   match T.whnf with
   | .app (.record _) _ => some T
   | .app (.variant (.field l) ts) Ps =>
@@ -454,6 +455,14 @@ def objTarget (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
       | none => none
     | none => none
   | _ => none
+
+/-- The record an object literal with the labels `ls` and the expressions
+`es` is checked against, if `T` is expected of it: `objTargetOf T`, or, `T`
+a sum with nothing (`σ | Null`), `objTargetOf σ`. -/
+def objTarget (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
+  match T.whnf with
+  | .app (.maybe _) [σ] => objTargetOf σ ls es
+  | _ => objTargetOf T ls es
 
 /-- Whether checking `e` against `T` pushes `T` into it: into the branches
 of `?:` and `unwrap`, a sequence's last statement, a `let`'s body, a `try`, a function

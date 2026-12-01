@@ -942,17 +942,28 @@ example : Con.typeTag c = match c with
     | _ => none := by
   cases c <;> rfl
 
-/-- What an object literal checked against `T` is checked against. -/
-example : ObjCase ls es T P ↔ P = T ∨ ∃ l ts Ps t, ∃ i : Nat, T.whnf = .variant (.field l) ts Ps ∧
-    litTag l ls es = some t ∧ firstIdx t ts = some i ∧ Ps[i]? = some P ∧ P.tagOf l = some t :=
+/-- What an object literal checked against `T` is checked against: `T`, a
+case of the variant `T`, or, `T` a sum with nothing (`σ | Null`), `σ` or a
+case of the variant `σ`. -/
+example : ObjCase ls es T P ↔ P = T ∨ (∃ l ts Ps t, ∃ i : Nat, T.whnf = .variant (.field l) ts Ps ∧
+    litTag l ls es = some t ∧ firstIdx t ts = some i ∧ Ps[i]? = some P ∧ P.tagOf l = some t) ∨
+    (∃ z, T.whnf = .maybe z P) ∨
+    (∃ z σ l ts Ps t, ∃ i : Nat, T.whnf = .maybe z σ ∧ σ.whnf = .variant (.field l) ts Ps ∧
+      litTag l ls es = some t ∧ firstIdx t ts = some i ∧ Ps[i]? = some P ∧ P.tagOf l = some t) :=
   ⟨fun h => by
     cases h with
     | self => exact .inl rfl
-    | variant hw hl hi hP ht => exact .inr ⟨_, _, _, _, _, hw, hl, hi, hP, ht⟩,
+    | variant hw hl hi hP ht => exact .inr (.inl ⟨_, _, _, _, _, hw, hl, hi, hP, ht⟩)
+    | maybeSelf hw => exact .inr (.inr (.inl ⟨_, hw⟩))
+    | maybeVariant hw hσ hl hi hP ht =>
+      exact .inr (.inr (.inr ⟨_, _, _, _, _, _, _, hw, hσ, hl, hi, hP, ht⟩)),
    fun h => by
-    rcases h with rfl | ⟨l, ts, Ps, t, i, hw, hl, hi, hP, ht⟩
+    rcases h with rfl | ⟨l, ts, Ps, t, i, hw, hl, hi, hP, ht⟩ | ⟨z, hw⟩ |
+      ⟨z, σ, l, ts, Ps, t, i, hw, hσ, hl, hi, hP, ht⟩
     · exact .self
-    · exact .variant hw hl hi hP ht⟩
+    · exact .variant hw hl hi hP ht
+    · exact .maybeSelf hw
+    · exact .maybeVariant hw hσ hl hi hP ht⟩
 
 section Generated
 
@@ -1272,6 +1283,14 @@ example : ∀ {ls : List String} {es : List Inty.Expr} {l : String} {t : Tag} {t
       Ty.whnf T = Ty.variant (Disc.field l) ts Ps →
         litTag l ls es = some t → firstIdx t ts = some i → Ps[i]? = some P → Ty.tagOf l P = some t → ObjCase ls es T P :=
   @ObjCase.variant
+example : ∀ {ls : List String} {es : List Inty.Expr} {T P : Ty} {z : Nothing}, Ty.whnf T = Ty.maybe z P → ObjCase ls es T P :=
+  @ObjCase.maybeSelf
+example : ∀ {ls : List String} {es : List Inty.Expr} {l : String} {t : Tag} {ts : List Tag} {i : Nat} {Ps : List Ty} {P T : Ty}
+      {z : Nothing} {σ : Ty},
+      Ty.whnf T = Ty.maybe z σ →
+        Ty.whnf σ = Ty.variant (Disc.field l) ts Ps →
+          litTag l ls es = some t → firstIdx t ts = some i → Ps[i]? = some P → Ty.tagOf l P = some t → ObjCase ls es T P :=
+  @ObjCase.maybeVariant
 example : ∀ {l : Lit}, Expr.IsValue (Inty.Expr.lit l) :=
   @Expr.IsValue.lit
 example : ∀ {i : Nat}, Expr.IsValue (Expr.var i) :=
@@ -2151,7 +2170,7 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #rules LitTy 5
 #rules UnOpTy 3
 #rules BinOpTyS 4
-#rules ObjCase 2
+#rules ObjCase 4
 #rules Expr.IsValue 4
 #equations run 30
 #equations call 5

@@ -656,13 +656,17 @@ theorem Ty.ftv_nil_of_mem_app {c : Con} {args : List Ty} {τ : Ty} (h : (Ty.app 
     (hτ : τ ∈ args) : τ.ftv = [] := by
   simp only [Ty.ftv_app, List.flatMap_eq_nil_iff] at h; exact h τ hτ
 
-/-- What an object literal is checked against (`objTarget`): an `ObjCase`,
-with no type variables if the expected type has none. -/
-theorem objTarget_sound {T P : Ty} {ls : List String} {es : List Expr} (hT : T.ftv = [])
-    (h : objTarget T ls es = some P) : ObjCase ls es T P ∧ P.ftv = [] := by
-  unfold objTarget at h
+/-- What an object literal is checked against in a record or a variant
+(`objTargetOf`): `T` itself, or the variant's case, with no type variables
+if the expected type has none. -/
+theorem objTargetOf_sound {T P : Ty} {ls : List String} {es : List Expr} (hT : T.ftv = [])
+    (h : objTargetOf T ls es = some P) :
+    (P = T ∨ ∃ l ts Ps t, ∃ i : Nat, T.whnf = .variant (.field l) ts Ps ∧
+      litTag l ls es = some t ∧ firstIdx t ts = some i ∧ Ps[i]? = some P ∧
+      P.tagOf l = some t) ∧ P.ftv = [] := by
+  unfold objTargetOf at h
   split at h
-  · cases h; exact ⟨.self, hT⟩
+  · cases h; exact ⟨.inl rfl, hT⟩
   · rename_i l ts Ps hw
     split at h
     · rename_i t hlt
@@ -673,13 +677,28 @@ theorem objTarget_sound {T P : Ty} {ls : List String} {es : List Expr} (hT : T.f
           split at h
           · rename_i ht
             cases h
-            exact ⟨.variant hw hlt hi hP ht,
+            exact ⟨.inr ⟨l, ts, Ps, t, i, hw, hlt, hi, hP, ht⟩,
               Ty.ftv_nil_of_mem_app (Ty.ftv_nil_of_whnf hw hT) (List.mem_of_getElem? hP)⟩
           · cases h
         · cases h
       · cases h
     · cases h
   · cases h
+
+/-- What an object literal is checked against (`objTarget`): an `ObjCase`,
+with no type variables if the expected type has none. -/
+theorem objTarget_sound {T P : Ty} {ls : List String} {es : List Expr} (hT : T.ftv = [])
+    (h : objTarget T ls es = some P) : ObjCase ls es T P ∧ P.ftv = [] := by
+  unfold objTarget at h
+  split at h
+  · rename_i z σ hw
+    have hσ : σ.ftv = [] := Ty.ftv_nil_of_mem_app (Ty.ftv_nil_of_whnf hw hT) (by simp)
+    obtain ⟨hc | ⟨l, ts, Ps, t, i, hv, hl, hi, hP, ht⟩, hP'⟩ := objTargetOf_sound hσ h
+    · subst hc; exact ⟨.maybeSelf hw, hP'⟩
+    · exact ⟨.maybeVariant hw hv hl hi hP ht, hP'⟩
+  · obtain ⟨hc | ⟨l, ts, Ps, t, i, hv, hl, hi, hP, ht⟩, hP'⟩ := objTargetOf_sound hT h
+    · subst hc; exact ⟨.self, hP'⟩
+    · exact ⟨.variant hv hl hi hP ht, hP'⟩
 
 theorem Ty.dataField_closed {T : Ty} {l : String} {τ : Ty} (hT : T.ftv = [])
     (h : T.dataField l = some τ) : τ.ftv = [] := by

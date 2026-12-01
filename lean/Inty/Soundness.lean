@@ -1868,6 +1868,10 @@ theorem V_objCase {ls : List String} {es : List Expr} {T P : Ty} {ls' : List Str
   cases hc with
   | self => exact hv
   | variant hw _ hi hP ht => rw [V_whnf, hw]; exact V_variant_of hP (firstIdx_getElem hi) ht he hv
+  | maybeSelf hw => rw [V_whnf, hw]; exact V_maybe.mpr (.inr hv)
+  | maybeVariant hw hσ _ hi hP ht =>
+    rw [V_whnf, hw]
+    exact V_maybe.mpr (.inr (by rw [V_whnf, hσ]; exact V_variant_of hP (firstIdx_getElem hi) ht he hv))
 
 theorem zip_data_slots : ∀ (ls : List String) (τs : List Ty) (x : FieldKind × Ty × Ty),
     x ∈ (ls.map fun _ => FieldKind.data).zip (τs.zip (τs.map fun τ => .slot .pre .data τ)) →

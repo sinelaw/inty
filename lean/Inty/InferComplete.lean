@@ -1534,8 +1534,13 @@ theorem objTarget_complete {ls : List String} {es : List Expr} {T P : Ty} {L : L
   cases hc with
   | self =>
     obtain ⟨ys, hys, -⟩ := TyEq.whnf_app he.symm (Ty.whnf_app _ _)
-    unfold objTarget; rw [hys]
-  | variant hw hl hi hP ht => unfold objTarget; simp [hw, hl, hi, hP, ht]
+    unfold objTarget objTargetOf; rw [hys]
+  | variant hw hl hi hP ht => unfold objTarget objTargetOf; simp [hw, hl, hi, hP, ht]
+  | maybeSelf hw =>
+    obtain ⟨ys, hys, -⟩ := TyEq.whnf_app he.symm (Ty.whnf_app _ _)
+    unfold objTarget objTargetOf; rw [hw]; simp only [hys]
+  | maybeVariant hw hσ hl hi hP ht =>
+    unfold objTarget objTargetOf; rw [hw]; simp [hσ, hl, hi, hP, ht]
 
 /-- A variant's rest has the tree variables of its cases. -/
 theorem variantRest_tv {d : Disc} {ts : List Tag} {Rs : List Ty} {b : Nat}
@@ -2793,6 +2798,36 @@ theorem EntailsS.inject_app {C : List Pred} (hC : ∀ c ∈ C, c.AssumableAt fal
       simp at hb
     · exact absurd hpq.1 (by simp)
 
+/-- An entailed `Inject T τ`, with `τ` a record and `T` a sum with nothing,
+`σ | z`, under assumptions each on a type variable: `τ` is `σ`. -/
+theorem EntailsS.inject_maybe {C : List Pred} (hC : ∀ c ∈ C, c.AssumableAt false) {T σ : Ty}
+    {z : Nothing} {L : List String} {xs : List Ty}
+    (h : Entails C ⟨.inject T, [.app (.record L) xs]⟩) (hT : T.whnf = .maybe z σ) :
+    TyEq (.app (.record L) xs) σ := by
+  have hTm : TyEq T (.maybe z σ) := hT ▸ (TyEq.whnf T).symm
+  rcases h with ⟨q₀, hpq, hi⟩ | ⟨q, hq, hpq⟩
+  · obtain ⟨cq, args⟩ := q₀
+    match args, hpq.2.1 with
+    | [a], _ =>
+      obtain ⟨hcq, hτ⟩ := PredEq.one hpq
+      subst hcq
+      cases hi with
+      | injectSelf _ => exact absurd (TyEq.con (hτ.trans hTm)) (by simp)
+      | @injectNothing _ z' _ _ _ =>
+        cases z' <;> exact absurd (TyEq.con hτ) (by simp [Nothing.con])
+      | @injectSome _ _ c' args' he _ _ _ _ =>
+        have hm := (TyEq.app_iff.mp (hTm.symm.trans he)).2.2
+        exact hτ.trans ((hm (σ, .app c' args') (by simp)).symm)
+      | injectArm _ hw _ _ _ _ _ _ => rw [hT] at hw; cases hw
+      | injectLit _ _ => exact absurd (TyEq.con hτ) (by simp)
+  · rcases hC q hq with ⟨-, -, a, rest, hqa⟩ | ⟨q', k, τ, s, r, rfl, -⟩
+    · obtain ⟨cq, args⟩ := q
+      simp only at hqa; subst hqa
+      have := hpq.2.2 (.app (.record L) xs, .var a) (by simp)
+      obtain ⟨b, hb⟩ := Ty.whnf_var_of_tyEq (φ := []) (by simpa using this)
+      simp at hb
+    · exact absurd hpq.1 (by simp)
+
 theorem Ty.not_maybe_of_whnf {T : Ty} {c : Con} {xs : List Ty} (hw : T.whnf = .app c xs)
     (hc : ∀ z, c ≠ .maybe z) : ∀ z σ, ¬ TyEq T (.maybe z σ) := fun z _ he =>
   TyEq.not_maybe (hc z) ((TyEq.of_whnf hw).symm.trans he)
@@ -2892,12 +2927,15 @@ theorem zip_trans_mem₃ {α : Type} : ∀ (es : List α) (τs τs' : List Ty), 
 theorem objTarget_whnf {T P : Ty} {ls : List String} {es : List Expr}
     (h : objTarget T ls es = some P) :
     (∃ L' ys, T.whnf = .app (.record L') ys ∧ P = T) ∨
-      ∃ l ts Ps, T.whnf = .variant (.field l) ts Ps := by
+      (∃ l ts Ps, T.whnf = .variant (.field l) ts Ps) ∨ ∃ z σ, T.whnf = .maybe z σ := by
   unfold objTarget at h
   split at h
-  · rename_i L' ys hw; cases h; exact .inl ⟨L', ys, hw, rfl⟩
-  · rename_i l ts Ps hw; exact .inr ⟨l, ts, Ps, hw⟩
-  · cases h
+  · rename_i z σ hw; exact .inr (.inr ⟨z, σ, hw⟩)
+  · unfold objTargetOf at h
+    split at h
+    · rename_i L' ys hw; cases h; exact .inl ⟨L', ys, hw, rfl⟩
+    · rename_i l ts Ps hw; exact .inr (.inl ⟨l, ts, Ps, hw⟩)
+    · cases h
 
 /-- A check-mode derivation of an expression that takes the expected type in
 ends, but for conversions, with that expression's rule in check mode: an
@@ -2948,7 +2986,7 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
       simp only [Expr.pushes, Bool.and_eq_true, decide_eq_true_eq] at hp
       obtain ⟨⟨hts, hnd⟩, hk⟩ := hp
       obtain ⟨P, hP⟩ := Option.isSome_iff_exists.mp hts
-      rcases objTarget_whnf hP with ⟨L', ys, hw, -⟩ | ⟨l, ts, Ps, hw⟩
+      rcases objTarget_whnf hP with ⟨L', ys, hw, -⟩ | ⟨l, ts, Ps, hw⟩ | ⟨z, σ, hw⟩
       · have hRT := EntailsS.inject_app hC hi' (Ty.not_maybe_of_whnf hw (by simp)) (fun _ _ e => by rw [hw] at e; cases e) (fun _ e => by cases e)
         have hks' : ∀ k ∈ ks, k = .data := fun k hk' => by
           rw [hk] at hk'; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hk'; rfl
@@ -2975,6 +3013,31 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
         exact .inj (hargs (p.1, τ) hm₁) hc (.inl (Pred.inject_self hc (hz' (τ, p.2) hm₂)))
       · have hRT := EntailsS.inject_app hC hi' (Ty.not_maybe_of_whnf hw (by simp)) (fun _ _ e => by rw [hw] at e; cases e) (fun _ e => by cases e)
         exact absurd (TyEq.con (hRT.trans (TyEq.of_whnf hw))) (by simp)
+      · have hσc : σ.ftv = [] := Ty.ftv_nil_of_mem_app (Ty.ftv_nil_of_whnf hw hT) (by simp)
+        have hRT := EntailsS.inject_maybe hC hi' hw
+        have hks' : ∀ k ∈ ks, k = .data := fun k hk' => by
+          rw [hk] at hk'; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hk'; rfl
+        obtain rfl := slots_of_data ks es τs ss hks' (by omega) (by omega) (by omega)
+          (fun x hx => hfs x hx)
+        obtain ⟨τs', hd, hes'⟩ := Ty.dataFields_build (T := σ) ls τs (by omega)
+          (fun l τ hm => Ty.dataField_of_tyEq hRT.symm
+            (objSlots_field_some hnd (hL l (List.of_mem_zip hm).1)
+              (by rw [List.zip_map_right]; exact List.mem_map.mpr ⟨(l, τ), hm, rfl⟩)
+              (by simp; omega)) (TyEq.refl _))
+        have hτc := Ty.dataFields_closed hσc hd
+        obtain ⟨hl', hz'⟩ := hes'.zip_of
+        have hslots : TyEqs (τs.map fun τ => Ty.slot .pre .data τ)
+            (τs'.map fun τ => Ty.slot .pre .data τ) :=
+          TyEqs.of_zip (by simp [hl']) (fun x hx => by
+            rw [List.zip_map, List.mem_map] at hx
+            obtain ⟨y, hy, rfl⟩ := hx
+            exact TyEq.slot_mk (TyEq.refl _) (TyEq.refl _) (hz' y hy))
+        refine .objCheck (.maybeSelf hw) hnd hk hes hL hd
+          (hRT.symm.trans (TyEq.app (objSlots_tyEqs hslots).zip_of.1
+            (objSlots_tyEqs hslots).zip_of.2)) (fun p hp => ?_)
+        obtain ⟨τ, hm₁, hm₂⟩ := zip_trans_mem₃ es τs τs' (by omega) hl' p hp
+        have hc := hτc p.2 (List.of_mem_zip hp).2
+        exact .inj (hargs (p.1, τ) hm₁) hc (.inl (Pred.inject_self hc (hz' (τ, p.2) hm₂)))
     | @func _ _ _ ρ' _ _ _ θ' τs' hlen hb =>
       simp only [Expr.pushes, Option.isSome_iff_exists] at hp
       obtain ⟨⟨T', θ, τs, ρ⟩, hft⟩ := hp
@@ -3021,7 +3084,7 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
     | unwrap h₁ hs h₂ h₃ => exact .unwrap h₁ hs (.drop h₂) (.drop h₃)
     | caseTag h₁ hs h₂ h₃ => exact .caseTag h₁ hs (.drop h₂) (.drop h₃)
     | lit hl => cases hl <;> simp [Expr.pushes] at hp
-    | _ => simp [Expr.pushes, funcTarget, arrTarget, objTarget] at hp
+    | _ => simp [Expr.pushes, funcTarget, arrTarget, objTarget, objTargetOf] at hp
 
 /-- A derivation in the mode an expected type gives an expression that takes
 it in ends, but for conversions, with that expression's rule. -/

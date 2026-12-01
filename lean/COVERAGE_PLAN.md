@@ -116,6 +116,19 @@ cheapest first.
      `T | Null` isn't checked field by field, so `next: {v: 2, next:
      null}` against `next: L | Null` is rejected, recursion or not (`const
      o: {v: Number, w: Number | Null} | Null = {v: 1, w: null}`).
+   - Done: an object literal checked against `T | Null` (or `T |
+     Undefined`). `ObjCase`, what a literal is checked against, has two
+     more rules, `maybeSelf` and `maybeVariant`: in `σ | z`, `σ` itself or
+     the case of the variant `σ` the literal's tag picks, as inty checks
+     a literal against such an annotation. Each comes with its cases in
+     soundness (`V_objCase`, by `V_maybe`), in substitution, rigid
+     substitution and label weakening, in inference (`objTarget` looks
+     through the sum, proved sound) and in completeness (an injection of
+     a record into `σ | z` is `injectSome`, so the record is `σ`:
+     `EntailsS.inject_maybe`). The pinned statements restate both rules.
+     `const o: {v: Number, w: Number | Null} | Null = {v: 1, w: null}` and
+     a recursive list's `next: {v: 2, next: null}` are typed; a literal
+     with a field of the wrong type is still rejected.
 4. **Linking the proofs to inty itself** (a separate track): the proofs
    are about the model, which inty's checker and model_wire are only
    tested against. A first link: inty runs the proved-sound Lean

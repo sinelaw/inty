@@ -628,6 +628,10 @@ theorem ObjCase.rsub (ρ : RSubst) {ls : List String} {es : List Expr} {T P : Ty
   | self => exact .self
   | variant hw hl hi hP ht =>
     exact .variant (Ty.whnf_rsub_nr hw rfl) hl hi (by simp [hP]) (Ty.tagOf_rsub ρ ht)
+  | maybeSelf hw => exact .maybeSelf (Ty.whnf_rsub_nr hw rfl)
+  | maybeVariant hw hσ hl hi hP ht =>
+    exact .maybeVariant (Ty.whnf_rsub_nr hw rfl) (Ty.whnf_rsub_nr hσ rfl) hl hi (by simp [hP])
+      (Ty.tagOf_rsub ρ ht)
 
 /-- Renaming rigid variables keeps the constructors of the natives'
 types. -/

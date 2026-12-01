@@ -183,6 +183,10 @@ theorem ObjCase.subst (σ : Subst) {ls : List String} {es : List Expr} {T P : Ty
   | self => exact .self
   | variant hw hl hi hP ht =>
     exact .variant (Ty.whnf_subst_of_app hw σ) hl hi (by simp [hP]) (Ty.tagOf_subst ht σ)
+  | maybeSelf hw => exact .maybeSelf (Ty.whnf_subst_of_app hw σ)
+  | maybeVariant hw hσ hl hi hP ht =>
+    exact .maybeVariant (Ty.whnf_subst_of_app hw σ) (Ty.whnf_subst_of_app hσ σ) hl hi
+      (by simp [hP]) (Ty.tagOf_subst ht σ)
 
 theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S L C Γ R rm md e τ) :
     HasTypeS S L (C.map (·.subst σ)) (Γ.map (Scheme.subst σ)) (R.map (·.subst σ)) rm md e

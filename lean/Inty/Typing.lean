@@ -207,11 +207,17 @@ def litTag (l : String) : List String → List Expr → Option Tag
 
 /-- What an object literal with the labels `ls` and the expressions `es`,
 checked against `T`, is checked against: `T` itself, or, `T` a variant
-tagged by `l`, the case of the tag the literal writes in its field `l`. -/
+tagged by `l`, the case of the tag the literal writes in its field `l`; or,
+`T` a sum with nothing (`σ | Null`, `σ | Undefined`), either of those of
+`σ`, as inty checks a literal against such an annotation's value type. -/
 inductive ObjCase (ls : List String) (es : List Expr) : Ty → Ty → Prop where
   | self : ObjCase ls es T T
   | variant : T.whnf = .variant (.field l) ts Ps → litTag l ls es = some t →
       firstIdx t ts = some i →
+      Ps[i]? = some P → P.tagOf l = some t → ObjCase ls es T P
+  | maybeSelf : T.whnf = .maybe z P → ObjCase ls es T P
+  | maybeVariant : T.whnf = .maybe z σ → σ.whnf = .variant (.field l) ts Ps →
+      litTag l ls es = some t → firstIdx t ts = some i →
       Ps[i]? = some P → P.tagOf l = some t → ObjCase ls es T P
 
 /-- The context a class's member `i`, written as `k`, is checked in: a

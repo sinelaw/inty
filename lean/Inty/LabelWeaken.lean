@@ -878,6 +878,10 @@ theorem ObjCase.ext (L L' : List String) {ls : List String} {es : List Expr} {T 
   | variant hw hl hi hP ht =>
     exact .variant (Ty.whnf_ext_nr hw (by simp)) (by rw [litTag_extAnn]; exact hl) hi
       (by simp [hP]) (Ty.tagOf_ext L L' ht)
+  | maybeSelf hw => exact .maybeSelf (Ty.whnf_ext_nr hw (by simp))
+  | maybeVariant hw hσ hl hi hP ht =>
+    exact .maybeVariant (Ty.whnf_ext_nr hw (by simp)) (Ty.whnf_ext_nr hσ (by simp))
+      (by rw [litTag_extAnn]; exact hl) hi (by simp [hP]) (Ty.tagOf_ext L L' ht)
 
 /-! ## Instances and entailment -/
 
