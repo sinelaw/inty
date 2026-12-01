@@ -74,7 +74,7 @@ pub const SUPER_CALL: &str = "\x04super\x04";
 pub const EXTEND_BASE: &str = "\x04extend_base\x04";
 
 /// The local holding the base's instance (see [`EXTEND_BASE`]).
-pub const SUPER_LOCAL: &str = "\x04super_instance\x04";
+pub const SUPER_LOCAL: &str = "$\x04super_instance\x04";
 
 /// `import("x")`, as the parser lowers it: `DYNAMIC_IMPORT(ns)`, where
 /// `ns` is a namespace import of `"x"` (`import * as ns from "x"`) the

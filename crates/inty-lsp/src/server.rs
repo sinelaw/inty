@@ -298,6 +298,11 @@ impl Server {
         let (def_span, _) = doc.analysis.resolution.binding_at(offset)?;
         let def = doc.analysis.resolution.def_at(def_span)?;
         let def_name = def.name.clone();
+        // A binding the parser made (a derived class's base instance,
+        // named with a character source can't hold) isn't renamed.
+        if def_name.contains('\x04') {
+            return None;
+        }
 
         let mut current_edits: Vec<TextEdit> = Vec::new();
         current_edits.push(TextEdit {
@@ -310,6 +315,18 @@ impl Server {
                 new_text: new_name.clone(),
             });
         }
+
+        // A use the parser repeats (a derived class's base, read by its
+        // lowered `super(…)` and by its instance) is edited once.
+        let mut seen = std::collections::HashSet::new();
+        current_edits.retain(|e| {
+            seen.insert((
+                e.range.start.line,
+                e.range.start.character,
+                e.range.end.line,
+                e.range.end.character,
+            ))
+        });
 
         let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
         changes.insert(current_uri.clone(), current_edits);

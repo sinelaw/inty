@@ -1976,7 +1976,10 @@ impl Parser {
                     type_annotation: None,
                     type_ast: None,
                     kind: VarKind::Const,
-                    span: super_span,
+                    // Zero-width, after the base's name: no position in the
+                    // source is this synthetic local (an editor's rename or
+                    // hover of the base mustn't find it).
+                    span: Span::new(base_span.end, base_span.end),
                 }],
                 span: super_span,
             });
@@ -2113,7 +2116,7 @@ impl Parser {
                             },
                             Expr::Ident {
                                 name: crate::types::SUPER_LOCAL.to_string(),
-                                span: *base_span,
+                                span: Span::new(base_span.end, base_span.end),
                             },
                         ],
                         keywords: vec![],

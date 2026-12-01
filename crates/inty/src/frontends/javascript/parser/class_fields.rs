@@ -102,7 +102,8 @@ pub(super) fn rewrite(
                 *expr = Expr::Member {
                     object: Box::new(Expr::Ident {
                         name: crate::types::SUPER_LOCAL.to_string(),
-                        span,
+                        // Zero-width: no position in the source is it.
+                        span: Span::new(span.end, span.end),
                     }),
                     property,
                     span,
