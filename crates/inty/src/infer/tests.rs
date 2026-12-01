@@ -7370,3 +7370,24 @@ fn a_unification_too_deep_is_reported() {
     let err = handle.join().unwrap();
     assert!(err.contains("nest too deeply"), "{err}");
 }
+
+/// A branch of exactly `null` makes an optional of the other branch's type:
+/// where that type is still unknown, the sum is `Null | a`, and meeting
+/// `Null` makes `a` `Null` and the sum `Null` (it was a mismatch, "expected
+/// 'Null', found 'Null | a'", on programs that run fine). Found by the Lean
+/// model's differential test.
+#[test]
+fn a_sum_of_a_value_not_yet_known_meets_its_nothing() {
+    for src in [
+        "function f(a) { const x = false ? a : null; /** const y: Null */ const y = x; return y; }",
+        "const v = true ? [null] : [false ? ([])[0] : null];",
+        "const x = false ? ([])[0] : null; /** const y: Null */ const y = x;",
+        "const o = true ? {b: null} : {b: false ? ([])[0] : null};",
+    ] {
+        assert!(check_program(src, &[]).is_ok(), "{src}");
+    }
+    // The value is still a value where it is one.
+    let src = "function g(a) { return true ? a : null; } const s = g(\"s\"); s.length;";
+    let err = check_program(src, &[]).expect_err("s may be null");
+    assert!(err.contains("Null"), "{err}");
+}

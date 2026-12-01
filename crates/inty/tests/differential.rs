@@ -2757,9 +2757,6 @@ fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features)
         if text.contains("a function that uses no `this`") {
             features.insert("this in a plain function type");
         }
-        if joins_nothing_with_variable(text) {
-            features.insert("nothing joined with a variable");
-        }
         // (`TypeError::ConstraintNotSatisfied`, as `to_string` writes it.)
         if text.contains("constraint not satisfied: Testable") {
             features.insert("testable");
@@ -2848,13 +2845,6 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
         // detached, and the function may read `this` as `undefined`.
         (Typing::Reject, Typing::Type(_)) if features.contains("this in a plain function type") => {
             Some("a function annotated with a plain function type that reads `this`")
-        }
-        // An inty bug: a branch of exactly `null` or `undefined` makes an
-        // optional of the other branch's type, and where that is still a
-        // type variable, `Null | a` doesn't unify with `Null`. inty rejects
-        // programs the model rightly types.
-        (Typing::Reject, Typing::Type(_)) if features.contains("nothing joined with a variable") => {
-            Some("inty: `Null | a` from a branch of exactly `null`, which doesn't unify with `Null` (an inty bug)")
         }
         // A weakness of the model: `[][0]` has a type variable nothing
         // fixes, and the model leaves constraints on it that no type meets
@@ -2983,24 +2973,6 @@ fn joins_nothing(e: &Core, js: &str) -> bool {
             true,
             &|e, _, _| matches!(e, Cond(_, y, z) if matches!(**y, Null) != matches!(**z, Null)),
         )
-}
-
-/// Whether one of inty's error messages shows `Null` or `Undefined` joined
-/// with a type variable (`'Null | a'`, `'(Undefined | b)[]'`): inty makes a
-/// branch of exactly `null` an optional of the other branch's type, and
-/// where that type is still a variable, `Null | a` then fails to unify
-/// with `Null`, which `a := Null` would satisfy.
-fn joins_nothing_with_variable(text: &str) -> bool {
-    ["Null | ", "Undefined | "].iter().any(|nothing| {
-        text.match_indices(nothing).any(|(i, m)| {
-            let rest = &text[i + m.len()..];
-            let var: String = rest
-                .chars()
-                .take_while(|c| c.is_ascii_lowercase())
-                .collect();
-            !var.is_empty() && !rest[var.len()..].starts_with(|c: char| c.is_alphanumeric())
-        })
-    })
 }
 
 /// Whether `e` reads an element of an empty array literal (`[][0]`): its
@@ -3495,21 +3467,4 @@ fn inty_agrees_with_the_lean_model() {
             .collect::<Vec<_>>()
             .join("\n\n")
     );
-}
-
-#[test]
-fn nothing_joined_with_a_variable() {
-    assert!(joins_nothing_with_variable(
-        "expected 'Null', found 'Null | a'"
-    ));
-    assert!(joins_nothing_with_variable("'Null[]' and '(Null | a)[]'"));
-    assert!(joins_nothing_with_variable(
-        "expected 'Undefined | b', found 'Undefined'"
-    ));
-    assert!(!joins_nothing_with_variable(
-        "expected 'Null | String', found 'Null'"
-    ));
-    assert!(!joins_nothing_with_variable(
-        "found 'Undefined | ((String) => Undefined)'"
-    ));
 }

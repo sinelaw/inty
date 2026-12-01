@@ -210,7 +210,13 @@ inty and Node.
   `undefined` before its first assignment, outside the heap invariant
   (every cell holds a value of its type), with a check like inty's
   proved to keep reads after assignments. It stays out of the fragment.
-- Next: inty's `Null | a` bug.
+- Done (inty): the `Null | a` bug. `unify` rejected a sum `Null | a`, made
+  by `c ? x : null` with `x` not yet known, met by `Null`. It now makes
+  `a` `Null` (or takes a sum whose value is its own nothing, as a
+  generator's `T | Undefined` with `T` `Undefined` is), and `Type::maybe`
+  makes `Null | Null` `Null` wherever a substitution is applied. The
+  differential test's excuse for it is gone, and both seeds that found it
+  pass without it.
 
 ## Tier 1: lowering only
 

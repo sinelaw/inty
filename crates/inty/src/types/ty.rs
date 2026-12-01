@@ -1308,6 +1308,17 @@ impl ModuleType {
 }
 
 impl Type {
+    /// The sum of the nothing `z` and `value`, `value | z`: `z` itself
+    /// when `value` is `z` (`Null | Null` is `Null`), as it becomes when
+    /// `unify` meets a sum whose value isn't known yet with its nothing.
+    pub fn maybe(z: Nothing, value: Type) -> Type {
+        if value == z.ty() {
+            value
+        } else {
+            Type::Maybe(z, Box::new(value))
+        }
+    }
+
     /// Call `f` with the id of each flexible type variable `self`
     /// mentions, a row's tail included (with repeats).
     pub fn for_each_var(&self, f: &mut dyn FnMut(TVarId)) {

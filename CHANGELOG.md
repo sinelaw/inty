@@ -49,6 +49,12 @@
   referenced, which runs later, is taken to follow an assignment, as
   before (`let h; function attach(v) { h = v; } function use() { return
   h.k; }`).
+- `c ? a : null` with `a`'s type not yet known no longer fails where it
+  meets `Null`: `function f(a) { const x = c ? a : null; /** const y:
+  Null */ const y = x; }` gave "expected 'Null', found 'Null | a'", and
+  `true ? [null] : [c ? xs[0] : null]` "Branches have different types". A
+  sum whose value is still unknown, or is its own nothing, is that nothing
+  where it meets it (`Null | Null` is `Null`).
 
 ### Fixes from checking all of Rosadore's `web/`
 

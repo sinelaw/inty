@@ -545,6 +545,20 @@ impl InferState {
             // against one (`subsume`, the Lean model's `Inject`). A
             // recursive alias is unrolled below.
             (Type::Maybe(z1, a), Type::Maybe(z2, b)) if z1 == z2 => self.unify(span, a, b),
+            // A sum met by its own nothing, where its value is still
+            // unknown (`c ? a : null`, with `a` not yet known, is `Null | b`,
+            // then checked against `Null`) or is that nothing already (a
+            // generator's `value: T | Undefined` with `T` `Undefined`): the
+            // value is the nothing, and the sum is it (`Type::maybe`).
+            (Type::Maybe(z, inner), t) | (t, Type::Maybe(z, inner))
+                if *t == z.ty() && {
+                    let inner = self.zonk_head(inner);
+                    inner == z.ty() || matches!(inner, Type::Var(TVarName::Flex(_)))
+                } =>
+            {
+                let inner = self.zonk_head(inner);
+                self.unify(span, &inner, &z.ty())
+            }
             (Type::Maybe(..), t) | (t, Type::Maybe(..)) if !matches!(t, Type::Named(..)) => {
                 Err(self.unification_error(span, t1, t2))
             }
