@@ -423,19 +423,24 @@ pub fn resolve_imports(
                     ImportSpecifier::Default { .. } => Some("default"),
                     ImportSpecifier::Namespace { .. } => None,
                 };
-                let ambient = imported.is_some_and(|name| {
+                let exported = imported.and_then(|name| {
                     exports
                         .iter()
                         .find(|e| e.exported == name)
-                        .is_some_and(|e| {
-                            matches!(&e.binding, ExportBinding::Local(local)
-                            if module_env.lookup_binding(local).is_some_and(|b| b.ambient))
+                        .and_then(|e| match &e.binding {
+                            ExportBinding::Local(local) => module_env.lookup_binding(local),
+                            ExportBinding::Inline(_) => None,
                         })
                 });
+                let (ambient, extendable) =
+                    exported.map_or((false, false), |b| (b.ambient, b.extendable));
                 let local = spec_local(spec).clone();
                 env = env.extend(local.clone(), scheme);
                 if ambient {
                     env = env.mark_ambient_name(&local);
+                }
+                if extendable {
+                    env = env.mark_extendable_name(&local);
                 }
             }
         }

@@ -347,21 +347,30 @@ function, `function F() { this.n = 1; }`) can't be called with `new`
 either: inty has no type for the object it would fill in.
 
 **Extending an external base, not a checked class.** `class Sub extends
-Base { … }` with a body is taken when `Base` is declared without one: a
-library's constructor (`Error`, `AudioWorkletProcessor`) or an external
-class (below), here or in the module it is imported from. It is sugar
-for extension, not subtyping:
+Base { … }` with a body is taken when `Base` is a class declared without
+one: an external class (below), here or in the module it is imported
+from, or one of the library's constructors that are classes (`Error`,
+`TypeError`, `RangeError`, `SyntaxError`, `ReferenceError`,
+`AudioWorkletProcessor`). A function declared without a body isn't one
+(`new` on it needn't make an instance a subclass can extend), nor is a
+re-exported name (`export { B } from …`; import it from its own
+module). It is sugar for extension, not subtyping:
 
 - the instance has every member of a `Base` instance (its prototype's
   included) and the class's own; a member the class redeclares must have
-  the base's type (the base's own code may read it);
+  the base's type (the base's own code may read it) and be of the same
+  kind, an own field or one of the prototype, writable or not (a field
+  set over the base's getter throws);
 - the constructor starts with `super(args)`, checked against `Base`'s
-  constructor as `new Base(args)` is; statements before it can't use
-  `this` (a `ReferenceError` in JavaScript), and without a constructor the
-  implicit one calls `super()` (it takes no arguments: write one that
-  forwards them);
+  constructor as `new Base(args)` is; neither its arguments nor the
+  statements before it can use `this` (a `ReferenceError` in JavaScript),
+  no constructor parameter or declaration may be named like the base, and
+  without a constructor the implicit one calls `super()` (it takes no
+  arguments: write one that forwards them);
 - the methods, and the constructor after `super(…)`, see `this` as that
-  record; a field the class hasn't set is read off the base's instance;
+  record; in the constructor a field the class hasn't set is read off the
+  base's instance (not a method or getter of the class's own, which would
+  run on the incomplete instance);
 - a `Sub` is not a `Base`: it has more fields, and a record's type says
   which it has.
 

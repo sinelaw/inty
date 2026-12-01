@@ -633,6 +633,15 @@ impl InferState {
                 if let Some(key) = new_env.key_of_name(&decl.name).cloned() {
                     self.ambient.insert(key.clone());
                     new_env = new_env.mark_ambient(&key);
+                    // A class declared so, or a library's constructor that
+                    // is one, may be extended (see `Binding::extendable`).
+                    let class = decl
+                        .type_annotation
+                        .as_ref()
+                        .is_some_and(|a| a.kind == AnnotationKind::Class);
+                    if class || EXTENDABLE_LIBRARY_CLASSES.contains(&decl.name.as_str()) {
+                        new_env = new_env.mark_extendable(&key);
+                    }
                 }
             }
         }
@@ -1110,6 +1119,18 @@ impl InferState {
         })
     }
 }
+
+/// The constructors the standard library declares as values (`const
+/// Error: (message?: String) => Error`) that are classes a class may extend
+/// (see `Binding::extendable`). Declared by any library, under these names.
+const EXTENDABLE_LIBRARY_CLASSES: &[&str] = &[
+    "Error",
+    "TypeError",
+    "RangeError",
+    "SyntaxError",
+    "ReferenceError",
+    "AudioWorkletProcessor",
+];
 
 /// Mark the function-typed members of an external class's instances (the
 /// result of its constructor type) as prototype methods.

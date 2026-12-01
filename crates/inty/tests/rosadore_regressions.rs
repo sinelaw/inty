@@ -622,3 +622,67 @@ fn class_extends_soundness() {
         take(new F(\"m\"));
     ");
 }
+
+// Findings of the review of `class C extends B`: each was accepted, and
+// throws (or reads a value of another type) in JavaScript.
+#[test]
+fn class_extends_review_findings() {
+    // `this` in `super(…)`'s arguments.
+    err("class E extends Error { constructor() { super(String(this)); } }");
+    err("class E extends Error { constructor() { super(typeof this); } }");
+    // A redeclared member of another kind than the base's: a field set
+    // over the base's getter, a base accessor made an own field (which a
+    // spread then copies), a base field made a getter.
+    err("
+        /** class B { proto readonly area: Number, w: Number } */
+        class B;
+        class C extends B { constructor() { super(); this.area = 3; } }
+    ");
+    err("
+        /** class B { proto a: Number } */
+        class B;
+        class C extends B { constructor() { super(); this.a = 3; } }
+        const s = {...new C()}; const t = s.a.toFixed();
+    ");
+    err("
+        /** class B { a: Number } */
+        class B;
+        class C extends B { get a() { return 1; } }
+    ");
+    // The constructor reading a getter the class overrides, which runs on
+    // the incomplete instance.
+    err("
+        /** class B { proto readonly a: Number } */
+        class B;
+        class C extends B {
+            constructor() { super(); this.k = this.a; this.s = \"hi\"; }
+            get a() { return this.s.length; }
+        }
+    ");
+    // A function declared without a body needn't be a class.
+    err("class C extends structuredClone { constructor() { super({a: 1}); } }");
+    err("class C extends Proxy { constructor() { super({a: 1}, {}); } }");
+    err("
+        /** const mk: () => {a: Number} */
+        const mk;
+        class C extends mk {}
+    ");
+    // A constructor parameter or declaration named like the base.
+    err("
+        /** class B { w: Number } */
+        class B;
+        class C extends B { constructor(B) { super(); } }
+    ");
+    err("
+        /** class B { w: Number } */
+        class B;
+        class C extends B { constructor() { const B = 5; super(); } }
+    ");
+    // Still fine: overriding a base method with a method.
+    ok("
+        /** class B { run: (n: Number) => Number } */
+        class B;
+        class C extends B { constructor() { super(); this.k = 2; } run(n) { return n * this.k; } }
+        const r = new C().run(3);
+    ");
+}

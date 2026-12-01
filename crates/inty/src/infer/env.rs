@@ -53,6 +53,12 @@ pub struct Binding {
     /// the binding, not by its name, which another module may bind to a
     /// checked class.
     pub ambient: bool,
+    /// Declared without a value as a class (`/** class B { … } */ class
+    /// B;`) or a library constructor that is one (`Error`): what a class
+    /// with a body may extend. A function declared without a body may not
+    /// be (`structuredClone`, an arrow function): `new` on it needn't make
+    /// an instance whose prototype a subclass can extend.
+    pub extendable: bool,
 }
 
 impl Binding {
@@ -63,6 +69,7 @@ impl Binding {
             mutability: Mutability::Mutable,
             declared: None,
             ambient: false,
+            extendable: false,
         }
     }
 
@@ -73,6 +80,7 @@ impl Binding {
             mutability: Mutability::Immutable,
             declared: None,
             ambient: false,
+            extendable: false,
         }
     }
 }
@@ -190,6 +198,27 @@ impl TypeEnv {
         out
     }
 
+    /// A copy with `key`'s binding marked extendable (see
+    /// [`Binding::extendable`]).
+    pub fn mark_extendable(&self, key: &Key) -> Self {
+        let Some(b) = self.lookup_key(key) else {
+            return self.clone();
+        };
+        let mut b = b.clone();
+        b.extendable = true;
+        let mut out = self.clone();
+        out.bindings.insert(key.clone(), Entry::new(b));
+        out
+    }
+
+    /// [`Self::mark_extendable`] of the binding `name` was last bound under.
+    pub fn mark_extendable_name(&self, name: &str) -> Self {
+        match self.names.get(name).cloned() {
+            Some(key) => self.mark_extendable(&key),
+            None => self.clone(),
+        }
+    }
+
     /// [`Self::mark_ambient`] of the binding `name` was last bound under.
     pub fn mark_ambient_name(&self, name: &str) -> Self {
         match self.names.get(name).cloned() {
@@ -224,6 +253,7 @@ impl TypeEnv {
                 mutability,
                 declared: None,
                 ambient: false,
+                extendable: false,
             },
         )
     }
@@ -237,6 +267,7 @@ impl TypeEnv {
         let declared = b.declared.clone().unwrap_or_else(|| b.scheme.clone());
         let mutability = b.mutability;
         let ambient = b.ambient;
+        let extendable = b.extendable;
         let mut out = self.clone();
         out.bindings.insert(
             key.clone(),
@@ -245,6 +276,7 @@ impl TypeEnv {
                 mutability,
                 declared: Some(declared),
                 ambient,
+                extendable,
             }),
         );
         out
@@ -260,6 +292,7 @@ impl TypeEnv {
         };
         let mutability = b.mutability;
         let ambient = b.ambient;
+        let extendable = b.extendable;
         let mut out = self.clone();
         out.bindings.insert(
             key.clone(),
@@ -268,6 +301,7 @@ impl TypeEnv {
                 mutability,
                 declared: None,
                 ambient,
+                extendable,
             }),
         );
         out
@@ -294,6 +328,7 @@ impl TypeEnv {
                     scheme: declared.clone(),
                     mutability: e.binding.mutability,
                     ambient: e.binding.ambient,
+                    extendable: e.binding.extendable,
                     declared: None,
                 }),
             };
@@ -321,6 +356,7 @@ impl TypeEnv {
                         scheme: declared.clone(),
                         mutability: e.binding.mutability,
                         ambient: e.binding.ambient,
+                        extendable: e.binding.extendable,
                         declared: None,
                     }),
                 );
@@ -340,6 +376,7 @@ impl TypeEnv {
                         scheme: declared.clone(),
                         mutability: e.binding.mutability,
                         ambient: e.binding.ambient,
+                        extendable: e.binding.extendable,
                         declared: None,
                     }),
                 );
@@ -381,6 +418,7 @@ impl TypeEnv {
                     scheme: f(&b.scheme),
                     mutability: b.mutability,
                     ambient: b.ambient,
+                    extendable: b.extendable,
                     declared: b.declared.as_ref().map(&mut f),
                 }),
             );

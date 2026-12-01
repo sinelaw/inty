@@ -533,13 +533,33 @@ impl InferState {
         }
         // A member the class redeclares has the base's type: the base's
         // own code (a library's) may still read it.
+        // And it is the same kind of member: an own field of the instance
+        // or one of the prototype, one that takes stores or not. (A field
+        // set over the base's getter throws; one of the base's fields that
+        // the class makes a getter throws when the base's constructor sets
+        // it; and a spread copies an own field, not a prototype's.)
         if let Some(base) = &base {
             for (name, entry) in base {
-                if let Some(own) = props.get(name) {
-                    if own.ty != entry.ty {
-                        let own = own.ty.clone();
-                        self.unify(span, &entry.ty, &own)?;
+                let Some(own) = props.get(name).cloned() else {
+                    continue;
+                };
+                if own.ty != entry.ty {
+                    self.unify(span, &entry.ty, &own.ty)?;
+                }
+                let same_kind = self
+                    .unify_presence(span, &entry.own, &own.own)
+                    .and_then(|()| self.unify_presence(span, &entry.writable, &own.writable));
+                if same_kind.is_err() {
+                    return Err(crate::error::TypeError::TypeMismatch {
+                        expected: format!(
+                            "a redeclared `{}` of the same kind as the base's (an own field or \
+                             one of the prototype, writable or not)",
+                            name.0
+                        ),
+                        found: "a member of another kind".to_string(),
+                        span,
                     }
+                    .into());
                 }
             }
         }
@@ -590,14 +610,15 @@ impl InferState {
             unreachable!("the parser writes EXTEND_BASE(B, instance)");
         };
         let key = self.key_of(*base_span, base);
-        let declared = env.lookup_key(&key).is_some_and(|b| b.ambient);
+        let declared = env.lookup_key(&key).is_some_and(|b| b.extendable);
         if !declared {
             return Err(crate::error::TypeError::InvalidSyntax {
                 message: format!(
-                    "`{base}` isn't a class or constructor declared without a body, so a class \
-                     can't extend it: a class's methods are checked with its own instance as \
-                     `this`, and would run on this one's (declare the base, \
-                     `/** class {base} {{ … }} */ class {base};`, or use a factory function)"
+                    "`{base}` isn't a class declared without a body, so a class can't extend it: a \
+                     checked class's methods are checked with its own instance as `this`, and \
+                     would run on this one's, and a function declared without a body needn't \
+                     be a class (declare the base as one, `/** class {base} {{ … }} */ class \
+                     {base};`, or use a factory function)"
                 ),
                 span: *base_span,
             }

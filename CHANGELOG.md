@@ -14,7 +14,13 @@
   methods would run on the subclass's instance). A `C` isn't a `B`.
   `this` before `super(…)`, a constructor without it, `super(…)`
   elsewhere and `super.m()` are errors; `inty bundle` refuses such a
-  class.
+  class. Only a class declared without a body may be a base (`/** class
+  B … */`, or the library's `Error` family and `AudioWorkletProcessor`),
+  not any function declared so; a redeclared member must be of the base
+  member's kind (own or prototype, writable or not); `this` in `super(…)`'s
+  arguments, and a constructor parameter or declaration named like the
+  base, are errors. `Map` and `Set` aren't bases yet (their methods'
+  `this` is the library's type).
 - Whether a base is declared without a body is now the binding's, kept
   through imports, not its name's: a checked class imported under the
   name of an external class some other module declared was taken as

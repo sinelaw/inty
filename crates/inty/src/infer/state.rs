@@ -2985,6 +2985,7 @@ impl InferState {
                 mutability,
                 declared: None,
                 ambient: false,
+                extendable: false,
             },
         ))
     }
