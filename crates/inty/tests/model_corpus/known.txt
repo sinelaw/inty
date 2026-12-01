@@ -63,17 +63,13 @@
 # the receiver's type as its `this`, and a plain call passes `undefined`.
 (let (obj (field s:x (num 1 0)) (method s:m (func 0 (ret (num 2 0))))) (let (get (var 0) s:m) (let (plus (app (var 0)) (mcall (var 1) s:m)) (undef))))
 
-# A call's argument of one case of a sum, where the parameter's type is the
-# sum (`f("a")` with `f(s: String | Null)`, `area({kind: "circle", r: 1})`):
-# inty checks an argument against its parameter's type, injecting the
-# case into the sum; the model's call synthesises its arguments, which
-# must have the parameter's type already (lean/COVERAGE_PLAN.md).
-(letann (fn number (sum number string)) (func 1 (ret (num 1 0))) (let (plus (app (var 0) (str s:s)) (app (var 0) (num 2 0))) (undef)))
-(letann (fn number (variant s:kind (rec (s:kind (strlit s:circle)) (s:r number)) (rec (s:kind (strlit s:square)) (s:s number)))) (func 1 (casetag (var 0) s:kind s:circle (ret (get (var 0) s:s)) (ret (get (var 0) s:r)))) (letmutann (rec (s:kind (strlit s:circle)) (s:r number)) (obj (field s:kind (str s:circle)) (field s:r (num 10 0))) (letmut (app (var 1) (var 0)) (undef))))
-(letann (fn (sum number string) (nullable string)) (func 1 (ret (unwrap (var 0) (num 42 0) (var 0)))) (let (app (var 0) (str s:a)) (undef)))
-(letann (fn string (nullable string)) (func 1 (ret (unwrap (var 0) (str s:x) (var 0)))) (letmut (app (var 0) (str s:a)) (undef)))
-(letann (fn (sum number string) (nullable string)) (func 1 (ret (unwrap (var 0) (num 42 0) (var 0)))) (letmut (app (var 0) (str s:a)) (undef)))
-(letann (fn number (variant s:kind (rec (s:kind (strlit s:circle)) (s:r number)) (rec (s:kind (strlit s:square)) (s:s number)))) (func 1 (casetag (var 0) s:kind s:circle (ret (get (var 0) s:s)) (ret (get (var 0) s:r)))) (letmut (app (var 0) (obj (field s:kind (str s:circle)) (field s:r (num 10 0)))) (letmut (app (var 1) (obj (field s:kind (str s:square)) (field s:s (num 5 0)))) (undef))))
+# A variable of a variant's case passed where the variant is expected
+# (`area(c)` with `c: {kind: "circle", r: Number}` and `area` taking
+# `{kind: "circle", …} | {kind: "square", …}`): model_wire checks the
+# argument against the parameter's type, as inty does, but the model's
+# `Inject` has no instance from a case's record into a tagged variant (an
+# object literal goes in by `objCheck`).
+(letann (fn number (variant s:kind (rec (s:kind (strlit s:circle)) (s:r number)) (rec (s:kind (strlit s:square)) (s:s number)))) (func 1 (casetag (var 0) s:kind s:circle (ret (get (var 0) s:s)) (ret (get (var 0) s:r)))) (letmutann (rec (s:kind (strlit s:circle)) (s:r number)) (obj (field s:kind (str s:circle)) (field s:r (num 10 0))) (letmut (app (var 1) (letann (variant s:kind (rec (s:kind (strlit s:circle)) (s:r number)) (rec (s:kind (strlit s:square)) (s:s number))) (var 0) (var 0))) (undef))))
 
 # A binding whose sum comes from inference, not an annotation, then
 # tested (`const q = p(1); q === null ? 0 : q.x`, with `p` returning

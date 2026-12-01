@@ -507,9 +507,11 @@ struct Binder {
     /// A `for` loop's `let`, which JavaScript binds afresh each iteration:
     /// the model's one binding is the same only where no closure sees it.
     per_iteration: bool,
+    /// Its annotation's type, if it is monomorphic (in the wire format):
+    /// a call of it checks its arguments against the parameters' types.
+    ann: Option<String>,
 }
 
-/// A declared sum a test takes apart.
 /// The sum a binding of the type `t` (in the wire format) holds, if any:
 /// what a test of it can take apart in the model.
 fn sum_of(t: &str) -> Option<Sum> {
@@ -546,6 +548,7 @@ fn fn_params(t: &str) -> Option<Vec<&str>> {
     Some(parts.split_off(1))
 }
 
+/// A declared sum a test takes apart.
 #[derive(Clone, Copy, PartialEq)]
 enum Sum {
     /// A variant tagged by a field: `x.l === "t"`.
@@ -675,6 +678,17 @@ impl Cx {
         Ok(ann)
     }
 
+    /// The parameter types (in the wire format) of the function `f`
+    /// names, if it is a binding with a monomorphic function annotation.
+    fn annotated_params(&self, f: &Expr) -> Option<Vec<String>> {
+        let Expr::Ident { name, .. } = f else {
+            return None;
+        };
+        let (_, b) = self.binder(name).ok()?;
+        let t = b.ann?;
+        Some(fn_params(&t)?.into_iter().map(str::to_string).collect())
+    }
+
     /// `why` keeps the program out: when collecting, noted, and the
     /// lowering goes on with `fallback` in its place; else the error.
     fn skip<T>(&mut self, why: impl Into<String>, fallback: T) -> Result<T, Unsupported> {
@@ -701,6 +715,7 @@ impl Cx {
             depth: self.depth,
             module: self.module,
             per_iteration: false,
+            ann: None,
         });
     }
 
@@ -902,6 +917,9 @@ impl Cx {
                 }
                 let f = self.function_named(Some(name), Kind::FnName, params, body, false)?;
                 self.push(Some(name), Kind::FnName);
+                if let Some(Ann::Mono(t)) = &ann {
+                    self.scope.last_mut().expect("pushed").ann = Some(t.clone());
+                }
                 if crate::ast::free_idents::mentions_this_in_stmt(body) {
                     self.this_users.push(self.next_id);
                 }
@@ -1236,6 +1254,9 @@ impl Cx {
             if mutable { Kind::Mut } else { Kind::Const },
             sum,
         );
+        if let Some(Ann::Mono(t)) = &ann {
+            self.scope.last_mut().expect("pushed").ann = Some(t.clone());
+        }
         if let Some(k) = self.iteration.iter().position(|n| *n == d.name) {
             self.iteration.remove(k);
             self.scope.last_mut().expect("pushed").per_iteration = true;
@@ -1758,7 +1779,27 @@ impl Cx {
                         ))
                     }
                     Expr::ComputedMember { .. } => unsupported("a call of a computed member"),
-                    f => Ok(format!("(app {}{})", self.expr(f)?, self.exprs(arguments)?)),
+                    f => {
+                        let f_wire = self.expr(f)?;
+                        let params = self.annotated_params(f);
+                        let mut out = format!("(app {f_wire}");
+                        for (i, a) in arguments.iter().enumerate() {
+                            let a = self.expr(a)?;
+                            out.push(' ');
+                            // An argument checked against its parameter's
+                            // type, as inty checks it, where that injects a
+                            // case into a sum or a string into a literal
+                            // type: `let x: T = a; x`, the same value.
+                            match params.as_ref().and_then(|ps| ps.get(i)) {
+                                Some(t) if sum_of(t).is_some() || t.starts_with("(strlit") => {
+                                    out.push_str(&format!("(letann {t} {a} (var 0))"))
+                                }
+                                _ => out.push_str(&a),
+                            }
+                        }
+                        out.push(')');
+                        Ok(out)
+                    }
                 }
             }
             Expr::New {
@@ -2675,6 +2716,15 @@ mod tests {
         assert_eq!(
             lower("/** function id<T>(x: T) => T */ function id(x) { return x; } id(1);").unwrap(),
             "(letpoly 1 (fn (tv 0) (tv 0)) (func 1 (ret (var 0))) (app (var 0) (num 1 0)))"
+        );
+        // A call of an annotated function checks an argument against a
+        // parameter's sum, as inty does: `let x: T = a; x`.
+        assert_eq!(
+            lower("/** function f(s: String | Null) => Number */ function f(s) { return 1; } f(\"a\") + f(null);")
+                .unwrap(),
+            "(letann (fn number (nullable string)) (func 1 (ret (num 1 0))) \
+             (plus (app (var 0) (letann (nullable string) (str s:a) (var 0))) \
+             (app (var 0) (letann (nullable string) (null) (var 0)))))"
         );
         // A parameter holds the sum its annotation declares, which a test
         // takes apart.

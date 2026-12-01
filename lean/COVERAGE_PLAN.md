@@ -183,9 +183,21 @@ inty and Node.
   corpus records one source per program, so covering them means
   recording each test's files too; `model_modules` already tests the
   lowering of modules on programs of its own.
-- Next, in order: the model's call checking its arguments (Tier 2, Lean),
-  which 6 corpus programs and the tagged-unions example need, and which
-  inty relies on everywhere; then `let x;` with inty's fix (Tier 3).
+- Done: a call of an annotated function checks its arguments. Done in
+  the lowering, not as a model rule: a rule that checks an argument
+  wherever the parameter's type is known costs inference its
+  completeness (`let g = [][0]; g("a"); g = h;`, with `h`'s parameter a
+  sum, is typable that way but not by inference, which meets `g` before
+  its type is known). model_wire knows which callees are annotated, and
+  writes such an argument `let x: T = a; x`, the same value, which the
+  model's proven annotation rules check, injecting a case into its sum.
+  5 of the 6 programs and the tagged-unions example now agree. The sixth
+  passes a *variable* of a variant's case (`area(c)`): the model's
+  `Inject` has no instance from a case's record into a tagged variant
+  (`injectArm` covers `typeof` sums only). Adding one is a model change
+  (the instance, its decision, and its cases in the value relation,
+  label weakening and inference), recorded in known.txt for now.
+- Next: `let x;` with inty's fix (Tier 3), then inty's `Null | a` bug.
 
 ## Tier 1: lowering only
 
