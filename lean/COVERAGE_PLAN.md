@@ -102,8 +102,20 @@ cheapest first.
 3. **The remaining gaps**, each a model change, ordered by the programs
    they bring in: builtins whose methods take a function (`map`,
    `filter`); an `Inject` instance from a case's record into a tagged
-   variant; recursive aliases (`mu` in the wire format); nominal classes;
-   iteration.
+   variant; an object literal checked against `T | Null` (found with
+   recursive aliases, below); nominal classes; iteration.
+   - Done: recursive aliases. The wire format has `(mu i T₀ …)` and
+     `(self j)`, parsed into the model's `Ty.mu` (no proof changed: the
+     model had recursive types). model_wire writes a recursive alias as a
+     system with an equation for each alias instance it reaches, each the
+     alias's body at its arguments as inty unrolls it
+     (`unroll_named_literal`), and sees through it to a variant or a sum
+     for a test. No recursive alias keeps a program out now, but a
+     quantified variable through one (the model's would be free, not the
+     scheme's). Found with them: an object literal checked against
+     `T | Null` isn't checked field by field, so `next: {v: 2, next:
+     null}` against `next: L | Null` is rejected, recursion or not (`const
+     o: {v: Number, w: Number | Null} | Null = {v: 1, w: null}`).
 4. **Linking the proofs to inty itself** (a separate track): the proofs
    are about the model, which inty's checker and model_wire are only
    tested against. A first link: inty runs the proved-sound Lean

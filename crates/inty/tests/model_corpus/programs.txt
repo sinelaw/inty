@@ -34177,3 +34177,27 @@ function area(shape) { if (shape.kind === "circle") { return shape.r; } else { r
 /** function area(s: {kind: "circle", r: Number} | {kind: "square", s: Number}) => Number */
 function area(shape) { if (shape.kind === "circle") { return shape.r; } else { return shape.s; } } var k = "circle"; var oops = area({ kind: k, s: 5 });
 
+/** type P<A> = {v: A, next: P<String>} */
+/** type Q<A> = {v: A, next: Q<Number>} */
+/** function f(a: P<Number>) => String */
+function f(a) { return a.next.v; }
+/** function g(q: Q<Number>) => String */
+function g(q) { return f(q); }
+
+/** type P<A> = {v: A, next: P<String>} */
+/** type Q<A> = {v: A, next: Q<String>} */
+/** function f(a: P<Number>) => String */
+function f(a) { return a.next.v; }
+/** function g(q: Q<Number>) => String */
+function g(q) { return f(q); }
+/** type L<A> = {head: A, tail: L<A> | Null} */
+/** type T<A, B> = {a: A, b: B, swap: T<B, A>} */
+/** function h(t: T<Number, String>) => Number */
+function h(t) { return t.swap.b; }
+
+/** type T = {kind: "a", kids: T[]} | {kind: "b", n: Number} */
+/** function size(t: T) => Number */
+function size(t) { if (t.kind === "b") return t.n; return t.kids.length; }
+/** function tag(t: T) => String */
+function tag(t) { return t.kind; }
+

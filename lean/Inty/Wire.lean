@@ -88,6 +88,24 @@ def unescape (s : String) : String :=
     | [] => []
   String.ofList (go s.toList)
 
+/-- Inside a recursive type's equations, `(self j)`, its `j`-th type, is
+read as the variable `selfBase + j`, past any annotation's own, and the
+`mu` around it makes it `RTy.self j`. -/
+def selfBase : Nat := 1000000
+
+mutual
+/-- An equation of a recursive type, read as a type: the variables
+`selfBase + j` are its system's types. -/
+def eqOfTy : Ty → RTy
+  | .var a => if selfBase ≤ a then .self (a - selfBase) else .free a
+  | .app c args => .app c (eqsOfTys args)
+  | .mu i sys => .mu i sys
+/-- `eqOfTy`, for a list of types. -/
+def eqsOfTys : List Ty → List RTy
+  | [] => []
+  | t :: ts => eqOfTy t :: eqsOfTys ts
+end
+
 /-- Parse an annotation's type from the front of the tokens. -/
 partial def parseTy (L : Option (List String)) : List String → Option (Ty × List String)
   | "number" :: rest => some (.number, rest)
@@ -95,7 +113,27 @@ partial def parseTy (L : Option (List String)) : List String → Option (Ty × L
   | "boolean" :: rest => some (.boolean, rest)
   | "undefined" :: rest => some (.undefined, rest)
   | "null" :: rest => some (.null, rest)
-  | "(" :: "tv" :: i :: ")" :: rest => do some (.var (← i.toNat?), rest)
+  | "(" :: "tv" :: i :: ")" :: rest => do
+    let i ← i.toNat?
+    if i < selfBase then some (.var i, rest) else none
+  -- A recursive type, `(mu i T₀ T₁ …)`: the `i`-th type of the system of
+  -- equations `Tⱼ`, in which `(self j)` is its `j`-th type (inty's
+  -- recursive aliases, `Type::Named`). Every variable in it is one of its
+  -- types: no annotation's variable, no `self` past its equations.
+  | "(" :: "self" :: j :: ")" :: rest => do some (.var (selfBase + (← j.toNat?)), rest)
+  | "(" :: "mu" :: i :: rest => do
+    let i ← i.toNat?
+    let rec eqs (ts : List String) (acc : List Ty) : Option (List Ty × List String) :=
+      match ts with
+      | ")" :: rest => some (acc.reverse, rest)
+      | _ => do
+        let (t, rest) ← parseTy L ts
+        eqs rest (t :: acc)
+    let (sys, rest) ← eqs rest []
+    let n := sys.length
+    if i < n ∧ sys.all (fun t => t.ftv.all fun a => selfBase ≤ a ∧ a < selfBase + n) then
+      some (.mu i (eqsOfTys sys), rest)
+    else none
   | "(" :: "arr" :: rest => do
     let (t, rest) ← parseTy L rest
     match rest with
@@ -231,17 +269,20 @@ partial def parseForm (L : Option (List String)) (tag : String) (ts : List Strin
     some (.let_ true none e₁ e₂, rest)
   | "letann", rest => do
     let (t, rest) ← parseTy L rest
+    unless t.ftv.all (· < selfBase) do none
     let (e₁, rest) ← parseExpr L rest
     let (e₂, rest) ← parseExpr L rest
     some (.let_ false (some (.mono t)) e₁ e₂, rest)
   | "letpoly", n :: rest => do
     let n ← n.toNat?
     let (t, rest) ← parseTy L rest
+    unless t.ftv.all (· < selfBase) do none
     let (e₁, rest) ← parseExpr L rest
     let (e₂, rest) ← parseExpr L rest
     some (.let_ false (some ⟨n, bindVars t, []⟩) e₁ e₂, rest)
   | "letmutann", rest => do
     let (t, rest) ← parseTy L rest
+    unless t.ftv.all (· < selfBase) do none
     let (e₁, rest) ← parseExpr L rest
     let (e₂, rest) ← parseExpr L rest
     some (.let_ true (some (.mono t)) e₁ e₂, rest)

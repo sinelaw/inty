@@ -122,3 +122,9 @@
 # function that uses no `this`, callable on an object or detached; the
 # model's method call needs the field's `this` to be the receiver.
 (letann (rec (s:stop (fn undefined))) (obj (field s:stop (func 0 (ret (undef))))) (letann (fn undefined (fn undefined)) (func 1 (seq (set (var 3) s:stop (var 0)) (undef))) (let (get (var 1) s:stop) (seq (app (var 0)) (letann (fn undefined (fn undefined)) (func 1 (seq (app (var 0)) (undef))) (seq (app (var 0) (get (var 3) s:stop)) (seq (mcall (var 3) s:stop) (seq (app (var 2) (func 0 (ret (undef)))) (let (num 1 0) (undef))))))))))
+
+# A field every case of a variant has, read without a test of the tag
+# (`t.kind` on `{kind: "a", …} | {kind: "b", …}`): inty reads it off each
+# case; the model reads a variant's fields only once a test of its tag takes
+# it apart (left out on purpose, lean/GAPS.md).
+(letann (fn number (mu 0 (variant s:kind (rec (s:kids (arr (self 0))) (s:kind (strlit s:a))) (rec (s:kind (strlit s:b)) (s:n number))))) (func 1 (casetag (var 0) s:kind s:b (ret (get (get (var 0) s:kids) s:length)) (ret (get (var 0) s:n)))) (letann (fn string (mu 0 (variant s:kind (rec (s:kids (arr (self 0))) (s:kind (strlit s:a))) (rec (s:kind (strlit s:b)) (s:n number))))) (func 1 (ret (get (var 0) s:kind))) (undef)))

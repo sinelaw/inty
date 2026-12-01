@@ -146,8 +146,9 @@ struct Module {
     exports: Vec<(String, Exported)>,
     /// What each name it exports is, once its declarations are lowered.
     table: HashMap<String, Target>,
-    /// Its type aliases, as inty's checker reads them.
-    aliases: HashMap<String, crate::infer::AliasDef>,
+    /// Its type aliases, as inty's checker reads them: the state they were
+    /// loaded into, with the definitions of the recursive ones.
+    types: crate::infer::InferState,
 }
 
 enum Imported {
@@ -237,7 +238,7 @@ fn read_module(
         imports: Vec::new(),
         exports: Vec::new(),
         table: HashMap::default(),
-        aliases: state.type_aliases,
+        types: state,
     };
     for s in &program.statements {
         match s {
@@ -515,6 +516,9 @@ struct Binder {
 /// The sum a binding of the type `t` (in the wire format) holds, if any:
 /// what a test of it can take apart in the model.
 fn sum_of(t: &str) -> Option<Sum> {
+    // A recursive type is its first equation (`(mu 0 T₀ …)` is `T₀`, its
+    // `self`s aside), which `caseTag` and `unwrap` see through.
+    let t = t.strip_prefix("(mu 0 ").unwrap_or(t);
     if t.starts_with("(variant") {
         Some(Sum::Variant)
     } else if t.starts_with("(sum") {
@@ -666,7 +670,7 @@ impl Cx {
     /// An annotation's type, read with the module's aliases. Its record
     /// labels are the program's too.
     fn annotation(&mut self, content: &str) -> Result<Ann, Unsupported> {
-        let ann = annotation(content, &self.modules[self.module].aliases)?;
+        let ann = annotation(content, &self.modules[self.module].types)?;
         let t = match &ann {
             Ann::Mono(t) | Ann::Poly(_, t) => t,
         };
@@ -2454,22 +2458,24 @@ enum Ann {
     Poly(usize, String),
 }
 
-fn annotation(
-    content: &str,
-    aliases: &HashMap<String, crate::infer::AliasDef>,
-) -> Result<Ann, Unsupported> {
+fn annotation(content: &str, types: &crate::infer::InferState) -> Result<Ann, Unsupported> {
     let (ty, vars) = crate::infer::type_parser::parse_type_annotation_with_aliases(
         content,
         Span::default(),
         0,
-        aliases,
+        &types.type_aliases,
     )
     .map_err(|_| format!("an annotation inty's parser rejects: {content}"))?;
     // The quantified variables, in the order of their ids.
     let mut ids: Vec<u32> = vars.values().copied().collect();
     ids.sort();
     let index: HashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-    let t = wire_ty(&ty, &index)?;
+    let t = TyWire {
+        vars: &index,
+        types,
+        sys: None,
+    }
+    .ty(&ty)?;
     Ok(if index.is_empty() {
         Ann::Mono(t)
     } else {
@@ -2477,124 +2483,182 @@ fn annotation(
     })
 }
 
-/// A type in the wire format.
-fn wire_ty(t: &Type, vars: &HashMap<u32, usize>) -> Lowered {
-    let go = |t: &Type| wire_ty(t, vars);
-    match t {
-        Type::Number => Ok("number".into()),
-        Type::String => Ok("string".into()),
-        Type::Boolean => Ok("boolean".into()),
-        Type::Undefined => Ok("undefined".into()),
-        Type::Null => Ok("null".into()),
-        Type::Literal(LitValue::String(s)) => Ok(format!("(strlit s:{})", tok(s)?)),
-        Type::Array(t) => Ok(format!("(arr {})", go(t)?)),
-        Type::Maybe(Nothing::Null, t) => Ok(format!("(nullable {})", go(t)?)),
-        Type::Maybe(Nothing::Undefined, t) => Ok(format!("(optional {})", go(t)?)),
-        Type::Var(TVarName::Skolem(id) | TVarName::Flex(id)) => match vars.get(id) {
-            Some(i) => Ok(format!("(tv {i})")),
-            None => unsupported("a type variable that isn't quantified"),
-        },
-        Type::Union(members) => {
-            if members.len() == 2 {
-                for (a, b) in [(&members[0], &members[1]), (&members[1], &members[0])] {
-                    match b {
-                        Type::Null => return Ok(format!("(nullable {})", go(a)?)),
-                        Type::Undefined => return Ok(format!("(optional {})", go(a)?)),
-                        _ => {}
-                    }
-                }
-            }
-            if t.is_typeof_sum() {
-                let mut out = String::from("(sum");
-                for m in members {
-                    out.push(' ');
-                    out.push_str(&go(m)?);
-                }
-                out.push(')');
-                return Ok(out);
-            }
-            variant(members, vars)
-        }
-        _ if t.as_callable().is_some() => {
-            let Some((this, params, ret)) = t.as_callable() else {
-                unreachable!()
-            };
-            if this.is_some_and(|t| *t != Type::Undefined) {
-                return unsupported("a function type with a `this`");
-            }
-            if let Type::Row(row) = t {
-                if row.props.len() != 1 || !matches!(row.tail, RowTail::Closed) {
-                    return unsupported("a callable row with fields");
-                }
-            }
-            let mut out = format!("(fn {}", go(ret)?);
-            for p in params {
-                if p.presence != Presence::Pre {
-                    return unsupported("an optional parameter's type");
-                }
-                out.push(' ');
-                out.push_str(&go(&p.ty)?);
-            }
-            out.push(')');
-            Ok(out)
-        }
-        Type::Row(row) => {
-            if !matches!(row.tail, RowTail::Closed) {
-                return unsupported("an open record type");
-            }
-            let mut out = String::from("(rec");
-            for (l, f) in &row.props {
-                if f.presence != Presence::Pre {
-                    return unsupported("an optional field");
-                }
-                out.push_str(&format!(" (s:{} {})", tok(&l.0)?, go(&f.ty)?));
-            }
-            out.push(')');
-            Ok(out)
-        }
-        Type::Named(..) => unsupported("a recursive type alias"),
-        _ => unsupported(format!("the type {t}")),
-    }
+/// Writing types in the wire format: an annotation's quantified variables,
+/// the state holding the recursive aliases' definitions, and the system of
+/// equations being written for a recursive type, if one is.
+struct TyWire<'a> {
+    vars: &'a HashMap<u32, usize>,
+    types: &'a crate::infer::InferState,
+    /// Each recursive alias at its arguments that the system has an
+    /// equation for, the `j`-th written `(self j)`.
+    sys: Option<Vec<(crate::types::TypeId, Vec<Type>)>>,
 }
 
-/// A union of records told apart by a field holding a different string
-/// literal type in each: a variant tagged by that field.
-fn variant(members: &[Type], vars: &HashMap<u32, usize>) -> Lowered {
-    let rows: Vec<&crate::types::RowType> = members
-        .iter()
-        .map(|m| match m {
-            Type::Row(r) if !m.is_func() => Some(r),
-            _ => None,
-        })
-        .collect::<Option<_>>()
-        .ok_or_else(|| "a union the model has no sum for".to_string())?;
-    let tag_of = |r: &crate::types::RowType, l: &crate::types::PropName| match r.props.get(l) {
-        Some(f) => match &f.ty {
-            Type::Literal(LitValue::String(s)) => Some(s.clone()),
-            _ => None,
-        },
-        None => None,
-    };
-    let label = rows[0]
-        .props
-        .keys()
-        .find(|l| {
-            let tags: Option<Vec<String>> = rows.iter().map(|r| tag_of(r, l)).collect();
-            tags.is_some_and(|mut ts| {
-                let n = ts.len();
-                ts.sort();
-                ts.dedup();
-                ts.len() == n
-            })
-        })
-        .ok_or_else(|| "a union of records with no tag field".to_string())?;
-    let mut out = format!("(variant s:{}", tok(&label.0)?);
-    for m in members {
-        out.push(' ');
-        out.push_str(&wire_ty(m, vars)?);
+/// The most equations a recursive type's system may have: inty accepts
+/// only non-expansive recursion, which reaches finitely many alias
+/// instances.
+const MAX_EQUATIONS: usize = 64;
+
+impl TyWire<'_> {
+    /// A type in the wire format.
+    fn ty(&mut self, t: &Type) -> Lowered {
+        match t {
+            Type::Number => Ok("number".into()),
+            Type::String => Ok("string".into()),
+            Type::Boolean => Ok("boolean".into()),
+            Type::Undefined => Ok("undefined".into()),
+            Type::Null => Ok("null".into()),
+            Type::Literal(LitValue::String(s)) => Ok(format!("(strlit s:{})", tok(s)?)),
+            Type::Array(t) => Ok(format!("(arr {})", self.ty(t)?)),
+            Type::Maybe(Nothing::Null, t) => Ok(format!("(nullable {})", self.ty(t)?)),
+            Type::Maybe(Nothing::Undefined, t) => Ok(format!("(optional {})", self.ty(t)?)),
+            Type::Var(TVarName::Skolem(id) | TVarName::Flex(id)) => match self.vars.get(id) {
+                // (A type variable inside a recursive type's system would be
+                // the model's free variable, not the scheme's: left out.)
+                Some(_) if self.sys.is_some() => {
+                    unsupported("a polymorphic annotation through a recursive alias")
+                }
+                Some(i) => Ok(format!("(tv {i})")),
+                None => unsupported("a type variable that isn't quantified"),
+            },
+            Type::Union(members) => {
+                if members.len() == 2 {
+                    for (a, b) in [(&members[0], &members[1]), (&members[1], &members[0])] {
+                        match b {
+                            Type::Null => return Ok(format!("(nullable {})", self.ty(a)?)),
+                            Type::Undefined => return Ok(format!("(optional {})", self.ty(a)?)),
+                            _ => {}
+                        }
+                    }
+                }
+                if t.is_typeof_sum() {
+                    let mut out = String::from("(sum");
+                    for m in members {
+                        out.push(' ');
+                        out.push_str(&self.ty(m)?);
+                    }
+                    out.push(')');
+                    return Ok(out);
+                }
+                self.variant(members)
+            }
+            _ if t.as_callable().is_some() => {
+                let Some((this, params, ret)) = t.as_callable() else {
+                    unreachable!()
+                };
+                if this.is_some_and(|t| *t != Type::Undefined) {
+                    return unsupported("a function type with a `this`");
+                }
+                if let Type::Row(row) = t {
+                    if row.props.len() != 1 || !matches!(row.tail, RowTail::Closed) {
+                        return unsupported("a callable row with fields");
+                    }
+                }
+                let mut out = format!("(fn {}", self.ty(ret)?);
+                for p in params {
+                    if p.presence != Presence::Pre {
+                        return unsupported("an optional parameter's type");
+                    }
+                    out.push(' ');
+                    out.push_str(&self.ty(&p.ty)?);
+                }
+                out.push(')');
+                Ok(out)
+            }
+            Type::Row(row) => {
+                if !matches!(row.tail, RowTail::Closed) {
+                    return unsupported("an open record type");
+                }
+                let mut out = String::from("(rec");
+                for (l, f) in &row.props {
+                    if f.presence != Presence::Pre {
+                        return unsupported("an optional field");
+                    }
+                    out.push_str(&format!(" (s:{} {})", tok(&l.0)?, self.ty(&f.ty)?));
+                }
+                out.push(')');
+                Ok(out)
+            }
+            Type::Named(id, args) => self.named(*id, args),
+            _ => unsupported(format!("the type {t}")),
+        }
     }
-    out.push(')');
-    Ok(out)
+
+    /// A union of records told apart by a field holding a different string
+    /// literal type in each: a variant tagged by that field.
+    fn variant(&mut self, members: &[Type]) -> Lowered {
+        let rows: Vec<&crate::types::RowType> = members
+            .iter()
+            .map(|m| match m {
+                Type::Row(r) if !m.is_func() => Some(r),
+                _ => None,
+            })
+            .collect::<Option<_>>()
+            .ok_or_else(|| "a union the model has no sum for".to_string())?;
+        let tag_of = |r: &crate::types::RowType, l: &crate::types::PropName| match r.props.get(l) {
+            Some(f) => match &f.ty {
+                Type::Literal(LitValue::String(s)) => Some(s.clone()),
+                _ => None,
+            },
+            None => None,
+        };
+        let label = rows[0]
+            .props
+            .keys()
+            .find(|l| {
+                let tags: Option<Vec<String>> = rows.iter().map(|r| tag_of(r, l)).collect();
+                tags.is_some_and(|mut ts| {
+                    let n = ts.len();
+                    ts.sort();
+                    ts.dedup();
+                    ts.len() == n
+                })
+            })
+            .ok_or_else(|| "a union of records with no tag field".to_string())?;
+        let mut out = format!("(variant s:{}", tok(&label.0)?);
+        for m in members {
+            out.push(' ');
+            out.push_str(&self.ty(m)?);
+        }
+        out.push(')');
+        Ok(out)
+    }
+
+    /// A recursive alias at its arguments, `Type::Named`: inside a system, its
+    /// equation's `(self j)`; else a system of its own, `(mu 0 T₀ T₁ …)`, with
+    /// an equation for each alias instance it reaches, each the alias's body at
+    /// its arguments, as inty unrolls it (`unroll_named_literal`).
+    fn named(&mut self, id: crate::types::TypeId, args: &[Type]) -> Lowered {
+        let key = (id, args.to_vec());
+        if let Some(sys) = &mut self.sys {
+            let j = match sys.iter().position(|k| *k == key) {
+                Some(j) => j,
+                None => {
+                    sys.push(key);
+                    sys.len() - 1
+                }
+            };
+            return Ok(format!("(self {j})"));
+        }
+        let outer = self.sys.replace(vec![key]);
+        let mut equations = Vec::new();
+        let r = (|| {
+            while equations.len() < self.sys.as_ref().map_or(0, Vec::len) {
+                if equations.len() == MAX_EQUATIONS {
+                    return unsupported("an expansive recursive type");
+                }
+                let (id, args) = self.sys.as_ref().expect("a system")[equations.len()].clone();
+                let body = self
+                    .types
+                    .unroll_named_literal(id, &args)
+                    .ok_or_else(|| "a named type with no definition".to_string())?;
+                equations.push(self.ty(&body)?);
+            }
+            Ok(format!("(mu 0 {})", equations.join(" ")))
+        })();
+        self.sys = outer;
+        r
+    }
 }
 
 /// Whether the model can take the parameter `p`: a plain one, or a
@@ -2678,11 +2742,32 @@ mod tests {
             .unwrap(),
             "(letpoly 1 (fn (tv 0) (tv 0)) (func 1 (ret (var 0))) (app (var 0) (num 1 0)))"
         );
-        // A recursive alias is a named type, and a nominal one a brand.
+        // A recursive alias is a system of equations, `(mu 0 …)`, one for
+        // each alias instance it reaches, `(self j)` the `j`-th; a nominal
+        // one is a brand.
         assert_eq!(
             lower("/** type L = {v: Number, next: L | Null} */ /** const l: L */ const l = {v: 1, next: null}; l;")
+                .unwrap(),
+            "(letann (mu 0 (rec (s:next (nullable (self 0))) (s:v number))) \
+             (obj (field s:v (num 1 0)) (field s:next (null))) (var 0))"
+        );
+        assert_eq!(
+            lower("/** type A = {b: B | Null} */ /** type B = {a: A} */ /** const x: A */ const x = {b: null}; x;")
+                .unwrap(),
+            "(letann (mu 0 (rec (s:b (nullable (self 1)))) (rec (s:a (self 0)))) (obj (field s:b (null))) (var 0))"
+        );
+        assert_eq!(
+            lower("/** type List<T> = {head: T, tail: List<T> | Null} */ /** const xs: List<String> */ const xs = {head: \"a\", tail: null}; xs;")
+                .unwrap(),
+            "(letann (mu 0 (rec (s:head string) (s:tail (nullable (self 0))))) \
+             (obj (field s:head (str s:a)) (field s:tail (null))) (var 0))"
+        );
+        // Through a recursive alias, a quantified variable would be the
+        // model's free one: left out.
+        assert_eq!(
+            lower("/** type List<T> = {head: T, tail: List<T> | Null} */ /** const f: <a>(List<a>) => a */ const f = (xs) => xs.head; f;")
                 .unwrap_err(),
-            "a recursive type alias"
+            "a polymorphic annotation through a recursive alias"
         );
         assert_eq!(
             lower("/** nominal type Id = Number */ 1;").unwrap_err(),
