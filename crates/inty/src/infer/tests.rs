@@ -2921,7 +2921,6 @@ fn object_property_shorthand() {
 /// confusing "expected expression" parse error.
 #[test]
 fn export_default_class_extends_a_checked_class_is_rejected() {
-    use crate::error::IntyError;
     let src = "import { B } from \"./b.js\"; export default class extends B {}";
     let mut scanner = Scanner::new(src);
     let mut tokens = Vec::new();

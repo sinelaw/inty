@@ -882,16 +882,11 @@ impl Cx {
             self.scope.truncate(base);
             return r;
         }
-        // Drop what's left of the `Later` markers (all of them, now that
-        // each declaration replaced its own).
-        let n = self
-            .scope
-            .iter()
-            .rev()
-            .take_while(|b| b.kind == Kind::Later)
-            .count();
-        debug_assert!(n <= later);
-        self.pop(n);
+        // Drop what's left of the list's own scope: its `Later` markers
+        // (all of them, now that each declaration replaced its own), and,
+        // when collecting every blocker, whatever a part passed over left.
+        debug_assert!(self.collected.is_some() || self.scope.len() <= base + later);
+        self.scope.truncate(base);
         r
     }
 
@@ -2740,6 +2735,17 @@ mod tests {
 
     fn blockers_of(src: &str) -> Vec<String> {
         blockers(&crate::frontends::javascript::parse_source(src).unwrap())
+    }
+
+    #[test]
+    fn collecting_blockers_keeps_the_scope_balanced() {
+        // A default parameter reading an unbound name, then a `for … of`:
+        // each passed over, and the block still ends where it began.
+        let found = blockers_of(
+            "export function history(turns, maxTurns = MAX_TURNS) { \
+             const out = []; for (const t of turns.slice(-maxTurns)) {} }",
+        );
+        assert!(!found.is_empty());
     }
 
     #[test]
