@@ -562,8 +562,7 @@ pub struct InferState {
     /// Parameters with an undecided presence (declared optional) that a
     /// call filled (`true`) or skipped (`false`) without deciding them
     /// (`fill_optional_params`): settled by `settle_optional_params`.
-    pub(crate) pending_optional_params:
-        Vec<(crate::types::PVarName, bool, Span, OptionalSlot)>,
+    pub(crate) pending_optional_params: Vec<(crate::types::PVarName, bool, Span, OptionalSlot)>,
     /// Which declaration each identifier refers to, and which bindings
     /// are never written after their initialiser: the only ones
     /// narrowing refines (see `ast::resolve`).

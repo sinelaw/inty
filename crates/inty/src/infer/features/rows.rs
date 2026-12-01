@@ -1641,12 +1641,15 @@ impl InferState {
                 // from the record, so that the read doesn't decide whether
                 // the field is there (see `read_field_entry`).
                 Some(Type::Row(row))
-                    if row.props.get(&PropName(property.to_string())).is_some_and(|e| {
-                        matches!(
-                            self.main_subst.resolve_presence(&e.presence),
-                            Presence::Var(_)
-                        )
-                    }) =>
+                    if row
+                        .props
+                        .get(&PropName(property.to_string()))
+                        .is_some_and(|e| {
+                            matches!(
+                                self.main_subst.resolve_presence(&e.presence),
+                                Presence::Var(_)
+                            )
+                        }) =>
                 {
                     return self.infer_member_on_type(&Type::Row(row), property, span);
                 }

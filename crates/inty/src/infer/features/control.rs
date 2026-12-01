@@ -61,7 +61,10 @@ fn apply_facts(
             // is feature detection: an object may lack what its type
             // declares (an older browser's), so it isn't reported.
             let member_typeof = matches!(path, Path::Member(..))
-                && matches!(narrowing, Narrowing::IsTypeof(_) | Narrowing::IsNotTypeof(_));
+                && matches!(
+                    narrowing,
+                    Narrowing::IsTypeof(_) | Narrowing::IsNotTypeof(_)
+                );
             if narrowing.warns_when_dead()
                 && !member_typeof
                 && narrowing_is_dead(state, &out, path, narrowing)
@@ -192,7 +195,8 @@ fn extract_is_array(test: &Expr) -> Option<(Path, Narrowing)> {
     else {
         return None;
     };
-    if property != "isArray" || !matches!(object.as_ref(), Expr::Ident { name, .. } if name == "Array")
+    if property != "isArray"
+        || !matches!(object.as_ref(), Expr::Ident { name, .. } if name == "Array")
     {
         return None;
     }

@@ -22,12 +22,18 @@ fn declarations_load_the_libs_first() {
             .arg(dir.join("uses.js"))
             .output()
             .expect("spawn inty");
-        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
     };
     let lib = dir.join("globals.d.js");
     let (ok, out) = run(&["--lib", lib.to_str().unwrap()]);
     assert!(ok, "{out}");
-    assert!(out.contains("/** const s: {hide: () => Undefined} */"), "{out}");
+    assert!(
+        out.contains("/** const s: {hide: () => Undefined} */"),
+        "{out}"
+    );
     let (ok, out) = run(&[&format!("--lib={}", lib.display())]);
     assert!(ok && out.contains("hide"), "{out}");
 }

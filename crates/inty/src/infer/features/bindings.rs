@@ -659,9 +659,9 @@ impl InferState {
             },
         )?;
         let existing = match self.zonk_head(&existing) {
-            Type::Named(id, args) if !self.is_nominal_type(id) => {
-                self.unroll_named(id, &args).unwrap_or(Type::Named(id, args))
-            }
+            Type::Named(id, args) if !self.is_nominal_type(id) => self
+                .unroll_named(id, &args)
+                .unwrap_or(Type::Named(id, args)),
             t => t,
         };
         let (Type::Row(mut row), Type::Row(extra)) = (existing, self.zonk_head(extra)) else {

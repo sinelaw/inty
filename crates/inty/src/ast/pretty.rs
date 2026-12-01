@@ -279,7 +279,10 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
                 unreachable!("matched above")
             };
             write!(w, "import(")?;
-            write_string(w, crate::types::dynamic_import_source(ns).unwrap_or_default())?;
+            write_string(
+                w,
+                crate::types::dynamic_import_source(ns).unwrap_or_default(),
+            )?;
             write!(w, ")")
         }
 

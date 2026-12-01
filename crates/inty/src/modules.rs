@@ -1298,14 +1298,22 @@ mod tests {
     fn a_relative_import_prefers_a_sibling_declaration_file() {
         let dir = tempdir();
         std::fs::create_dir_all(dir.path().join("vendor")).unwrap();
-        write_file(dir.path(), "vendor/x.mjs", "this is not ( JavaScript inty reads");
+        write_file(
+            dir.path(),
+            "vendor/x.mjs",
+            "this is not ( JavaScript inty reads",
+        );
         write_file(
             dir.path(),
             "vendor/x.mjs.d.js",
             "/** const term: (String) => Number */\nexport const term;\n",
         );
         write_file(dir.path(), "lib.js", "export const n = \"not a number\";\n");
-        write_file(dir.path(), "lib.d.js", "/** const n: Number */\nexport const n;\n");
+        write_file(
+            dir.path(),
+            "lib.d.js",
+            "/** const n: Number */\nexport const n;\n",
+        );
         write_file(
             dir.path(),
             "main.js",
@@ -1332,10 +1340,7 @@ mod tests {
         );
         for (main, ok) in [
             ("import(\"./lib.js\").then((ns) => ns.hello(2));", true),
-            (
-                "import(\"./lib.js\").then((ns) => ns.name.length);",
-                true,
-            ),
+            ("import(\"./lib.js\").then((ns) => ns.name.length);", true),
             ("import(\"./lib.js\").then((ns) => ns.hello(\"x\"));", false),
             ("import(\"./lib.js\").then((ns) => ns.missing);", false),
             ("import(\"./nowhere.js\");", false),
@@ -1345,9 +1350,14 @@ mod tests {
             assert_eq!(r.is_ok(), ok, "{main}: {r:?}");
         }
         // Printed as written, without the namespace import it reads.
-        let program = crate::frontends::javascript::parse("const p = import(\"./lib.js\");").unwrap();
+        let program =
+            crate::frontends::javascript::parse("const p = import(\"./lib.js\");").unwrap();
         let printed = crate::ast::pretty::print_program(&program);
-        assert_eq!(printed.trim(), "const p = import(\"./lib.js\");", "{printed}");
+        assert_eq!(
+            printed.trim(),
+            "const p = import(\"./lib.js\");",
+            "{printed}"
+        );
     }
 
     /// Two reads of a field of a value an importer gives are reads of the

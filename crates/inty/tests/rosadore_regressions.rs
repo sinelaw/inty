@@ -433,7 +433,8 @@ fn type_parameters_are_in_scope_in_the_body() {
 // `builtin:node` declares Node's global `process`, with `env`.
 #[test]
 fn builtin_node_declares_process() {
-    let src = "const port = process.env.PORT ?? \"80\"; const n = process.argv.length + port.length;";
+    let src =
+        "const port = process.env.PORT ?? \"80\"; const n = process.argv.length + port.length;";
     let program = parse(src).unwrap();
     let (env, mut state) = initial_env_with_stdlib().unwrap();
     let lib = inty::stdlib::builtin_lib("node").expect("builtin:node");
