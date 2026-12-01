@@ -102,7 +102,8 @@ cheapest first.
 3. **The remaining gaps**, each a model change, ordered by the programs
    they bring in: builtins whose methods take a function (`map`,
    `filter`); an `Inject` instance from a case's record into a tagged
-   variant; an object literal checked against `T | Null` (found with
+   variant (deferred: it costs inference completeness until a decision can
+   wait on a record's tag; recorded in GAPS.md); an object literal checked against `T | Null` (found with
    recursive aliases, below); nominal classes; iteration.
    - Done: recursive aliases. The wire format has `(mu i T₀ …)` and
      `(self j)`, parsed into the model's `Ty.mu` (no proof changed: the
