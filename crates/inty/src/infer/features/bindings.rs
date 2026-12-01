@@ -278,6 +278,19 @@ impl InferState {
                     if let Some(value) = self.js_dict_value(&receiver) {
                         return Ok(if store_only { value } else { ty });
                     }
+                    // A store through a union (`p.onmessage = f`, `p` a
+                    // worker or a port) stores to each arm's field: the
+                    // value must fit all of them, one type.
+                    if let Type::Union(arms) = self.zonk_head(&receiver) {
+                        let stored = self.fresh_type_var();
+                        for arm in &arms {
+                            let arm = self.zonk_head(arm);
+                            self.require_field_write(&arm, property, span)?;
+                            let field = self.infer_member_on_type(&arm, property, span)?;
+                            self.unify(span, &stored, &field)?;
+                        }
+                        return Ok(stored);
+                    }
                     // An optional field (`f?: T`) is read as `T |
                     // Undefined` but stores a `T`.
                     let stored = match self.optional_field(&receiver, property) {

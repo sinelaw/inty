@@ -369,3 +369,26 @@ fn typeof_of_a_member_is_feature_detection() {
         1
     );
 }
+
+// A store through a union stores to each arm's field.
+#[test]
+fn a_field_write_through_a_union() {
+    ok("
+        /** type A = {onmessage: (Number) => Undefined, a: Number} */
+        /** type B = {onmessage: (Number) => Undefined, b: String} */
+        /** function f(p: A | B) => Undefined */
+        function f(p) { p.onmessage = (n) => undefined; return undefined; }
+    ");
+    err("
+        /** type A = {onmessage: (Number) => Undefined, a: Number} */
+        /** type B = {onmessage: (Number) => Undefined, b: String} */
+        /** function f(p: A | B) => Undefined */
+        function f(p) { p.onmessage = 3; return undefined; }
+    ");
+    err("
+        /** type A = {n: Number} */
+        /** type B = {n: String} */
+        /** function f(p: A | B) => Undefined */
+        function f(p) { p.n = 3; return undefined; }
+    ");
+}

@@ -70,6 +70,9 @@
 - A `typeof` test of a member (`typeof o.m !== "function"`) is no longer
   reported as always false when the type declares the member: it is
   feature detection. A test of a binding still is.
+- A store to a field through a union (`p.onmessage = f`, `p: Worker<…> |
+  MessagePort<…>`) stores to each arm's field, of one type ("not an
+  instance of FieldWrite" before).
 
 ### Starlark, and Python lowerings
 
