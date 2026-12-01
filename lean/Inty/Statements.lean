@@ -593,10 +593,18 @@ example : Ty.TV τ a ↔ ∃ n, (τ.approx n).HasVar a := Iff.rfl
 
 example : ∀ {τ : Ty} {a : Nat}, a ∈ τ.tv ↔ τ.TV a := Ty.mem_tv
 
-/-- The builtins' types, which their soundness proofs establish. -/
+/-- The builtins' types, which their soundness proofs establish: `Boolean`,
+`Math.abs`, and `map : <a, b>(a[], (a) => b) => b[]`. -/
 example : builtinCtx =
-    [⟨1, .fn .undefined [.bound 0] .boolean, []⟩, .mono (.fn .undefined [.number] .number)] :=
+    [⟨1, .fn .undefined [.bound 0] .boolean, []⟩, .mono (.fn .undefined [.number] .number),
+      ⟨2, .fn .undefined [.app .array [.bound 0], .fn .undefined [.bound 0] (.bound 1)]
+        (.app .array [.bound 1]), []⟩] :=
   rfl
+
+/-- `map`'s soundness: its native has its type at every instance. -/
+example : ∀ {a b : Ty} {k : Nat} {W : World},
+    V k W (.fn .undefined [.array a, .fn .undefined [a] b] (.array b)) (.prim .arrMap) :=
+  Prim.arrMap_sound
 
 /-- An object literal's field written as a method is a function expression
 whose `this` is the literal's type, up to unfolding; a getter's is too, of
