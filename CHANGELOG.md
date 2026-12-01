@@ -35,6 +35,11 @@
   one opaque type, so two `catch (e)` clauses can pass theirs to one
   `reject`, and a promise's `.catch((e) => …)` callback gets the same type
   (it was a fresh variable, so `e.message` passed untested).
+- Rest parameters: `function f(a, ...xs)` (and an arrow's, a method's)
+  is lowered to eight optional parameters collected into `xs: T[]` at the
+  start of the body, so `f(1)`, `f(1, 2, 3)` check and `xs` is an array of
+  one type. A call passing more than eight is an arity error. Printed as
+  written. (It was a parse error.)
 
 ### Starlark, and Python lowerings
 

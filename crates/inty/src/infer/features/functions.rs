@@ -829,6 +829,18 @@ impl InferState {
         if let Some(result) = self.infer_generator_marker(env, callee, arguments, None, span) {
             return result;
         }
+        // A rest parameter's arguments (see `crate::types::REST_ARGS`):
+        // one type, `T`, collected into a `T[]`.
+        if let Expr::Ident { name, .. } = callee {
+            if name == crate::types::REST_ARGS {
+                let element = self.fresh_type_var();
+                for arg in arguments {
+                    let ty = self.infer_expr(env, arg)?;
+                    self.unify(arg.span(), &element, &ty)?;
+                }
+                return Ok(Type::array(element));
+            }
+        }
         if let (Expr::Ident { name, .. }, [value]) = (callee, arguments) {
             if name == crate::types::ASYNC_RETURN {
                 let ty = self.infer_expr(env, value)?;

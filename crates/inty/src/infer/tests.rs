@@ -2838,35 +2838,23 @@ fn destructuring_default_in_function_param() {
     );
 }
 
-/// A rest parameter is rejected: typed as one parameter it would bind
-/// `rest` to `[2, 3]` in `f(1, [2, 3])`, which at run time is
-/// `[[2, 3]]`, and inty has no variadic call shape to type it as an
-/// array of the remaining arguments.
+/// A rest parameter collects the remaining arguments into an array: in
+/// `f(1, [2, 3])` it is `[[2, 3]]`, a `Number[][]` (see
+/// `crate::types::REST_ARGS`).
 #[test]
-fn rest_parameter_is_rejected() {
+fn rest_parameter_collects_the_remaining_arguments() {
     for src in [
-        "function f(first, ...rest) { return first; } var n = f(1, [2, 3]);",
-        "function f(...xs) { return xs; } f(1).toFixed();",
+        "function f(first, ...rest) { return rest[0][1] + first; } var n = f(1, [2, 3]);",
         "const f = (...xs) => xs.length;",
         "const o = { m(...xs) { return xs; } };",
     ] {
-        let mut scanner = Scanner::new(src);
-        let mut tokens = Vec::new();
-        loop {
-            let tok = scanner.next_token().unwrap();
-            let is_eof = matches!(tok.value, Token::Eof);
-            tokens.push(tok);
-            if is_eof {
-                break;
-            }
-        }
-        let mut parser =
-            Parser::with_source(tokens, scanner.type_annotations().to_vec(), src.to_string());
-        let err = parser
-            .parse_program()
-            .expect_err("a rest parameter must be rejected");
-        let msg = format!("{:?}", err);
-        assert!(msg.contains("a rest parameter"), "{src}: {msg}");
+        assert!(infer_program_via_program(src).is_ok(), "{src}");
+    }
+    for src in [
+        "function f(...xs) { return xs; } f(1).toFixed();",
+        "function f(first, ...rest) { return rest[0] + first; } var n = f(1, [2, 3]);",
+    ] {
+        assert!(infer_program_via_program(src).is_err(), "{src}");
     }
 }
 

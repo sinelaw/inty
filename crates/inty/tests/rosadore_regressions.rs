@@ -236,3 +236,27 @@ fn instanceof_error_narrows_a_caught_value() {
         try { } catch (e) { if (e instanceof Error) e.message.length; }
     ");
 }
+
+// A rest parameter collects the arguments after the others into an array
+// (of one type; up to `REST_PARAMS` of them).
+#[test]
+fn rest_parameters() {
+    ok("
+        function sum(first, ...rest) { let t = first; for (const x of rest) t += x; return t; }
+        const a = sum(1);
+        const b = sum(1, 2, 3);
+        const log = (...args) => args.length;
+        log(); log(\"a\", \"b\");
+    ");
+    err("
+        function sum(first, ...rest) { let t = first; for (const x of rest) t += x; return t; }
+        sum(1, \"x\");
+    ");
+    // Too many arguments.
+    err("const f = (...xs) => xs.length; f(1, 2, 3, 4, 5, 6, 7, 8, 9);");
+    // Printed as written.
+    let program = parse("function f(a, ...xs) { return xs.length + a; }").unwrap();
+    let printed = inty::ast::pretty::print_program(&program);
+    assert!(printed.contains("function f(a, ...xs)"), "{printed}");
+    assert!(!printed.contains("rest"), "{printed}");
+}

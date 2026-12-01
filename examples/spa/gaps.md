@@ -21,7 +21,7 @@ what changed and why.
 | 10| No ergonomic way to seed an empty typed collection   | *resolved*   |
 | 11| No arrow functions                                   | *resolved*   |
 | 12| No `let`                                             | *resolved*   |
-| 13| No destructuring / spread / rest                     | *resolved* (spread in calls, defaults; rest parameters rejected — no variadic calls) |
+| 13| No destructuring / spread / rest                     | *resolved* (spread in calls, defaults; rest parameters collect up to eight arguments of one type) |
 | 14| No `class`                                           | *resolved* (no prototype chain — by design) |
 | 14| No `async`/`await`                                   | *resolved*   |
 | — | Inline `/*: T */` annotations not captured           | *resolved*   |
