@@ -276,6 +276,11 @@ theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | while_ _ hx _ ihc ihb => exact .while_ ihc (by simpa [Pred.subst] using hx.substS hS σ) ihb
   | forOf _ _ ihe ihb => exact .forOf (by simpa using ihe) (by simpa using ihb)
+  | letOpt _ ihb => exact .letOpt (by simpa using ihb)
+  | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
+    refine .assignOpt (s := s.subst σ) (by simp [List.getElem?_map, hi])
+      (by simpa [Scheme.subst] using ha) (by simp [Scheme.subst, hp]) ?_ ih
+    simpa [Scheme.inst_subst] using hT.subst σ
   | break_ => exact .break_
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa using ihh)

@@ -476,6 +476,7 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
         param_sums: Vec::new(),
         builtins: false,
         declared: Default::default(),
+        unassigned: Default::default(),
     };
     let wire = cx.enter_module(0);
     *collected = cx.collected.take();
@@ -563,6 +564,9 @@ struct Binder {
     /// Its annotation's type, if it is monomorphic (in the wire format):
     /// a call of it checks its arguments against the parameters' types.
     ann: Option<String>,
+    /// A `let x;`, the model's `letOpt`: it holds `undefined` until it is
+    /// assigned, a `τ?`.
+    opt: bool,
 }
 
 /// The sum a binding of the type `t` (in the wire format) holds, if any:
@@ -708,6 +712,10 @@ struct Cx {
     /// no definition of, each with its declared scheme (`(n T)`): typed
     /// assumptions, written `(declared …)`, past the builtins.
     declared: std::cell::RefCell<Vec<(String, String)>>,
+    /// The reads of the module being lowered that may come before their
+    /// `let x;` is assigned (`ast::tdz::TdzReport::maybe_unassigned`), by
+    /// span: of `τ?`. Any other read of one is after an assignment, of `τ`.
+    unassigned: crate::fxhash::HashSet<(usize, usize)>,
 }
 
 /// What the end of a statement list is.
@@ -791,6 +799,7 @@ impl Cx {
             module: self.module,
             per_iteration: false,
             ann: None,
+            opt: false,
         });
     }
 
@@ -1213,6 +1222,7 @@ impl Cx {
             pushed += 1;
         }
         let stmts = std::mem::take(&mut self.modules[k].stmts);
+        self.unassigned = crate::ast::tdz::analyse(&stmts).maybe_unassigned;
         let tail = if k + 1 == self.modules.len() {
             Tail::Program
         } else {
@@ -1330,6 +1340,24 @@ impl Cx {
             return unsupported("a declared type in the TypeAst channel");
         }
         let mutable = d.kind != VarKind::Const;
+        // `let x;`: a cell holding `undefined` until it is assigned, of an
+        // optional type (the model's `letOpt`).
+        if d.init.is_none()
+            && d.kind == VarKind::Let
+            && d.type_annotation.is_none()
+            && !d.name.starts_with("$destr$")
+        {
+            self.unlater(&d.name);
+            self.push(Some(&d.name), Kind::Mut);
+            self.scope.last_mut().expect("pushed").opt = true;
+            if let Some(k) = self.iteration.iter().position(|n| *n == d.name) {
+                self.iteration.remove(k);
+                self.scope.last_mut().expect("pushed").per_iteration = true;
+            }
+            let body = self.decls(more, rest, tail, falls_off);
+            self.pop(1);
+            return Ok(format!("(letopt {})", body?));
+        }
         let init = match &d.init {
             // `const f = (x) => … f(…) …`: the function's own name, which
             // the model's function binds, is `f`, the `const` it is.
@@ -1364,7 +1392,15 @@ impl Cx {
             Some(Ann::Mono(t)) => sum_of(t),
             Some(_) => None,
             None => match &d.init {
-                Some(Expr::Ident { name, .. }) => self.binder(name).ok().and_then(|(_, b)| b.sum),
+                // (A read of a `let x;` that may come before its assignment
+                // holds a `τ?`.)
+                Some(Expr::Ident { name, span }) => self.binder(name).ok().and_then(|(_, b)| {
+                    if b.opt && self.unassigned.contains(&(span.start, span.end)) {
+                        Some(Sum::Maybe)
+                    } else {
+                        b.sum
+                    }
+                }),
                 _ => None,
             },
         };
@@ -1428,7 +1464,12 @@ impl Cx {
                 } else {
                     "(num 1 0)"
                 };
-                self.assign(name, |_, i| Ok(format!("(minus (var {i}) {one})")))
+                // (Its read, of a `let x;` too, is after an assignment:
+                // inty rejects `x++` on one not yet assigned.)
+                let (_, b) = self.binder(name)?;
+                self.assign(name, |_, i| {
+                    Ok(format!("(minus {} {one})", Self::assigned_read(i, &b)))
+                })
             }
             Stmt::Expr { expression, .. } => self.expr(expression),
             Stmt::Block { body, .. } => {
@@ -1779,7 +1820,20 @@ impl Cx {
         if matches!(b.kind, Kind::FnName | Kind::Member(_)) {
             return unsupported("an assignment to a function declaration's name");
         }
-        Ok(format!("(assign {i} {})", value(self, i)?))
+        // (A `let x;`'s: what is stored is a `τ` where a `τ?` is held.)
+        let op = if b.opt { "assignopt" } else { "assign" };
+        Ok(format!("({op} {i} {})", value(self, i)?))
+    }
+
+    /// The value of the variable `i`, the binder `b`, where it is surely
+    /// assigned: a `let x;`'s taken apart by a test that can't fail, as
+    /// it holds a `τ` there (`(unwrap (var i) (throw (undef)) (var 0))`).
+    fn assigned_read(i: usize, b: &Binder) -> String {
+        if b.opt {
+            format!("(unwrap (var {i}) (throw (undef)) (var 0))")
+        } else {
+            format!("(var {i})")
+        }
     }
 
     fn exprs(&mut self, es: &[Expr]) -> Lowered {
@@ -1794,10 +1848,19 @@ impl Cx {
     fn expr(&mut self, e: &Expr) -> Lowered {
         match e {
             Expr::Lit { value, .. } => literal(value),
-            Expr::Ident { name, .. } => match self.lookup(name) {
+            Expr::Ident { name, span } => match self.lookup(name) {
                 Ok((i, Kind::Member(_))) => Ok(format!("(get (app (var {i})) s:{})", tok(name)?)),
                 Ok((_, Kind::Namespace(_))) => unsupported("a module's namespace as a value"),
-                Ok((i, _)) => Ok(format!("(var {i})")),
+                // A `let x;`'s read: of `τ?` where it may come before an
+                // assignment, of `τ` where it surely doesn't.
+                Ok((i, _)) => {
+                    let (_, b) = self.binder(name)?;
+                    if b.opt && !self.unassigned.contains(&(span.start, span.end)) {
+                        Ok(Self::assigned_read(i, &b))
+                    } else {
+                        Ok(format!("(var {i})"))
+                    }
+                }
                 Err(_) if name == "undefined" => Ok("(undef)".to_string()),
                 // A name the program doesn't bind but the standard library
                 // declares: a typed assumption, past the builtins
@@ -2458,14 +2521,21 @@ fn hoist(stmts: Vec<&Stmt>) -> (Vec<&Stmt>, Vec<(*const Stmt, usize)>) {
     let mut groups = Vec::new();
     let mut placed = vec![false; n];
     while out.len() < n {
-        // The first unit whose predecessors are all placed.
-        let Some(u) = (0..n).find(|&u| {
+        // The first unit whose predecessors are all placed, a definition
+        // first: it makes a function and runs nothing, so it goes as early
+        // as it may, and a program's last value isn't a definition's (whose
+        // completion is empty in JavaScript).
+        let ready = |u: usize| {
             unit[u] == u
                 && !placed[u]
                 && members(u)
                     .iter()
                     .all(|&j| after[j].iter().all(|&i| unit[i] == u || placed[i]))
-        }) else {
+        };
+        let Some(u) = (0..n)
+            .find(|&u| ready(u) && is_fn(stmts[u]))
+            .or_else(|| (0..n).find(|&u| ready(u)))
+        else {
             return (stmts, Vec::new());
         };
         let ms = members(u);
@@ -3211,6 +3281,21 @@ mod tests {
     }
 
     #[test]
+    fn lowers_a_let_without_initialiser_as_an_optional_cell() {
+        // A read after the assignment is of the value's type: a test that
+        // can't fail takes `undefined` off.
+        assert_eq!(
+            lower("let x; x = 1; x + 1;").unwrap(),
+            "(letopt (seq (assignopt 0 (num 1 0)) (plus (unwrap (var 0) (throw (undef)) (var 0)) (num 1 0))))"
+        );
+        // One that may come before it is of the optional type.
+        assert_eq!(
+            lower("let x; const y = x; x = 1;").unwrap(),
+            "(letopt (let (var 0) (assignopt 1 (num 1 0))))"
+        );
+    }
+
+    #[test]
     fn a_declared_global_is_a_typed_assumption() {
         // `JSON` (`core.d.js`): `<T>{parse: (String) => T, stringify: (T)
         // => String}`, past the 16 builtins.
@@ -3500,7 +3585,6 @@ mod tests {
                  const w = Math.max(y, ~z); w.first; w.toFixed(1);"
             ),
             vec![
-                "a declaration without an initialiser",
                 "the operator BitOr",
                 "the operator BitNot",
                 "the property `toFixed`, which only a builtin has",
@@ -3508,8 +3592,8 @@ mod tests {
         );
         // A reason that stops the lowering is the last.
         assert_eq!(
-            blockers_of("let y; switch (y) {}"),
-            vec!["a declaration without an initialiser", "`switch`"]
+            blockers_of("/** type L = {next: L} */ x; switch (y) {}"),
+            vec!["`x` isn't bound in the program (nor declared)", "`switch`"]
         );
         // What `lower_program` says is the first.
         for src in ["let y; ~y;", "x; let x = 1;", "class C {} 1;"] {

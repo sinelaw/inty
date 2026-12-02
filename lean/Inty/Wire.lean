@@ -289,6 +289,13 @@ partial def parseForm (L : Option (List String)) (tag : String) (ts : List Strin
     let i ← i.toNat?
     let (e, rest) ← parseExpr L rest
     some (.assign i e, rest)
+  | "letopt", rest => do
+    let (e, rest) ← parseExpr L rest
+    some (.letOpt e, rest)
+  | "assignopt", i :: rest => do
+    let i ← i.toNat?
+    let (e, rest) ← parseExpr L rest
+    some (.assignOpt i e, rest)
   | "cond", rest => do
     let (c, rest) ← parseExpr L rest
     let (t, rest) ← parseExpr L rest
@@ -502,6 +509,12 @@ partial def annAssigns (anns : List (Option Scheme)) : Expr → Expr
   | .unwrap a b c => .unwrap (annAssigns anns a) (annAssigns anns b) (annAssigns (none :: anns) c)
   | .caseTag a d t b c =>
     .caseTag (annAssigns anns a) d t (annAssigns (none :: anns) b) (annAssigns (none :: anns) c)
+  | .forOf m a b => .forOf m (annAssigns anns a) (annAssigns (none :: anns) b)
+  | .letrec fs e =>
+    let anns' := List.replicate fs.length none ++ anns
+    .letrec (fs.map (annAssigns anns')) (annAssigns anns' e)
+  | .letOpt b => .letOpt (annAssigns (none :: anns) b)
+  | .assignOpt j e => .assignOpt j (annAssigns anns e)
   | e => e
 
 /-- `annAssigns`, for a class's members: an initialiser sees the fields
@@ -946,5 +959,14 @@ def verdict (clock : Nat) (line : String) : String :=
   "type string;unrun"
 #guard verdict 100 "(builtins (declared 1 (1 (fn string (tv 0)) (where (stringable (tv 0)))) (app (var 16) (func 0 (num 1 0)))))" ==
   "reject;unrun"
+
+-- `let x;`: `x` holds `undefined` until assigned, a `τ?`. A read that may
+-- come before the assignment is of `τ?`; one after it, taken apart by a
+-- test that can't fail, of `τ`.
+#guard verdict 100 "(letopt (seq (assignopt 0 (num 1 0)) (unwrap (var 0) (throw (undef)) (plus (var 0) (num 1 0)))))" ==
+  s!"type number;value num {(2 : Float).toBits}"
+#guard verdict 100 "(letopt (seq (assignopt 0 (num 1 0)) (plus (var 0) (num 1 0))))" == "reject;value num " ++ toString ((2 : Float).toBits)
+#guard verdict 100 "(letopt (var 0))" == "type optional;value undef"
+#guard (verdict 100 "(letopt (seq (assignopt 0 (num 1 0)) (assignopt 0 (str s:a))))").startsWith "reject"
 
 end Inty.Wire

@@ -315,6 +315,24 @@ theorem HasTypeS.weaken {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {
       exact .conv (.assign hs' ha' hp' (.conv (ih (hg.sub fun j hw => by simp_all [Expr.writes]) hR hRc)
         he.symm)) he
     · simp [Expr.writes] at hw
+  | @assignOpt Γ i s τ C R _ e hi ha hp hT _ ih =>
+    intro Γ' R' hg hR hRc
+    obtain ⟨s', hs'⟩ := hg.length_some hi
+    obtain ⟨hgen, hm⟩ := hg.2 i s s' hi hs'
+    rcases hm with hm | hw
+    · obtain ⟨ha', hp'⟩ := hm ⟨ha, hp⟩
+      obtain ⟨τs', hl', he, -⟩ := hgen [] (by simp [ha])
+      rw [ha'] at hl'
+      obtain rfl := List.eq_nil_of_length_eq_zero hl'
+      exact .assignOpt hs' ha' hp' (he.trans hT)
+        (ih (hg.sub fun j hw => by simp_all [Expr.writes]) hR hRc)
+    · simp [Expr.writes] at hw
+  | @letOpt C τ Γ R rm body τ' _ ihb =>
+    intro Γ' R' hg hR hRc
+    have := hg.prepend (Δ := [.mono (.maybe .undefined τ)])
+      (monos_mono [] [.mono (.maybe .undefined τ)] (by simp [Scheme.mono]))
+      (fun i hw => by simp only [Expr.writes] at hw; simpa using hw)
+    exact .letOpt (ihb (by simpa using this) hR hRc)
   | @assignCheck Γ i s T C R _ e hs hi ha hp hT hc _ ih =>
     intro Γ' R' hg hR hRc
     obtain ⟨s', hs'⟩ := hg.length_some hi
@@ -545,6 +563,9 @@ theorem HasTypeS.checkRet {L : List String} {C : List Pred} {Γ : Ctx} {R : Opti
     intro ρ' ρ hm hR he hρ
     exact .letPoly a K h0 hp hf hr (fun k hk => ih₁ k hk hm hR he hρ) hv hw (ih₂ hm hR he hρ)
   | assign hi ha hp _ ih => intro ρ' ρ hm hR he hρ; exact .assign hi ha hp (ih hm hR he hρ)
+  | assignOpt hi ha hp hT _ ih =>
+    intro ρ' ρ hm hR he hρ; exact .assignOpt hi ha hp hT (ih hm hR he hρ)
+  | letOpt _ ihb => intro ρ' ρ hm hR he hρ; exact .letOpt (ihb hm hR he hρ)
   | assignCheck hs hi ha hp hT hc _ ih =>
     intro ρ' ρ hm hR he hρ; exact .assignCheck hs hi ha hp hT hc (ih hm hR he hρ)
   | cond _ hx _ _ ihc iht ihe =>

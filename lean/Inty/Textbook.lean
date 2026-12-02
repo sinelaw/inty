@@ -88,6 +88,8 @@ theorem HasTypeS.mono {S₁ S₂ : Sys} (hle : S₁.Le S₂) {L : List String} {
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb ihh
   | forOf _ _ ihe ihb => exact .forOf ihe ihb
+  | letOpt _ ihb => exact .letOpt ihb
+  | assignOpt hi ha hp hT _ ih => exact .assignOpt hi ha hp hT ih
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf
   | obj hes hks hτs hss hL _ hm ih => exact .obj hes hks hτs hss hL ih hm
   | cls hes hks hτs hss hnd hL _ hm ih =>

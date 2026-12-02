@@ -805,6 +805,14 @@ def run (clock : Nat) (env : Env) (heap : Heap) (e : Expr) : Ran :=
       | some ℓ => if ℓ < h₁.length then (.ok v, c₁, h₁.set ℓ v)
         else (.stuck .undefinedVariable, c₁, h₁)
       | none => (.stuck .undefinedVariable, c₁, h₁)
+  -- `let x;`: a new cell holding `undefined`.
+  | .letOpt body => run clock (heap.length :: env) (heap ++ [.undefined]) body
+  | .assignOpt i e =>
+    bindC (run clock env heap e) fun v c₁ h₁ =>
+      match env[i]? with
+      | some ℓ => if ℓ < h₁.length then (.ok v, c₁, h₁.set ℓ v)
+        else (.stuck .undefinedVariable, c₁, h₁)
+      | none => (.stuck .undefinedVariable, c₁, h₁)
   | .cond c t e =>
     bindC (run clock env heap c) fun v c₁ h₁ =>
       if v.truthy then run (min c₁ clock) env h₁ t else run (min c₁ clock) env h₁ e

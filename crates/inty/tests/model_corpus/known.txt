@@ -36,6 +36,8 @@
 # other branch's type (`c ? x : undefined` is `T | Undefined`), as an
 # annotation would; the model's branches have one type (the join of types
 # the branches don't share, left out on purpose: lean/GAPS.md).
+(cond (undef) (undef) (neg (num 32 1)))
+(cond (null) (null) (str s:f))
 (seq (cond (cond (undef) (undef) (bool true)) (str s:7YC%20fYU) (bool true)) (arr (bool true)))
 (cond (str s:G) (null) (bool true))
 (cond (neg (num 708 0)) (null) (str s:%20%20ai%20nQP))
@@ -69,7 +71,7 @@
 (let (arr (num 1 0) (num 2 0) (num 3 0)) (seq (set (var 0) s:length (num 1 0)) (get (var 0) s:length)))
 (let (arr (num 1 0) (num 2 0) (num 3 0)) (seq (set (var 0) s:length (num 0 0)) (seq (setindex (var 0) (num 0 0) (num 4 0)) (get (var 0) s:length))))
 (let (arr (num 1 0)) (set (var 0) s:length (num 3 0)))
-(letann (arr string) (arr) (seq (set (var 0) s:length (num 0 0)) (let (func 1 (seq (set (var 0) s:length (num 0 0)) (ret (var 0)))) (let (app (var 0) (arr (num 1 0) (num 2 0))) (let (get (var 2) s:length) (undef))))))
+(let (func 1 (seq (set (var 0) s:length (num 0 0)) (ret (var 0)))) (letann (arr string) (arr) (seq (set (var 0) s:length (num 0 0)) (let (app (var 1) (arr (num 1 0) (num 2 0))) (let (get (var 1) s:length) (undef))))))
 
 # A method that doesn't read `this`, read off its object and called on
 # its own (`const g = o.m; g()`): inty accepts it, since only a method
@@ -131,6 +133,7 @@
 # expected of it: inty lets it ignore the extra arguments, as JavaScript
 # does; the model's function types take one argument per parameter
 # (optional parameters, ROADMAP phase 7).
+(builtins (letopt (seq (assignopt 0 (str s:abc)) (let (func 0 (ret (get (unwrap (var 2) (throw (undef)) (var 0)) s:length))) (let (app (var 4) (arr (num 1 0)) (var 0)) (undef))))))
 (letann (fn undefined (rec (s:f (fn undefined string number)))) (func 1 (seq (mcall (var 0) s:f (str s:a) (num 1 0)) (undef))) (let (obj (field s:f (func 2 (undef)))) (app (var 1) (obj (field s:f (func 1 (seq (get (var 0) s:length) (undef))))))))
 (letann (fn undefined (rec (s:f (fn undefined string number)))) (func 1 (seq (mcall (var 0) s:f (str s:a) (num 1 0)) (undef))) (let (obj (field s:f (func 2 (undef)))) (app (var 1) (spread (var 0) (obj (field s:f (func 1 (seq (get (var 0) s:length) (undef)))))))))
 (letann (fn undefined (rec (s:f (fn undefined string number)))) (func 1 (seq (mcall (var 0) s:f (str s:a) (num 1 0)) (undef))) (let (obj (field s:f (func 2 (undef)))) (app (var 1) (spread (var 0) (obj (field s:f (func 0 (undef))))))))
@@ -143,7 +146,7 @@
 (builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (app (var 16) (num 3 0)) (let (mcall (var 0) s:fill (num 0 0)) (undef)))))
 (builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (mcall (app (var 16) (num 3 0)) s:fill (neg (num 1 0))) (undef))))
 (builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (mcall (app (var 16) (num 2 0)) s:fill (str s:a)) (undef))))
-(letann (rec (s:stop (fn undefined))) (obj (field s:stop (func 0 (ret (undef))))) (letann (fn undefined (fn undefined)) (func 1 (seq (set (var 3) s:stop (var 0)) (undef))) (let (get (var 1) s:stop) (seq (app (var 0)) (letann (fn undefined (fn undefined)) (func 1 (seq (app (var 0)) (undef))) (seq (app (var 0) (get (var 3) s:stop)) (seq (mcall (var 3) s:stop) (seq (app (var 2) (func 0 (ret (undef)))) (let (num 1 0) (undef))))))))))
+(letann (fn undefined (fn undefined)) (func 1 (seq (app (var 0)) (undef))) (letann (rec (s:stop (fn undefined))) (obj (field s:stop (func 0 (ret (undef))))) (letann (fn undefined (fn undefined)) (func 1 (seq (set (var 3) s:stop (var 0)) (undef))) (let (get (var 1) s:stop) (seq (app (var 0)) (seq (app (var 3) (get (var 2) s:stop)) (seq (mcall (var 2) s:stop) (seq (app (var 1) (func 0 (ret (undef)))) (let (num 1 0) (undef))))))))))
 (builtins (letpoly 1 (fn (rec (s:items (arr (tv 0))) (s:on (fn undefined (tv 0)))) (arr (tv 0))) (func 1 (ret (obj (field s:items (var 0)) (field s:on (func 1 (undef)))))) (letpoly 1 (fn undefined (rec (s:items (arr (tv 0))) (s:on (fn undefined (tv 0))))) (func 1 (seq (app (var 11) (get (var 0) s:items) (func 1 (ret (mcall (var 3) s:on (var 0))))) (undef))) (letann (fn (arr (variant s:kind (rec (s:kind (strlit s:a)) (s:x number)) (rec (s:kind (strlit s:b)) (s:y string))))) (func 0 (ret (arr (obj (field s:kind (str s:a)) (field s:x (num 1 0)))))) (let (app (var 0)) (app (var 2) (spread (app (var 3) (var 0)) (obj (field s:on (func 1 (seq (cond (eq (get (var 0) s:kind) (str s:b)) (get (get (var 0) s:y) s:length) (undef)) (undef))))))))))))
 
 # A field every case of a variant has, read without a test of the tag
@@ -179,10 +182,27 @@
 # (`Object.freeze`), where a type is expected: inty checks the argument
 # against it (`check_identity_call`, so `{wavy: null}` is a `String |
 # Null` field); the model synthesises a call's arguments.
-(builtins (declared 2 (3 (fn (tv 0) (tv 0))) (1 (fn (tv 0) (tv 0))) (letann (fn (rec (s:fg (nullable string)) (s:wavy (nullable string))) (nullable string)) (func 1 (ret (app (var 19) (obj (field s:fg (var 0)) (field s:wavy (null)))))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 18) (obj (field s:fg (null)) (field s:wavy (str s:x)))) (let (func 1 (ret (var 0))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 0) (obj (field s:fg (str s:a)) (field s:wavy (null)))) (let (get (app (var 20) (arr (num 1 0) (num 2 0))) s:length) (undef))))))))
+(builtins (declared 2 (3 (fn (tv 0) (tv 0))) (1 (fn (tv 0) (tv 0))) (letann (fn (rec (s:fg (nullable string)) (s:wavy (nullable string))) (nullable string)) (func 1 (ret (app (var 19) (obj (field s:fg (var 0)) (field s:wavy (null)))))) (let (func 1 (ret (var 0))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 19) (obj (field s:fg (null)) (field s:wavy (str s:x)))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 1) (obj (field s:fg (str s:a)) (field s:wavy (null)))) (let (get (app (var 20) (arr (num 1 0) (num 2 0))) s:length) (undef))))))))
 
 # An annotation's scheme with a constraint (`/** function f<T> where
 # Stringable T => (x: T) => String */`): inty checks the body with the
 # constraint assumed; the wire's `letpoly` carries no constraint, so the
 # model checks it without.
 (builtins (declared 1 (1 (fn string (tv 0)) (where (stringable (tv 0)))) (letpoly 1 (fn string (tv 0)) (func 1 (ret (app (var 19) (var 0)))) (seq (app (var 0) (num 1 0)) (app (var 0) (arr (str s:a)))))))
+
+# A test `x === undefined` of a `const` holding a `let x;`'s value that may
+# be `undefined`: inty narrows it; model_wire takes apart `x == null`, not
+# `=== undefined`, which is the same test only where the value can't be
+# `null`, which it doesn't know.
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (seq (set (var 0) s:primary (obj (field s:pos (num 0 0)))) (undef)))) (let (func 0 (let (app (var 3)) (ret (plus (get (get (var 0) s:primary) s:pos) (num 1 0))))) (undef))))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (ret (plus (get (get (var 0) s:primary) s:pos) (mcall (var 0) s:top))))) (undef)))))
+(builtins (let (func 1 (letmut (num 0 0) (seq (forof (var 1) (assign 1 (plus (var 1) (var 0)))) (ret (app (var 8) (var 1) (func 1 (ret (gt (var 0) (var 3))))))))) (letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (seq (forof (mcall (var 0) s:items (num 1 0)) (plus (get (var 0) s:start) (num 1 0))) (ret (app (var 11) (mcall (var 0) s:items (num 2 0)) (func 1 (ret (gt (get (var 0) s:start) (num 0 0))))))))) (undef)))))))
+(builtins (letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (ret (app (var 11) (app (var 8) (get (var 0) s:cursors) (func 1 (ret (get (var 0) s:pos)))) (func 1 (ret (gt (var 0) (num 0 0)))))))) (undef))))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 1 (let (app (var 3)) (let (mcall (var 0) s:ask (var 1)) (seq (mcall (var 1) s:say (var 0)) (undef))))) (undef)))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (seq (mcall (var 0) s:say (str s:hi)) (undef)))) (undef)))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (letmut (get (var 0) s:length) (seq (forof (var 1) (assign 1 (plus (var 1) (get (mcall (var 0) s:toUpperCase/0) s:length)))) (ret (var 0)))))) (undef)))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (seq (forof (var 0) (mcall (var 0) s:toUpperCase/0)) (ret (num 1 0))))) (undef)))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (ret (plus (mcall (index (var 0) (num 0 0)) s:toUpperCase/0) (get (var 0) s:length))))) (undef)))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (seq (setindex (var 0) (num 0 0) (str s:a)) (ret (num 1 0))))) (undef)))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (seq (set (var 0) s:k (num 1 0)) (ret (num 1 0))))) (undef)))))
+(letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (let (get (var 0) s:k) (seq (mcall (get (var 1) s:k) s:toUpperCase/0) (ret (var 0)))))) (letopt (let (func 1 (seq (assignopt 3 (var 0)) (undef))) (let (func 0 (let (var 3) (seq (cond (eq (var 0) (undef)) (throw (str s:unset)) (undef)) (ret (var 0))))) (let (func 0 (let (app (var 2)) (ret (mcall (var 0) s:say (str s:hi))))) (undef)))))))))

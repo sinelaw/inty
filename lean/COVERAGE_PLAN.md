@@ -227,6 +227,23 @@ cheapest first.
      model's types lack keeps the rest out: typed arrays (9 programs),
      promises, and `Array.from`'s `Iterable` constraint. The corpus has
      26,194 programs, all agreeing but for known reasons.
+   - Done: `let x;`, soundly. inty typed it as its assignments' type and
+     took a read in a function run later to follow an assignment, which
+     an importer can break (`let s; export function init() { s = "a"; }
+     export function get() { return s.length; }` passed and threw). Now
+     a read that may come before an assignment has the binding's type or
+     `undefined`, and one on paths that all assign first has the
+     binding's type: an assignment stores one, so it never holds
+     `undefined` again, whatever runs in between. In the model, `let x;`
+     is a cell of an optional type `τ?` holding `undefined` (`letOpt`),
+     and an assignment to it stores a `τ` where a `τ?` is held
+     (`assignOpt`): soundness, inference, and inference's soundness and
+     completeness proved; no uninitialised cells were needed, as the cell
+     always holds a value of its type. The lowering writes a read that
+     surely follows an assignment as a test that can't fail (`unwrap`).
+     The one-way argument (once a `τ`, always a `τ`) is what makes the
+     narrowing sound; it is in the pass, not yet proved in Lean. The
+     corpus has 34,870 programs, all agreeing but for known reasons.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

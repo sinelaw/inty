@@ -562,6 +562,8 @@ def Expr.extAnn (L L' : List String) : Expr → Expr
   | .app f args => .app (f.extAnn L L') (Expr.extAnns L L' args)
   | .let_ m a e₁ e₂ => .let_ m (a.map (Scheme.ext L L')) (e₁.extAnn L L') (e₂.extAnn L L')
   | .assign i e => .assign i (e.extAnn L L')
+  | .letOpt body => .letOpt (body.extAnn L L')
+  | .assignOpt i e => .assignOpt i (e.extAnn L L')
   | .cond c t e => .cond (c.extAnn L L') (t.extAnn L L') (e.extAnn L L')
   | .unop op e => .unop op (e.extAnn L L')
   | .binop op e₁ e₂ => .binop op (e₁.extAnn L L') (e₂.extAnn L L')
@@ -1213,6 +1215,16 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   | forOf _ _ ihe ihb =>
     simp only [Expr.extAnn]
     exact .forOf (by simpa using ihe) (by simpa [Scheme.mono_ext] using ihb)
+  | letOpt _ ihb =>
+    simp only [Expr.extAnn]
+    exact .letOpt (by simpa [Scheme.mono_ext] using ihb)
+  | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
+    simp only [Expr.extAnn]
+    refine .assignOpt (s := s.ext L L') (by simp [List.getElem?_map, hi]) (by simpa using ha)
+      (by simp [Scheme.ext, hp]) ?_ ih
+    have := TyEq.ext L L' hT
+    rw [← Scheme.inst_ext, List.map_nil] at this
+    simpa using this
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ =>
     exact .unwrap ih₁ (by simpa using hs.extS hS) ih₂ (by simpa [Scheme.mono_ext] using ih₃)
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf

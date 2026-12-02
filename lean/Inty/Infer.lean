@@ -720,6 +720,23 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
             some ⟨Subst.compose σ' o.σ, (s.inst []).subst (Subst.compose σ' o.σ),
               o.preds.map (·.subst σ'), o.next⟩
       else none
+  -- `x = e` to a `let x;`: `x`'s type is `e`'s, made optional.
+  | Γ, R, rm, _, .assignOpt i e, n =>
+    match Γ[i]? with
+    | none => none
+    | some s =>
+      if s.arity = 0 ∧ s.preds = [] then
+        match infer Γ R rm none e n with
+        | none => none
+        | some o =>
+          match unify ((s.inst []).subst o.σ) (.maybe .undefined o.τ) with
+          | none => none
+          | some σ' =>
+            some ⟨Subst.compose σ' o.σ, o.τ.subst σ', o.preds.map (·.subst σ'), o.next⟩
+      else none
+  -- `let x;`: `x` is optional, of a fresh type its assignments decide.
+  | Γ, R, rm, _, .letOpt body, n =>
+    infer (.mono (.maybe .undefined (.var n)) :: Γ) R rm none body (n + 1)
   -- An expected type is pushed into both branches.
   | Γ, R, rm, ex, .cond c t e, n =>
     match infer Γ R rm none c n with
@@ -1237,6 +1254,7 @@ def Expr.labels : Expr → List String
   | .caseTag a .typeOf _ b c => a.labels ++ b.labels ++ c.labels
   | .letrec fs e => Expr.labelsList fs ++ e.labels
   | .forOf _ e body => e.labels ++ body.labels
+  | .letOpt e | .assignOpt _ e => e.labels
 /-- `labels`, for a list of expressions. -/
 def Expr.labelsList : List Expr → List String
   | [] => []

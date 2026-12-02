@@ -6,7 +6,7 @@ let editor;
 export function attach(e) { editor = e; }
 function got() {
   const w = editor;
-  if (w === undefined) { throw "unset"; }
+  if (w == null) { throw "unset"; }
   return w;
 }
 export async function rename(w) {

@@ -1504,7 +1504,7 @@ mod tests {
                 "lib.js",
                 &format!(
                     "let v; export function set(x) {{ v = x; }} \
-                     function got() {{ const w = v; if (w === undefined) {{ throw \"unset\"; }} return w; }} \
+                     function got() {{ const w = v; if (w == null) {{ throw \"unset\"; }} return w; }} \
                      export function use() {{ const v = got(); {body} }}"
                 ),
             );
@@ -1546,7 +1546,7 @@ mod tests {
                 "lib.js",
                 &format!(
                     "let v; export function set(x) {{ v = x; }} \
-                     function got() {{ const w = v; if (w === undefined) {{ throw \"unset\"; }} return w; }} \
+                     function got() {{ const w = v; if (w == null) {{ throw \"unset\"; }} return w; }} \
                      export function use() {{ const v = got(); {body} }}"
                 ),
             );
@@ -1606,10 +1606,10 @@ mod tests {
             dir.path(),
             "a.js",
             "let y; export function set(x) { y = x; } \
-             function gotY() { const w = y; if (w === undefined) { throw \"unset\"; } return w; } \
+             function gotY() { const w = y; if (w == null) { throw \"unset\"; } return w; } \
              export function get() { const y = gotY(); const r = y.k; y.k.toUpperCase(); return r; } \
              let ed; export function give(e) { ed = e; } \
-             function gotEd() { const w = ed; if (w === undefined) { throw \"unset\"; } return w; } \
+             function gotEd() { const w = ed; if (w == null) { throw \"unset\"; } return w; } \
              export function hello() { const ed = gotEd(); return ed.say(\"hi\"); }",
         );
         write_file(
@@ -1666,7 +1666,7 @@ mod tests {
             dir.path(),
             "editing.js",
             "let editor; export function attach(e) { editor = e; } \
-             function got() { const w = editor; if (w === undefined) { throw \"unset\"; } return w; } \
+             function got() { const w = editor; if (w == null) { throw \"unset\"; } return w; } \
              export function hello() { const editor = got(); editor.say(\"hi\"); }",
         );
         for (arg, ok) in [

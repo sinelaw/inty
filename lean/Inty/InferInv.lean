@@ -1650,6 +1650,39 @@ theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
     · rw [Pred.subst_compose]
       exact hσ₂.pred_below ((hσu.pred_below ((hp₁ q hq).mono (Nat.le_succ _))).mono hn₂)
     · exact hp₂ p hp
+  | letOpt body ih =>
+    intro Γ R rm ex n o hRo hex hΓ hR h
+    simp only [infer] at h
+    have hβ : (Ty.var n).Below (n + 1) := Ty.Below.var (by omega)
+    obtain ⟨hn, hσ, hτ, hp⟩ := ih (by ret_ok) .none
+      (Ctx.Below.mono_cons (Ty.Below.app.mpr fun p hp => by simp at hp; subst hp; exact hβ)
+        (hΓ.mono (Nat.le_succ _))) (hR.mono (Nat.le_succ _)) h
+    exact ⟨by omega, hσ, hτ, hp⟩
+  | assignOpt i e ih =>
+    intro Γ R rm ex n o hRo hex hΓ hR h
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i s hs
+    split at h
+    rotate_left
+    · cases h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σ' hu
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨hn₁, hσ₁, hτ₁, hp₁⟩ := ih (by ret_ok) .none hΓ hR h₁
+    have hsb : (s.inst []).Below n := Scheme.inst_nil_below (hΓ.lookup hs)
+    have hmb : (Ty.maybe .undefined o₁.τ).Below o₁.next :=
+      Ty.Below.app.mpr fun p hp => by simp at hp; subst hp; exact hτ₁
+    have hσ' := unify_within (hσ₁.subst_below (hsb.mono hn₁)) hmb hu
+    refine ⟨hn₁, hσ₁.compose hσ', hσ'.subst_below hτ₁, ?_⟩
+    intro p hp
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+    exact hσ'.pred_below (hp₁ q hq)
   | break_ | continue_ =>
     intro Γ R rm ex n o hRo hex _ _ h
     simp only [infer, Option.some.injEq] at h; subst h

@@ -6279,7 +6279,7 @@ fn this_mismatch_points_at_the_call_that_made_a_method() {
     // doesn't fit: both are located.
     let module = "let editor;\n\
                   function attach(e) { editor = e; }\n\
-                  function got() { const w = editor; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function got() { const w = editor; if (w == null) { throw \"unset\"; } return w; }\n\
                   function rename(w) { const editor = got(); const n = editor.ask(w); editor.say(n); }";
     let user = "attach({ say: (t) => {}, ask: (t) => t + 1 });";
     let (err, text) = first_error_across(module, user);
@@ -6309,7 +6309,7 @@ fn member_mismatch_through_subsume_locates_both_sides() {
     // constructor: the class read `count` as a number, the literal's is a
     // string. The read and the field are where the two types came from.
     let module = "let source;\n\
-                  function got() { const w = source; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function got() { const w = source; if (w == null) { throw \"unset\"; } return w; }\n\
                   class Counter {\n\
                     constructor(s) { source = s; }\n\
                     total() { const source = got(); return source.count * 2; }\n\
@@ -6721,7 +6721,7 @@ fn a_failure_inside_a_member_names_the_member() {
 fn an_array_has_the_methods_a_record_of_reads_needs() {
     let module = "let holder;\n\
                   function attach(h) { holder = h; }\n\
-                  function got() { const w = holder; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function got() { const w = holder; if (w == null) { throw \"unset\"; } return w; }\n\
                   function firsts() { const holder = got(); return holder.cursors.map((c) => c.pos).some((p) => p > 0); }";
     let ok = "attach({ cursors: [{pos: 1}, {pos: 2}] });";
     let mut state = InferState::new();
@@ -6754,7 +6754,7 @@ fn a_flag_mismatch_names_the_member() {
     // a getter fits.)
     let module = "let view;\n\
                   function attach(v) { view = v; }\n\
-                  function got() { const w = view; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function got() { const w = view; if (w == null) { throw \"unset\"; } return w; }\n\
                   function reset() { const view = got(); view.primary = {pos: 0}; }\n\
                   function pos() { const view = got(); return view.primary.pos + 1; }";
     let user = "class View {\n\
@@ -6790,7 +6790,7 @@ fn a_flag_mismatch_names_the_member() {
 fn a_read_of_an_imported_value_takes_a_getter() {
     let module = "let view;\n\
                   function attach(v) { view = v; }\n\
-                  function got() { const w = view; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function got() { const w = view; if (w == null) { throw \"unset\"; } return w; }\n\
                   function pos() { const view = got(); return view.primary.pos + view.top(); }";
     let user = "class View {\n\
                   constructor() { this.cursors = [{pos: 1}]; }\n\
@@ -6897,7 +6897,7 @@ fn a_record_of_reads_can_be_iterated() {
         "f([1, 2]);",
         "let buf;\n\
          function attach(b) { buf = b; }\n\
-         function got() { const w = buf; if (w === undefined) { throw \"unset\"; } return w; }\n\
+         function got() { const w = buf; if (w == null) { throw \"unset\"; } return w; }\n\
          function draw() {\n\
            const buf = got();\n\
            for (const o of buf.items(1)) o.start + 1;\n\

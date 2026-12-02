@@ -18,6 +18,8 @@ loop, and defines no getter, in an object literal or a class. A function's
 body never runs in such a program, so it may be anything. -/
 def Expr.noClock : Expr → Bool
   | .app .. | .new_ .. | .mcall .. | .while_ .. | .forOf .. => false
+  -- (Taken to use the clock: what follows is for programs without them.)
+  | .letOpt .. | .assignOpt .. => false
   | .lit _ | .var _ | .break_ | .continue_ | .func .. | .ctor .. => true
   -- A group's functions are only made.
   | .letrec _ e => e.noClock
@@ -575,6 +577,8 @@ theorem run_good : ∀ e, NoClockGood e := by
   | mcall e l args _ _ => intro hn; simp [Expr.noClock] at hn
   | while_ c body _ _ => intro hn; simp [Expr.noClock] at hn
   | forOf m e body _ _ => intro hn; simp [Expr.noClock] at hn
+  | letOpt _ _ => intro hn; simp [Expr.noClock] at hn
+  | assignOpt _ _ _ => intro hn; simp [Expr.noClock] at hn
   | break_ => intro _ clock env heap hh _; rw [run]; exact ⟨trivial, hh, HeapExt.refl _⟩
   | continue_ => intro _ clock env heap hh _; rw [run]; exact ⟨trivial, hh, HeapExt.refl _⟩
   | let_ mb ann e₁ e₂ ih₁ ih₂ =>

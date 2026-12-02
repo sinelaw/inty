@@ -60,12 +60,15 @@ theorem run_clock_le (clock : Nat) (env : Env) (heap : Heap) (e : Expr) :
     rw [run]
     exact bindC_le (run_clock_le clock env heap e₁) fun v _ =>
       Nat.le_trans (run_clock_le _ _ _ e₂) lt_min_le
-  | .assign _ e => by
+  | .assign _ e | .assignOpt _ e => by
     rw [run]
     refine bindC_le (run_clock_le clock env heap e) fun v _ => ?_
     split
     · split <;> exact run_clock_le clock env heap e
     · exact run_clock_le clock env heap e
+  | .letOpt body => by
+    rw [run]
+    exact run_clock_le _ _ _ body
   | .cond c t f => by
     rw [run]
     refine bindC_le (run_clock_le clock env heap c) fun v _ => ?_
@@ -471,12 +474,15 @@ theorem run_mono (clock : Nat) (env : Env) (heap : Heap) (e : Expr) (k : Nat)
     have hc := run_clock_le clock env heap e₁
     simp only [Nat.min_eq_left hc, Nat.min_eq_left (Nat.add_le_add_right hc k)] at h ⊢
     exact run_mono _ _ _ e₂ k h
-  | .assign _ e => by
+  | .assign _ e | .assignOpt _ e => by
     simp only [run] at hne ⊢
     refine bindC_mono (run_mono clock env heap e k) (fun v _ _ => ?_) hne
     split
     · split <;> rfl
     · rfl
+  | .letOpt body => by
+    simp only [run] at hne ⊢
+    exact run_mono _ _ _ body k hne
   | .cond c t f => by
     simp only [run] at hne ⊢
     refine bindC_mono (run_mono clock env heap c k) (fun v _ h => ?_) hne

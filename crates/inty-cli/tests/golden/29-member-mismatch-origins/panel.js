@@ -3,7 +3,7 @@
 let source;
 function got() {
   const w = source;
-  if (w === undefined) { throw "unset"; }
+  if (w == null) { throw "unset"; }
   return w;
 }
 export class Counter {

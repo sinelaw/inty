@@ -1457,6 +1457,7 @@ def Expr.monoAnn : Expr → Bool
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.monoAnnList es
   | .letrec fs e => Expr.monoAnnList fs && e.monoAnn
   | .forOf _ e body => e.monoAnn && body.monoAnn
+  | .letOpt e | .assignOpt _ e => e.monoAnn
 /-- `monoAnn`, for a list of expressions. -/
 def Expr.monoAnnList : List Expr → Bool
   | [] => true
@@ -1507,6 +1508,7 @@ def Expr.PolyOK (L : List String) : Expr → Prop
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.PolyOKList L es
   | .letrec fs e => Expr.PolyOKList L fs ∧ e.PolyOK L
   | .forOf _ e body => e.PolyOK L ∧ body.PolyOK L
+  | .letOpt e | .assignOpt _ e => e.PolyOK L
 /-- `PolyOK`, for a list of expressions. -/
 def Expr.PolyOKList (L : List String) : List Expr → Prop
   | [] => True
@@ -4483,6 +4485,80 @@ theorem infer_complete_forOf (L : List String) (m : Bool) (e body : Expr)
     rw [hmap]
     exact Sat.app (Sat.agree hag₂ hpu hsat₁') hsat₂
 
+theorem infer_complete_letOpt (L : List String) (body : Expr)
+    (ih : body.PolyOK L → InferComplete L body) :
+    (Expr.letOpt body).PolyOK L → InferComplete L (Expr.letOpt body) := by
+  intro hm
+  simp only [Expr.PolyOK] at hm
+  replace ih : InferComplete L body := ih hm
+  intro Γ R rm ex n ψ C md τ' Γ' R' hRo hRc hex hm hΓ hR hC hΓ' hR' ht
+  obtain ⟨hmd, -⟩ := hm
+  rw [exMode_synth (fun _ => rfl)] at hmd; subst hmd
+  obtain ⟨τ₀, hτ₀, ht⟩ := ht.top_synth
+  cases ht with
+  | @letOpt _ τ _ _ _ _ _ hb =>
+    -- The variable's fresh type stands for `τ`.
+    have hβ : (Ty.var n).Below (n + 1) := Ty.Below.var (by omega)
+    have hag₀ := Agree.cons_fresh n τ ψ
+    have hΓ₁ : CtxEq (.mono (.maybe .undefined τ) :: Γ')
+        (Ctx.subst ((n, τ) :: ψ) (.mono (.maybe .undefined (.var n)) :: Γ)) := by
+      simp only [Ctx.subst_cons, Scheme.mono_subst]
+      refine CtxEq.cons (SchemeEq.of_mono ?_) ?_
+      · simp [Ty.subst, Subst.find]; exact TyEq.refl _
+      · have := hag₀.ctx hΓ
+        simp only [Ctx.subst_nil] at this
+        exact hΓ'.trans this.symm
+    have hR₁ : RetEq R' (Ret.subst ((n, τ) :: ψ) R) := by
+      have := hag₀.ret hR
+      simp only [Ret.subst_nil] at this
+      exact hR'.trans this.symm
+    obtain ⟨o, h, φ, hag, hτ, hsat⟩ := ih (Γ := .mono (.maybe .undefined (.var n)) :: Γ)
+      (by ret_ok) (by ret_eq) .none .none
+      (Ctx.Below.mono_cons (Ty.Below.app.mpr fun p hp => by simp at hp; subst hp; exact hβ)
+        (hΓ.mono (Nat.le_succ _))) (hR.mono (Nat.le_succ _)) hC hΓ₁ hR₁ hb
+    refine ⟨o, by simp only [infer]; exact h, φ, fun a ha => ?_, hτ.trans hτ₀, hsat⟩
+    have := hag a (by omega)
+    simpa [Ty.subst, Subst.find, Nat.ne_of_lt ha] using this
+
+theorem infer_complete_assignOpt (L : List String) (i : Nat) (e : Expr)
+    (ih : e.PolyOK L → InferComplete L e) :
+    (Expr.assignOpt i e).PolyOK L → InferComplete L (Expr.assignOpt i e) := by
+  intro hm
+  simp only [Expr.PolyOK] at hm
+  replace ih : InferComplete L e := ih hm
+  intro Γ R rm ex n ψ C md τ' Γ' R' hRo hRc hex hm hΓ hR hC hΓ' hR' ht
+  obtain ⟨hmd, -⟩ := hm
+  rw [exMode_synth (fun _ => rfl)] at hmd; subst hmd
+  obtain ⟨τ₀, hτ₀, ht⟩ := ht.top_synth
+  cases ht with
+  | @assignOpt _ _ s' τ _ _ _ _ hi ha hp hT he =>
+    have hi' : i < (Ctx.subst ψ Γ).length := hΓ'.1 ▸ (List.getElem?_eq_some_iff.mp hi).1
+    have hsg := List.getElem?_eq_getElem hi'
+    rw [Ctx.getElem?_subst] at hsg
+    cases hs : Γ[i]? with
+    | none => simp [hs] at hsg
+    | some s =>
+      have hse : SchemeEq s' (s.subst ψ) :=
+        hΓ'.2 i s' _ hi (by rw [Ctx.getElem?_subst, hs]; rfl)
+      have ha' : s.arity = 0 := by have := hse.1; simp at this; omega
+      have hp' : s.preds = [] := by
+        have := hse.2.1; simp [Scheme.subst, hp] at this
+        exact List.eq_nil_of_length_eq_zero this.symm
+      have hsi : TyEq (s'.inst []) ((s.inst []).subst ψ) := by
+        rw [Scheme.inst_nil_subst]; exact (hse.2.2 [] (by simp [ha])).1
+      obtain ⟨o₁, h₁, φ₁, hag₁, hτ₁, hsat₁⟩ := ih (by ret_ok) (by ret_eq) .none .none hΓ hR hC hΓ' hR' he
+      have hsb : (s.inst []).Below n := Scheme.inst_nil_below (hΓ.lookup hs)
+      -- The cell's type is the assigned value's, made optional.
+      have hu : TyEq (((s.inst []).subst o₁.σ).subst φ₁)
+          ((Ty.maybe .undefined o₁.τ).subst φ₁) := by
+        refine (hag₁.ty hsb).trans (hsi.symm.trans (hT.trans ?_))
+        simp only [Ty.subst_app, List.map_cons, List.map_nil]
+        exact TyEq.app (by simp) (by simpa using hτ₁.symm)
+      obtain ⟨σ', hσ', habs⟩ := unify_mgu hu
+      refine ⟨_, by simp only [infer, hs, ha', hp', and_self, ↓reduceIte, h₁, hσ']; rfl, φ₁,
+        hag₁.absorb habs, ?_, Sat.absorb habs hsat₁⟩
+      exact (habs _).trans (hτ₁.trans hτ₀)
+
 theorem infer_complete_break_ (L : List String) :
     (Expr.break_).PolyOK L → InferComplete L (Expr.break_) := by
   intro _
@@ -5107,6 +5183,8 @@ theorem infer_complete_polyOK (L : List String) : ∀ e, e.PolyOK L → InferCom
   | seq e₁ e₂ ih₁ ih₂ => exact infer_complete_seq L e₁ e₂ ih₁ ih₂
   | while_ c body ihc ihb => exact infer_complete_while_ L c body ihc ihb
   | forOf m e body ihe ihb => exact infer_complete_forOf L m e body ihe ihb
+  | letOpt body ih => exact infer_complete_letOpt L body ih
+  | assignOpt i e ih => exact infer_complete_assignOpt L i e ih
   | break_ => exact infer_complete_break_ L
   | continue_ => exact infer_complete_continue_ L
   | tryCatch body handler ihb ihh => exact infer_complete_tryCatch L body handler ihb ihh

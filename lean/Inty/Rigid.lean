@@ -1037,6 +1037,13 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa [Scheme.mono_rsub] using ihh)
   | forOf _ _ ihe ihb => exact .forOf (by simpa using ihe) (by simpa [Scheme.mono_rsub] using ihb)
+  | letOpt _ ihb => exact .letOpt (by simpa [Scheme.mono_rsub] using ihb)
+  | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
+    refine .assignOpt (s := s.rsub ρ) (by simp [List.getElem?_map, hi]) (by simpa using ha)
+      (by simp [Scheme.rsub, hp]) ?_ ih
+    have := TyEq.rsub ρ hT
+    rw [← Scheme.inst_rsub] at this
+    simpa using this
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ =>
     exact .unwrap ih₁ (by simpa [Pred.rsub] using hs.rsubS hS) ih₂
       (by simpa [Scheme.mono_rsub] using ih₃)

@@ -2146,6 +2146,39 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
       Scheme.mono_subst] at he hb ⊢
     replace he := he.conv (((unify_sound hu).subst o₂.σ).subst φ)
     exact .forOf (by simpa using he) hb
+  | letOpt body ih =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    have hb := ih h (by ret_ok) .none φ C hsat
+    simp only [Ctx.subst_cons, Scheme.mono_subst] at hb
+    exact .letOpt (by simpa using hb)
+  | assignOpt i e ih =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i s hs
+    split at h
+    rotate_left
+    · cases h
+    rename_i hmono
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σ' hu
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map] at hsat
+    have he := ih h₁ (by ret_ok) .none _ C hsat
+    simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at he ⊢
+    have hT := (unify_sound hu).subst φ
+    simp only [Scheme.inst_nil_subst] at hT ⊢
+    exact .assignOpt (s := Scheme.subst φ (Scheme.subst σ' (Scheme.subst o₁.σ s)))
+      (by simp [Ctx.getElem?_subst, hs]) (by simp [Scheme.subst, hmono.1])
+      (by simp [Scheme.subst, hmono.2]) (by simpa using hT) he
   | break_ =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_pushes (fun _ => rfl)]

@@ -362,6 +362,17 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | forOf : HasTypeS S L C Γ R rm .synth e (.array σ) →
       HasTypeS S L C (.mono σ :: Γ) R rm .check body .unknown →
       HasTypeS S L C Γ R rm .synth (.forOf m e body) .undefined
+  /-- `let x; body`: `x`, a mutable variable holding `undefined` until it
+  is assigned, has an optional type `τ?`, `τ` any (its assignments
+  decide it: `assignOpt`). A read of it is of `τ?`, which a test takes
+  apart. -/
+  | letOpt : HasTypeS S L C (.mono (.maybe .undefined τ) :: Γ) R rm .synth body τ' →
+      HasTypeS S L C Γ R rm .synth (.letOpt body) τ'
+  /-- `x = e` to a `let x;`: `e`, of `τ`, where `x` holds a `τ?`; a `τ` is
+  a `τ?`. Its value is `e`'s. -/
+  | assignOpt : Γ[i]? = some s → s.arity = 0 → s.preds = [] →
+      TyEq (s.inst []) (.maybe .undefined τ) → HasTypeS S L C Γ R rm .synth e τ →
+      HasTypeS S L C Γ R rm .synth (.assignOpt i e) τ
   /-- `break;` and `continue;` don't complete, so they stand for any type.
   (That they are in a loop is checked apart, by `Expr.jumpsInLoop`.) -/
   | break_ : HasTypeS S L C Γ R rm md .break_ τ
@@ -567,6 +578,11 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | forOf : HasTypeS S L C Γ R rm .synth e (.array σ) →
       HasTypeS S L C (.mono σ :: Γ) R rm .check body .unknown →
       HasTypeTopS S L C Γ R rm .synth (.forOf m e body) .undefined
+  | letOpt : HasTypeS S L C (.mono (.maybe .undefined τ) :: Γ) R rm .synth body τ' →
+      HasTypeTopS S L C Γ R rm .synth (.letOpt body) τ'
+  | assignOpt : Γ[i]? = some s → s.arity = 0 → s.preds = [] →
+      TyEq (s.inst []) (.maybe .undefined τ) → HasTypeS S L C Γ R rm .synth e τ →
+      HasTypeTopS S L C Γ R rm .synth (.assignOpt i e) τ
   | break_ : HasTypeTopS S L C Γ R rm md .break_ τ
   | continue_ : HasTypeTopS S L C Γ R rm md .continue_ τ
   | tryCatch : HasTypeS S L C Γ R rm md body τ →
@@ -705,6 +721,8 @@ theorem HasTypeS.top {S : Sys} (h : HasTypeS S L C Γ R rm md e τ) :
   | seq h₁ h₂ => exact ⟨_, _, .seq h₁ h₂, .refl⟩
   | while_ hc hx hb => exact ⟨_, _, .while_ hc hx hb, .refl⟩
   | forOf he hb => exact ⟨_, _, .forOf he hb, .refl⟩
+  | letOpt hb => exact ⟨_, _, .letOpt hb, .refl⟩
+  | assignOpt hi ha hp hT he => exact ⟨_, _, .assignOpt hi ha hp hT he, .refl⟩
   | break_ => exact ⟨_, _, .break_, .refl⟩
   | continue_ => exact ⟨_, _, .continue_, .refl⟩
   | unwrap h₁ hs h₂ h₃ => exact ⟨_, _, .unwrap h₁ hs h₂ h₃, .refl⟩

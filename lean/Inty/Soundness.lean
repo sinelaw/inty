@@ -3554,6 +3554,42 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       refine Safe.bindC (ihe he hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
       rw [Nat.min_eq_left (run_clock_le k env h e)]
       exact ofLoop_sound ihb hb hC _ W₁ _ 0 (G.mono hW₁ hG) hH₁ hv
+  | letOpt body ihb =>
+    intro k C Γ R rm md W env h τ ht hC hG hH
+    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+    refine Safe.lift hC hτ₀ ?_
+    cases ht with
+    | @letOpt _ σ _ _ _ _ _ hb =>
+      simp only [run]
+      -- The variable, in a new cell holding `undefined`, a value of `σ?`.
+      have hW₁ : W <+: W ++ [Cell.mono (.maybe .undefined σ)] := List.prefix_append _ _
+      have hcell : HeapOK k (W ++ [Cell.mono (.maybe .undefined σ)]) (h ++ [.undefined]) :=
+        hH.alloc (by simp) (fun j s' v' hs hv' => by
+          match j, hs, hv' with
+          | 0, hs, hv' =>
+            simp at hs hv'; subst hs hv'
+            exact SchemeV.mono_iff.mpr (V_maybe.mpr (.inl rfl))
+          | _ + 1, hs, _ => simp at hs)
+      have hG₁ : G (W ++ [Cell.mono (.maybe .undefined σ)]) (.mono (.maybe .undefined σ) :: Γ)
+          (h.length :: env) :=
+        ⟨by rw [hH.1]; simp [Cell.mono], G.mono hW₁ hG⟩
+      exact (ihb hb hC hG₁ hcell).weaken (Nat.le_refl _) hW₁
+  | assignOpt i e ih =>
+    intro k C Γ R rm md W env h τ ht hC hG hH
+    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+    refine Safe.lift hC hτ₀ ?_
+    cases ht with
+    | assignOpt hi ha _ hT he =>
+      obtain ⟨ℓ, hℓ, hs⟩ := G.lookup hG hi
+      simp only [run]
+      refine Safe.bindC (ih he hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
+      have hs₁ := prefix_getElem? hW₁ hs
+      have hlt : ℓ < (run k env h e).2.2.length := by
+        rw [hH₁.1]; exact (List.getElem?_eq_some_iff.mp hs₁).1
+      simp only [hℓ, hlt, ite_true]
+      -- A value of `τ` is one of `τ?`, the cell's.
+      exact Safe.ok (Nat.le_refl _) (List.prefix_refl _)
+        (hH₁.set hs₁ (SchemeV.of_arity_zero ha (V.tyEq _ hT.symm (V_maybe.mpr (.inr hv))))) hv
   | break_ =>
     intro k C Γ R rm md W env h τ _ _ _ hH
     simp only [run]
