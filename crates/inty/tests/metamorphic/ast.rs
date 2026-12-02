@@ -315,6 +315,7 @@ pub fn rename_all(program: &Program, from: &str, to: &str) -> Program {
         type_aliases: program.type_aliases.clone(),
         class_brands: program.class_brands.clone(),
         class_decls: program.class_decls.clone(),
+        typescript_syntax: program.typescript_syntax,
         language: program.language,
     }
 }

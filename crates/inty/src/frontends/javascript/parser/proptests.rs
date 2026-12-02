@@ -203,6 +203,7 @@ fn program_strategy() -> impl Strategy<Value = Program> {
         type_aliases: Vec::new(),
         class_brands: Vec::new(),
         class_decls: Vec::new(),
+        typescript_syntax: false,
         language: crate::ast::SourceLanguage::JavaScript,
     })
 }
@@ -521,6 +522,7 @@ proptest! {
             type_aliases: Vec::new(),
         class_brands: Vec::new(),
         class_decls: Vec::new(),
+        typescript_syntax: false,
         language: crate::ast::SourceLanguage::JavaScript,
         };
 
@@ -552,6 +554,7 @@ proptest! {
             type_aliases: Vec::new(),
         class_brands: Vec::new(),
         class_decls: Vec::new(),
+        typescript_syntax: false,
         language: crate::ast::SourceLanguage::JavaScript,
         };
 

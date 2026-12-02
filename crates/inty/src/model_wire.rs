@@ -180,6 +180,9 @@ struct Module {
     /// The spans of its reads of a field that may be left out, which inty
     /// types `T | Undefined` (`InferState::optional_reads`).
     optional_reads: crate::fxhash::HashSet<(usize, usize)>,
+    /// The spans of the function declarations the parser made of class
+    /// declarations (`Program::class_decls`): each the class's factory.
+    classes: crate::fxhash::HashSet<(usize, usize)>,
 }
 
 enum Imported {
@@ -282,8 +285,10 @@ fn read_module(
         }
     }
     // The parser lowers a class to a factory function.
-    if !program.class_brands.is_empty() {
-        whole.push("a class");
+    // (A class, which the parser makes a factory function of, is lowered
+    // to the model's constructor and instance: `Cx::class`.)
+    if program.typescript_syntax {
+        whole.push("TypeScript's syntax, which no JavaScript engine runs");
     }
     for why in whole {
         match collect.as_deref_mut() {
@@ -298,6 +303,11 @@ fn read_module(
         table: HashMap::default(),
         types: state,
         optional_reads: Default::default(),
+        classes: program
+            .class_decls
+            .iter()
+            .map(|s| (s.start, s.end))
+            .collect(),
     };
     for s in &program.statements {
         match s {
@@ -1005,6 +1015,7 @@ impl Cx {
                 .iter()
                 .filter(|s| !matches!(s, Stmt::Empty { .. }))
                 .collect(),
+            &self.modules[self.module].classes,
         );
         self.groups.extend(groups);
         // The names the list declares are in scope, as `Later`, until
@@ -1070,6 +1081,7 @@ impl Cx {
                 body,
                 type_annotation,
                 return_type_ast,
+                span,
                 ..
             } => {
                 // `/** function f(x: T) => U */`: the parser keeps the
@@ -1095,7 +1107,14 @@ impl Cx {
                         .map(sum_of)
                         .collect();
                 }
-                let f = self.function_named(Some(name), Kind::FnName, params, body, false)?;
+                let f = if self.modules[self.module]
+                    .classes
+                    .contains(&(span.start, span.end))
+                {
+                    self.class(name, params, body)?
+                } else {
+                    self.function_named(Some(name), Kind::FnName, params, body, false)?
+                };
                 self.push(Some(name), Kind::FnName);
                 if let Some(o) = opt_params(params)? {
                     self.opt_fns.insert(self.next_id, o);
@@ -1197,11 +1216,18 @@ impl Cx {
                 body,
                 type_annotation,
                 return_type_ast,
+                span,
                 ..
             } = s
             else {
                 unreachable!("a group holds definitions");
             };
+            if self.modules[self.module]
+                .classes
+                .contains(&(span.start, span.end))
+            {
+                return unsupported("a class in a group of definitions that refer to each other");
+            }
             if type_annotation.is_some() || return_type_ast.is_some() {
                 self.skip("an annotated function", ())?;
             }
@@ -1856,6 +1882,182 @@ impl Cx {
         self.depth -= 1;
         self.pop(params.len() + 2);
         Ok(format!("(func {} {})", params.len(), b?))
+    }
+
+    /// A class, from the factory function the parser makes of it: the
+    /// model's constructor, `(ctor n (class …))`, whose instance has the
+    /// class's fields, set in order (each initialiser seeing the fields
+    /// before it, which the parser keeps in locals, `$field$k`), its arrow
+    /// fields (functions whose `this` is the instance), and its methods
+    /// and getters, on the prototype. A constructor doing more than set
+    /// fields, a field set twice, and a base class are left out.
+    fn class(&mut self, name: &str, params: &[Param], body: &Stmt) -> Lowered {
+        let Stmt::Block { body: stmts, .. } = body else {
+            return unsupported("a class whose constructor isn't a block");
+        };
+        for p in params {
+            if !lowerable_param(p) || p.optional {
+                return unsupported("an optional or annotated parameter");
+            }
+        }
+        let Some((
+            Stmt::Return {
+                argument: Some(Expr::Object { properties, .. }),
+                ..
+            },
+            sets,
+        )) = stmts.split_last()
+        else {
+            return unsupported("a class's constructor");
+        };
+        // The fields' locals, in the order they are set.
+        // (A field's value is checked against its annotation, `/**
+        // this.x: T */` on its line or `x: T` in the class's body, as a
+        // `const`'s is.)
+        let mut locals: Vec<(&str, &Expr, Option<&crate::ast::TypeAnnotation>)> = Vec::new();
+        for s in sets {
+            match s {
+                Stmt::Var {
+                    kind: VarKind::Const,
+                    declarations,
+                    ..
+                } if declarations.len() == 1 && declarations[0].name.starts_with("$field$") => {
+                    let d = &declarations[0];
+                    let Some(init) = &d.init else {
+                        return unsupported("a class's constructor");
+                    };
+                    locals.push((d.name.as_str(), init, d.type_annotation.as_ref()));
+                }
+                _ => return unsupported("a constructor doing more than set fields"),
+            }
+        }
+        // Each field once, from its local, in the order set.
+        let mut fields: Vec<String> = Vec::new();
+        let mut members: Vec<&PropDef> = Vec::new();
+        for p in properties {
+            match p {
+                PropDef::Property {
+                    key,
+                    value: Expr::Ident { name: v, .. },
+                    type_annotation,
+                    type_ast: None,
+                    ..
+                } if v.starts_with("$field$") => {
+                    let Some(local) = locals.get_mut(fields.len()) else {
+                        return unsupported("a field set twice");
+                    };
+                    if local.0 != v.as_str() {
+                        return unsupported("a field set twice");
+                    }
+                    if let Some(a) = type_annotation {
+                        if local.2.is_some() {
+                            return unsupported("a field annotated twice");
+                        }
+                        local.2 = Some(a);
+                    }
+                    fields.push(key_label(key)?);
+                }
+                PropDef::Property { .. } => return unsupported("an annotated field"),
+                PropDef::Spread { .. } => return unsupported("a class that extends another"),
+                PropDef::Setter { .. } => return unsupported("a setter"),
+                m => members.push(m),
+            }
+        }
+        if fields.len() != locals.len() {
+            return unsupported("a field set twice");
+        }
+        // The constructor's `this`, the class itself, then its parameters,
+        // the first innermost: what each field's initialiser sees, with the
+        // fields before it.
+        self.push(None, Kind::This);
+        self.push(Some(name), Kind::FnName);
+        self.depth += 1;
+        let var_ok = std::mem::replace(&mut self.var_ok, true);
+        for p in params.iter().rev() {
+            self.push(Some(&p.name), Kind::Mut);
+        }
+        let mut out = String::new();
+        let mut pushed = 0;
+        let mut r = Ok(());
+        for (l, (local, init, ann)) in fields.iter().zip(&locals) {
+            if crate::ast::free_idents::mentions_this(init) {
+                r = unsupported("`this` in a field's initialiser");
+                break;
+            }
+            let ann = match ann.map(|a| self.annotation(&a.content)).transpose() {
+                Ok(a) => a,
+                Err(e) => {
+                    r = Err(e);
+                    break;
+                }
+            };
+            let e = self.expr(init).and_then(|e| match ann {
+                None => Ok(e),
+                Some(Ann::Mono(t)) => Ok(format!("(letann {t} {e} (var 0))")),
+                Some(Ann::Poly(..)) => unsupported("a polymorphic annotation on a field"),
+            });
+            match e {
+                Ok(e) => out.push_str(&format!(" (field s:{l} {e})")),
+                Err(e) => {
+                    r = Err(e);
+                    break;
+                }
+            }
+            self.push(Some(local), Kind::Const);
+            pushed += 1;
+        }
+        self.pop(pushed);
+        // The members see the constructor's context, not its fields.
+        if r.is_ok() {
+            for &m in &members {
+                let m = match m {
+                    PropDef::Method {
+                        return_type_ast: Some(_),
+                        ..
+                    }
+                    | PropDef::Method {
+                        type_annotation: Some(_),
+                        ..
+                    } => unsupported("an annotated method"),
+                    PropDef::Method {
+                        key,
+                        params,
+                        body,
+                        proto,
+                        ..
+                    } => key_label(key).and_then(|l| {
+                        let f = self.function(None, params, body, false)?;
+                        Ok(format!(
+                            " ({} s:{l} {f})",
+                            if *proto { "method" } else { "arrow" }
+                        ))
+                    }),
+                    PropDef::Getter { key, body, .. } => key_label(key).and_then(|l| {
+                        let f = self.function(None, &[], body, false)?;
+                        Ok(format!(" (getter s:{l} {f})"))
+                    }),
+                    _ => unreachable!("fields, spreads and setters are above"),
+                };
+                match m {
+                    Ok(m) => out.push_str(&m),
+                    Err(e) => {
+                        r = Err(e);
+                        break;
+                    }
+                }
+            }
+        }
+        self.var_ok = var_ok;
+        self.depth -= 1;
+        self.pop(params.len() + 2);
+        r?;
+        let mut labels: Vec<String> = fields;
+        labels.extend(members.iter().filter_map(|m| match m {
+            PropDef::Method { key, .. } | PropDef::Getter { key, .. } => key_label(key).ok(),
+            _ => None,
+        }));
+        self.defined.extend(labels);
+        Ok(format!("(ctor {} (class{out}))", params.len()))
     }
 
     /// A function's body that starts by taking its optional parameters'
@@ -2593,10 +2795,19 @@ impl Cx {
 /// group, moved as one (the model's `letrec`), and returned beside the
 /// block; the groups are placed in the order of what they mention, as
 /// inty generalises a block's strongly connected components.
-fn hoist(stmts: Vec<&Stmt>) -> (Vec<&Stmt>, Vec<(*const Stmt, usize)>) {
+fn hoist<'s>(
+    stmts: Vec<&'s Stmt>,
+    classes: &crate::fxhash::HashSet<(usize, usize)>,
+) -> (Vec<&'s Stmt>, Vec<(*const Stmt, usize)>) {
     let n = stmts.len();
-    let is_fn = |s: &Stmt| matches!(s, Stmt::FunctionDecl { .. }) || const_definition(s).is_some();
-    let is_decl = |s: &Stmt| matches!(s, Stmt::FunctionDecl { .. });
+    // (A class, which the parser makes a function declaration of, isn't
+    // hoisted: inty types it where it stands, with the facts that hold
+    // there, so it keeps its place, as any other statement does.)
+    let is_class = |s: &Stmt| matches!(s, Stmt::FunctionDecl { span, .. } if classes.contains(&(span.start, span.end)));
+    let is_fn = |s: &Stmt| {
+        !is_class(s) && (matches!(s, Stmt::FunctionDecl { .. }) || const_definition(s).is_some())
+    };
+    let is_decl = |s: &Stmt| !is_class(s) && matches!(s, Stmt::FunctionDecl { .. });
     let declares: Vec<Vec<String>> = stmts.iter().map(|s| declared(s)).collect();
     // `after[j]`: the statements `j` must follow.
     let mut after: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -3413,6 +3624,27 @@ mod tests {
     }
 
     #[test]
+    fn lowers_a_class() {
+        // A class is the model's constructor of its instance: its fields,
+        // each initialiser seeing the fields before it, its arrow fields,
+        // methods and getters. Called without `new`, it is rejected.
+        assert_eq!(
+            lower(
+                "class C { k = 5; constructor(n) { this.n = n + this.k; } get() { return this.n; } \
+                 get twice() { return this.n * 2; } } new C(1).get();"
+            )
+            .unwrap(),
+            "(let (ctor 1 (class (field s:k (num 5 0)) (field s:n (plus (var 1) (var 0))) \
+             (method s:get (func 0 (ret (get (var 1) s:n)))) (getter s:twice (func 0 (ret \
+             (times (get (var 1) s:n) (num 2 0))))))) (mcall (new (var 0) (num 1 0)) s:get))"
+        );
+        assert_eq!(
+            lower("class C { private n = 1; }"),
+            Err("TypeScript's syntax, which no JavaScript engine runs".into())
+        );
+    }
+
+    #[test]
     fn lowers_a_default_parameter() {
         // The default takes the parameter, a `σ?`, apart; a call by the
         // function's name may leave it out (`appopt`).
@@ -3789,7 +4021,11 @@ mod tests {
             vec!["`x` isn't bound in the program (nor declared)", "`switch`"]
         );
         // What `lower_program` says is the first.
-        for src in ["let y; ~y;", "x; let x = 1;", "class C {} 1;"] {
+        for src in [
+            "let y; ~y;",
+            "x; let x = 1;",
+            "class C { constructor() { f(); } } 1;",
+        ] {
             assert_eq!(lower(src).unwrap_err(), blockers_of(src)[0], "for {src}");
         }
     }

@@ -283,6 +283,23 @@ cheapest first.
      arguments, stays out. `dynamics` now applies defaults as JavaScript
      does (it never ran them). The differential test generates such
      functions and calls; the corpus has few (4 of 26,818 programs).
+   - Done, classes step 1 (lowering only): a class, which inty's parser
+     makes a factory function of (its fields set into locals, then an
+     object literal of them and its methods), is lowered to the model's
+     constructor of its instance, `(ctor n (class …))`, already proved:
+     fields in order, each seeing the ones before it (an annotated one
+     checked against its annotation), arrow fields, and methods and
+     getters on the prototype. Called without `new` it is rejected, as
+     JavaScript throws. A class keeps its place (inty types it where it
+     stands), so hoisting leaves it. Left out: a constructor doing more
+     than set fields, a field set twice, `extends`, and TypeScript's
+     syntax (`private`, `x: T` in a class body), which the parser now
+     records (`Program::typescript_syntax`) as no engine runs it. 22 of the
+     corpus's 54 class programs are in; inty's nominal classes make
+     `[new A(), new B()]` a known disagreement, and a class whose instance
+     type contains itself is too big for the model's structural inference.
+     Step 2 is a brand type in the model; step 3, `extends` of a declared
+     base.
    - The corpus is no longer checked in (it had grown to 5 MB, most of a
      pull request's diff). CI makes it each run from the programs the unit
      tests check, with the property tests' seed fixed so it is the same

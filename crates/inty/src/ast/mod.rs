@@ -214,6 +214,11 @@ pub struct Program {
     /// can't be used before its declaration has run, so inference types
     /// it where it stands, with the facts that hold there.
     pub class_decls: Vec<Span>,
+    /// Whether the program uses TypeScript's syntax the JavaScript parser
+    /// takes and erases (a class member's `private`, `public`, `protected`
+    /// or `readonly`, or its `x: T` field annotation): no JavaScript engine
+    /// runs it as it is.
+    pub typescript_syntax: bool,
     /// The surface language this program was parsed from. Inference uses it
     /// for the few frontend-specific decisions that can't be read off the
     /// structural AST — the unit / "no value" type (JS `undefined` vs

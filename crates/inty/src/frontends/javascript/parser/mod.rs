@@ -107,6 +107,8 @@ pub struct Parser {
     /// The spans of the factory functions `class` declarations lowered to
     /// (`Program::class_decls`).
     class_decls: Vec<Span>,
+    /// Whether TypeScript-only syntax was taken (`Program::typescript_syntax`).
+    typescript_syntax: bool,
     /// Original source text. Used to slice byte ranges out of the source
     /// when we need to reconstruct content the lexer didn't capture as a
     /// JSDoc annotation — currently only TS-style `field: T` annotations
@@ -145,6 +147,7 @@ impl Parser {
             class_brands: Vec::new(),
             dynamic_imports: Vec::new(),
             class_decls: Vec::new(),
+            typescript_syntax: false,
             source,
             base: 0,
         }
@@ -237,6 +240,7 @@ impl Parser {
             type_aliases: Vec::new(),
             class_brands: std::mem::take(&mut self.class_brands),
             class_decls: std::mem::take(&mut self.class_decls),
+            typescript_syntax: self.typescript_syntax,
             language: crate::ast::SourceLanguage::JavaScript,
         })
     }
@@ -1331,6 +1335,7 @@ impl Parser {
                     self.pos = saved;
                     break;
                 }
+                self.typescript_syntax = true;
             }
 
             // `async name() { … }`: a method whose body is lifted into
@@ -1568,6 +1573,7 @@ impl Parser {
                         // and let downstream type parsing fail loudly.
                         String::new()
                     };
+                    self.typescript_syntax = true;
                     ts_annotation = Some(TypeAnnotation {
                         name: key_name.clone(),
                         content,
