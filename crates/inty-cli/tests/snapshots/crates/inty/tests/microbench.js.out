@@ -524,3 +524,24 @@ Error: internal error: `console` is used, but its declaration was never checked
     │     ───┬───  
     │        ╰───── internal error: `console` is used, but its declaration was never checked
 ────╯
+Error: 'ref_data' is read before it is assigned: it is still `undefined` here, not a value of its declared type
+    ╭─[ crates/inty/tests/microbench.js:97:9 ]
+    │
+ 97 │     if (ref_data)
+    │         ────┬───  
+    │             ╰───── 'ref_data' is read before it is assigned: it is still `undefined` here, not a value of its declared type
+────╯
+Error: 'ref_data' is read before it is assigned: it is still `undefined` here, not a value of its declared type
+    ╭─[ crates/inty/tests/microbench.js:98:15 ]
+    │
+ 98 │         ref = ref_data[text];
+    │               ────┬───  
+    │                   ╰───── 'ref_data' is read before it is assigned: it is still `undefined` here, not a value of its declared type
+────╯
+Error: 'log_data' is read before it is assigned: it is still `undefined` here, not a value of its declared type
+     ╭─[ crates/inty/tests/microbench.js:104:5 ]
+     │
+ 104 │     log_data[text] = ti;
+     │     ────┬───  
+     │         ╰───── 'log_data' is read before it is assigned: it is still `undefined` here, not a value of its declared type
+─────╯

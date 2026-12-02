@@ -55,6 +55,22 @@
   `true ? [null] : [c ? xs[0] : null]` "Branches have different types". A
   sum whose value is still unknown, or is its own nothing, is that nothing
   where it meets it (`Null | Null` is `Null`).
+- A function that escapes is checked where it escapes for what it reads
+  before that is set (soundness). A callback passed to a call, a function
+  stored in an object or array, an alias: from there on, the code it went
+  to may call it at once. They were taken to run after the whole program,
+  so `let s; const g = () => s.length; [1].map(g); s = "abc";`, `const o
+  = { run: f }; o.run();` and `const h = g; h();` passed and threw, and
+  so did a `const` read too early the same way (a `ReferenceError`). A
+  function stored in a declaration's object or array literal escapes
+  where that binding is used (`function helper() { return lib.foo; }
+  const lib = { run: helper };` still passes). A callback given to
+  `setTimeout`, `setInterval`, `requestAnimationFrame`,
+  `requestIdleCallback` or `queueMicrotask` runs after the script, as the
+  host never calls it at once; one given to `addEventListener` doesn't
+  (`dispatchEvent` runs it at once). Code that hands a function on before
+  what it reads is set, and relies on its not being called until later,
+  is now an error: declare and set what it reads first.
 - A template literal's substitution may hold braces of its own: `` `${ {
   a: 1 }.a }` `` and `` `${xs.map((x) => { return x; })}` `` didn't parse,
   the substitution ending at the first `}`.

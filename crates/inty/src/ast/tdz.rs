@@ -17,13 +17,20 @@
 //!   function expression — runs its body at that point, in the scope chain
 //!   where the function was defined, so `f(); const x = 1; function f() {
 //!   return x; }` is caught.
-//! * A function that is only *referenced* (stored, returned, passed as a
-//!   callback) is assumed to run later; its body is checked at the end,
-//!   once everything that was going to be initialised has been. That keeps
-//!   the pass free of false positives for event handlers, exported APIs and
-//!   methods, at the cost of missing a callback invoked synchronously
-//!   before the binding it reads (`[1].forEach(g); const x = 1;` with `g`
-//!   reading `x`).
+//! * A function that *escapes* — read as a value rather than called
+//!   (stored, passed as a callback, aliased), a function expression used as
+//!   a value, an object literal's methods — may be called by code the pass
+//!   doesn't follow, at any time from then on, at once included
+//!   (`[1].map(g)`, `o.run()` after `{ run: f }`): its body runs at that
+//!   point. Bindings only become initialised, so that is the strictest
+//!   point, and it covers every later call too.
+//! * A callback given to a host function that only ever calls it from the
+//!   event loop (`setTimeout`, `ASYNC_HOSTS`) runs after the script: it is
+//!   deferred, as below.
+//! * A function that is declared and never escapes nor is called (an
+//!   exported API, one only another such function mentions) is assumed to
+//!   run later; its body is checked at the end, once everything that was
+//!   going to be initialised has been.
 //!
 //! Recursion is cut, and each function body is re-walked only when some
 //! binding was initialised since its last walk, so the pass is linear in
@@ -109,6 +116,10 @@ enum State {
 struct Binding<'a> {
     state: State,
     func: Option<FuncRef<'a>>,
+    /// The functions the binding's value holds, an object or array literal
+    /// of its declaration's (`const lib = { run: helper }`): they escape
+    /// when it is used, not when it is made.
+    stored: Vec<FuncRef<'a>>,
 }
 
 struct Frame<'a> {
@@ -137,6 +148,19 @@ struct Walker<'a> {
     deferred: Vec<FuncRef<'a>>,
 }
 
+/// Host functions that never call their callback synchronously, but from
+/// the event loop, after the script that passed it has run (HTML's timers,
+/// animation frames and idle callbacks, and microtasks): a callback given to
+/// one is deferred, not escaping. Not `addEventListener`: `dispatchEvent`
+/// and `click()` run a listener synchronously.
+const ASYNC_HOSTS: [&str; 5] = [
+    "setTimeout",
+    "setInterval",
+    "requestAnimationFrame",
+    "requestIdleCallback",
+    "queueMicrotask",
+];
+
 fn func_id(body: &Stmt) -> usize {
     body as *const Stmt as usize
 }
@@ -162,9 +186,14 @@ impl<'a> Walker<'a> {
     }
 
     fn bind(&mut self, frame: usize, name: &str, state: State, func: Option<FuncRef<'a>>) {
-        self.frames[frame]
-            .bindings
-            .insert(name.to_string(), Binding { state, func });
+        self.frames[frame].bindings.insert(
+            name.to_string(),
+            Binding {
+                state,
+                func,
+                stored: Vec::new(),
+            },
+        );
     }
 
     fn function_frame(&self, chain: &[usize]) -> usize {
@@ -279,6 +308,90 @@ impl<'a> Walker<'a> {
         self.deferred.push(f);
     }
 
+    /// A function escapes: code the pass doesn't follow may call it from
+    /// now on, now included, so its body runs here (see the module docs).
+    fn escape(&mut self, f: &FuncRef<'a>) {
+        self.call(f);
+    }
+
+    /// The functions `name`'s value holds (see `Binding::stored`).
+    fn stored(&self, chain: &[usize], name: &str) -> Vec<FuncRef<'a>> {
+        match self.lookup(chain, name) {
+            Some(frame) => self.frames[frame].bindings[name].stored.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    /// An object or array literal's value: the functions it holds, a
+    /// method, a function literal or a known function as an element or a
+    /// field (nested literals' too), go into `sink`, not escaping (the
+    /// literal holds them, and calls none); anything else is walked as it
+    /// runs.
+    fn walk_held(&mut self, e: &'a Expr, chain: &[usize], sink: &mut Vec<FuncRef<'a>>) {
+        match e {
+            Expr::Ident { name, span } => {
+                if let Some(f) = self.read(chain, name, *span) {
+                    sink.push(f);
+                }
+                sink.extend(self.stored(chain, name));
+            }
+            Expr::Function {
+                name, params, body, ..
+            } => sink.push(self.func_ref(name.as_deref(), params, body, chain)),
+            Expr::Object { properties, .. } => {
+                for p in properties {
+                    match p {
+                        PropDef::Property { value, .. } => self.walk_held(value, chain, sink),
+                        PropDef::Spread { argument, .. } => self.walk_expr(argument, chain),
+                        PropDef::Method { params, body, .. } => {
+                            sink.push(self.func_ref(None, params, body, chain))
+                        }
+                        PropDef::Getter { body, .. } | PropDef::Setter { body, .. } => {
+                            sink.push(self.func_ref(None, &[], body, chain))
+                        }
+                    }
+                }
+            }
+            Expr::Array { elements, .. } => {
+                for el in elements.iter().flatten() {
+                    match el {
+                        Expr::Spread { argument, .. } => self.walk_expr(argument, chain),
+                        el => self.walk_held(el, chain, sink),
+                    }
+                }
+            }
+            other => self.walk_expr(other, chain),
+        }
+    }
+
+    /// An argument of a host function that calls it only later (see
+    /// `ASYNC_HOSTS`): a function is deferred, run after the program;
+    /// anything else is walked as it runs.
+    fn defer_argument(&mut self, a: &'a Expr, chain: &[usize]) {
+        match a {
+            Expr::Function {
+                name, params, body, ..
+            } => self.defer(name.as_deref(), params, body, chain),
+            Expr::Ident { name, span } => match self.read(chain, name, *span) {
+                Some(f) => self.deferred.push(f),
+                None => {}
+            },
+            other => self.walk_expr(other, chain),
+        }
+    }
+
+    /// A function literal used as a value escapes where it is made.
+    fn escape_literal(
+        &mut self,
+        name: Option<&'a str>,
+        params: &'a [Param],
+        body: &'a Stmt,
+        chain: &[usize],
+    ) {
+        let f = self.func_ref(name, params, body, chain);
+        self.escape(&f);
+    }
+
     // ---- statements ---------------------------------------------------
 
     fn walk_stmts(&mut self, stmts: &'a [Stmt], chain: &[usize], new_frame: bool) {
@@ -367,6 +480,16 @@ impl<'a> Walker<'a> {
                 // A function initialiser doesn't run its body.
                 if let Some((name, params, body)) = function_init(d) {
                     self.defer(name, params, body, chain);
+                } else if matches!(init, Expr::Object { .. } | Expr::Array { .. }) {
+                    // The literal's functions stay with the binding, and
+                    // escape where it is used.
+                    let mut held = Vec::new();
+                    self.walk_held(init, chain, &mut held);
+                    if let Some(frame) = self.lookup(chain, &d.name) {
+                        if let Some(b) = self.frames[frame].bindings.get_mut(d.name.as_str()) {
+                            b.stored = held;
+                        }
+                    }
                 } else {
                     self.walk_expr(init, chain);
                 }
@@ -561,12 +684,23 @@ impl<'a> Walker<'a> {
     fn walk_expr(&mut self, expr: &'a Expr, chain: &[usize]) {
         match expr {
             Expr::Lit { .. } | Expr::This { .. } | Expr::NewTarget { .. } => {}
+            // A known function read as a value escapes, and so do those a
+            // binding's literal holds, where the binding is used.
             Expr::Ident { name, span } => {
-                self.read(chain, name, *span);
+                if let Some(f) = self.read(chain, name, *span) {
+                    self.escape(&f);
+                }
+                for f in self.stored(chain, name) {
+                    self.escape(&f);
+                }
             }
-            Expr::Array { elements, .. } => {
-                for e in elements.iter().flatten() {
-                    self.walk_expr(e, chain);
+            // A literal used as a value (an argument, a field, a return):
+            // what it holds escapes with it.
+            Expr::Array { .. } | Expr::Object { .. } => {
+                let mut held = Vec::new();
+                self.walk_held(expr, chain, &mut held);
+                for f in held {
+                    self.escape(&f);
                 }
             }
             Expr::Tuple { elements, .. }
@@ -583,22 +717,9 @@ impl<'a> Walker<'a> {
                     self.walk_expr(e, chain);
                 }
             }
-            Expr::Object { properties, .. } => {
-                for p in properties {
-                    match p {
-                        PropDef::Property { value, .. } => self.walk_expr(value, chain),
-                        PropDef::Spread { argument, .. } => self.walk_expr(argument, chain),
-                        PropDef::Method { params, body, .. } => {
-                            self.defer(None, params, body, chain)
-                        }
-                        PropDef::Getter { body, .. } => self.defer(None, &[], body, chain),
-                        PropDef::Setter { body, .. } => self.defer(None, &[], body, chain),
-                    }
-                }
-            }
             Expr::Function {
                 name, params, body, ..
-            } => self.defer(name.as_deref(), params, body, chain),
+            } => self.escape_literal(name.as_deref(), params, body, chain),
             Expr::Member { object, .. } => self.walk_expr(object, chain),
             Expr::ComputedMember {
                 object, property, ..
@@ -612,6 +733,17 @@ impl<'a> Walker<'a> {
                 keywords,
                 ..
             } => {
+                // A host function that only ever calls its callback later
+                // (`setTimeout`), not one of the program's: the callback is
+                // deferred, not escaping.
+                if let Expr::Ident { name, .. } = callee.as_ref() {
+                    if ASYNC_HOSTS.contains(&name.as_str()) && self.lookup(chain, name).is_none() {
+                        for a in arguments {
+                            self.defer_argument(a, chain);
+                        }
+                        return;
+                    }
+                }
                 let target = match callee.as_ref() {
                     Expr::Ident { name, span } => self.read(chain, name, *span),
                     // An immediately-invoked function expression.
@@ -750,6 +882,31 @@ mod tests {
         .is_empty());
         assert!(violations("const g = () => later;\nconst later = 2;\ng();").is_empty());
         assert!(violations("function f(x) { return x + 1; }\nconst r = f(1);").is_empty());
+    }
+
+    /// A function that escapes may be called at once by what it escapes
+    /// to: its body is checked where it escapes. These passed, and threw:
+    /// a callback run synchronously (`map`), a function stored in an object
+    /// and called through it, an alias called.
+    #[test]
+    fn an_escaping_function_may_run_where_it_escapes() {
+        for src in [
+            "let s;\nconst g = (x) => s.length + x;\nconst r = [1].map(g);\ns = \"abc\";",
+            "let s;\nfunction f() { return s.length; }\nconst o = { run: f };\no.run();\ns = \"abc\";",
+            "let s;\nconst g = () => s.length;\nconst h = g;\nh();\ns = \"abc\";",
+            "[1].forEach(() => x);\nconst x = 1;",
+            "const m = make(() => m);\nfunction make(f) { return f(); }",
+        ] {
+            assert!(!violations(src).is_empty(), "{src}");
+        }
+        // Escaping after what it reads is set: fine. A literal's functions
+        // escape where the binding is used, not where it is made.
+        for src in [
+            "let s;\ns = \"abc\";\nconst g = () => s.length;\nconst r = [1].map(g);",
+            "function helper() { return lib.foo; }\nconst lib = { foo: 1, run: helper };\nlib.run();",
+        ] {
+            assert!(violations(src).is_empty(), "{src}");
+        }
     }
 
     #[test]

@@ -36,6 +36,7 @@
 # other branch's type (`c ? x : undefined` is `T | Undefined`), as an
 # annotation would; the model's branches have one type (the join of types
 # the branches don't share, left out on purpose: lean/GAPS.md).
+(cond (str s:G) (null) (bool true))
 (cond (neg (num 708 0)) (null) (str s:%20%20ai%20nQP))
 (cond (bool false) (null) (str s:9nU%20QtrCe))
 (cond (null) (bool false) (null))
