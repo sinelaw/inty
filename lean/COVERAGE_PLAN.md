@@ -268,6 +268,13 @@ cheapest first.
      differential test generates such functions and calls; the 12 corpus
      programs the optional field kept out now agree. The corpus has
      37,022 programs, all agreeing but for known reasons.
+   - The corpus is no longer checked in (it had grown to 5 MB, most of a
+     pull request's diff). CI makes it each run from the programs the unit
+     tests check, with the property tests' seed fixed so it is the same
+     each run, at ten times their usual cases: 20,348 programs in the
+     fragment, all agreeing but for known reasons. The 37,022 of the
+     checked-in file were many random runs added up; `known.txt` keeps
+     the entries this corpus has.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further
@@ -367,9 +374,10 @@ lower bound.
 
 ```sh
 cd lean && lake build && cd ..
-# Every program the unit tests check, one record per program:
-INTY_CORPUS_OUT=/tmp/raw.txt cargo test -p inty --lib
-# Regenerate the corpus; prints the tally above:
+# Every program the unit tests check, one record per program, at the
+# seed and the number of property-test cases CI uses:
+PROPTEST_RNG_SEED=1 PROPTEST_CASES=2560 INTY_CORPUS_OUT=/tmp/raw.txt cargo test -p inty --lib
+# The corpus test on them; prints the tally above:
 INTY_CORPUS_RAW=/tmp/raw.txt cargo test -p inty --test model_corpus -- --nocapture
 ```
 

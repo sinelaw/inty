@@ -861,7 +861,8 @@ model: the front end writes them with what it has.
   `let` taken apart by a test that its module assigns, a cycle of
   imports, and a builtin or declared module.
 
-The corpus (`tests/model_corpus/programs.txt`) then held 3,181 programs
+The corpus (then checked in; CI now makes it each run, from the unit
+tests at a fixed seed: `tests/model_corpus.rs`) then held 3,181 programs
 in the fragment, and inty and the model agreed on all but the eleven
 `known.txt` lists, each a gap or a divergence of the table above. The
 corpus keeps every program it has recorded, and some unit tests generate

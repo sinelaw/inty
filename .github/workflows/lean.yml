@@ -53,12 +53,19 @@ jobs:
     # The Lean model on inty's own unit-test programs in its fragment,
     # written in the wire format by inty, against inty and Node; see
     # crates/inty/tests/model_corpus.rs. Both tests fail, rather than skip,
-    # without the model.
+    # without the model. The corpus is every program inty's unit tests
+    # check, written out as they run; the property tests' seed is fixed, so
+    # it is the same each run, and their cases are ten times the usual, for
+    # a wider corpus.
     - name: Corpus test
       working-directory: .
       env:
         INTY_REQUIRE_MODEL: "1"
-      run: cargo test -p inty --test model_corpus -- --nocapture
+      run: |
+        rm -f "$RUNNER_TEMP/corpus.txt"
+        PROPTEST_RNG_SEED=1 PROPTEST_CASES=2560 INTY_CORPUS_OUT="$RUNNER_TEMP/corpus.txt" \
+          cargo test -p inty --lib -q
+        INTY_CORPUS_RAW="$RUNNER_TEMP/corpus.txt" cargo test -p inty --test model_corpus -- --nocapture
 
   # The differential test above runs one fixed seed, so it only finds what
   # changed under that seed. This job runs a fresh seed each night (the run
