@@ -534,6 +534,49 @@ def parse (s : String) : Option (List String × Expr) :=
     | _ => none
   | _ => none
 
+/-- `k` schemes, each `(n T)`: `T` over the type variables `tv 0` …
+`tv (n - 1)`, which it quantifies. -/
+def parseSchemes (L : Option (List String)) : Nat → List String → Option (List Scheme × List String)
+  | 0, rest => some ([], rest)
+  | k + 1, "(" :: n :: rest => do
+    let n ← n.toNat?
+    let (t, rest) ← parseTy L rest
+    unless t.ftv.all (· < n) do none
+    let rest ← match rest with
+      | ")" :: rest => some rest
+      | _ => none
+    let (ss, rest) ← parseSchemes L k rest
+    some (⟨n, bindVars t, []⟩ :: ss, rest)
+  | _ + 1, _ => none
+
+/-- `(declared k (n₀ T₀) … (n_{k-1} T_{k-1}) e)`: `e`, checked with the
+declared globals in scope, past the builtins: the `j`-th, of the scheme
+`(n_j T_j)`, is the variable `builtinCtx.length + j` outside the
+program's binders. A declared global is a typed assumption, a library
+value of its declaration's type (a `.d.js` file's) that the model has no
+definition of: the program is typed, not run, and `run_sound` says what
+holds of it, for any environment whose values have the declared types. -/
+def parseDeclared (L : Option (List String)) : List String → Option (List Scheme × Expr)
+  | "(" :: "declared" :: k :: rest => do
+    let k ← k.toNat?
+    let (ss, rest) ← parseSchemes L k rest
+    let (e, rest) ← parseExpr L rest
+    match rest with
+    | [")"] => some (ss, e)
+    | _ => none
+  | _ => none
+
+/-- `parse` of a program with declared globals. -/
+def parseWithDeclared (s : String) : Option (List String × List Scheme × Expr) :=
+  let ts := tokenize s
+  match parseDeclared none ts with
+  | some (_, e₀) =>
+    let L := (e₀.labels ++ annLabels ts).eraseDups
+    match parseDeclared (some L) ts with
+    | some (ss, e) => some (L, ss, annAssigns [] e)
+    | none => none
+  | none => none
+
 def tyWire : Ty → String
   | .number => "number"
   | .string => "string"
@@ -618,6 +661,16 @@ def verdict (clock : Nat) (line : String) : String :=
     if line.startsWith "(builtins " ∧ line.endsWith ")" then
       (true, ((line.drop 10).dropEnd 1).toString)
     else (false, line)
+  -- `(declared …)`: typed with the declared globals past the builtins,
+  -- and not run (the model has no definition of them).
+  if line.startsWith "(declared " then
+    match parseWithDeclared line with
+    | none => "error unparsable"
+    | some (L, ss, e) =>
+      match inferIn L (builtinCtx ++ ss) e with
+      | none => "reject;unrun"
+      | some τ => s!"type {tyWire τ};unrun"
+  else
   match parse line with
   | none => "error unparsable"
   | some (L, e) => s!"{inferVerdict L e builtins};{evalVerdict clock e builtins}"
@@ -851,5 +904,12 @@ def verdict (clock : Nat) (line : String) : String :=
   "type string;value str s:true"
 #guard (verdict 100 "(strcat (str s:) (func 0 (num 1 0)))").startsWith "reject"
 #guard (verdict 100 "(strcat (num 1 0) (str s:))").startsWith "reject"
+
+-- A declared global: a typed assumption, past the 16 builtins. `JSON.parse`
+-- as `<a>(String) => a`, applied and used as a number.
+#guard verdict 100 "(builtins (declared 1 (1 (fn (tv 0) string)) (plus (app (var 16) (str s:1)) (num 1 0))))" ==
+  "type number;unrun"
+#guard verdict 100 "(builtins (declared 1 (0 (fn number number)) (app (var 16) (str s:1))))" ==
+  "reject;unrun"
 
 end Inty.Wire

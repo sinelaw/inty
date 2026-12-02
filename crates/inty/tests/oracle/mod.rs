@@ -123,6 +123,10 @@ pub fn parse_run(run: &str) -> Run {
         Run::Timeout
     } else if run == "limit" {
         Run::Limit
+    } else if run == "unrun" {
+        // A program with declared globals: the model has no definition of
+        // them, and checks it without running it.
+        Run::Unsupported
     } else if let Some(v) = run.strip_prefix("value ") {
         Run::Value(value(v))
     } else if let Some(v) = run.strip_prefix("thrown ") {

@@ -98,6 +98,15 @@ example : ∀ {L : List String} {e : Expr} {τ : Ty}, inferIn L builtinCtx e = s
     ∀ (clock : Nat) (s : Stuck), eval clock builtinEnv builtinHeap e ≠ .stuck s :=
   inferIn_builtins_never_stuck
 
+/-- With declared globals: typed assumptions, of their declarations'
+types, the library's values in any environment that has them. -/
+example : ∀ {L : List String} {e : Expr} {τ : Ty} {Δ : Ctx}, ctxFtv (builtinCtx ++ Δ) = [] →
+    inferIn L (builtinCtx ++ Δ) e = some τ →
+    ∀ {clock : Nat} {W : World} {env : Env} {heap : Heap},
+      G W ((builtinCtx ++ Δ).map Scheme.toW) env → HeapOK clock W heap →
+        ∀ s, eval clock env heap e ≠ .stuck s :=
+  inferIn_declared_never_stuck
+
 example : ∀ (L : List String) (e : Expr), e.monoAnn = true → ∀ {Γ : Ctx} {R : Option Ty} {rm : Mode}
     {ex : Option Ty} {n : Nat} {ψ : Subst} {C : List Pred} {md : Mode} {τ' : Ty} {Γ' : Ctx} {R' : Option Ty},
     (rm = .check → ∀ τ ∈ R, τ.ftv = []) → (rm = .check → R' = R) → (∀ T ∈ ex, T.ftv = []) →

@@ -270,7 +270,15 @@ fn the_model_agrees_with_inty_on_its_own_programs() {
         if m && matches!(mr, Run::Stuck(_)) {
             note("model accepts, its interpreter gets stuck");
         }
-        if i && matches!(ir, Run::Stuck(_)) {
+        // A program with declared globals (`(declared …)`): the model checks
+        // it without running it; `dynamics`, and the engine where it isn't a
+        // browser, may lack the global (`JSON`, `document`).
+        let declared = wire.contains("(declared ");
+        let lacks_global =
+            |r: &Run| matches!(r, Run::Stuck(s) if s == "undefinedVariable") && declared;
+        if i && lacks_global(ir) {
+            note("dynamics lacks a declared global");
+        } else if i && matches!(ir, Run::Stuck(_)) {
             note("inty accepts, dynamics gets stuck");
         }
         // The values are compared where the program has a type other than
@@ -291,7 +299,9 @@ fn the_model_agrees_with_inty_on_its_own_programs() {
             _ => note("runs not compared with dynamics"),
         }
         if let Some(er) = er {
-            if m && matches!(er, Run::NativeError(_)) {
+            if declared && matches!(er, Run::NativeError(e) if e == "ReferenceError") {
+                note("the engine lacks a declared global");
+            } else if m && matches!(er, Run::NativeError(_)) {
                 note("model accepts, the engine raises an error");
             }
             match (mr, er) {

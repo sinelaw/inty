@@ -475,6 +475,7 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
         collected: collected.take(),
         param_sums: Vec::new(),
         builtins: false,
+        declared: Default::default(),
     };
     let wire = cx.enter_module(0);
     *collected = cx.collected.take();
@@ -482,6 +483,14 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
     for (m, x) in reexports {
         if !cx.modules[m].table.contains_key(&x) {
             return unsupported(format!("a re-export of `{x}`, which isn't exported"));
+        }
+    }
+    // The declared globals' types' labels are the program's too.
+    for (_, scheme) in cx.declared.borrow().iter() {
+        for tok in scheme.split(['(', ')', ' ']) {
+            if let Some(l) = tok.strip_prefix("s:") {
+                cx.defined.push(l.to_string());
+            }
         }
     }
     // A property only a builtin has (`xs.map`, `n.toFixed`): the model's
@@ -517,8 +526,17 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
             "a `let` or a parameter taken apart by a test and assigned".into(),
         )?;
     }
-    // (A program using a builtin is checked and run with them in scope.)
-    Ok(if cx.builtins {
+    // (A program using a builtin is checked and run with them in scope; one
+    // using a declared global is checked with it, past them, and not run.)
+    let declared = cx.declared.borrow();
+    Ok(if !declared.is_empty() {
+        let schemes: Vec<&str> = declared.iter().map(|(_, s)| s.as_str()).collect();
+        format!(
+            "(builtins (declared {} {} {wire}))",
+            schemes.len(),
+            schemes.join(" ")
+        )
+    } else if cx.builtins {
         format!("(builtins {wire})")
     } else {
         wire
@@ -686,6 +704,10 @@ struct Cx {
     /// Whether the program uses a builtin of the model's (`map`): it is
     /// then written `(builtins …)`, to be checked and run with them.
     builtins: bool,
+    /// The standard library's globals the program uses that the model has
+    /// no definition of, each with its declared scheme (`(n T)`): typed
+    /// assumptions, written `(declared …)`, past the builtins.
+    declared: std::cell::RefCell<Vec<(String, String)>>,
 }
 
 /// What the end of a statement list is.
@@ -732,7 +754,7 @@ impl Cx {
 
     /// Whether `e` is the global `name` (not a binding of the program's).
     fn global(&self, e: &Expr, name: &str) -> bool {
-        matches!(e, Expr::Ident { name: n, .. } if n == name) && self.lookup(name).is_err()
+        matches!(e, Expr::Ident { name: n, .. } if n == name) && self.lookup_program(name).is_err()
     }
 
     /// The de Bruijn index of the builtin at position `k` of the model's
@@ -813,6 +835,46 @@ impl Cx {
     /// `name`'s de Bruijn index and kind; a group's member's is its
     /// group's function's index.
     fn lookup(&self, name: &str) -> Result<(usize, Kind), Unsupported> {
+        self.lookup_program(name)
+    }
+
+    /// The index of the typed assumption `key` of the scheme `scheme`, past
+    /// the program's binders and the builtins: its position among those the
+    /// program uses, the first used first.
+    fn assume(&self, key: &str, scheme: String) -> usize {
+        let mut declared = self.declared.borrow_mut();
+        let j = match declared.iter().position(|(n, _)| n == key) {
+            Some(j) => j,
+            None => {
+                declared.push((key.to_string(), scheme));
+                declared.len() - 1
+            }
+        };
+        let bound = self.scope.iter().filter(|b| b.kind.bound()).count();
+        bound + BUILTINS + j
+    }
+
+    /// `object.property`'s typed assumption, when `object` is a global the
+    /// standard library declares and the program doesn't bind, and the
+    /// member is a function: its index, or why the model has no type for
+    /// it; `None` otherwise.
+    fn declared_method(&self, object: &Expr, property: &str) -> Option<Result<usize, Unsupported>> {
+        let Expr::Ident { name, .. } = object else {
+            return None;
+        };
+        match self.lookup_program(name) {
+            Err(why) if why.ends_with("isn't bound in the program") => {}
+            _ => return None,
+        }
+        let scheme = declaration_member(name, property)?;
+        Some(match scheme {
+            Ok(scheme) => Ok(self.assume(&format!("{name}.{property}"), scheme)),
+            Err(why) => unsupported(format!("`{name}.{property}`, declared with {why}")),
+        })
+    }
+
+    /// [`Self::lookup`] in the program's own binders only.
+    fn lookup_program(&self, name: &str) -> Result<(usize, Kind), Unsupported> {
         let mut i = 0;
         let mut member = None;
         let mut alias = None;
@@ -843,7 +905,7 @@ impl Cx {
                 i += 1;
             }
         }
-        unsupported(format!("`{name}` isn't bound in the program (a builtin)"))
+        unsupported(format!("`{name}` isn't bound in the program"))
     }
 
     /// The de Bruijn index of the binder of that id.
@@ -1714,6 +1776,18 @@ impl Cx {
                 Ok((_, Kind::Namespace(_))) => unsupported("a module's namespace as a value"),
                 Ok((i, _)) => Ok(format!("(var {i})")),
                 Err(_) if name == "undefined" => Ok("(undef)".to_string()),
+                // A name the program doesn't bind but the standard library
+                // declares: a typed assumption, past the builtins
+                // (`(declared …)`).
+                Err(why) if why.ends_with("isn't bound in the program") => {
+                    match declaration(name) {
+                        Some(Ok(scheme)) => Ok(format!("(var {})", self.assume(name, scheme))),
+                        Some(Err(w)) => {
+                            self.skip(format!("`{name}`, declared with {w}"), "(undef)".into())
+                        }
+                        None => self.skip(format!("{why} (nor declared)"), "(undef)".into()),
+                    }
+                }
                 Err(why) => self.skip(why, "(undef)".to_string()),
             },
             Expr::This { .. } => self.this(),
@@ -1829,7 +1903,7 @@ impl Cx {
                     Expr::Ident { name, .. }
                         if name == "Boolean"
                             && arguments.len() == 1
-                            && self.lookup("Boolean").is_err() =>
+                            && self.lookup_program("Boolean").is_err() =>
                     {
                         let x = self.expr(&arguments[0])?;
                         Ok(format!("(app (var {}) {x})", self.builtin(0)))
@@ -1852,6 +1926,18 @@ impl Cx {
                             self.namespace_member(m, property)?,
                             self.exprs(arguments)?
                         ))
+                    }
+                    // A method of a declared global (`JSON.parse(s)`): a
+                    // typed assumption of its own, the function bound to the
+                    // global, as JavaScript calls it (its `this` is the
+                    // global), of the member's declared type.
+                    Expr::Member {
+                        object, property, ..
+                    } if self.declared_method(object, property).is_some() => {
+                        let k = self
+                            .declared_method(object, property)
+                            .expect("a declared method")?;
+                        Ok(format!("(app (var {k}){})", self.exprs(arguments)?))
                     }
                     // A string's or an array's method: the model's native of
                     // that name and number of arguments (`lean/Inty/Classes.lean`,
@@ -2652,6 +2738,96 @@ enum Ann {
     Poly(usize, String),
 }
 
+/// How many builtins the model has (`builtinCtx`): a declared global's
+/// index is past them.
+const BUILTINS: usize = 16;
+
+thread_local! {
+    /// inty's standard library (`core.d.js`, `dom.d.js`), whose
+    /// declarations are the declared globals' types.
+    static STDLIB: Option<(crate::infer::TypeEnv, crate::infer::InferState)> =
+        crate::stdlib::initial_env_with_stdlib().ok();
+}
+
+/// The scheme inty's standard library declares `name` with (`core.d.js`,
+/// `dom.d.js`), in the wire format, `(n T)`, or why the model has no type
+/// for it; `None` if it declares none.
+fn declaration(name: &str) -> Option<Result<String, Unsupported>> {
+    STDLIB.with(|std| {
+        let (env, types) = std.as_ref()?;
+        let scheme = env.lookup(name)?;
+        Some(scheme_wire(scheme, types))
+    })
+}
+
+/// The scheme of the function member `property` of the global `name` the
+/// standard library declares: the global's quantified variables, over the
+/// member's type. `None` if there is none such.
+fn declaration_member(name: &str, property: &str) -> Option<Result<String, Unsupported>> {
+    STDLIB.with(|std| {
+        let (env, types) = std.as_ref()?;
+        let scheme = env.lookup(name)?;
+        let Type::Row(row) = &scheme.body.ty else {
+            return None;
+        };
+        let entry = row
+            .props
+            .get(&crate::types::PropName(property.to_string()))?;
+        if !entry.presence.is_pre() || !entry.ty.is_func() {
+            return None;
+        }
+        // (A constraint on the global's other members doesn't bind it.)
+        let mentioned = entry.ty.free_vars();
+        let preds = scheme
+            .body
+            .preds
+            .iter()
+            .filter(|p| {
+                p.types
+                    .iter()
+                    .any(|t| t.free_vars().iter().any(|v| mentioned.contains(v)))
+            })
+            .cloned()
+            .collect();
+        let member = crate::types::TypeScheme {
+            vars: scheme.vars.clone(),
+            pvars: Vec::new(),
+            body: crate::types::QualType {
+                preds,
+                ty: entry.ty.clone(),
+            },
+        };
+        Some(scheme_wire(&member, types))
+    })
+}
+
+/// A declaration's scheme in the wire format: `(n T)`, `T` over its `n`
+/// quantified variables.
+fn scheme_wire(
+    s: &crate::types::TypeScheme,
+    types: &crate::infer::InferState,
+) -> Result<String, Unsupported> {
+    if !s.pvars.is_empty() {
+        return unsupported("a scheme over optional parameters");
+    }
+    if !s.body.preds.is_empty() {
+        return unsupported("a scheme with a constraint");
+    }
+    let index: HashMap<u32, usize> = s
+        .vars
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (v.id(), i))
+        .collect();
+    let t = TyWire {
+        vars: &index,
+        types,
+        sys: None,
+    }
+    .ty(&s.body.ty)?;
+    Ok(format!("({} {t})", s.vars.len()))
+}
+
 fn annotation(content: &str, types: &crate::infer::InferState) -> Result<Ann, Unsupported> {
     let (ty, vars) = crate::infer::type_parser::parse_type_annotation_with_aliases(
         content,
@@ -2927,6 +3103,21 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_global_is_a_typed_assumption() {
+        // `JSON` (`core.d.js`): `<T>{parse: (String) => T, stringify: (T)
+        // => String}`, past the 16 builtins.
+        // `JSON.parse(s)` calls `parse` on `JSON`: the assumption is the
+        // method bound to it, of its declared type.
+        assert_eq!(
+            lower("const n = JSON.parse(\"1\") + 1;").unwrap(),
+            "(builtins (declared 1 (1 (fn (tv 0) string)) \
+             (let (plus (app (var 16) (str s:1)) (num 1 0)) (undef))))"
+        );
+        // A name nothing declares stays out.
+        assert!(lower("use(1);").unwrap_err().contains("nor declared"));
+    }
+
+    #[test]
     fn orders_a_run_of_const_definitions_by_what_they_mention() {
         // `h0` mentions `h1`, declared after it: nothing runs between them,
         // so `h1` is made first.
@@ -2997,8 +3188,13 @@ mod tests {
             lower("const x = 1; Math.floor(x);").unwrap(),
             "(builtins (let (num 1 0) (app (var 9) (var 0))))"
         );
-        // Not those whose precision the implementation chooses.
-        assert!(lower("Math.sin(1);").is_err());
+        // Those whose precision the implementation chooses: typed
+        // assumptions of their declared types, checked but not run.
+        assert_eq!(
+            lower("Math.sin(1);").unwrap(),
+            "(builtins (declared 1 (0 (fn number number)) (app (var 16) (num 1 0))))"
+        );
+        // (`max`'s declaration has optional parameters.)
         assert!(lower("Math.max(1);").is_err());
     }
 
@@ -3213,7 +3409,7 @@ mod tests {
         // A nested block that fails part way, inside one that declares a
         // name after it: an error, not a panic.
         assert!(lower(
-            "function f(c) { if (c) { const t = JSON.parse(c); return t; } const id = (x) => x; return id(0); }"
+            "function f(c) { if (c) { const t = notDeclared(c); return t; } const id = (x) => x; return id(0); }"
         )
         .is_err());
         // A tested `let` assigned elsewhere: the branch sees a copy.

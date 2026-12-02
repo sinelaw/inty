@@ -196,6 +196,27 @@ cheapest first.
      x;`. "Used before its declaration" keeps 25 programs out, from 198;
      the regenerated corpus has 19,696, all agreeing but for known reasons,
      its runs compared with Node.
+   - Done: declared globals. A global the program uses that inty's
+     standard library declares (`core.d.js`, `dom.d.js`) and the model
+     has no definition of is a typed assumption of its declared type, the
+     wire's `(declared k (n T)… e)`, past the builtins: the program is
+     typed, not run. `inferIn_declared_never_stuck` (pinned) says what
+     holds: the program never gets stuck in any environment whose values
+     have the declared types, so the guarantee holds as far as the library
+     does what its declarations say, which is what inty trusts too. A
+     method of a declared object (`JSON.parse(s)`) is an assumption of its
+     own, the function bound to the object, as JavaScript calls it (its
+     `this` is the object), so no declaration needs a `this` type. No new
+     proof: `run_sound` is already over any context. The model's natives
+     (`Math`, the iteration builtins) stay, as evidence that those
+     declarations are right and for running programs against Node; no more
+     are planned. Only 14 corpus programs use a declared global (most
+     unbound names are inty's tests of an undefined variable). What keeps
+     the rest out is the declarations' type forms: a scheme with a
+     constraint (20 programs: `String` and `Number`'s `where Stringable
+     T`), a callable record (11: `String`, `Array`), optional parameters
+     (6: `Math.min`). The corpus has 21,882 programs, all agreeing but for
+     known reasons.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

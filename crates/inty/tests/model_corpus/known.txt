@@ -35,6 +35,8 @@
 # other branch's type (`c ? x : undefined` is `T | Undefined`), as an
 # annotation would; the model's branches have one type (the join of types
 # the branches don't share, left out on purpose: lean/GAPS.md).
+(cond (null) (bool false) (null))
+(cond (undef) (not (str s:rlnC6S9D)) (null))
 (cond (undef) (null) (num 214 0))
 (letmut (cond (bool false) (bool false) (undef)) (undef))
 (letmut (cond (bool true) (neg (num 74 1)) (null)) (undef))
@@ -159,3 +161,9 @@
 # what is thrown to (`Stringable`), so a caught value converts freely;
 # the model's `throw` takes any value, as it converts nothing caught.
 (seq (throw (obj (field s:toString (num 1 0)))) (undef))
+
+# A call of a function giving back its argument, `<T>(T) => T`
+# (`Object.freeze`), where a type is expected: inty checks the argument
+# against it (`check_identity_call`, so `{wavy: null}` is a `String |
+# Null` field); the model synthesises a call's arguments.
+(builtins (declared 2 (3 (fn (tv 0) (tv 0))) (1 (fn (tv 0) (tv 0))) (letann (fn (rec (s:fg (nullable string)) (s:wavy (nullable string))) (nullable string)) (func 1 (ret (app (var 19) (obj (field s:fg (var 0)) (field s:wavy (null)))))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 18) (obj (field s:fg (null)) (field s:wavy (str s:x)))) (let (func 1 (ret (var 0))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 0) (obj (field s:fg (str s:a)) (field s:wavy (null)))) (let (get (app (var 20) (arr (num 1 0) (num 2 0))) s:length) (undef))))))))

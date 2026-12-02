@@ -393,4 +393,18 @@ theorem inferIn_builtins_never_stuck {L : List String} {e : Expr} {τ : Ty}
   obtain ⟨C, hC, ht⟩ := inferIn_sound rfl h
   exact never_stuck_with_builtins ht hC clock s
 
+/-- A program inference accepts with the builtins and declared globals `Δ`
+in scope (typed assumptions: library values the model has no definition
+of, of their declarations' types, the wire's `(declared …)`) never gets
+stuck, in any environment whose values have their types: the guarantee
+holds of the program as far as the library does what its declarations
+say. -/
+theorem inferIn_declared_never_stuck {L : List String} {e : Expr} {τ : Ty} {Δ : Ctx}
+    (hΔ : ctxFtv (builtinCtx ++ Δ) = []) (h : inferIn L (builtinCtx ++ Δ) e = some τ)
+    {clock : Nat} {W : World} {env : Env} {heap : Heap}
+    (hG : G W ((builtinCtx ++ Δ).map Scheme.toW) env) (hH : HeapOK clock W heap) (s : Stuck) :
+    eval clock env heap e ≠ .stuck s := by
+  obtain ⟨C, hC, ht⟩ := inferIn_sound hΔ h
+  exact Safe.not_stuck (run_sound L e ht.toWide hC.toW hG hH)
+
 end Inty
