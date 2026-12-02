@@ -50,7 +50,7 @@ theorem spreadMerge_typed :
         (.record ["a"] [.var (m + 4)]))
     refine .func rfl (.spread (ps := [.var (m + 1)]) (ks := [.var (m + 2)]) (τs := [.var (m + 3)])
       (ss := [.absSlot]) (rs := [.var (m + 4)]) rfl rfl rfl rfl rfl
-      (.obj (τs := []) (ss := []) rfl rfl rfl rfl (by simp) (by simp) (by simp)) (.var_mono rfl)
+      (.obj (τs := []) (ss := []) (a := fun _ => .undefined) rfl rfl rfl rfl (by simp) (by simp) (by simp)) (.var_mono rfl)
       fun p hp => ?_)
     simp only [mergePreds, List.mem_singleton] at hp
     subst hp
@@ -82,11 +82,11 @@ theorem spreadMerge_typed :
     refine .seq (.drop (.app hf₁ rfl fun p hp => ?_)) (.app hf₂ rfl fun p hp => ?_)
     · simp only [List.zip_cons_cons, List.zip_nil_left, List.mem_singleton] at hp
       subst hp
-      exact .obj (τs := [.number]) (ss := [.slot .pre .data .number]) rfl rfl rfl rfl (by simp)
+      exact .obj (τs := [.number]) (ss := [.slot .pre .data .number]) (a := fun _ => .undefined) rfl rfl rfl rfl (by simp)
         (by simp; exact .lit .number) (by simp; exact .data)
     · simp only [List.zip_cons_cons, List.zip_nil_left, List.mem_singleton] at hp
       subst hp
-      exact .obj (τs := []) (ss := []) rfl rfl rfl rfl (by simp) (by simp) (by simp)
+      exact .obj (τs := []) (ss := []) (a := fun _ => .undefined) rfl rfl rfl rfl (by simp) (by simp) (by simp)
 
 /-! ## Every typing keeps the `Merge` -/
 
@@ -186,19 +186,19 @@ theorem spreadMerge_needed {s : Scheme} {F : List Nat} {τ₂ : Ty}
           obtain ⟨φ₁, h₁⟩ := call_pres hms e₀ (c₀ := .pre) (fun τa ha => by
             obtain ⟨τa', ea, hta⟩ := ha.top_synth
             cases hta with
-            | @obj _ _ _ _ _ ss' _ _ τs' hes hks' hτs' hss' _ _ hfs =>
+            | @obj _ _ _ _ _ ss' _ _ _ τs' hes hks' hτs' hss' _ _ hfs =>
               match τs', ss', hτs', hss' with
               | [τ₁'], [s₁], _, _ =>
                 have hf : FieldSlot _ .data (.lit (.number 1)) τ₁' s₁ :=
                   hfs (.data, .lit (.number 1), τ₁', s₁) (by simp)
                 cases hf
-                exact ⟨_, _, by simpa [objSlots, Ty.field] using ea⟩) hu₁' hx
+                exact ⟨_, _, by simpa [objSlotsF, Ty.field] using ea⟩) hu₁' hx
           obtain ⟨φ₂, h₂⟩ := call_pres hms e₀ (c₀ := .abs) (fun τa ha => by
             obtain ⟨τa', ea, hta⟩ := ha.top_synth
             cases hta with
-            | @obj _ _ _ _ _ ss' _ _ τs' hes hks' hτs' hss' _ _ _ =>
+            | @obj _ _ _ _ _ ss' _ _ _ τs' hes hks' hτs' hss' _ _ _ =>
               match τs', ss', hτs', hss' with
-              | [], [], _, _ => exact ⟨_, _, by simpa [objSlots, Ty.field] using ea⟩) hu₂ hx
+              | [], [], _, _ => exact ⟨_, _, by simpa [objSlotsF, Ty.field] using ea⟩) hu₂ hx
           have hp₁ := h₁.trans (TyEq.subst φ₁ hp).symm
           have hp₂ := h₂.trans (TyEq.subst φ₂ hp).symm
           simp only [Ty.subst_app, List.map_nil] at hp₁ hp₂

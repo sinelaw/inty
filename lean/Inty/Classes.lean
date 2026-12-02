@@ -94,6 +94,15 @@ it doesn't is absent (`Ty.absSlot`). -/
 def objSlots (L ls : List String) (ss : List Ty) : List Ty :=
   L.map fun l => (Ty.field l ls.reverse ss.reverse).getD .absSlot
 
+/-- An object literal's slots over the labels `L`: as `objSlots`, but a
+label it hasn't is absent at any type, `a l` (inty ignores an absent
+field's type, so `{}` is a `{x?: T}` for any `T`). -/
+def objSlotsF (L ls : List String) (ss : List Ty) (a : String → Ty) : List Ty :=
+  L.map fun l => (Ty.field l ls.reverse ss.reverse).getD (.slot .abs .data (a l))
+
+theorem objSlots_eq_F (L ls : List String) (ss : List Ty) :
+    objSlots L ls ss = objSlotsF L ls ss (fun _ => .undefined) := rfl
+
 /-- What a spread copies of a slot its operand doesn't write over: a field
 that holds a value, as it is; a getter, as what it gives; a prototype
 member, nothing; an absent field stays absent. -/
@@ -255,6 +264,11 @@ inductive Inst : Pred → Prop where
   present, of their kind (a getter's type is what it gives). -/
   | hasProp : Ty.field l ls fs = some (.slot .pre k σ) →
       Inst ⟨.hasProp l, [.record ls fs, k, σ]⟩
+  /-- `OptProp l {…, l: p σ, …} p σ`: a record's field holding a value,
+  at any presence (an optional field's presence is a variable), which a
+  read gives or, if the field isn't there, `undefined`. -/
+  | optProp : Ty.field l ls fs = some (.slot p .data σ) →
+      Inst ⟨.optProp l, [.record ls fs, p, σ]⟩
   /-- `Merge pre data τ s (pre data τ)`: the operand's field wins. -/
   | mergeData : Inst ⟨.merge, [.pre, .data, τ, s, .slot .pre .data τ]⟩
   /-- `Merge pre getter τ s (pre data τ)`: the operand's getter runs, and
@@ -324,6 +338,9 @@ theorem Inst.subst (σ : Subst) (h : Inst p) : Inst (p.subst σ) := by
   | hasProp hf =>
     simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
     exact .hasProp (by rw [Ty.field_subst, hf]; rfl)
+  | optProp hf =>
+    simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+    exact .optProp (by rw [Ty.field_subst, hf]; rfl)
   | mergeData => exact .mergeData
   | mergeGetter => exact .mergeGetter
   | mergeAbs hc => exact .mergeAbs (hc.subst σ)
@@ -615,6 +632,7 @@ theorem Pred.stripInst_sound {τ σ : Ty} (h : Pred.stripInst τ σ = true) :
 def Pred.isInst : Pred → Bool
   | ⟨.plus, [.number]⟩ | ⟨.plus, [.string]⟩ => true
   | ⟨.hasProp l, [.record ls fs, k, σ]⟩ => decide (Ty.field l ls fs = some (.slot .pre k σ))
+  | ⟨.optProp l, [.record ls fs, p, σ]⟩ => decide (Ty.field l ls fs = some (.slot p .data σ))
   | ⟨.merge, [.pre, .data, τ, _, r]⟩ => decide (r = .slot .pre .data τ)
   | ⟨.merge, [.pre, .getter, τ, _, r]⟩ => decide (r = .slot .pre .data τ)
   | ⟨.merge, [.pre, .proto, _, s, r]⟩ => slotCopy? s r
@@ -639,6 +657,7 @@ theorem Pred.isInst_sound {p : Pred} (h : p.isInst = true) : Inst p := by
   · exact .plusNumber
   · exact .plusString
   · exact .hasProp (of_decide_eq_true h)
+  · exact .optProp (of_decide_eq_true h)
   · rw [of_decide_eq_true h]; exact .mergeData
   · rw [of_decide_eq_true h]; exact .mergeGetter
   · exact .mergeProto (slotCopy?_sound h)

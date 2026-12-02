@@ -471,6 +471,14 @@ theorem Pred.decide₀_below {n : Nat} {c : Cls} {t : Ty} {rest : List Ty} {a b 
       exact ⟨_, (List.of_mem_zip (Ty.field_mem hs)).2, hx⟩
     · cases h
   · split at h
+    · rename_i hs
+      cases h
+      refine ⟨fun x hx => ht x ?_, Ty.Below.slot_iff.mpr ⟨hr _ (by simp), Ty.Below.con,
+        hr _ (by simp)⟩⟩
+      simp only [Ty.ftv_app, List.mem_flatMap]
+      exact ⟨_, (List.of_mem_zip (Ty.field_mem hs)).2, hx⟩
+    · cases h
+  · split at h
     · cases h
       exact ⟨Ty.Below.app.mpr (fun τ hτ => hr τ (by simpa using hτ)),
         Ty.Below.app.mpr (fun τ hτ => by simp at hτ; rcases hτ with rfl | rfl <;> exact Ty.Below.con)⟩
@@ -651,6 +659,21 @@ theorem objSlots_below {n : Nat} {L ls : List String} {ss : List Ty}
   cases o with
   | some τ => exact hss τ (List.mem_reverse.mp (List.of_mem_zip (Ty.field_mem hf)).2)
   | none => exact Ty.Below.slot_iff.mpr ⟨Ty.Below.con, Ty.Below.con, Ty.Below.con⟩
+
+theorem objSlotsF_below {n : Nat} {L ls : List String} {ss : List Ty} {a : String → Ty}
+    (hss : ∀ s ∈ ss, s.Below n) (ha : ∀ l ∈ L, (a l).Below n) :
+    ∀ s ∈ objSlotsF L ls ss a, s.Below n := by
+  intro s hs
+  simp only [objSlotsF, List.mem_map] at hs
+  obtain ⟨l, hl, rfl⟩ := hs
+  generalize hf : Ty.field l ls.reverse ss.reverse = o
+  cases o with
+  | some τ => exact hss τ (List.mem_reverse.mp (List.of_mem_zip (Ty.field_mem hf)).2)
+  | none => exact Ty.Below.slot_iff.mpr ⟨Ty.Below.con, Ty.Below.con, ha l hl⟩
+
+theorem absVars_below {L : List String} {n : Nat} :
+    ∀ l ∈ L, (absVars L n l).Below (n + L.length) := fun l hl =>
+  Ty.Below.var (by have := List.idxOf_lt_length_of_mem hl; omega)
 
 theorem slots3_below {n : Nat} : ∀ {ps ks τs : List Ty}, (∀ τ ∈ ps, τ.Below n) →
     (∀ τ ∈ ks, τ.Below n) → (∀ τ ∈ τs, τ.Below n) → ∀ s ∈ slots3 ps ks τs, s.Below n
@@ -1769,16 +1792,18 @@ theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
     · cases h
     rename_i θs ss hfs
     obtain ⟨hθs, hss⟩ := fieldSlots_below hfs hτs₁
-    have hT : (Ty.record L (objSlots L ls ss)).Below o₁.next := Ty.Below.app.mpr (objSlots_below hss)
+    have hle : o₁.next ≤ o₁.next + L.length := by omega
+    have hT : (Ty.record L (objSlotsF L ls ss (absVars L o₁.next))).Below (o₁.next + L.length) :=
+      Ty.Below.app.mpr (objSlotsF_below (fun s hs => (hss s hs).mono hle) absVars_below)
     split at h
     · cases h
     rename_i σ' hu
     simp only [Option.some.injEq] at h; subst h
-    have hw := unifyThis_within hu hθs hT
-    refine ⟨hn₁, hσ₁.compose hw, hw.subst_below hT, ?_⟩
+    have hw := unifyThis_within hu (fun θ hθ => (hθs θ hθ).mono hle) hT
+    refine ⟨Nat.le_trans hn₁ hle, (hσ₁.mono hle).compose hw, hw.subst_below hT, ?_⟩
     intro p hp
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-    exact hw.pred_below (hp₁ q hq)
+    exact hw.pred_below ((hp₁ q hq).mono hle)
   | cls ls es ks ih =>
     intro Γ R rm ex n o hRo hex hΓ hR h
     simp only [infer] at h
@@ -1874,6 +1899,29 @@ theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
     have hle : o₁.next ≤ o₁.next + 2 := by omega
     dsimp only
     refine ⟨Nat.le_trans hn₁ hle, hσ₁.mono hle, Ty.Below.var (by omega), ?_⟩
+    intro p hp
+    simp only [List.mem_append, List.mem_singleton] at hp
+    rcases hp with hp | rfl
+    · exact (hp₁ p hp).mono hle
+    · intro a ha
+      simp only [Pred.ftv, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+        List.mem_append, Ty.ftv_var, List.mem_singleton] at ha
+      rcases ha with ha | rfl | rfl
+      · exact Nat.lt_of_lt_of_le (hτ₁ a ha) hle
+      · omega
+      · omega
+  | getOpt e l ih =>
+    intro Γ R rm ex n o hRo hex hΓ hR h
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨hn₁, hσ₁, hτ₁, hp₁⟩ := ih (by ret_ok) .none hΓ hR h₁
+    have hle : o₁.next ≤ o₁.next + 2 := by omega
+    dsimp only
+    refine ⟨Nat.le_trans hn₁ hle, hσ₁.mono hle, Ty.Below.app.mpr (fun τ hτ => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hτ; subst hτ; exact Ty.Below.var (by omega)), ?_⟩
     intro p hp
     simp only [List.mem_append, List.mem_singleton] at hp
     rcases hp with hp | rfl

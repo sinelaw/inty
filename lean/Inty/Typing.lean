@@ -373,6 +373,11 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | assignOpt : Γ[i]? = some s → s.arity = 0 → s.preds = [] →
       TyEq (s.inst []) (.maybe .undefined τ) → HasTypeS S L C Γ R rm .synth e τ →
       HasTypeS S L C Γ R rm .synth (.assignOpt i e) τ
+  /-- `e.l` reading a field that may be left out, `OptProp l τ p σ`: a
+  record's field holding a `σ`, at any presence `p`, so of `σ?`. A
+  presence-polymorphic function's body reads its optional fields so. -/
+  | getOpt : HasTypeS S L C Γ R rm .synth e τ → EntailsS S C ⟨.optProp l, [τ, p, σ]⟩ →
+      HasTypeS S L C Γ R rm .synth (.getOpt e l) (.maybe .undefined σ)
   /-- `break;` and `continue;` don't complete, so they stand for any type.
   (That they are in a loop is checked apart, by `Expr.jumpsInLoop`.) -/
   | break_ : HasTypeS S L C Γ R rm md .break_ τ
@@ -386,14 +391,14 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | tryFinally : HasTypeS S L C Γ R rm md body τ → HasTypeS S L C Γ R rm .check fin .unknown →
       HasTypeS S L C Γ R rm md (.tryFinally body fin) τ
   /-- An object literal has a record type over the program's labels, with
-  its fields present (`objSlots`), each slot as its kind says
-  (`FieldSlot`). -/
+  its fields present (`objSlotsF`), each slot as its kind says
+  (`FieldSlot`), and the other labels absent, at any types (`a`). -/
   | obj : es.length = ls.length → ks.length = ls.length → τs.length = ls.length →
       ss.length = ls.length → (∀ l ∈ ls, l ∈ L) →
       (∀ p ∈ es.zip τs, HasTypeS S L C Γ R rm .synth p.1 p.2) →
       (∀ x ∈ ks.zip (es.zip (τs.zip ss)),
-        FieldSlot (.record L (objSlots L ls ss)) x.1 x.2.1 x.2.2.1 x.2.2.2) →
-      HasTypeS S L C Γ R rm .synth (.obj ls es ks) (.record L (objSlots L ls ss))
+        FieldSlot (.record L (objSlotsF L ls ss a)) x.1 x.2.1 x.2.2.1 x.2.2.2) →
+      HasTypeS S L C Γ R rm .synth (.obj ls es ks) (.record L (objSlotsF L ls ss a))
   /-- A class's instance has a record type over the program's labels, its
   members present (`objSlots`), each checked in its context (`memberCtx`)
   and slotted as its kind says (`MemberSlot`). Its labels are distinct. -/
@@ -479,7 +484,7 @@ inductive HasTypeS (S : Sys) (L : List String) :
   against its type in the record. -/
   | objCheck : ObjCase ls es T P → ls.Nodup → ks = ls.map (fun _ => .data) →
       es.length = ls.length → (∀ l ∈ ls, l ∈ L) → P.dataFields ls = some τs →
-      TyEq P (.record L (objSlots L ls (τs.map fun τ => .slot .pre .data τ))) →
+      TyEq P (.record L (objSlotsF L ls (τs.map fun τ => .slot .pre .data τ) a)) →
       (∀ p ∈ es.zip τs, HasTypeS S L C Γ R rm .check p.1 p.2) →
       HasTypeS S L C Γ R rm .check (.obj ls es ks) T
   /-- Taking a variant apart by its tag `t`: `e₃` sees `e₁`'s value as the
@@ -583,6 +588,8 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | assignOpt : Γ[i]? = some s → s.arity = 0 → s.preds = [] →
       TyEq (s.inst []) (.maybe .undefined τ) → HasTypeS S L C Γ R rm .synth e τ →
       HasTypeTopS S L C Γ R rm .synth (.assignOpt i e) τ
+  | getOpt : HasTypeS S L C Γ R rm .synth e τ → EntailsS S C ⟨.optProp l, [τ, p, σ]⟩ →
+      HasTypeTopS S L C Γ R rm .synth (.getOpt e l) (.maybe .undefined σ)
   | break_ : HasTypeTopS S L C Γ R rm md .break_ τ
   | continue_ : HasTypeTopS S L C Γ R rm md .continue_ τ
   | tryCatch : HasTypeS S L C Γ R rm md body τ →
@@ -594,8 +601,8 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
       ss.length = ls.length → (∀ l ∈ ls, l ∈ L) →
       (∀ p ∈ es.zip τs, HasTypeS S L C Γ R rm .synth p.1 p.2) →
       (∀ x ∈ ks.zip (es.zip (τs.zip ss)),
-        FieldSlot (.record L (objSlots L ls ss)) x.1 x.2.1 x.2.2.1 x.2.2.2) →
-      HasTypeTopS S L C Γ R rm .synth (.obj ls es ks) (.record L (objSlots L ls ss))
+        FieldSlot (.record L (objSlotsF L ls ss a)) x.1 x.2.1 x.2.2.1 x.2.2.2) →
+      HasTypeTopS S L C Γ R rm .synth (.obj ls es ks) (.record L (objSlotsF L ls ss a))
   | cls : es.length = ls.length → ks.length = ls.length → τs.length = ls.length →
       ss.length = ls.length → ls.Nodup → (∀ l ∈ ls, l ∈ L) →
       (∀ i e k τ, es[i]? = some e → ks[i]? = some k → τs[i]? = some τ →
@@ -640,7 +647,7 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | litBool : T.whnf = .boolLit b → HasTypeTopS S L C Γ R rm .check (.lit (.boolean b)) T
   | objCheck : ObjCase ls es T P → ls.Nodup → ks = ls.map (fun _ => .data) →
       es.length = ls.length → (∀ l ∈ ls, l ∈ L) → P.dataFields ls = some τs →
-      TyEq P (.record L (objSlots L ls (τs.map fun τ => .slot .pre .data τ))) →
+      TyEq P (.record L (objSlotsF L ls (τs.map fun τ => .slot .pre .data τ) a)) →
       (∀ p ∈ es.zip τs, HasTypeS S L C Γ R rm .check p.1 p.2) →
       HasTypeTopS S L C Γ R rm .check (.obj ls es ks) T
   | caseTag : HasTypeS S L C Γ R rm .synth e₁ τ₁ → EntailsS S C ⟨.caseTag d t, [τ₁, σ, ρ]⟩ →
@@ -723,6 +730,7 @@ theorem HasTypeS.top {S : Sys} (h : HasTypeS S L C Γ R rm md e τ) :
   | forOf he hb => exact ⟨_, _, .forOf he hb, .refl⟩
   | letOpt hb => exact ⟨_, _, .letOpt hb, .refl⟩
   | assignOpt hi ha hp hT he => exact ⟨_, _, .assignOpt hi ha hp hT he, .refl⟩
+  | getOpt he hp => exact ⟨_, _, .getOpt he hp, .refl⟩
   | break_ => exact ⟨_, _, .break_, .refl⟩
   | continue_ => exact ⟨_, _, .continue_, .refl⟩
   | unwrap h₁ hs h₂ h₃ => exact ⟨_, _, .unwrap h₁ hs h₂ h₃, .refl⟩

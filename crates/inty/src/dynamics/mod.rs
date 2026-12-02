@@ -48,7 +48,19 @@ pub fn run_to_end(program: &Program) -> Result<Value, Stuck> {
 }
 
 pub fn run_to_end_with_fuel(program: &Program, fuel: usize) -> Result<Value, Stuck> {
+    run_to_end_with_optional(program, fuel, Default::default())
+}
+
+/// [`run_to_end_with_fuel`], with the reads inty types `T | Undefined`, of
+/// a field that may be left out (`InferState::optional_reads`), which give
+/// `undefined` on an object without the property.
+pub fn run_to_end_with_optional(
+    program: &Program,
+    fuel: usize,
+    optional_reads: crate::fxhash::HashSet<(usize, usize)>,
+) -> Result<Value, Stuck> {
     let mut state = State::new(fuel);
+    state.optional_reads = optional_reads;
     let env = RuntimeEnv::new();
     run_program(&mut state, &env, program)
 }

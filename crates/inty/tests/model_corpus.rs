@@ -94,7 +94,8 @@ fn inty_verdict(source: &str, builtins: bool) -> (Typing, Run) {
             }
             _ => Typing::Reject,
         };
-        (typing, inty_run(&program))
+        let optional_reads = std::mem::take(&mut state.optional_reads);
+        (typing, inty_run(&program, optional_reads))
     })
 }
 

@@ -190,6 +190,9 @@ enum Core {
     Obj(Vec<(String, Core)>),
     /// `e.l`.
     Get(Box<Core>, String),
+    /// `e.l` reading a field that may be left out (`l?: T`), which inty
+    /// types `T | Undefined`: the model's `getopt`.
+    GetOpt(Box<Core>, String),
     /// `e.l = v`.
     Set(Box<Core>, String, Box<Core>),
     /// `{...e₁, ...e₂}`.
@@ -315,7 +318,10 @@ fn wire_ty(t: &T) -> String {
         T::Obj(fs) => {
             let fields: Vec<String> = fs
                 .iter()
-                .map(|(f, t)| format!(" (s:{f} {})", wire_ty(t)))
+                .map(|(f, t)| match f.strip_suffix('?') {
+                    Some(f) => format!(" (? s:{f} (tv 0) {})", wire_ty(t)),
+                    None => format!(" (s:{f} {})", wire_ty(t)),
+                })
                 .collect();
             format!("(rec{})", fields.concat())
         }
@@ -392,6 +398,24 @@ fn tvar_count(t: &T) -> usize {
     }
 }
 
+/// The optional fields (`l?: T`) of an annotation's function's parameters:
+/// each one's presence is the annotation's quantified variable too, after
+/// its type variables (the generator writes one only in an annotation
+/// without type variables, as `(tv 0)`), which inty's annotation doesn't
+/// name.
+fn presences(t: &T) -> usize {
+    match t {
+        T::Arrow(ps, _) => ps
+            .iter()
+            .map(|p| match p {
+                T::Obj(fs) => fs.iter().filter(|(l, _)| l.ends_with('?')).count(),
+                _ => 0,
+            })
+            .sum(),
+        _ => 0,
+    }
+}
+
 /// An annotation as inty reads it: a polymorphic one says its
 /// quantified variables, `<a, b>(a) => b`.
 fn js_scheme(t: &T) -> String {
@@ -437,9 +461,9 @@ fn wire(e: &Core) -> String {
             wire(e1),
             wire(e2)
         ),
-        Let(false, Some(t), e1, e2) if tvar_count(t) > 0 => format!(
+        Let(false, Some(t), e1, e2) if tvar_count(t) + presences(t) > 0 => format!(
             "(letpoly {} {} {} {})",
-            tvar_count(t),
+            tvar_count(t) + presences(t),
             wire_ty(t),
             wire(e1),
             wire(e2)
@@ -492,6 +516,7 @@ fn wire(e: &Core) -> String {
             format!("(obj{})", fields.concat())
         }
         Get(e, l) => format!("(get {} s:{})", wire(e), l),
+        GetOpt(e, l) => format!("(getopt {} s:{})", wire(e), l),
         Set(e, l, v) => format!("(set {} s:{} {})", wire(e), l, wire(v)),
         Spread(x, y) => format!("(spread {} {})", wire(x), wire(y)),
         Arr(es) => {
@@ -672,7 +697,7 @@ impl Js {
                     .collect();
                 format!("({{{}}})", fields.join(", "))
             }
-            Get(e, l) => format!("({}).{}", self.expr(e), l),
+            Get(e, l) | GetOpt(e, l) => format!("({}).{}", self.expr(e), l),
             Set(e, l, v) => format!("(({}).{} = {})", self.expr(e), l, self.expr(v)),
             Spread(x, y) => format!("({{...({}), ...({})}})", self.expr(x), self.expr(y)),
             Arr(es) => {
@@ -1101,6 +1126,7 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
         Spread(x, y) => Spread(s(x, 0), s(y, 0)),
         Index(x, y) => Index(s(x, 0), s(y, 0)),
         Get(x, l) => Get(s(x, 0), l.clone()),
+        GetOpt(x, l) => GetOpt(s(x, 0), l.clone()),
         Set(x, l, y) => Set(s(x, 0), l.clone(), s(y, 0)),
         SetIndex(x, y, z) => SetIndex(s(x, 0), s(y, 0), s(z, 0)),
         Obj(fields) => Obj(fields
@@ -1192,7 +1218,7 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
         Break | Continue => false,
         Num(..) | Str(_) | Bool(_) | Undef | Null => false,
         Obj(fields) => fields.iter().any(|(_, e)| refers_from_inner(e, i, inner)),
-        Get(x, _) => refers_from_inner(x, i, inner),
+        Get(x, _) | GetOpt(x, _) => refers_from_inner(x, i, inner),
         Set(x, _, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i, inner),
         Arr(es) => es.iter().any(|e| refers_from_inner(e, i, inner)),
         SetIndex(x, j, y) => {
@@ -1867,6 +1893,40 @@ impl Gen {
                 return Unwrap(b(e1), b(e2), b(e3));
             }
             return Unwrap(b(e1), b(e2), b(e3));
+        }
+        // A function whose parameter has a field that may be left out,
+        // `/** const f: ({l?: S}) => S | Undefined */ const f = function (o)
+        // { return o.l; };`, called with the field, without it, or now and
+        // then with it at another type, which inty rejects.
+        if stmt && depth > 0 && self.rng.chance(3) {
+            let field = match self.rng.below(3) {
+                0 => T::Num,
+                1 => T::Str,
+                _ => T::Bool,
+            };
+            let l = self.label();
+            let ann = T::Arrow(
+                vec![T::Obj(vec![(format!("{l}?"), field.clone())])],
+                b2(T::Maybe(false, b2(field.clone()))),
+            );
+            let init = Func(1, b(Ret(b(GetOpt(b(Var(0)), l.clone())))));
+            let arg = match self.rng.below(10) {
+                0..=3 => Obj(vec![]),
+                4..=8 => Obj(vec![(l.clone(), self.typed(&field, d, scope, false))]),
+                _ => Obj(vec![(
+                    l.clone(),
+                    if field == T::Num {
+                        self.string()
+                    } else {
+                        self.num()
+                    },
+                )]),
+            };
+            scope.push(Binding::Hidden);
+            let rest = self.typed(t, d, scope, true);
+            scope.pop();
+            let call = App(b(Var(0)), vec![shift(&arg, 0, 1)]);
+            return Let(false, Some(ann), b(init), b(Seq(b(call), b(rest))));
         }
         // A recursive group of functions, then the rest.
         if stmt && depth > 0 && self.rng.chance(5) {
@@ -2947,7 +3007,13 @@ fn literal_arity(text: &str) -> Option<usize> {
     })
 }
 
-fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features) {
+/// inty's typing of a program, what the evidence shows of it, and the
+/// reads it typed `T | Undefined`, of a field that may be left out, which
+/// its dynamics reads as JavaScript does.
+fn inty_typing(
+    program: &inty::ast::Program,
+    source: &str,
+) -> (Typing, Features, inty::fxhash::HashSet<(usize, usize)>) {
     let mut state = InferState::new();
     state.expr_types = Some(inty::fxhash::HashMap::default());
     // As the CLI checks: infer, then resolve the class constraints.
@@ -3012,7 +3078,8 @@ fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features)
             features.insert("stringable");
         }
     }
-    (typing, features)
+    let optional_reads = std::mem::take(&mut state.optional_reads);
+    (typing, features, optional_reads)
 }
 
 /// Whether the program's last statement is a `try`: inty types the last
@@ -3196,7 +3263,7 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
 /// took apart, if two cases or more are left).
 fn reads_variant_field(e: &Core) -> bool {
     scan_held(e, &mut Vec::new(), true, &|e, held, _| match e {
-        Get(x, _) | Set(x, _, _) | MCall(x, _, _) => {
+        Get(x, _) | GetOpt(x, _) | Set(x, _, _) | MCall(x, _, _) => {
             matches!(held_by(held, x), Some(T::Variant(..)))
         }
         _ => false,
@@ -3425,7 +3492,14 @@ fn scan_held(
         App(f, args) | New(f, args) | MCall(f, _, args) => {
             go(held, f) || args.iter().any(|a| go(held, a))
         }
-        Assign(_, x) | Not(x) | Typeof(x) | Neg(x) | Ret(x) | Throw(x) | Get(x, _) => go(held, x),
+        Assign(_, x)
+        | Not(x)
+        | Typeof(x)
+        | Neg(x)
+        | Ret(x)
+        | Throw(x)
+        | Get(x, _)
+        | GetOpt(x, _) => go(held, x),
         Template(_, x, _) => go(held, x),
         // A statement's value is dropped.
         Seq(x, y) => scan_held(x, held, false, hit) || scan_held(y, held, used, hit),
@@ -3497,8 +3571,8 @@ fn inty_agrees_with_the_lean_model() {
                     })
                 };
                 let program = parse(&source);
-                let (typing, features) = inty_typing(&program, &source);
-                (typing, features, inty_run(&program))
+                let (typing, features, optional_reads) = inty_typing(&program, &source);
+                (typing, features, inty_run(&program, optional_reads))
             });
         if reads_variant {
             features.insert("variant field");
@@ -3631,6 +3705,7 @@ fn inty_agrees_with_the_lean_model() {
             ("(letrec ", "with a recursive group of functions"),
             ("(forof", "with a `for … of` loop"),
             ("(strcat ", "with a template literal"),
+            ("(getopt ", "with a field that may be left out"),
         ] {
             if wire(&programs[i]).contains(form) {
                 *counts

@@ -169,17 +169,27 @@ partial def parseTy (L : Option (List String)) : List String → Option (Ty × L
         Option (List (String × Ty) × List String) :=
       match ts with
       | ")" :: rest => some (acc.reverse, rest)
+      -- A field that may be left out, `(? l P T)`: its presence `P` a
+      -- type variable of the annotation's (inty's presence variable).
+      | "(" :: "?" :: l :: ts =>
+        if l.startsWith "s:" then do
+          let (p, rest) ← parseTy L ts
+          let (t, rest) ← parseTy L rest
+          match rest with
+          | ")" :: rest => fields rest ((unescape (l.drop 2).toString, .slot p .data t) :: acc)
+          | _ => none
+        else none
       | "(" :: l :: ts =>
         if l.startsWith "s:" then do
           let (t, rest) ← parseTy L ts
           match rest with
-          | ")" :: rest => fields rest ((unescape (l.drop 2).toString, t) :: acc)
+          | ")" :: rest => fields rest ((unescape (l.drop 2).toString, .slot .pre .data t) :: acc)
           | _ => none
         else none
       | _ => none
     let (fs, rest) ← fields rest []
     let ls := fs.map (·.1)
-    let ss := fs.map fun f => Ty.slot .pre .data f.2
+    let ss := fs.map (·.2)
     match L with
     | some L => some (.record L (objSlots L ls ss), rest)
     | none => some (.record ls ss, rest)
@@ -407,6 +417,10 @@ partial def parseForm (L : Option (List String)) (tag : String) (ts : List Strin
     let (e, rest) ← parseExpr L rest
     let (l, rest) ← parseLabel rest
     some (.get e l, rest)
+  | "getopt", rest => do
+    let (e, rest) ← parseExpr L rest
+    let (l, rest) ← parseLabel rest
+    some (.getOpt e l, rest)
   | "set", rest => do
     let (e, rest) ← parseExpr L rest
     let (l, rest) ← parseLabel rest
@@ -967,6 +981,20 @@ def verdict (clock : Nat) (line : String) : String :=
   s!"type number;value num {(2 : Float).toBits}"
 #guard verdict 100 "(letopt (seq (assignopt 0 (num 1 0)) (plus (var 0) (num 1 0))))" == "reject;value num " ++ toString ((2 : Float).toBits)
 #guard verdict 100 "(letopt (var 0))" == "type optional;value undef"
+-- A field that may be left out (`{x?: Number}`, its presence the
+-- annotation's variable): a caller may leave it out or give it, and the
+-- function reads it as `Number?` (`getopt`); reading it as a field that is
+-- there, or giving it at another type or another field, is rejected.
+#guard verdict 100 "(letpoly 1 (fn (optional number) (rec (? s:x (tv 0) number))) (func 1 (getopt (var 0) s:x)) (app (var 0) (obj)))" ==
+  "type optional;value undef"
+#guard verdict 100 "(letpoly 1 (fn (optional number) (rec (? s:x (tv 0) number))) (func 1 (getopt (var 0) s:x)) (let (obj (field s:x (num 3 0))) (app (var 1) (var 0))))" ==
+  s!"type optional;value num {(3 : Float).toBits}"
+#guard verdict 100 "(letpoly 1 (fn (optional number) (rec (? s:x (tv 0) number))) (func 1 (get (var 0) s:x)) (app (var 0) (obj)))" ==
+  "reject;stuck propertyNotFound"
+#guard verdict 100 "(letpoly 1 (fn (optional number) (rec (? s:x (tv 0) number))) (func 1 (getopt (var 0) s:x)) (app (var 0) (obj (field s:x (str s:a)))))" ==
+  "reject;value str s:a"
+#guard verdict 100 "(letpoly 1 (fn (optional number) (rec (? s:x (tv 0) number))) (func 1 (getopt (var 0) s:x)) (let (obj (field s:y (num 3 0))) (app (var 1) (var 0))))" ==
+  "reject;value undef"
 #guard (verdict 100 "(letopt (seq (assignopt 0 (num 1 0)) (assignopt 0 (str s:a))))").startsWith "reject"
 
 end Inty.Wire

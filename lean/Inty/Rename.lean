@@ -145,6 +145,10 @@ theorem Inst.rsub {ρ : RSubst} (hρ : ρ.Renaming) {p : Pred} (h : Inst p) : In
     have : Ty.field l ls (fs.map (·.rsub ρ)) = some (.slot .pre (k.rsub ρ) (σ.rsub ρ)) := by
       simp [Ty.field_rsub, hf]
     simpa [Pred.rsub] using Inst.hasProp this
+  | @optProp l ls fs p σ hf =>
+    have : Ty.field l ls (fs.map (·.rsub ρ)) = some (.slot (p.rsub ρ) .data (σ.rsub ρ)) := by
+      simp [Ty.field_rsub, hf]
+    simpa [Pred.rsub] using Inst.optProp this
   | mergeData => simpa [Pred.rsub] using Inst.mergeData
   | mergeGetter => simpa [Pred.rsub] using Inst.mergeGetter
   | mergeAbs hs => simpa [Pred.rsub] using Inst.mergeAbs (hs.rsub ρ)

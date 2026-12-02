@@ -79,6 +79,20 @@ theorem Pred.decide₀_record_sound {l : String} {ls : List String} {slots : Lis
     (zip_tyEq_cons (TyEq.app (by simpa using hl) hz)
       (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons (TyEq.refl _) zip_tyEq_nil)))
 
+theorem Pred.decide₀_optRecord_sound {l : String} {ls : List String} {slots : List Ty}
+    {π σ s : Ty} (hs : Ty.field l ls slots = some s) {ψ : Subst}
+    (hab : TyEq (s.subst ψ) ((Ty.slot π .data σ).subst ψ)) :
+    InstEq (Pred.subst ψ ⟨.optProp l, [.record ls slots, π, σ]⟩) := by
+  have hs' : Ty.field l ls (slots.map (·.subst ψ)) = some (s.subst ψ) := by
+    rw [Ty.field_subst, hs]; rfl
+  obtain ⟨fs', hf', hl, hz⟩ := Ty.field_replace hs' hab
+  refine InstEq.of_predEq (q := ⟨.optProp l, [.record ls fs', π.subst ψ, σ.subst ψ]⟩) ?_
+    (Inst.optProp (by simpa using hf')).instEq
+  simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+  exact PredEq.of_pairs (by simp)
+    (zip_tyEq_cons (TyEq.app (by simpa using hl) hz)
+      (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons (TyEq.refl _) zip_tyEq_nil)))
+
 
 /-- What `Pred.decideCopy`'s equation says: the result is what is copied
 of the slot, up to equal types. -/
@@ -293,6 +307,12 @@ theorem Pred.decide₀_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}
     · rename_i hs
       cases h
       exact Pred.decide₀_record_sound hs hab
+    · cases h
+  · -- A record's field that may be left out.
+    split at h
+    · rename_i hs
+      cases h
+      exact Pred.decide₀_optRecord_sound hs hab
     · cases h
   · -- An array's `length`.
     split at h
@@ -2265,7 +2285,7 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
               rw [List.map_map]
               exact List.map_congr_left fun τ hτ => by
                 simp [Ty.subst_app, Ty.closed_subst (hτc τ hτ)]
-            rw [Ty.closed_subst hPc, Ty.subst_app, objSlots_subst, hmap] at he
+            rw [Ty.closed_subst hPc, Ty.subst_app, objSlotsF_subst, hmap] at he
             split at h
             · cases h
             rename_i o₁ h₁
@@ -2300,10 +2320,10 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     simp only [Ctx.subst_compose, Ret.subst_compose] at ha ⊢
     rw [← Ty.subst_compose]
     have hθ : ∀ θ ∈ θs, TyEq (θ.subst (Subst.compose φ σ'))
-        ((Ty.record L (objSlots L ls ss)).subst (Subst.compose φ σ')) := fun θ hθ => by
-      simpa only [Ty.subst_compose] using hthis θ hθ φ
+        ((Ty.record L (objSlotsF L ls ss (absVars L o₁.next))).subst (Subst.compose φ σ')) :=
+      fun θ hθ => by simpa only [Ty.subst_compose] using hthis θ hθ φ
     have hslot' := hslot _ _ hθ
-    simp only [Ty.subst_app, objSlots_subst] at hslot' ⊢
+    simp only [Ty.subst_app, objSlotsF_subst] at hslot' ⊢
     refine .obj (by omega) (by omega) (by simp [ha.1]; omega) (by simp; omega) hL ha.2 ?_
     rw [zip4_map]
     intro x hx
@@ -2400,6 +2420,17 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     simp only [Option.some.injEq] at h; subst h
     simp only [Sat.append, Sat.singleton] at hsat
     exact .get (ih h₁ (by ret_ok) .none φ C hsat.1) (by simpa [Pred.subst] using hsat.2)
+  | getOpt e l ih =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.append, Sat.singleton] at hsat
+    simpa using HasTypeS.getOpt (ih h₁ (by ret_ok) .none φ C hsat.1)
+      (by simpa [Pred.subst] using hsat.2)
   | set e l v ihe ihv =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_synth (fun _ => rfl)]

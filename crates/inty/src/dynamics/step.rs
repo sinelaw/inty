@@ -101,6 +101,11 @@ impl std::fmt::Display for Stuck {
 pub struct State {
     pub heap: Heap,
     pub fuel: usize,
+    /// The spans of the reads inty types `T | Undefined`, of a field that
+    /// may be left out (`InferState::optional_reads`): on an object without
+    /// the property they give `undefined`, as JavaScript does, where any
+    /// other read of a missing property is stuck, a type error.
+    pub optional_reads: crate::fxhash::HashSet<(usize, usize)>,
 }
 
 impl State {
@@ -108,6 +113,7 @@ impl State {
         State {
             heap: Heap::new(),
             fuel,
+            optional_reads: Default::default(),
         }
     }
 
@@ -320,10 +326,21 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
         })),
 
         Expr::Member {
-            object, property, ..
+            object,
+            property,
+            span,
         } => {
             let obj = eval_expr(state, env, object)?;
-            get_member(state, &obj, property)
+            match get_member(state, &obj, property) {
+                // A read of a field that may be left out, which an object
+                // hasn't: `undefined`.
+                Err(Stuck::PropertyNotFound { kind: "object", .. })
+                    if state.optional_reads.contains(&(span.start, span.end)) =>
+                {
+                    Ok(Value::Undefined)
+                }
+                r => r,
+            }
         }
 
         Expr::ComputedMember {

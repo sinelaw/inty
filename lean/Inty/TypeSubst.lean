@@ -65,6 +65,16 @@ theorem objSlots_subst (σ : Subst) (L ls : List String) (ss : List Ty) :
   generalize Ty.field l ls.reverse ss.reverse = o
   cases o <;> simp [Ty.subst]
 
+theorem objSlotsF_subst (σ : Subst) (L ls : List String) (ss : List Ty) (a : String → Ty) :
+    (objSlotsF L ls ss a).map (·.subst σ) =
+      objSlotsF L ls (ss.map (·.subst σ)) (fun l => (a l).subst σ) := by
+  simp only [objSlotsF, List.map_map, ← List.map_reverse, Ty.field_subst]
+  apply List.map_congr_left
+  intro l _
+  simp only [Function.comp_apply]
+  generalize Ty.field l ls.reverse ss.reverse = o
+  cases o <;> simp [Ty.subst]
+
 theorem FieldSlot.subst (σ : Subst) (h : FieldSlot T k e τ s) :
     FieldSlot (T.subst σ) k e (τ.subst σ) (s.subst σ) := by
   cases h with
@@ -281,14 +291,15 @@ theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S
     refine .assignOpt (s := s.subst σ) (by simp [List.getElem?_map, hi])
       (by simpa [Scheme.subst] using ha) (by simp [Scheme.subst, hp]) ?_ ih
     simpa [Scheme.inst_subst] using hT.subst σ
+  | getOpt _ hp ih => exact .getOpt ih (by simpa [Pred.subst] using hp.substS hS σ)
   | break_ => exact .break_
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa using ihh)
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ =>
     exact .unwrap ih₁ (by simpa [Pred.subst] using hs.substS hS σ) ih₂ (by simpa using ih₃)
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf
-  | @obj _ _ _ _ _ _ _ _ τs hes hks hτs hss hL _ hm ih =>
-    simp only [Ty.subst_app, objSlots_subst]
+  | @obj _ _ _ _ _ _ a _ _ τs hes hks hτs hss hL _ hm ih =>
+    simp only [Ty.subst_app, objSlotsF_subst]
     refine .obj (τs := τs.map (·.subst σ)) hes hks (by simpa using hτs) (by simpa using hss) hL (fun p hp => ?_) (fun x hx => ?_)
     · rw [List.zip_map_right] at hp
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
@@ -296,7 +307,7 @@ theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S
     · rw [zip4_map] at hx
       obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
       have := (hm y hy).subst σ
-      simpa [Ty.subst_app, objSlots_subst] using this
+      simpa [Ty.subst_app, objSlotsF_subst] using this
   | @cls _ _ _ τs _ _ _ _ _ hes hks hτs hss hnd hL _ hm ih =>
     simp only [Ty.subst_app, objSlots_subst]
     refine .cls (τs := τs.map (·.subst σ)) hes hks (by simpa using hτs) (by simpa using hss) hnd hL
@@ -349,9 +360,11 @@ theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S
   | drop _ ih => exact .drop ih
   | litStr hw => exact .litStr (Ty.whnf_subst_of_app hw σ)
   | litBool hw => exact .litBool (Ty.whnf_subst_of_app hw σ)
-  | objCheck hc hn hk hl hL hd he _ ih =>
-    refine .objCheck (hc.subst σ) hn hk hl hL (Ty.dataFields_subst σ hd) ?_ (fun p hp => ?_)
-    · simpa [objSlots_subst, List.map_map, Function.comp_def] using he.subst σ
+  | @objCheck _ _ _ _ _ _ a _ _ _ _ hc hn hk hl hL hd he _ ih =>
+    have he' := he.subst σ
+    simp only [Ty.subst_app, objSlotsF_subst, List.map_map, Function.comp_def] at he'
+    refine .objCheck (a := fun l => (a l).subst σ) (hc.subst σ) hn hk hl hL (Ty.dataFields_subst σ hd) ?_ (fun p hp => ?_)
+    · simpa [List.map_map, Function.comp_def] using he'
     · rw [List.zip_map_right] at hp
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
       exact ih q hq

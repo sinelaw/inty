@@ -355,7 +355,7 @@ example : Pred.AssumableAt top p ↔
 example : Cls.arity c = match c with
     | .plus | .indexWrite | .notNew | .testable | .stringable | .inject _ => 1
     | .strip | .injectW => 2
-    | .hasProp _ | .indexable | .caseTag _ _ => 3
+    | .hasProp _ | .optProp _ | .indexable | .caseTag _ _ => 3
     | .merge => 5 := by
   cases c <;> rfl
 
@@ -497,7 +497,9 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     (∃ l σ, stringMethod l = some σ ∧ p = ⟨.hasProp l, [.string, .proto, σ]⟩) ∨
     (∃ τ l σ, arrayMethod τ l = some σ ∧ p = ⟨.hasProp l, [.array τ, .proto, σ]⟩) ∨
     (∃ c args, ¬ (c = .fn ∨ c.isRigid) ∧ p = ⟨.testable, [.app c args]⟩) ∨
-    ∃ c args, c.isPrim = true ∧ p = ⟨.stringable, [.app c args]⟩ :=
+    (∃ c args, c.isPrim = true ∧ p = ⟨.stringable, [.app c args]⟩) ∨
+    ∃ l ls fs π σ, Ty.field l ls fs = some (.slot π .data σ) ∧
+      p = ⟨.optProp l, [.record ls fs, π, σ]⟩ :=
   ⟨fun h => by
     cases h with
     | plusNumber => exact .inl rfl
@@ -540,7 +542,9 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     | testable hc =>
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, hc, rfl⟩)))))))))))))))))))))))
     | stringable hc =>
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, hc, rfl⟩))))))))))))))))))))))),
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, hc, rfl⟩))))))))))))))))))))))))
+    | optProp hf =>
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, _, _, hf, rfl⟩)))))))))))))))))))))))),
    fun h => by
     rcases h with rfl | rfl | ⟨l, ls, fs, k, σ, hf, rfl⟩ | ⟨τ, s, rfl⟩ | ⟨τ, s, rfl⟩ |
       ⟨k, τ, s, r, hc, rfl⟩ | ⟨τ, s, r, hc, rfl⟩ | ⟨τ, rfl⟩ | rfl | ⟨τ, rfl⟩ | rfl | ⟨τ, rfl⟩ |
@@ -549,7 +553,7 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
       ⟨l, ts, Rs, t, R, i, hnd, hi, hR, rfl⟩ |
       ⟨T, ts, Rs, c, t, R, args, i, hT, hw, hn, htag, hti, hR', he, ha, rfl⟩ |
       ⟨T, x, s, h, hx, rfl⟩ | ⟨l, σ, hm, rfl⟩ | ⟨τ, l, σ, hm, rfl⟩ | ⟨c, args, hc, rfl⟩ |
-      ⟨c, args, hc, rfl⟩
+      ⟨c, args, hc, rfl⟩ | ⟨l, ls, fs, π, σ, hf, rfl⟩
     · exact .plusNumber
     · exact .plusString
     · exact .hasProp hf
@@ -574,7 +578,8 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     · exact .methodString hm
     · exact .methodArray hm
     · exact .testable hc
-    · exact .stringable hc⟩
+    · exact .stringable hc
+    · exact .optProp hf⟩
 
 /-- A constraint left on a type variable, or a `Merge` waiting on one (each
 looked at unfolded), is all `HoldsOrVar` allows beside the instances. -/
@@ -845,7 +850,7 @@ example : ¬ HasType L [] [] none .synth .synth (.get (.obj ["x"] [num 1] [.data
           obtain ⟨hc, hl, hz⟩ := TyEq.app_iff.mp (e₁.trans hτ)
           cases hc
           obtain ⟨s, hs, hss'⟩ := Ty.field_tyEq hl.symm (zip_tyEq_symm hz) hf
-          have := objSlots_field hs (by rw [hss])
+          have := objSlotsF_field hs (by rw [hss])
           obtain ⟨_, rfl⟩ := List.length_eq_one_iff.mp hss
           simp at this; subst this
           exact absurd (TyEq.slot hss').1 TyEq.pre_abs
@@ -878,7 +883,7 @@ example : ¬ HasType L [] [] none .synth .synth
           obtain ⟨hc, hl, hz⟩ := TyEq.app_iff.mp (e₁.trans hτ)
           cases hc
           obtain ⟨s, hs, hss'⟩ := Ty.field_tyEq hl.symm (zip_tyEq_symm hz) hf
-          have := objSlots_field hs (by rw [hss])
+          have := objSlotsF_field hs (by rw [hss])
           obtain ⟨τ₁, rfl⟩ := List.length_eq_one_iff.mp hτs
           obtain ⟨s₁, rfl⟩ := List.length_eq_one_iff.mp hss
           simp at this; subst this
@@ -1163,6 +1168,12 @@ example : ∀ {S : Sys} {L : List String} {Γ : Ctx} {i : Nat} {s : Scheme} {τ 
             TyEq (Scheme.inst s []) (Ty.maybe Nothing.undefined τ) →
               HasTypeS S L C Γ R rm Mode.synth e τ → HasTypeS S L C Γ R rm Mode.synth (Expr.assignOpt i e) τ :=
   @HasTypeS.assignOpt
+example : ∀ {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm : Mode} {e : Inty.Expr} {τ : Ty}
+      {l : String} {p σ : Ty},
+      HasTypeS S L C Γ R rm Mode.synth e τ →
+        EntailsS S C { cls := Cls.optProp l, args := [τ, p, σ] } →
+          HasTypeS S L C Γ R rm Mode.synth (Expr.getOpt e l) (Ty.maybe Nothing.undefined σ) :=
+  @HasTypeS.getOpt
 example : ∀ {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm md : Mode} {τ : Ty},
       HasTypeS S L C Γ R rm md Expr.break_ τ :=
   @HasTypeS.break_
@@ -1180,7 +1191,7 @@ example : ∀ {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {R : Option
       HasTypeS S L C Γ R rm md body τ →
         HasTypeS S L C Γ R rm Mode.check fin Ty.unknown → HasTypeS S L C Γ R rm md (Expr.tryFinally body fin) τ :=
   @HasTypeS.tryFinally
-example : ∀ {S : Sys} {L ls : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm : Mode} {ss : List Ty}
+example : ∀ {S : Sys} {L ls : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm : Mode} {ss : List Ty} {a : String → Ty}
       {es : List Inty.Expr} {ks : List FieldKind} {τs : List Ty},
       List.length es = List.length ls →
         List.length ks = List.length ls →
@@ -1190,9 +1201,9 @@ example : ∀ {S : Sys} {L ls : List String} {C : List Pred} {Γ : Ctx} {R : Opt
                 (∀ (p : Inty.Expr × Ty), p ∈ List.zip es τs → HasTypeS S L C Γ R rm Mode.synth (Prod.fst p) (Prod.snd p)) →
                   (∀ (x : FieldKind × Inty.Expr × Ty × Ty),
                       x ∈ List.zip ks (List.zip es (List.zip τs ss)) →
-                        FieldSlot (Ty.record L (objSlots L ls ss)) (Prod.fst x) (Prod.fst (Prod.snd x))
+                        FieldSlot (Ty.record L (objSlotsF L ls ss a)) (Prod.fst x) (Prod.fst (Prod.snd x))
                           (Prod.fst (Prod.snd (Prod.snd x))) (Prod.snd (Prod.snd (Prod.snd x)))) →
-                    HasTypeS S L C Γ R rm Mode.synth (Expr.obj ls es ks) (Ty.record L (objSlots L ls ss)) :=
+                    HasTypeS S L C Γ R rm Mode.synth (Expr.obj ls es ks) (Ty.record L (objSlotsF L ls ss a)) :=
   @HasTypeS.obj
 example : ∀ {S : Sys} {L ls : List String} {es : List Inty.Expr} {ks : List ClassKind} {τs : List Ty} {C : List Pred} {Γ : Ctx}
       {ss : List Ty} {R : Option Ty} {rm : Mode},
@@ -1295,15 +1306,15 @@ example : ∀ {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {R : Option
 example : ∀ {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm : Mode} {b : Bool} {T : Ty},
       Ty.whnf T = Ty.boolLit b → HasTypeS S L C Γ R rm Mode.check (Inty.Expr.lit (Lit.boolean b)) T :=
   @HasTypeS.litBool
-example : ∀ {S : Sys} {L ls : List String} {es : List Inty.Expr} {T P : Ty} {ks : List FieldKind} {τs : List Ty} {C : List Pred}
-      {Γ : Ctx} {R : Option Ty} {rm : Mode},
+example : ∀ {S : Sys} {L ls : List String} {es : List Inty.Expr} {T P : Ty} {ks : List FieldKind} {τs : List Ty} {a : String → Ty}
+      {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm : Mode},
       ObjCase ls es T P →
         List.Nodup ls →
           ks = List.map (fun x => FieldKind.data) ls →
             List.length es = List.length ls →
               (∀ (l : String), l ∈ ls → l ∈ L) →
                 Ty.dataFields P ls = some τs →
-                  TyEq P (Ty.record L (objSlots L ls (List.map (fun τ => Ty.slot Ty.pre Ty.data τ) τs))) →
+                  TyEq P (Ty.record L (objSlotsF L ls (List.map (fun τ => Ty.slot Ty.pre Ty.data τ) τs) a)) →
                     (∀ (p : Inty.Expr × Ty),
                         p ∈ List.zip es τs → HasTypeS S L C Γ R rm Mode.check (Prod.fst p) (Prod.snd p)) →
                       HasTypeS S L C Γ R rm Mode.check (Expr.obj ls es ks) T :=
@@ -1550,13 +1561,17 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr) (l : Str
       run clock env heap (Expr.get e_2 l) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ => getter (min c₁ clock) h₁ vo (Value.read h₁ l vo) :=
   @run.eq_28
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr) (l : String),
+      run clock env heap (Expr.getOpt e_2 l) =
+        bindC (run clock env heap e_2) fun vo c₁ h₁ => getter (min c₁ clock) h₁ vo (Value.readOpt h₁ l vo) :=
+  @run.eq_29
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr) (l : String) (v : Inty.Expr),
       run clock env heap (Expr.set e_2 l v) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ =>
           bindC (run (min c₁ clock) env h₁ v) fun vv c₂ h₂ =>
             have p := Value.setProp vo h₂ l vv;
             (Prod.fst p, c₂, Prod.snd p) :=
-  @run.eq_29
+  @run.eq_30
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ e₂ : Inty.Expr),
       run clock env heap (Expr.spread e₁ e₂) =
         bindC (run clock env heap e₁) fun v₁ c₁ h₁ =>
@@ -1564,17 +1579,17 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ e₂ : Inty.Expr),
             bindC (run (min c₂ clock) env h₂ e₂) fun v₂ c₃ h₃ =>
               bindFields (own (min c₃ clock) h₃ v₂) fun fs₂ c₄ h₄ =>
                 (Result.ok (Value.obj (List.length h₄)), c₄, h₄ ++ [Value.fields (fs₂ ++ fs₁)]) :=
-  @run.eq_30
+  @run.eq_31
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (es : List Inty.Expr),
       run clock env heap (Expr.arr es) =
         bindArgs (runArgs clock env heap es) fun vs c₁ h₁ =>
           (Result.ok (Value.arr (List.length h₁)), c₁, h₁ ++ [Value.items vs]) :=
-  @run.eq_31
+  @run.eq_32
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 i : Inty.Expr),
       run clock env heap (Expr.index e_2 i) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ =>
           bindC (run (min c₁ clock) env h₁ i) fun vi c₂ h₂ => getter (min c₂ clock) h₂ vo (Value.index h₂ vo vi) :=
-  @run.eq_32
+  @run.eq_33
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 i v : Inty.Expr),
       run clock env heap (Expr.setIndex e_2 i v) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ =>
@@ -1582,13 +1597,13 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 i v : Inty.Expr),
             bindC (run (min c₂ clock) env h₂ v) fun vv c₃ h₃ =>
               have p := Value.setIndex vo h₃ vi vv;
               (Prod.fst p, c₃, Prod.snd p) :=
-  @run.eq_33
+  @run.eq_34
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr) (l : String) (args : List Inty.Expr),
       run clock env heap (Expr.mcall e_2 l args) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ =>
           bindC (getter (min c₁ clock) h₁ vo (Value.read h₁ l vo)) fun vf c₂ h₂ =>
             bindArgs (runArgs (min c₂ clock) env h₂ args) fun vs c₃ h₃ => call (min c₃ clock) h₃ vf vo vs :=
-  @run.eq_34
+  @run.eq_35
 example : ∀ (clock : Nat) (h : Heap) (thisv : Value) (args : List Value) (cenv : List Nat) (n : Nat) (body : Inty.Expr),
       call clock h (Value.closure cenv n body) thisv args =
         callClosure clock h (Value.closure cenv n body) cenv n body thisv args :=
@@ -2303,36 +2318,38 @@ example : ∀ (i : Nat) (e j v : Inty.Expr),
   @Expr.writes.eq_22
 example : ∀ (i : Nat) (e : Inty.Expr) (l : String), Expr.writes i (Expr.get e l) = Expr.writes i e :=
   @Expr.writes.eq_23
+example : ∀ (i : Nat) (e : Inty.Expr) (l : String), Expr.writes i (Expr.getOpt e l) = Expr.writes i e :=
+  @Expr.writes.eq_24
 example : ∀ (i : Nat) (e : Inty.Expr) (l : String) (v : Inty.Expr),
       Expr.writes i (Expr.set e l v) = (Expr.writes i e || Expr.writes i v) :=
-  @Expr.writes.eq_24
+  @Expr.writes.eq_25
 example : ∀ (i : Nat) (e : Inty.Expr) (l : String) (args : List Inty.Expr),
       Expr.writes i (Expr.mcall e l args) = (Expr.writes i e || Expr.writesList i args) :=
-  @Expr.writes.eq_25
+  @Expr.writes.eq_26
 example : ∀ (i : Nat) (e : Inty.Expr) (args : List Inty.Expr),
       Expr.writes i (Expr.new_ e args) = (Expr.writes i e || Expr.writesList i args) :=
-  @Expr.writes.eq_26
+  @Expr.writes.eq_27
 example : ∀ (i : Nat) (labels : List String) (es : List Inty.Expr) (ks : List ClassKind),
       Expr.writes i (Expr.cls labels es ks) = Expr.writesCls i 0 es ks :=
-  @Expr.writes.eq_27
-example : ∀ (i n : Nat) (body : Inty.Expr), Expr.writes i (Expr.ctor n body) = Expr.writes (i + n + 2) body :=
   @Expr.writes.eq_28
+example : ∀ (i n : Nat) (body : Inty.Expr), Expr.writes i (Expr.ctor n body) = Expr.writes (i + n + 2) body :=
+  @Expr.writes.eq_29
 example : ∀ (i : Nat) (e₁ e₂ e₃ : Inty.Expr),
       Expr.writes i (Expr.unwrap e₁ e₂ e₃) = (Expr.writes i e₁ || Expr.writes i e₂ || Expr.writes (i + 1) e₃) :=
-  @Expr.writes.eq_29
+  @Expr.writes.eq_30
 example : ∀ (i : Nat) (e₁ : Inty.Expr) (d : Disc) (t : Tag) (e₂ e₃ : Inty.Expr),
       Expr.writes i (Expr.caseTag e₁ d t e₂ e₃) = (Expr.writes i e₁ || Expr.writes (i + 1) e₂ || Expr.writes (i + 1) e₃) :=
-  @Expr.writes.eq_30
+  @Expr.writes.eq_31
 example : ∀ (i : Nat) (fs : List Inty.Expr) (e : Inty.Expr),
       Expr.writes i (Expr.letrec fs e) = (Expr.writesList (i + List.length fs) fs || Expr.writes (i + List.length fs) e) :=
-  @Expr.writes.eq_31
+  @Expr.writes.eq_32
 example : ∀ (i : Nat) (mutable : Bool) (e body : Inty.Expr),
       Expr.writes i (Expr.forOf mutable e body) = (Expr.writes i e || Expr.writes (i + 1) body) :=
-  @Expr.writes.eq_32
-example : ∀ (i : Nat) (body : Inty.Expr), Expr.writes i (Expr.letOpt body) = Expr.writes (i + 1) body :=
   @Expr.writes.eq_33
-example : ∀ (i j : Nat) (e : Inty.Expr), Expr.writes i (Expr.assignOpt j e) = (j == i || Expr.writes i e) :=
+example : ∀ (i : Nat) (body : Inty.Expr), Expr.writes i (Expr.letOpt body) = Expr.writes (i + 1) body :=
   @Expr.writes.eq_34
+example : ∀ (i j : Nat) (e : Inty.Expr), Expr.writes i (Expr.assignOpt j e) = (j == i || Expr.writes i e) :=
+  @Expr.writes.eq_35
 example : ∀ (i : Nat), Expr.writesList i [] = false :=
   @Expr.writesList.eq_1
 example : ∀ (i : Nat) (e : Inty.Expr) (es : List Inty.Expr),
@@ -2448,48 +2465,51 @@ example : ∀ (mutables : List Bool) (e j v : Inty.Expr),
 example : ∀ (mutables : List Bool) (e : Inty.Expr) (l : String),
       Expr.assignsMutable mutables (Expr.get e l) = Expr.assignsMutable mutables e :=
   @Expr.assignsMutable.eq_23
+example : ∀ (mutables : List Bool) (e : Inty.Expr) (l : String),
+      Expr.assignsMutable mutables (Expr.getOpt e l) = Expr.assignsMutable mutables e :=
+  @Expr.assignsMutable.eq_24
 example : ∀ (mutables : List Bool) (e : Inty.Expr) (l : String) (v : Inty.Expr),
       Expr.assignsMutable mutables (Expr.set e l v) = (Expr.assignsMutable mutables e && Expr.assignsMutable mutables v) :=
-  @Expr.assignsMutable.eq_24
+  @Expr.assignsMutable.eq_25
 example : ∀ (mutables : List Bool) (e : Inty.Expr) (l : String) (args : List Inty.Expr),
       Expr.assignsMutable mutables (Expr.mcall e l args) =
         (Expr.assignsMutable mutables e && Expr.assignsMutableList mutables args) :=
-  @Expr.assignsMutable.eq_25
+  @Expr.assignsMutable.eq_26
 example : ∀ (mutables : List Bool) (e : Inty.Expr) (args : List Inty.Expr),
       Expr.assignsMutable mutables (Expr.new_ e args) =
         (Expr.assignsMutable mutables e && Expr.assignsMutableList mutables args) :=
-  @Expr.assignsMutable.eq_26
+  @Expr.assignsMutable.eq_27
 example : ∀ (mutables : List Bool) (labels : List String) (es : List Inty.Expr) (ks : List ClassKind),
       Expr.assignsMutable mutables (Expr.cls labels es ks) = Expr.assignsMutableCls mutables 0 es ks :=
-  @Expr.assignsMutable.eq_27
+  @Expr.assignsMutable.eq_28
 example : ∀ (mutables : List Bool) (n : Nat) (body : Inty.Expr),
       Expr.assignsMutable mutables (Expr.ctor n body) =
         Expr.assignsMutable (List.replicate n true ++ false :: false :: mutables) body :=
-  @Expr.assignsMutable.eq_28
+  @Expr.assignsMutable.eq_29
 example : ∀ (mutables : List Bool) (e₁ e₂ e₃ : Inty.Expr),
       Expr.assignsMutable mutables (Expr.unwrap e₁ e₂ e₃) =
         (Expr.assignsMutable mutables e₁ && Expr.assignsMutable mutables e₂ && Expr.assignsMutable (false :: mutables) e₃) :=
-  @Expr.assignsMutable.eq_29
+  @Expr.assignsMutable.eq_30
 example : ∀ (mutables : List Bool) (e₁ : Inty.Expr) (d : Disc) (t : Tag) (e₂ e₃ : Inty.Expr),
       Expr.assignsMutable mutables (Expr.caseTag e₁ d t e₂ e₃) =
         (Expr.assignsMutable mutables e₁ && Expr.assignsMutable (false :: mutables) e₂ &&
           Expr.assignsMutable (false :: mutables) e₃) :=
-  @Expr.assignsMutable.eq_30
+  @Expr.assignsMutable.eq_31
 example : ∀ (mutables : List Bool) (fs : List Inty.Expr) (e : Inty.Expr),
       Expr.assignsMutable mutables (Expr.letrec fs e) =
         (Expr.assignsMutableList (List.replicate (List.length fs) false ++ mutables) fs &&
           Expr.assignsMutable (List.replicate (List.length fs) false ++ mutables) e) :=
-  @Expr.assignsMutable.eq_31
+  @Expr.assignsMutable.eq_32
 example : ∀ (mutables : List Bool) (mutable : Bool) (e body : Inty.Expr),
       Expr.assignsMutable mutables (Expr.forOf mutable e body) =
         (Expr.assignsMutable mutables e && Expr.assignsMutable (mutable :: mutables) body) :=
-  @Expr.assignsMutable.eq_32
+  @Expr.assignsMutable.eq_33
 example : ∀ (mutables : List Bool) (body : Inty.Expr),
       Expr.assignsMutable mutables (Expr.letOpt body) = Expr.assignsMutable (true :: mutables) body :=
-  @Expr.assignsMutable.eq_33
+  @Expr.assignsMutable.eq_34
 example : ∀ (mutables : List Bool) (j : Nat) (e : Inty.Expr),
       Expr.assignsMutable mutables (Expr.assignOpt j e) = (mutables[j]? == some true && Expr.assignsMutable mutables e) :=
-  @Expr.assignsMutable.eq_34
+  @Expr.assignsMutable.eq_35
 example : ∀ (mutables : List Bool), Expr.assignsMutableList mutables [] = true :=
   @Expr.assignsMutableList.eq_1
 example : ∀ (mutables : List Bool) (e : Inty.Expr) (es : List Inty.Expr),
@@ -2571,40 +2591,42 @@ example : ∀ (inLoop : Bool) (e i v : Inty.Expr),
   @Expr.jumpsInLoop.eq_22
 example : ∀ (inLoop : Bool) (e : Inty.Expr) (l : String), Expr.jumpsInLoop inLoop (Expr.get e l) = Expr.jumpsInLoop inLoop e :=
   @Expr.jumpsInLoop.eq_23
+example : ∀ (inLoop : Bool) (e : Inty.Expr) (l : String), Expr.jumpsInLoop inLoop (Expr.getOpt e l) = Expr.jumpsInLoop inLoop e :=
+  @Expr.jumpsInLoop.eq_24
 example : ∀ (inLoop : Bool) (e : Inty.Expr) (l : String) (v : Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.set e l v) = (Expr.jumpsInLoop inLoop e && Expr.jumpsInLoop inLoop v) :=
-  @Expr.jumpsInLoop.eq_24
+  @Expr.jumpsInLoop.eq_25
 example : ∀ (inLoop : Bool) (e : Inty.Expr) (l : String) (args : List Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.mcall e l args) = (Expr.jumpsInLoop inLoop e && Expr.jumpsInLoopList inLoop args) :=
-  @Expr.jumpsInLoop.eq_25
+  @Expr.jumpsInLoop.eq_26
 example : ∀ (inLoop : Bool) (e : Inty.Expr) (args : List Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.new_ e args) = (Expr.jumpsInLoop inLoop e && Expr.jumpsInLoopList inLoop args) :=
-  @Expr.jumpsInLoop.eq_26
+  @Expr.jumpsInLoop.eq_27
 example : ∀ (inLoop : Bool) (labels : List String) (es : List Inty.Expr) (kinds : List ClassKind),
       Expr.jumpsInLoop inLoop (Expr.cls labels es kinds) = Expr.jumpsInLoopList false es :=
-  @Expr.jumpsInLoop.eq_27
+  @Expr.jumpsInLoop.eq_28
 example : ∀ (inLoop : Bool) (arity : Nat) (body : Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.ctor arity body) = Expr.jumpsInLoop false body :=
-  @Expr.jumpsInLoop.eq_28
+  @Expr.jumpsInLoop.eq_29
 example : ∀ (inLoop : Bool) (e₁ e₂ e₃ : Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.unwrap e₁ e₂ e₃) =
         (Expr.jumpsInLoop inLoop e₁ && Expr.jumpsInLoop inLoop e₂ && Expr.jumpsInLoop inLoop e₃) :=
-  @Expr.jumpsInLoop.eq_29
+  @Expr.jumpsInLoop.eq_30
 example : ∀ (inLoop : Bool) (e₁ : Inty.Expr) (d : Disc) (t : Tag) (e₂ e₃ : Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.caseTag e₁ d t e₂ e₃) =
         (Expr.jumpsInLoop inLoop e₁ && Expr.jumpsInLoop inLoop e₂ && Expr.jumpsInLoop inLoop e₃) :=
-  @Expr.jumpsInLoop.eq_30
+  @Expr.jumpsInLoop.eq_31
 example : ∀ (inLoop : Bool) (fs : List Inty.Expr) (e : Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.letrec fs e) = (Expr.jumpsInLoopList false fs && Expr.jumpsInLoop inLoop e) :=
-  @Expr.jumpsInLoop.eq_31
+  @Expr.jumpsInLoop.eq_32
 example : ∀ (inLoop mutable : Bool) (e body : Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.forOf mutable e body) = (Expr.jumpsInLoop inLoop e && Expr.jumpsInLoop true body) :=
-  @Expr.jumpsInLoop.eq_32
-example : ∀ (inLoop : Bool) (body : Inty.Expr), Expr.jumpsInLoop inLoop (Expr.letOpt body) = Expr.jumpsInLoop inLoop body :=
   @Expr.jumpsInLoop.eq_33
+example : ∀ (inLoop : Bool) (body : Inty.Expr), Expr.jumpsInLoop inLoop (Expr.letOpt body) = Expr.jumpsInLoop inLoop body :=
+  @Expr.jumpsInLoop.eq_34
 example : ∀ (inLoop : Bool) (i : Nat) (body : Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.assignOpt i body) = Expr.jumpsInLoop inLoop body :=
-  @Expr.jumpsInLoop.eq_34
+  @Expr.jumpsInLoop.eq_35
 example : ∀ (inLoop : Bool), Expr.jumpsInLoopList inLoop [] = true :=
   @Expr.jumpsInLoopList.eq_1
 example : ∀ (inLoop : Bool) (e : Inty.Expr) (es : List Inty.Expr),
@@ -2634,13 +2656,13 @@ example : ∀ (a : Nat), Value.truthy (Value.arr a) = true :=
   @Value.truthy.eq_11
 example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
   @Value.truthy.eq_12
-#rules HasTypeS 44
+#rules HasTypeS 45
 #rules LitTy 5
 #rules UnOpTy 3
 #rules BinOpTyS 5
 #rules ObjCase 4
 #rules Expr.IsValue 4
-#equations run 34
+#equations run 35
 #equations call 8
 #equations callClosure 2
 #equations getter 3
@@ -2684,13 +2706,13 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #equations String.utf16 1
 #equations unitsLt 4
 #equations Value.strictEq 8
-#equations Expr.writes 34
+#equations Expr.writes 35
 #equations Expr.writesList 2
 #equations Expr.writesCls 3
-#equations Expr.assignsMutable 34
+#equations Expr.assignsMutable 35
 #equations Expr.assignsMutableList 2
 #equations Expr.assignsMutableCls 3
-#equations Expr.jumpsInLoop 34
+#equations Expr.jumpsInLoop 35
 #equations Expr.jumpsInLoopList 2
 #equations Value.truthy 12
 #equations Annotated 1

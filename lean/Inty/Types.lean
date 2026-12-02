@@ -380,6 +380,12 @@ inductive Cls where
   whose type isn't known yet records; a store needs a field that holds a
   value, `HasProp l a data b`. -/
   | hasProp (l : String)
+  /-- `OptProp l a p b` (`a has {l?: b}`): reading `.l` from a value of
+  type `a` whose field `l`, holding a `b`, has the presence `p`, whatever
+  it is, gives a `b` or `undefined`. It is what inty's read of a field
+  whose presence is a variable (an optional field `l?: b`) records: the
+  read doesn't decide whether the field is there. -/
+  | optProp (l : String)
   /-- `Merge p k τ s r`: a spread operand whose slot for some label has the
   presence `p`, the kind `k` and the type `τ`, written over a slot `s`,
   gives the slot `r`: the operand's own field if it has one (a getter's
@@ -435,7 +441,7 @@ inductive Cls where
 def Cls.arity : Cls → Nat
   | .plus | .indexWrite | .notNew | .testable | .stringable | .inject _ => 1
   | .strip | .injectW => 2
-  | .indexable | .hasProp _ | .caseTag _ _ => 3
+  | .indexable | .hasProp _ | .optProp _ | .caseTag _ _ => 3
   | .merge => 5
 
 /-- A class constraint: a class applied to types, such as `Plus a`. -/

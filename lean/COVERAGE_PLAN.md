@@ -244,6 +244,30 @@ cheapest first.
      The one-way argument (once a `τ`, always a `τ`) is what makes the
      narrowing sound; it is in the pass, not yet proved in Lean. The
      corpus has 34,870 programs, all agreeing but for known reasons.
+   - Done: optional fields, `{x?: T}`, proved. inty gives an optional
+     field a presence variable, which an annotated function's callers
+     decide (present, or absent: `f({})` and `f({x: 1})` both pass), and
+     reads one whose presence is still a variable as `T | Undefined`. The
+     model has the same: an annotation quantifies the presence (a
+     variable, rigid in the function), and `getOpt e l` reads a field at
+     any presence, `OptProp l τ p σ`, as `σ?`, giving `undefined` where
+     the object hasn't the property. The read needs its own form because
+     its instance must hold at every presence (a rigid one is instantiated
+     to `pre` or `abs` in the soundness proof), and one rule giving both
+     `σ` and `σ?` at `pre` would cost principal types. A second change was
+     needed for `f({})`: a literal's missing labels were absent at one
+     type, `undefined`, which a `{x?: Number}` can't meet; inty ignores
+     an absent field's type. Now a literal's absent labels are absent at
+     any types (`objSlotsF`; inference gives each a fresh variable), for
+     checked literals too. Soundness, inference, and inference's
+     soundness and completeness are proved; no sorry. model_wire writes
+     the presence as the annotation's last quantified variables, and
+     writes a read as `getopt` where inty's inference read the field at a
+     variable presence (`InferState::optional_reads`, which `dynamics`
+     also follows, giving `undefined` there as JavaScript does). The
+     differential test generates such functions and calls; the 12 corpus
+     programs the optional field kept out now agree. The corpus has
+     37,022 programs, all agreeing but for known reasons.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

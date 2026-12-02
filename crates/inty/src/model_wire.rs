@@ -41,7 +41,34 @@ pub fn lower_program(program: &Program) -> Lowered {
         &mut |source| unsupported(format!("an import of `{source}`")),
         None,
     )?;
+    let wire = lower_modules(vec![module]);
+    // An annotation with an optional field (`x?: T`): a read inty types
+    // `T | Undefined`, as it found when it read the field, is a read of a
+    // field that may be left out (`getopt`), which only inty's inference
+    // tells apart.
+    if !wire.as_ref().is_ok_and(|w| w.contains("(? s:")) {
+        return wire;
+    }
+    let mut module = read_module(
+        program,
+        &mut |source| unsupported(format!("an import of `{source}`")),
+        None,
+    )?;
+    module.optional_reads = optional_reads(program);
     lower_modules(vec![module])
+}
+
+/// The spans of the program's reads of a field whose presence was a
+/// variable when inty's inference read it (`InferState::optional_reads`).
+fn optional_reads(program: &Program) -> crate::fxhash::HashSet<(usize, usize)> {
+    let program = program.clone();
+    crate::worker::run_with_inference_stack("model-wire", move || {
+        let Ok((env, mut state)) = crate::stdlib::initial_env_with_stdlib() else {
+            return Default::default();
+        };
+        let _ = state.infer_program(&env, &program);
+        std::mem::take(&mut state.optional_reads)
+    })
 }
 
 /// Everything that keeps the program out of the model, where
@@ -150,6 +177,9 @@ struct Module {
     /// Its type aliases, as inty's checker reads them: the state they were
     /// loaded into, with the definitions of the recursive ones.
     types: crate::infer::InferState,
+    /// The spans of its reads of a field that may be left out, which inty
+    /// types `T | Undefined` (`InferState::optional_reads`).
+    optional_reads: crate::fxhash::HashSet<(usize, usize)>,
 }
 
 enum Imported {
@@ -267,6 +297,7 @@ fn read_module(
         exports: Vec::new(),
         table: HashMap::default(),
         types: state,
+        optional_reads: Default::default(),
     };
     for s in &program.statements {
         match s {
@@ -1922,11 +1953,22 @@ impl Cx {
                 Ok("(num 3141592653589793 15)".into())
             }
             Expr::Member {
-                object, property, ..
+                object,
+                property,
+                span,
             } => {
                 self.read.push(property.clone());
                 let property = tok(property)?;
-                Ok(format!("(get {} s:{property})", self.expr(object)?))
+                // A read of a field that may be left out: `T | Undefined`.
+                let form = if self.modules[self.module]
+                    .optional_reads
+                    .contains(&(span.start, span.end))
+                {
+                    "getopt"
+                } else {
+                    "get"
+                };
+                Ok(format!("({form} {} s:{property})", self.expr(object)?))
             }
             Expr::ComputedMember { property, .. }
                 if matches!(
@@ -2978,6 +3020,7 @@ fn scheme_wire(
         .collect();
     let mut wire = TyWire {
         vars: &index,
+        pvars: &HashMap::default(),
         types,
         sys: None,
     };
@@ -3014,20 +3057,31 @@ fn annotation(content: &str, types: &crate::infer::InferState) -> Result<Ann, Un
         &types.type_aliases,
     )
     .map_err(|_| format!("an annotation inty's parser rejects: {content}"))?;
-    // The quantified variables, in the order of their ids.
+    // The quantified variables, in the order of their ids: the type
+    // variables, then the optional fields' presences (`x?: T`), which a
+    // caller decides as it does a type variable.
     let mut ids: Vec<u32> = vars.values().copied().collect();
     ids.sort();
     let index: HashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let mut pids: Vec<u32> = ty.free_pvars().iter().map(|p| p.id()).collect();
+    pids.sort();
+    let pindex: HashMap<u32, usize> = pids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, index.len() + i))
+        .collect();
     let t = TyWire {
         vars: &index,
+        pvars: &pindex,
         types,
         sys: None,
     }
     .ty(&ty)?;
-    Ok(if index.is_empty() {
+    let n = index.len() + pindex.len();
+    Ok(if n == 0 {
         Ann::Mono(t)
     } else {
-        Ann::Poly(index.len(), t)
+        Ann::Poly(n, t)
     })
 }
 
@@ -3036,6 +3090,9 @@ fn annotation(content: &str, types: &crate::infer::InferState) -> Result<Ann, Un
 /// equations being written for a recursive type, if one is.
 struct TyWire<'a> {
     vars: &'a HashMap<u32, usize>,
+    /// The optional fields' presence variables, by id, as the quantified
+    /// variables they are written as.
+    pvars: &'a HashMap<u32, usize>,
     types: &'a crate::infer::InferState,
     /// Each recursive alias at its arguments that the system has an
     /// equation for, the `j`-th written `(self j)`.
@@ -3119,10 +3176,22 @@ impl TyWire<'_> {
                 }
                 let mut out = String::from("(rec");
                 for (l, f) in &row.props {
-                    if f.presence != Presence::Pre {
-                        return unsupported("an optional field");
+                    match &f.presence {
+                        Presence::Pre => {
+                            out.push_str(&format!(" (s:{} {})", tok(&l.0)?, self.ty(&f.ty)?));
+                        }
+                        // An optional field, `l?: T`: there or not, as the
+                        // annotation's caller decides.
+                        Presence::Var(p) => match self.pvars.get(&p.id()) {
+                            Some(i) => out.push_str(&format!(
+                                " (? s:{} (tv {i}) {})",
+                                tok(&l.0)?,
+                                self.ty(&f.ty)?
+                            )),
+                            None => return unsupported("an optional field"),
+                        },
+                        Presence::Abs => return unsupported("an optional field"),
                     }
-                    out.push_str(&format!(" (s:{} {})", tok(&l.0)?, self.ty(&f.ty)?));
                 }
                 out.push(')');
                 Ok(out)

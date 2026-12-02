@@ -156,7 +156,7 @@ theorem run_clock_le (clock : Nat) (env : Env) (heap : Heap) (e : Expr) :
     rw [run]
     refine bindArgs_le (runInits_clock_le clock env heap es ks) fun vs _ => ?_
     split <;> simpa using runInits_clock_le clock env heap es ks
-  | .get e l => by
+  | .get e l | .getOpt e l => by
     rw [run]
     exact bindC_le (run_clock_le clock env heap e) fun vo _ =>
       Nat.le_trans (getter_clock_le _ _ _ _) lt_min_le
@@ -615,7 +615,7 @@ theorem run_mono (clock : Nat) (env : Env) (heap : Heap) (e : Expr) (k : Nat)
   | .cls _ es ks => by
     simp only [run] at hne ⊢
     exact bindArgs_mono (runInits_mono clock env heap es ks k) (fun _ _ _ => by split <;> rfl) hne
-  | .get e l => by
+  | .get e l | .getOpt e l => by
     simp only [run] at hne ⊢
     refine bindC_mono (run_mono clock env heap e k) (fun vo _ h => ?_) hne
     have hc := run_clock_le clock env heap e

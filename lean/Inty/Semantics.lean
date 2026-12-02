@@ -547,6 +547,16 @@ def Value.read (h : Heap) (l : String) : Value → Read
       | none => .fail (.stuck .propertyNotFound)
   | _ => .fail (.stuck .notIndexable)
 
+/-- Reading a field that may be left out (`Expr.getOpt`): as `Value.read`,
+but an object that hasn't the property gives `undefined`, as in
+JavaScript. -/
+def Value.readOpt (h : Heap) (l : String) : Value → Read
+  | .obj ℓ =>
+    match h[ℓ]? with
+    | some (.fields fs) => (readMember fs l).getD (.value .undefined)
+    | _ => .fail (.stuck .notIndexable)
+  | v => v.read h l
+
 /-- A number as an index: a non-negative integer, as `dynamics`'
 `array_index` (`n as usize`, checked to give `n` back). -/
 def _root_.Float.toIndex? (n : Float) : Option Nat :=
@@ -888,6 +898,8 @@ def run (clock : Nat) (env : Env) (heap : Heap) (e : Expr) : Ran :=
       | none => (.stuck .typeMismatch, c₁, h₁)
   | .get e l =>
     bindC (run clock env heap e) fun vo c₁ h₁ => getter (min c₁ clock) h₁ vo (vo.read h₁ l)
+  | .getOpt e l =>
+    bindC (run clock env heap e) fun vo c₁ h₁ => getter (min c₁ clock) h₁ vo (vo.readOpt h₁ l)
   -- The object, then the value, as in JavaScript.
   | .set e l v =>
     bindC (run clock env heap e) fun vo c₁ h₁ =>

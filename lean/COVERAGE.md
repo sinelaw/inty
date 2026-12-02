@@ -37,12 +37,13 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.continue_` | `infer_stmt` |
 | `HasTypeS.tryCatch` | `infer_stmt_try` |
 | `HasTypeS.tryFinally` | `infer_stmt_try` |
-| `HasTypeS.obj` | `infer_object`, `infer_object_members`, `infer_object_member` |
+| `HasTypeS.obj` | `infer_object`, `infer_object_members`, `infer_object_member` (a label the literal hasn't is absent at any type, as inty ignores an absent field's type, so an empty literal has every optional field's type) |
 | `HasTypeS.objCheck` | `try_check_object`, `infer_object_expecting` |
 | `HasTypeS.cls` | `infer_function` (a class lowers to a factory function) |
 | `HasTypeS.ctor` | `infer_function` |
 | `HasTypeS.new_` | `infer_new` |
 | `HasTypeS.get` | `infer_member`, `infer_member_on_type` |
+| `HasTypeS.getOpt` | `read_field_entry` (a read of a field whose presence is a variable, an optional field: its type or undefined, at any presence) |
 | `HasTypeS.set` | `infer_assign`, `infer_store_target` |
 | `HasTypeS.spread` | `infer_object`, `merge_spread` |
 | `HasTypeS.arr` | `infer_array` |

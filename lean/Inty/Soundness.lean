@@ -1275,6 +1275,13 @@ theorem objSlots_field {l : String} {s : Ty} {L ls : List String} {ss : List Ty}
     s = (((ls.zip ss).reverse).lookup l).getD .absSlot := by
   rw [field_map_eq h, Ty.field_eq_lookup, zip_reverse hlen]
 
+/-- A slot of an object literal's type, its absent labels at any types. -/
+theorem objSlotsF_field {l : String} {s : Ty} {L ls : List String} {ss : List Ty}
+    {a : String → Ty} (h : Ty.field l L (objSlotsF L ls ss a) = some s)
+    (hlen : ls.length = ss.length) :
+    s = (((ls.zip ss).reverse).lookup l).getD (.slot .abs .data (a l)) := by
+  rw [field_map_eq h, Ty.field_eq_lookup, zip_reverse hlen]
+
 theorem VList.mem_zip {k : Nat} {W : World} : ∀ {τs : List Ty} {vs : List Value} {τ : Ty}
     {v : Value}, VList k W τs vs → (τ, v) ∈ τs.zip vs → V k W τ v
   | [], _, _, _, _, h => by simp at h
@@ -1439,8 +1446,9 @@ theorem objFields_sound {k : Nat} {W : World} {L ls : List String} {ks : List Fi
     {τs ss : List Ty} {vs : List Value} (hks : ks.length = ls.length)
     (hτs : τs.length = ls.length) (hss : ss.length = ls.length) (hL : ∀ l ∈ ls, l ∈ L)
     (hvs : VList k W τs vs)
-    (hfs : ∀ x ∈ ks.zip (τs.zip ss), ∃ e, FieldSlot (.record L (objSlots L ls ss)) x.1 e x.2.1 x.2.2) :
-    CellV k W (.obj (.record L (objSlots L ls ss))) (objFields ls ks vs) := by
+    {a : String → Ty}
+    (hfs : ∀ x ∈ ks.zip (τs.zip ss), ∃ e, FieldSlot (.record L (objSlotsF L ls ss a)) x.1 e x.2.1 x.2.2) :
+    CellV k W (.obj (.record L (objSlotsF L ls ss a))) (objFields ls ks vs) := by
   have hvl := hvs.length
   -- One list of each field's kind, type, slot and value.
   let ws := ks.zip (τs.zip (ss.zip vs))
@@ -1462,7 +1470,7 @@ theorem objFields_sound {k : Nat} {W : World} {L ls : List String} {ks : List Fi
     rw [mergeLabels_reverse_lookup]
     refine lookup_eq_none (fun x hx e => hlL (hL _ ?_))
     rw [← e]; exact (List.of_mem_zip (List.mem_reverse.mp hx)).1
-  have hs := objSlots_field hl (by rw [hss])
+  have hs := objSlotsF_field hl (by rw [hss])
   rw [hslots, ← List.map_reverse,
     lookup_map_snd (fun w : FieldKind × Ty × Ty × Value => w.2.2.1)] at hs
   have hrt : ((mergeLabels (ls.zip ((ks.map FieldKind.member).zip vs))).reverse).lookup l =
@@ -1791,6 +1799,48 @@ theorem readData_sound {l : String} {ls : List String} {fs : List Ty} {s σ : Ty
   · exact absurd (TyEq.slot (hss.trans h₁)).2.1 (fun h => by cases TyEq.con h)
   · exact absurd (TyEq.slot (hss.trans h₁)).2.1 (fun h => by cases TyEq.con h)
   · exact absurd (TyEq.slot (hss.trans h₁)).1 TyEq.pre_abs
+
+/-- Reading a field that may be left out from an object of a record type
+whose field holds a value, at any presence: the value, of the field's
+type, or `undefined` if the object hasn't it; no clock taken. -/
+theorem readOptData_sound {l : String} {ls : List String} {fs : List Ty} {s p σ : Ty}
+    {v : Value} {c : Nat} {W : World} {h : Heap}
+    (hf : Ty.field l ls fs = some s) (hs : TyEq s (.slot p .data σ))
+    (hv : V c W (.record ls fs) v) (hH : HeapOK c W h) :
+    ∃ w, getter c h v (v.readOpt h l) = (.ok w, c, h) ∧ (w = .undefined ∨ V c W σ w) := by
+  obtain ⟨ℓ, fs', cv, rfl, -, hcv, hsv, hl, hz⟩ := obj_cell hv hH
+  obtain ⟨s', hs', hss'⟩ := Ty.field_tyEq hl hz hf
+  obtain ⟨fsv, rfl, hfs, -⟩ := CellV_obj.mp hsv
+  have hss := hs.symm.trans hss'
+  rcases hfs l s' hs' with ⟨σ'', h₁, v', h₂, h₃⟩ | ⟨σ'', h₁, -⟩ | ⟨σ'', h₁, -⟩ | ⟨k', σ'', h₁, h₂⟩
+  · have hσσ := (TyEq.slot (hss.trans h₁)).2.2
+    refine ⟨v', ?_, .inr (V.tyEq _ hσσ.symm h₃)⟩
+    simp only [Value.readOpt, hcv, readMember, h₂, Option.getD_some, getter]
+  · exact absurd (TyEq.slot (hss.trans h₁)).2.1 (fun h => by cases TyEq.con h)
+  · exact absurd (TyEq.slot (hss.trans h₁)).2.1 (fun h => by cases TyEq.con h)
+  · refine ⟨.undefined, ?_, .inl rfl⟩
+    simp only [Value.readOpt, hcv, readMember, h₂, Option.getD_none, getter]
+
+/-- Reading a field that may be left out: an instance of `OptProp` says the
+object's contents have it or haven't the property, which gives
+`undefined`; a type variable has no values. -/
+theorem readOpt_sound {C : List Pred} {l : String} {τ π σ : Ty} {v : Value} {c : Nat}
+    {W : World} {h : Heap} {R : Option Ty}
+    (hp : EntailsS Sys.wide C ⟨.optProp l, [τ, π, σ]⟩) (hC : HoldsOrVarW C) (hv : V c W τ v)
+    (hH : HeapOK c W h) : Safe (getter c h v (v.readOpt h l)) c W (.maybe .undefined σ) R := by
+  rcases hp.instOrVarN hC (by simp) (by simp) (by simp) with ⟨q, hq, hi⟩ | ⟨_, a, _, he, hw⟩
+  · cases hi
+    case optProp l' ls fs p σ' hf =>
+      obtain ⟨hcls, hτ, -, hσ⟩ := PredEq.three hq
+      cases hcls
+      obtain ⟨w, hw, hvw⟩ := readOptData_sound hf (TyEq.refl _) (V.tyEq _ hτ hv) hH
+      rw [hw]
+      refine Safe.ok (Nat.le_refl c) (List.prefix_refl W) hH (V_maybe.mpr ?_)
+      rcases hvw with rfl | hvw
+      · exact .inl rfl
+      · exact .inr (V.tyEq _ hσ.symm hvw)
+    all_goals (obtain ⟨hcls, -, -⟩ := hq; cases hcls)
+  · simp only [List.cons.injEq] at he; exact (V_whnf_var (by rw [he.1]; exact hw) hv).elim
 
 /-- Reading a variant case's tag field gives its tag. -/
 theorem tagOf_read {l : String} {R : Ty} {t : Tag} {v : Value} {c : Nat} {W : World}
@@ -3590,6 +3640,16 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       -- A value of `τ` is one of `τ?`, the cell's.
       exact Safe.ok (Nat.le_refl _) (List.prefix_refl _)
         (hH₁.set hs₁ (SchemeV.of_arity_zero ha (V.tyEq _ hT.symm (V_maybe.mpr (.inr hv))))) hv
+  | getOpt e l ih =>
+    intro k C Γ R rm md W env h τ ht hC hG hH
+    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+    refine Safe.lift hC hτ₀ ?_
+    cases ht with
+    | getOpt he hp =>
+      simp only [run]
+      refine Safe.bindC (ih he hC hG hH) fun v W₁ _ _ hH₁ hv => ?_
+      rw [Nat.min_eq_left (run_clock_le k env h e)]
+      exact readOpt_sound hp hC hv hH₁
   | break_ =>
     intro k C Γ R rm md W env h τ _ _ _ hH
     simp only [run]
@@ -3798,12 +3858,12 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
     refine Safe.lift hC hτ₀ ?_
     cases ht with
     | obj hes hks hτs hss hL hargs hfs =>
-      rename_i ss τs
+      rename_i ss a τs
       simp only [run]
       refine Safe.bindArgs (runArgs_sound hC es τs ih (by omega) hargs hG hH)
         fun vs W₁ _ hW₁ hH₁ hvs => ?_
       have hb : (runArgs k env h es).2.2.length = W₁.length := hH₁.1
-      have hW₂ := List.prefix_append W₁ [Cell.obj (.record L (objSlots L ls ss))]
+      have hW₂ := List.prefix_append W₁ [Cell.obj (.record L (objSlotsF L ls ss a))]
       refine Safe.ok (Nat.le_refl _) hW₂ ?_ ?_
       · exact hH₁.alloc (by simp) (fun i s' v' hs hv' => by
           match i, hs, hv' with
@@ -3815,7 +3875,7 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       · rw [V_record, hb]
         exact ⟨_, _, rfl, by simp, TyEq.refl _⟩
     | objCheck hc hnd hk hl hL hd he hes =>
-      rename_i P τs
+      rename_i P τs a
       subst hk
       have hτl := Ty.dataFields_length hd
       simp only [run]
@@ -3823,7 +3883,7 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
         fun vs W₁ _ hW₁ hH₁ hvs => ?_
       have hb : (runArgs k env h es).2.2.length = W₁.length := hH₁.1
       have hW₂ := List.prefix_append W₁
-        [Cell.obj (.record L (objSlots L ls (τs.map fun τ => .slot .pre .data τ)))]
+        [Cell.obj (.record L (objSlotsF L ls (τs.map fun τ => .slot .pre .data τ) a))]
       refine Safe.ok (Nat.le_refl _) hW₂ ?_ ?_
       · exact hH₁.alloc (by simp) (fun i s' v' hs hv' => by
           match i, hs, hv' with

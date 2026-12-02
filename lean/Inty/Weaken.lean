@@ -333,6 +333,9 @@ theorem HasTypeS.weaken {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {
       (monos_mono [] [.mono (.maybe .undefined τ)] (by simp [Scheme.mono]))
       (fun i hw => by simp only [Expr.writes] at hw; simpa using hw)
     exact .letOpt (ihb (by simpa using this) hR hRc)
+  | getOpt _ hp ih =>
+    intro Γ' R' hg hR hRc
+    exact .getOpt (ih (hg.sub fun i hw => by simp_all [Expr.writes]) hR hRc) hp
   | @assignCheck Γ i s T C R _ e hs hi ha hp hT hc _ ih =>
     intro Γ' R' hg hR hRc
     obtain ⟨s', hs'⟩ := hg.length_some hi
@@ -566,6 +569,7 @@ theorem HasTypeS.checkRet {L : List String} {C : List Pred} {Γ : Ctx} {R : Opti
   | assignOpt hi ha hp hT _ ih =>
     intro ρ' ρ hm hR he hρ; exact .assignOpt hi ha hp hT (ih hm hR he hρ)
   | letOpt _ ihb => intro ρ' ρ hm hR he hρ; exact .letOpt (ihb hm hR he hρ)
+  | getOpt _ hp ih => intro ρ' ρ hm hR he hρ; exact .getOpt (ih hm hR he hρ) hp
   | assignCheck hs hi ha hp hT hc _ ih =>
     intro ρ' ρ hm hR he hρ; exact .assignCheck hs hi ha hp hT hc (ih hm hR he hρ)
   | cond _ hx _ _ ihc iht ihe =>

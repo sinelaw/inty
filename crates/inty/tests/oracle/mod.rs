@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use inty::dynamics::{run_to_end_with_fuel, Stuck, Value};
+use inty::dynamics::{run_to_end_with_optional, Stuck, Value};
 use inty::types::{LitValue, Nothing, Type};
 
 /// inty's verdict on a program, in the model's terms.
@@ -86,8 +86,14 @@ pub fn value_wire(v: Value) -> String {
     }
 }
 
-pub fn inty_run(program: &inty::ast::Program) -> Run {
-    match run_to_end_with_fuel(program, 1_500) {
+/// What `dynamics` makes of a program, with the reads inty typed
+/// `T | Undefined`, of a field that may be left out
+/// (`InferState::optional_reads`).
+pub fn inty_run(
+    program: &inty::ast::Program,
+    optional_reads: inty::fxhash::HashSet<(usize, usize)>,
+) -> Run {
+    match run_to_end_with_optional(program, 1_500, optional_reads) {
         Ok(v) => Run::Value(value_wire(v)),
         Err(Stuck::UncaughtThrow(v)) => Run::Thrown(value_wire(v)),
         Err(Stuck::FuelExhausted) => Run::Timeout,

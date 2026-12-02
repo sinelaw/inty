@@ -418,6 +418,7 @@ theorem HasTypeS.toWideOf {S : Sys} (hS : S.NarrowLike) {L : List String} {C : L
   | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
     exact .assignOpt (s := s.toW) (by simp [List.getElem?_map, hi]) (by simpa using ha)
       (by simp [Scheme.toW, hp]) (by simpa using hT) ih
+  | getOpt _ hp ih => exact .getOpt ih (by simpa [Pred.toW] using (hp.narrowOf hS).toW)
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa using ihh)
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ => exact .unwrap ih₁ (by simpa [Pred.toW] using (hs.narrowOf hS).toW) ih₂ (by simpa using ih₃)
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf

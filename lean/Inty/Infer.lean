@@ -208,6 +208,10 @@ def Pred.decide₀ : Cls → Ty → List Ty → Improve
     match Ty.field l ls slots with
     | some s => .eq s (.slot .pre κ σ)
     | none => .fail
+  | .optProp l, .record ls slots, [π, σ] =>
+    match Ty.field l ls slots with
+    | some s => .eq s (.slot π .data σ)
+    | none => .fail
   | .hasProp l, .array τ, [κ, σ] =>
     if l = "length" then .eq (.tuple [κ, σ]) (.tuple [.getter, .number])
     else match arrayMethod τ l with
@@ -389,6 +393,10 @@ def Expr.isFunc : Expr → Bool
 generalised: nothing assigns to the group's functions. -/
 def Expr.groupGeneralises (fs : List Expr) (e : Expr) : Bool :=
   (List.range fs.length).all fun j => !Expr.writesList j fs && !e.writes j
+
+/-- Fresh type variables from `n` for an object literal's absent labels,
+one per label of `L` (the `i`-th label's is `n + i`). -/
+def absVars (L : List String) (n : Nat) : String → Ty := fun l => .var (n + L.idxOf l)
 
 /-- An object literal's fields' slots, from their kinds, expressions and
 types (as `FieldSlot`), and the `this` type of each method and getter;
@@ -737,6 +745,14 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
   -- `let x;`: `x` is optional, of a fresh type its assignments decide.
   | Γ, R, rm, _, .letOpt body, n =>
     infer (.mono (.maybe .undefined (.var n)) :: Γ) R rm none body (n + 1)
+  -- `e.l` reading a field that may be left out: `OptProp l τ π β`, for a
+  -- fresh presence `π` and `β`; the read is a `β?`.
+  | Γ, R, rm, _, .getOpt e l, n =>
+    match infer Γ R rm none e n with
+    | none => none
+    | some o =>
+      some ⟨o.σ, .maybe .undefined (.var (o.next + 1)),
+        o.preds ++ [⟨.optProp l, [o.τ, .var o.next, .var (o.next + 1)]⟩], o.next + 2⟩
   -- An expected type is pushed into both branches.
   | Γ, R, rm, ex, .cond c t e, n =>
     match infer Γ R rm none c n with
@@ -893,7 +909,7 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
         some ⟨Subst.compose o₂.σ o₁.σ, o₁.τ.subst o₂.σ, o₁.preds.map (·.subst o₂.σ) ++ o₂.preds,
           o₂.next⟩
   -- An object literal over the labels `L`: its fields present, each as
-  -- its kind says, the other labels absent. A method's and a getter's
+  -- its kind says, the other labels absent, each at a fresh type. A method's and a getter's
   -- `this` is the literal's type (`unifyThis`).
   -- An object literal checked against a record, or a variant's case:
   -- each field against its type there, which must make that record.
@@ -905,7 +921,8 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
         match P.dataFields ls with
         | some τs =>
           if ls.all (· ∈ L) ∧ es.length = ls.length ∧
-              (unify P (.record L (objSlots L ls (τs.map fun τ => .slot .pre .data τ)))).isSome then
+              (unify P (.record L (objSlotsF L ls (τs.map fun τ => .slot .pre .data τ)
+                (absVars L n)))).isSome then
             match inferFields Γ R rm es τs n with
             | none => none
             | some o => some ⟨o.σ, T, o.preds, o.next⟩
@@ -920,10 +937,11 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
         match fieldSlots ks es o.τs with
         | none => none
         | some (θs, ss) =>
-          let T := Ty.record L (objSlots L ls ss)
+          let T := Ty.record L (objSlotsF L ls ss (absVars L o.next))
           match unifyThis θs T with
           | none => none
-          | some σ' => some ⟨Subst.compose σ' o.σ, T.subst σ', o.preds.map (·.subst σ'), o.next⟩
+          | some σ' =>
+            some ⟨Subst.compose σ' o.σ, T.subst σ', o.preds.map (·.subst σ'), o.next + L.length⟩
     else none
   -- A class's instance: its fields' initialisers, each seeing the fields
   -- before it, and its other members, functions whose `this` is the
@@ -1243,7 +1261,7 @@ def Expr.labels : Expr → List String
   | .obj ls es _ | .cls ls es _ => ls ++ Expr.labelsList es
   | .ctor _ b => b.labels
   | .new_ f args => f.labels ++ Expr.labelsList args
-  | .get e l => l :: e.labels
+  | .get e l | .getOpt e l => l :: e.labels
   | .set e l v => l :: (e.labels ++ v.labels)
   | .spread a b | .index a b => a.labels ++ b.labels
   | .arr es => Expr.labelsList es

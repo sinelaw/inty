@@ -1913,6 +1913,7 @@ impl InferState {
         if matches!(presence, Presence::Var(_))
             && self.language == crate::ast::SourceLanguage::JavaScript
         {
+            self.optional_reads.insert((span.start, span.end));
             let ty = self.zonk_head(&entry.ty);
             return Ok(Type::union(vec![ty, Type::Undefined]));
         }
