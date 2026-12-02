@@ -21,11 +21,17 @@ use oracle::*;
 
 /// Whether inty accepts the program whose entry module is `path`, as the
 /// CLI checks it (with the modules it imports).
-fn inty_accepts(path: &Path) -> bool {
+fn inty_accepts(path: &Path, builtins: bool) -> bool {
     let path = path.to_path_buf();
     inty::worker::run_with_inference_stack("inty-examples", move || {
-        let mut state = InferState::new();
-        inty::modules::check_module(&mut state, initial_env(), &path).is_ok()
+        // (A program using the model's builtins or declared globals, with
+        // the standard library, as the CLI checks it.)
+        let (env, mut state) = if builtins {
+            inty::stdlib::initial_env_with_stdlib().expect("the standard library loads")
+        } else {
+            (initial_env(), InferState::new())
+        };
+        inty::modules::check_module(&mut state, env, &path).is_ok()
             && state.take_errors().is_empty()
             && state.resolve_constraints().is_ok()
     })
@@ -144,7 +150,7 @@ fn the_model_on_inty_examples() {
         .filter_map(|((f, w), line)| {
             let (typing, _) = parse_model_line(line);
             let model = typing != Typing::Reject;
-            let inty = inty_accepts(f);
+            let inty = inty_accepts(f, w.starts_with("(builtins "));
             (model != inty && !known.contains(&w.as_str())).then(|| {
                 format!(
                     "{}: inty {}, the model {}\n  wire: {w}",

@@ -16,6 +16,7 @@
 # []` is an array; `false || "s"` is `false` or a string), the model's
 # `const t = a; t ? b : t` gives both branches one type (a join left out
 # on purpose, lean/GAPS.md).
+(let (str s:60UxVu%20f) (cond (var 0) (bool true) (var 0)))
 (letmut (let (bool false) (cond (var 0) (str s:%20A6X%20) (var 0))) (undef))
 (letmut (let (undef) (cond (var 0) (var 0) (str s:B))) (undef))
 (let (str s:F%20%207I7xRvS) (cond (var 0) (arr) (var 0)))
@@ -35,6 +36,8 @@
 # other branch's type (`c ? x : undefined` is `T | Undefined`), as an
 # annotation would; the model's branches have one type (the join of types
 # the branches don't share, left out on purpose: lean/GAPS.md).
+(cond (neg (num 708 0)) (null) (str s:%20%20ai%20nQP))
+(cond (bool false) (null) (str s:9nU%20QtrCe))
 (cond (null) (bool false) (null))
 (cond (undef) (not (str s:rlnC6S9D)) (null))
 (cond (undef) (null) (num 214 0))
@@ -134,6 +137,10 @@
 # `s: {stop: () => Undefined}`): inty's plain function type is of a
 # function that uses no `this`, callable on an object or detached; the
 # model's method call needs the field's `this` to be the receiver.
+(builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (mcall (app (var 16) (num 15 1)) s:fill (num 0 0)) (undef))))
+(builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (app (var 16) (num 3 0)) (let (mcall (var 0) s:fill (num 0 0)) (undef)))))
+(builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (mcall (app (var 16) (num 3 0)) s:fill (neg (num 1 0))) (undef))))
+(builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (mcall (app (var 16) (num 2 0)) s:fill (str s:a)) (undef))))
 (letann (rec (s:stop (fn undefined))) (obj (field s:stop (func 0 (ret (undef))))) (letann (fn undefined (fn undefined)) (func 1 (seq (set (var 3) s:stop (var 0)) (undef))) (let (get (var 1) s:stop) (seq (app (var 0)) (letann (fn undefined (fn undefined)) (func 1 (seq (app (var 0)) (undef))) (seq (app (var 0) (get (var 3) s:stop)) (seq (mcall (var 3) s:stop) (seq (app (var 2) (func 0 (ret (undef)))) (let (num 1 0) (undef))))))))))
 (builtins (letpoly 1 (fn (rec (s:items (arr (tv 0))) (s:on (fn undefined (tv 0)))) (arr (tv 0))) (func 1 (ret (obj (field s:items (var 0)) (field s:on (func 1 (undef)))))) (letpoly 1 (fn undefined (rec (s:items (arr (tv 0))) (s:on (fn undefined (tv 0))))) (func 1 (seq (app (var 11) (get (var 0) s:items) (func 1 (ret (mcall (var 3) s:on (var 0))))) (undef))) (letann (fn (arr (variant s:kind (rec (s:kind (strlit s:a)) (s:x number)) (rec (s:kind (strlit s:b)) (s:y string))))) (func 0 (ret (arr (obj (field s:kind (str s:a)) (field s:x (num 1 0)))))) (let (app (var 0)) (app (var 2) (spread (app (var 3) (var 0)) (obj (field s:on (func 1 (seq (cond (eq (get (var 0) s:kind) (str s:b)) (get (get (var 0) s:y) s:length) (undef)) (undef))))))))))))
 
@@ -149,17 +156,21 @@
 (letmut (num 0 0) (seq (forof (str s:a😀b) (assign 1 (plus (var 1) (num 1 0)))) (var 0)))
 (letmut (str s:) (seq (forof (str s:ab) (assign 1 (plus (var 0) (var 1)))) (var 0)))
 
-# A template literal of an array, or of an object whose type declares a
+# A conversion to a string or a number (a template literal, `String(x)`,
+# `Number(x)`) of an array, or of an object whose type declares a
 # `toString()` or `valueOf()` returning a primitive: inty's `Stringable`
 # takes them; the model's has the primitives only (lean/GAPS.md).
+(builtins (declared 1 (1 (fn number (tv 0)) (where (stringable (tv 0)))) (let (obj (field s:valueOf (func 0 (ret (num 5 0))))) (let (plus (app (var 17) (var 0)) (num 1 0)) (undef)))))
 (strcat (str s:) (obj (field s:toString (func 0 (ret (str s:t))))))
 (strcat (str s:) (obj (field s:toString (num 1 0)) (field s:valueOf (func 0 (ret (num 2 0))))))
 (let (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (str s:) (num 1 0)) (str s:%20)) (str s:a)) (str s:%20)) (bool true)) (str s:%20)) (null)) (str s:%20)) (undef)) (str s:%20)) (arr (num 1 0) (num 2 0))) (str s:%20)) (arr (arr (str s:a)) (arr (str s:b)))) (undef))
 (let (obj (field s:toString (func 0 (ret (str s:o))))) (let (strcat (str s:) (var 0)) (undef)))
 
-# A `throw` of a value that doesn't convert to a string: inty requires
-# what is thrown to (`Stringable`), so a caught value converts freely;
-# the model's `throw` takes any value, as it converts nothing caught.
+# A `throw` of a value that doesn't convert to a string, or a caught
+# value converted to one: inty requires what is thrown to convert
+# (`Stringable`), so a caught value converts freely; the model's `throw`
+# takes any value, so it converts nothing caught.
+(builtins (declared 2 (0 (fn (rec (s:message string) (s:name string) (s:stack string) (s:toString (fn string))) string)) (1 (fn string (tv 0)) (where (stringable (tv 0)))) (seq (trycatch (throw (app (var 16) (str s:x))) (let (plus (strcat (str s:failed:%20) (var 0)) (app (var 18) (var 0))) (undef))) (undef))))
 (seq (throw (obj (field s:toString (num 1 0)))) (undef))
 
 # A call of a function giving back its argument, `<T>(T) => T`
@@ -167,3 +178,9 @@
 # against it (`check_identity_call`, so `{wavy: null}` is a `String |
 # Null` field); the model synthesises a call's arguments.
 (builtins (declared 2 (3 (fn (tv 0) (tv 0))) (1 (fn (tv 0) (tv 0))) (letann (fn (rec (s:fg (nullable string)) (s:wavy (nullable string))) (nullable string)) (func 1 (ret (app (var 19) (obj (field s:fg (var 0)) (field s:wavy (null)))))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 18) (obj (field s:fg (null)) (field s:wavy (str s:x)))) (let (func 1 (ret (var 0))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 0) (obj (field s:fg (str s:a)) (field s:wavy (null)))) (let (get (app (var 20) (arr (num 1 0) (num 2 0))) s:length) (undef))))))))
+
+# An annotation's scheme with a constraint (`/** function f<T> where
+# Stringable T => (x: T) => String */`): inty checks the body with the
+# constraint assumed; the wire's `letpoly` carries no constraint, so the
+# model checks it without.
+(builtins (declared 1 (1 (fn string (tv 0)) (where (stringable (tv 0)))) (letpoly 1 (fn string (tv 0)) (func 1 (ret (app (var 19) (var 0)))) (seq (app (var 0) (num 1 0)) (app (var 0) (arr (str s:a)))))))

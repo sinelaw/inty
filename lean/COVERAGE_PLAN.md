@@ -212,11 +212,21 @@ cheapest first.
      declarations are right and for running programs against Node; no more
      are planned. Only 14 corpus programs use a declared global (most
      unbound names are inty's tests of an undefined variable). What keeps
-     the rest out is the declarations' type forms: a scheme with a
-     constraint (20 programs: `String` and `Number`'s `where Stringable
-     T`), a callable record (11: `String`, `Array`), optional parameters
-     (6: `Math.min`). The corpus has 21,882 programs, all agreeing but for
-     known reasons.
+     the rest out was the declarations' type forms: a scheme with a
+     constraint (`String` and `Number`'s `where Stringable T`), a callable
+     record (`String`, `Array`), optional parameters (`Math.min`).
+   - Done: declared calls. A declared scheme carries its constraints (the
+     wire's `(n T (where (stringable T)))`). A call of a declared global,
+     `String(x)`, a method of a declared object, and `new` of a declared
+     constructor are each a typed assumption of their own, the call at its
+     number of arguments, of the declared signature at that arity (the
+     optional parameters it passes required, the others dropped, as
+     JavaScript passes nothing for them). So neither callable records nor
+     optional parameters are needed in the model for the library; a
+     declared callable used as a value, not called, still is. What the
+     model's types lack keeps the rest out: typed arrays (9 programs),
+     promises, and `Array.from`'s `Iterable` constraint. The corpus has
+     26,194 programs, all agreeing but for known reasons.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

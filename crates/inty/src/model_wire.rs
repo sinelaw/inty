@@ -858,19 +858,42 @@ impl Cx {
     /// standard library declares and the program doesn't bind, and the
     /// member is a function: its index, or why the model has no type for
     /// it; `None` otherwise.
-    fn declared_method(&self, object: &Expr, property: &str) -> Option<Result<usize, Unsupported>> {
+    fn declared_method(
+        &self,
+        object: &Expr,
+        property: &str,
+        n: usize,
+    ) -> Option<Result<usize, Unsupported>> {
         let Expr::Ident { name, .. } = object else {
             return None;
         };
-        match self.lookup_program(name) {
-            Err(why) if why.ends_with("isn't bound in the program") => {}
-            _ => return None,
+        if !self.unbound(name) {
+            return None;
         }
-        let scheme = declaration_member(name, property)?;
+        let scheme = declaration_call(name, Some(property), n)?;
         Some(match scheme {
-            Ok(scheme) => Ok(self.assume(&format!("{name}.{property}"), scheme)),
+            Ok(scheme) => Ok(self.assume(&format!("{name}.{property}/{n}"), scheme)),
             Err(why) => unsupported(format!("`{name}.{property}`, declared with {why}")),
         })
+    }
+
+    /// A call of `name` with `n` arguments, when `name` is a global the
+    /// standard library declares as callable and the program doesn't bind:
+    /// its typed assumption's index, or why the model has no type for it.
+    fn declared_call(&self, name: &str, n: usize) -> Option<Result<usize, Unsupported>> {
+        if !self.unbound(name) {
+            return None;
+        }
+        let scheme = declaration_call(name, None, n)?;
+        Some(match scheme {
+            Ok(scheme) => Ok(self.assume(&format!("{name}()/{n}"), scheme)),
+            Err(why) => unsupported(format!("`{name}(…)`, declared with {why}")),
+        })
+    }
+
+    /// Whether the program binds no `name` (a use of it is a global's).
+    fn unbound(&self, name: &str) -> bool {
+        matches!(self.lookup_program(name), Err(why) if why.ends_with("isn't bound in the program"))
     }
 
     /// [`Self::lookup`] in the program's own binders only.
@@ -1933,10 +1956,24 @@ impl Cx {
                     // global), of the member's declared type.
                     Expr::Member {
                         object, property, ..
-                    } if self.declared_method(object, property).is_some() => {
+                    } if self
+                        .declared_method(object, property, arguments.len())
+                        .is_some() =>
+                    {
                         let k = self
-                            .declared_method(object, property)
+                            .declared_method(object, property, arguments.len())
                             .expect("a declared method")?;
+                        Ok(format!("(app (var {k}){})", self.exprs(arguments)?))
+                    }
+                    // A call of a declared global (`String(x)`, `parseInt(s)`):
+                    // a typed assumption of its own, the global's call at
+                    // this number of arguments, of its declared signature.
+                    Expr::Ident { name, .. }
+                        if self.declared_call(name, arguments.len()).is_some() =>
+                    {
+                        let k = self
+                            .declared_call(name, arguments.len())
+                            .expect("a declared call")?;
                         Ok(format!("(app (var {k}){})", self.exprs(arguments)?))
                     }
                     // A string's or an array's method: the model's native of
@@ -2021,6 +2058,25 @@ impl Cx {
                         Ok(out)
                     }
                 }
+            }
+            // `new G(args)` of a declared constructor (`new Error(m)`, `new
+            // Set()`): a typed assumption of its own, what `new` of it at
+            // this number of arguments makes, of its declared signature, as
+            // inty types it.
+            Expr::New {
+                callee, arguments, ..
+            } if matches!(&**callee, Expr::Ident { name, .. }
+                if self.unbound(name) && declaration_call(name, None, arguments.len()).is_some()) =>
+            {
+                let Expr::Ident { name, .. } = &**callee else {
+                    unreachable!("a declared constructor");
+                };
+                let n = arguments.len();
+                let k = match declaration_call(name, None, n).expect("declared") {
+                    Ok(scheme) => self.assume(&format!("new {name}/{n}"), scheme),
+                    Err(why) => return unsupported(format!("`new {name}`, declared with {why}")),
+                };
+                Ok(format!("(app (var {k}){})", self.exprs(arguments)?))
             }
             Expr::New {
                 callee, arguments, ..
@@ -2760,24 +2816,41 @@ fn declaration(name: &str) -> Option<Result<String, Unsupported>> {
     })
 }
 
-/// The scheme of the function member `property` of the global `name` the
-/// standard library declares: the global's quantified variables, over the
-/// member's type. `None` if there is none such.
-fn declaration_member(name: &str, property: &str) -> Option<Result<String, Unsupported>> {
+/// The scheme of a call with `n` arguments of the global `name` the
+/// standard library declares (with `property`, of its member of that
+/// name): the global's quantified variables, and those of its constraints
+/// that reach the call's type, over the declared signature at that arity
+/// (`at_arity`). `None` if `name` (or its member) isn't declared callable.
+fn declaration_call(
+    name: &str,
+    property: Option<&str>,
+    n: usize,
+) -> Option<Result<String, Unsupported>> {
     STDLIB.with(|std| {
         let (env, types) = std.as_ref()?;
         let scheme = env.lookup(name)?;
-        let Type::Row(row) = &scheme.body.ty else {
-            return None;
+        let callee = match property {
+            None => scheme.body.ty.clone(),
+            Some(property) => {
+                let Type::Row(row) = &scheme.body.ty else {
+                    return None;
+                };
+                let entry = row
+                    .props
+                    .get(&crate::types::PropName(property.to_string()))?;
+                if !entry.presence.is_pre() {
+                    return None;
+                }
+                entry.ty.clone()
+            }
         };
-        let entry = row
-            .props
-            .get(&crate::types::PropName(property.to_string()))?;
-        if !entry.presence.is_pre() || !entry.ty.is_func() {
-            return None;
-        }
+        let (_, params, ret) = callee.as_callable()?;
+        let ty = match at_arity(params, ret, n) {
+            Ok(ty) => ty,
+            Err(why) => return Some(Err(why)),
+        };
         // (A constraint on the global's other members doesn't bind it.)
-        let mentioned = entry.ty.free_vars();
+        let mentioned = ty.free_vars();
         let preds = scheme
             .body
             .preds
@@ -2792,12 +2865,29 @@ fn declaration_member(name: &str, property: &str) -> Option<Result<String, Unsup
         let member = crate::types::TypeScheme {
             vars: scheme.vars.clone(),
             pvars: Vec::new(),
-            body: crate::types::QualType {
-                preds,
-                ty: entry.ty.clone(),
-            },
+            body: crate::types::QualType { preds, ty },
         };
         Some(scheme_wire(&member, types))
+    })
+}
+
+/// A declared signature at a call of `n` arguments: the parameters the call
+/// passes, required, and the result. JavaScript passes nothing for the
+/// others, which must be optional.
+fn at_arity(params: &[crate::types::FuncParam], ret: &Type, n: usize) -> Result<Type, Unsupported> {
+    if n > params.len() {
+        return unsupported("more arguments than the declared parameters");
+    }
+    if params[n..].iter().any(|p| p.presence.is_pre()) {
+        return unsupported("fewer arguments than the declared parameters");
+    }
+    Ok(Type::Func {
+        this_type: None,
+        params: params[..n]
+            .iter()
+            .map(|p| crate::types::FuncParam::required(p.ty.clone()))
+            .collect(),
+        ret: Box::new(ret.clone()),
     })
 }
 
@@ -2810,22 +2900,40 @@ fn scheme_wire(
     if !s.pvars.is_empty() {
         return unsupported("a scheme over optional parameters");
     }
-    if !s.body.preds.is_empty() {
-        return unsupported("a scheme with a constraint");
-    }
     let index: HashMap<u32, usize> = s
         .vars
         .iter()
         .enumerate()
         .map(|(i, v)| (v.id(), i))
         .collect();
-    let t = TyWire {
+    let mut wire = TyWire {
         vars: &index,
         types,
         sys: None,
+    };
+    let t = wire.ty(&s.body.ty)?;
+    if s.body.preds.is_empty() {
+        return Ok(format!("({} {t})", s.vars.len()));
     }
-    .ty(&s.body.ty)?;
-    Ok(format!("({} {t})", s.vars.len()))
+    // Its constraints, of the classes the model has.
+    let mut preds = Vec::new();
+    for p in &s.body.preds {
+        let cls = match p.class {
+            crate::types::ClassName::Stringable => "stringable",
+            crate::types::ClassName::Testable => "testable",
+            crate::types::ClassName::Plus => "plus",
+            c => return unsupported(format!("a scheme with a `{c}` constraint")),
+        };
+        let [arg] = p.types.as_slice() else {
+            return unsupported("a constraint of several types");
+        };
+        preds.push(format!("({cls} {})", wire.ty(arg)?));
+    }
+    Ok(format!(
+        "({} {t} (where {}))",
+        s.vars.len(),
+        preds.join(" ")
+    ))
 }
 
 fn annotation(content: &str, types: &crate::infer::InferState) -> Result<Ann, Unsupported> {
@@ -3113,6 +3221,27 @@ mod tests {
             "(builtins (declared 1 (1 (fn (tv 0) string)) \
              (let (plus (app (var 16) (str s:1)) (num 1 0)) (undef))))"
         );
+        // A call of a declared global: its signature, its constraint too
+        // (`String`: `<a> where Stringable a => …`).
+        assert_eq!(
+            lower("const s = String(1);").unwrap(),
+            "(builtins (declared 1 (1 (fn string (tv 0)) (where (stringable (tv 0)))) \
+             (let (app (var 16) (num 1 0)) (undef))))"
+        );
+        // At the call's arity: the optional parameters it passes required,
+        // the others dropped.
+        assert_eq!(
+            lower("Math.hypot(1, 2, 3);").unwrap(),
+            "(builtins (declared 1 (0 (fn number number number number)) \
+             (app (var 16) (num 1 0) (num 2 0) (num 3 0))))"
+        );
+        assert!(lower("parseInt(\"7\");")
+            .unwrap()
+            .contains("(0 (fn number string))"));
+        // `new` of a declared constructor, at its arity.
+        assert!(lower("const e = new Error(\"x\");")
+            .unwrap()
+            .starts_with("(builtins (declared 1 (0 (fn "));
         // A name nothing declares stays out.
         assert!(lower("use(1);").unwrap_err().contains("nor declared"));
     }
@@ -3194,8 +3323,11 @@ mod tests {
             lower("Math.sin(1);").unwrap(),
             "(builtins (declared 1 (0 (fn number number)) (app (var 16) (num 1 0))))"
         );
-        // (`max`'s declaration has optional parameters.)
-        assert!(lower("Math.max(1);").is_err());
+        // `Math.max` of one number: its declaration at that arity.
+        assert_eq!(
+            lower("Math.max(1);").unwrap(),
+            "(builtins (declared 1 (0 (fn number number)) (app (var 16) (num 1 0))))"
+        );
     }
 
     #[test]

@@ -534,19 +534,48 @@ def parse (s : String) : Option (List String × Expr) :=
     | _ => none
   | _ => none
 
-/-- `k` schemes, each `(n T)`: `T` over the type variables `tv 0` …
-`tv (n - 1)`, which it quantifies. -/
+/-- A class a declared scheme's constraint may be of: `(stringable T)`,
+`(testable T)`, `(plus T)`. -/
+def parseCls : String → Option Cls
+  | "stringable" => some .stringable
+  | "testable" => some .testable
+  | "plus" => some .plus
+  | _ => none
+
+/-- A scheme's constraints, `(c T)` each, up to the `)` closing them. -/
+partial def parsePreds (L : Option (List String)) (n : Nat) :
+    List String → Option (List PPred × List String)
+  | ")" :: rest => some ([], rest)
+  | "(" :: c :: rest => do
+    let c ← parseCls c
+    let (t, rest) ← parseTy L rest
+    unless t.ftv.all (· < n) do none
+    let rest ← match rest with
+      | ")" :: rest => some rest
+      | _ => none
+    let (ps, rest) ← parsePreds L n rest
+    some (⟨c, [bindVars t]⟩ :: ps, rest)
+  | _ => none
+
+/-- `k` schemes, each `(n T)` or `(n T (where P…))`: `T` over the type
+variables `tv 0` … `tv (n - 1)`, which it quantifies, under the
+constraints `P`. -/
 def parseSchemes (L : Option (List String)) : Nat → List String → Option (List Scheme × List String)
   | 0, rest => some ([], rest)
   | k + 1, "(" :: n :: rest => do
     let n ← n.toNat?
     let (t, rest) ← parseTy L rest
     unless t.ftv.all (· < n) do none
-    let rest ← match rest with
-      | ")" :: rest => some rest
+    let (ps, rest) ← match rest with
+      | ")" :: rest => some ([], rest)
+      | "(" :: "where" :: rest => do
+        let (ps, rest) ← parsePreds L n rest
+        match rest with
+        | ")" :: rest => some (ps, rest)
+        | _ => none
       | _ => none
     let (ss, rest) ← parseSchemes L k rest
-    some (⟨n, bindVars t, []⟩ :: ss, rest)
+    some (⟨n, bindVars t, ps⟩ :: ss, rest)
   | _ + 1, _ => none
 
 /-- `(declared k (n₀ T₀) … (n_{k-1} T_{k-1}) e)`: `e`, checked with the
@@ -910,6 +939,12 @@ def verdict (clock : Nat) (line : String) : String :=
 #guard verdict 100 "(builtins (declared 1 (1 (fn (tv 0) string)) (plus (app (var 16) (str s:1)) (num 1 0))))" ==
   "type number;unrun"
 #guard verdict 100 "(builtins (declared 1 (0 (fn number number)) (app (var 16) (str s:1))))" ==
+  "reject;unrun"
+-- `String(x)`'s signature, `<a> where Stringable a => (a) => String`: a
+-- number converts, a function doesn't.
+#guard verdict 100 "(builtins (declared 1 (1 (fn string (tv 0)) (where (stringable (tv 0)))) (app (var 16) (num 1 0))))" ==
+  "type string;unrun"
+#guard verdict 100 "(builtins (declared 1 (1 (fn string (tv 0)) (where (stringable (tv 0)))) (app (var 16) (func 0 (num 1 0)))))" ==
   "reject;unrun"
 
 end Inty.Wire
