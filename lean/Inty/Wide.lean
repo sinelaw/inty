@@ -382,6 +382,7 @@ theorem HasTypeS.toWideOf {S : Sys} (hS : S.NarrowLike) {L : List String} {C : L
   | funcCheck hT _ hlen _ ih =>
     exact .funcCheck hT trivial hlen (by simpa [List.map_append, Function.comp_def] using ih)
   | app _ hlen _ ihf iha => exact .app ihf hlen iha
+  | appOpt _ hr hn h₁ h₂ _ ihf iha => exact .appOpt ihf hr hn h₁ h₂ iha
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     refine .let_ s.toW F (fun m hm => ?_) (by simpa [Scheme.toW] using hv) (.inl rfl) ?_
       (by simpa using ih₂)

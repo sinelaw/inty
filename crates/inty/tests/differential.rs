@@ -190,6 +190,15 @@ enum Core {
     Obj(Vec<(String, Core)>),
     /// `e.l`.
     Get(Box<Core>, String),
+    /// `function f(x₀, …, xₙ₋₁ = d) { body }`: its last parameter has the
+    /// default `d`, a literal; in `body`, 0 is that parameter as the default
+    /// leaves it, `i + 1` is `xᵢ` (the last one not referred to), `n + 1`
+    /// is `f` and `n + 2` is `this`. The model's function takes the
+    /// parameter as a `T?` and takes it apart with `d` for nothing.
+    FuncOpt(usize, Box<Core>, Box<Core>),
+    /// `f(a₀, …)` of a function with optional parameters, `r` required of
+    /// `n`: the model's `appopt`.
+    AppOpt(usize, usize, Box<Core>, Vec<Core>),
     /// `e.l` reading a field that may be left out (`l?: T`), which inty
     /// types `T | Undefined`: the model's `getopt`.
     GetOpt(Box<Core>, String),
@@ -445,6 +454,16 @@ fn wire(e: &Core) -> String {
         Null => "(null)".into(),
         Var(i) => format!("(var {})", i),
         Func(n, body) | Method(n, body) => format!("(func {} {})", n, wire(body)),
+        FuncOpt(n, d, body) => format!(
+            "(func {n} (letmut (unwrap (var {}) {} (var 0)) {}))",
+            n - 1,
+            wire(d),
+            wire(body)
+        ),
+        AppOpt(r, n, f, args) => {
+            let args: Vec<String> = args.iter().map(|a| format!(" {}", wire(a))).collect();
+            format!("(appopt {r} {n} {}{})", wire(f), args.concat())
+        }
         Getter(body) => format!("(func 0 {})", wire(body)),
         App(f, args) => {
             let args: Vec<String> = args.iter().map(wire).collect();
@@ -654,6 +673,29 @@ impl Js {
             Func(n, body) => {
                 let (f, rest) = self.function(*n, body);
                 format!("(function {}{})", f, rest)
+            }
+            FuncOpt(n, d, body) => {
+                let f = self.fresh("f");
+                let xs: Vec<String> = (0..*n).map(|_| self.fresh("x")).collect();
+                self.names.push("this".into());
+                self.names.push(f.clone());
+                for x in xs.iter().rev() {
+                    self.names.push(x.clone());
+                }
+                // The parameter as the default leaves it, under its name.
+                self.names.push(xs[n - 1].clone());
+                let d = self.expr(d);
+                let discard = std::mem::replace(&mut self.discard, false);
+                let body = self.stmts(body, "return ");
+                self.discard = discard;
+                self.names.truncate(self.names.len() - n - 3);
+                let mut ps = xs.clone();
+                ps[n - 1] = format!("{} = {d}", xs[n - 1]);
+                format!("(function {f}({}) {{ {body} }})", ps.join(", "))
+            }
+            AppOpt(_, _, f, args) => {
+                let args: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
+                format!("({})({})", self.expr(f), args.join(", "))
             }
             Method(..) | Getter(_) => {
                 unreachable!("a method only as an object literal's field: {e:?}")
@@ -1083,6 +1125,8 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
         Var(j) => Var(v(*j)),
         Assign(j, x) => Assign(v(*j), s(x, 0)),
         Func(n, body) => Func(*n, s(body, n + 2)),
+        FuncOpt(n, d, body) => FuncOpt(*n, d.clone(), s(body, n + 3)),
+        AppOpt(r, n, f, args) => AppOpt(*r, *n, s(f, 0), args.iter().map(|a| *s(a, 0)).collect()),
         Method(n, body) => Method(*n, s(body, n + 2)),
         Getter(body) => Getter(s(body, 2)),
         App(f, args) => App(s(f, 0), args.iter().map(|a| shift(a, c, d)).collect()),
@@ -1173,6 +1217,10 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
     match e {
         Var(j) => inner && *j == i,
         Func(n, body) | Method(n, body) => refers_from_inner(body, i + n + 2, true),
+        FuncOpt(n, _, body) => refers_from_inner(body, i + n + 3, true),
+        AppOpt(_, _, f, args) => {
+            refers_from_inner(f, i, inner) || args.iter().any(|a| refers_from_inner(a, i, inner))
+        }
         Getter(body) => refers_from_inner(body, i + 2, true),
         Let(_, _, x, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i + 1, inner),
         Assign(j, x) => (inner && *j == i) || refers_from_inner(x, i, inner),
@@ -1893,6 +1941,70 @@ impl Gen {
                 return Unwrap(b(e1), b(e2), b(e3));
             }
             return Unwrap(b(e1), b(e2), b(e3));
+        }
+        // A function whose last parameter has a default, `const f =
+        // function (x₀, …, b = d) { … }`, called with and without it, and
+        // now and then with too few arguments or the default's parameter at
+        // another type, which inty rejects.
+        if stmt && depth > 0 && self.rng.chance(3) {
+            let n = 1 + self.rng.below(2);
+            let field = match self.rng.below(3) {
+                0 => T::Num,
+                1 => T::Str,
+                _ => T::Bool,
+            };
+            let lit = |g: &mut Self, t: &T| match t {
+                T::Num => g.num(),
+                T::Str => g.string(),
+                _ => Bool(g.rng.chance(50)),
+            };
+            let required: Vec<T> = (0..n - 1).map(|_| self.base()).collect();
+            let dflt = lit(self, &field);
+            // In the body: `this`, the function, the parameters (the last
+            // only as the default leaves it), then that.
+            scope.push(Binding::Hidden);
+            scope.push(Binding::Hidden);
+            scope.push(Binding::Hidden);
+            for p in required.iter().rev() {
+                scope.push(Binding::Mono(p.clone()));
+            }
+            scope.push(Binding::Mono(field.clone()));
+            self.funcs.push(Some(field.clone()));
+            self.loops.push(0);
+            let body = self.typed(&field, d, scope, true);
+            self.loops.pop();
+            self.funcs.pop();
+            scope.truncate(scope.len() - n - 3);
+            // Its calls, outside it: `f` is variable 0.
+            let mut calls = Vec::new();
+            for _ in 0..1 + self.rng.below(2) {
+                let mut args: Vec<Core> = required
+                    .iter()
+                    .map(|p| self.typed(p, d, scope, false))
+                    .collect();
+                match self.rng.below(10) {
+                    0 if n > 1 => {
+                        args.pop();
+                    }
+                    1 => args.push(if field == T::Num {
+                        self.string()
+                    } else {
+                        self.num()
+                    }),
+                    2..=5 => args.push(self.typed(&field, d, scope, false)),
+                    _ => {}
+                }
+                let args = args.iter().map(|a| shift(a, 0, 1)).collect();
+                calls.push(AppOpt(n - 1, n, b(Var(0)), args));
+            }
+            scope.push(Binding::Hidden);
+            let rest = self.typed(t, d, scope, true);
+            scope.pop();
+            let mut seq = rest;
+            for c in calls.into_iter().rev() {
+                seq = Seq(b(c), b(seq));
+            }
+            return Let(false, None, b(FuncOpt(n, b(dflt), b(body))), b(seq));
         }
         // A function whose parameter has a field that may be left out,
         // `/** const f: ({l?: S}) => S | Undefined */ const f = function (o)
@@ -3139,9 +3251,9 @@ fn numbers_in_the_environment() {
 /// feature inty's types show it used.
 fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Option<&'static str> {
     match (inty, model) {
-        // Roadmap phase 7 (optional parameters): a function literal with
-        // fewer parameters than the function type expected of it, which
-        // ignores the extra arguments, as JavaScript does.
+        // A function literal with fewer parameters than the function type
+        // expected of it, which ignores the extra arguments, as JavaScript
+        // does (the model's optional parameters are a call's, `appOpt`).
         (Typing::Type(_), Typing::Reject) if features.contains("fewer parameters") => {
             Some("fewer parameters than the expected function type")
         }
@@ -3155,6 +3267,12 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
         }
         (Typing::Type(t), Typing::Type(_)) if t == "never" => {
             Some("never (a member that only throws)")
+        }
+        // A function's `this` read where it is called detached: inty's type
+        // for it is `ArrowThis` (which an annotation takes as `Undefined`),
+        // the model's `undefined`, the value JavaScript gives.
+        (Typing::Type(t), Typing::Type(m)) if t == "other(ArrowThis)" && m == "undefined" => {
+            Some("a detached call's `this`, which inty names `ArrowThis`")
         }
         // A function type in an annotation without a `this: T` parameter
         // is of a function that uses no `this` in inty (so it can be
@@ -3462,6 +3580,8 @@ fn scan_held(
             go(held, x) || under(held, &[rest], y, used) || under(held, &[None], z, used)
         }
         Func(n, body) | Method(n, body) => under(held, &vec![None; n + 2], body, true),
+        FuncOpt(n, _, body) => under(held, &vec![None; n + 3], body, true),
+        AppOpt(_, _, f, args) => go(held, f) || args.iter().any(|a| go(held, a)),
         Getter(body) => under(held, &[None, None], body, true),
         LetRec(fs, rest) => {
             let k = fs.len();
@@ -3706,6 +3826,7 @@ fn inty_agrees_with_the_lean_model() {
             ("(forof", "with a `for … of` loop"),
             ("(strcat ", "with a template literal"),
             ("(getopt ", "with a field that may be left out"),
+            ("(appopt ", "with a default parameter"),
         ] {
             if wire(&programs[i]).contains(form) {
                 *counts

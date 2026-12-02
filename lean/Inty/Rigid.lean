@@ -999,6 +999,14 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
     rw [List.zip_map_right] at hp
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
     exact iha q hq
+  | @appOpt _ _ _ _ _ τs _ _ _ _ σs _ hr hn h₁ h₂ _ ihf iha =>
+    refine .appOpt (τs := τs.map (·.rsub ρ)) (σs := σs.map (·.rsub ρ)) ?_
+      (by simpa using hr) (by simpa using hn) (by simpa using h₁) (by simpa using h₂)
+      (fun p hp => ?_)
+    · simpa [List.map_append, List.map_map, Function.comp_def] using ihf
+    · rw [← List.map_append, List.zip_map_right] at hp
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      exact iha q hq
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     refine .let_ (s.rsub ρ) F (fun m hm => ?_) ?_ (hs.imp id (·.rsub ρ)) ?_ (by simpa using ih₂)
     · rw [Scheme.open_rsub, Scheme.openPreds_rsub, ← List.map_append]

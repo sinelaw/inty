@@ -843,6 +843,43 @@ theorem VList.mono {j k : Nat} {W W' : World} (hjk : j ≤ k) (hW : W <+: W') :
     rw [VList_cons] at h ⊢; exact ⟨V.mono hjk hW h.1, VList.mono hjk hW h.2⟩
   | [], _ :: _, h | _ :: _, [], h => by simp at h
 
+theorem List.zip_take_length {α β : Type} : ∀ (a : List α) (b : List β),
+    a.zip (b.take a.length) = a.zip b
+  | [], _ => rfl
+  | _ :: _, [] => rfl
+  | _ :: a, _ :: b => by simp [List.zip_take_length a b]
+
+/-- Arguments for the required parameters (`τs`) and some optional ones
+(`σs`), padded with `undefined`, are values of the parameters' types, each
+optional one a `σ?`. -/
+theorem VList.pad {k : Nat} {W : World} : ∀ {τs σs : List Ty} {vs : List Value},
+    τs.length ≤ vs.length → vs.length ≤ τs.length + σs.length →
+    VList k W ((τs ++ σs).take vs.length) vs →
+    VList k W (τs ++ σs.map (.maybe .undefined))
+      (vs ++ List.replicate (τs.length + σs.length - vs.length) .undefined)
+  | [], [], [], _, _, _ => by simp
+  | [], σ :: σs, [], _, _, _ => by
+    have := VList.pad (k := k) (W := W) (τs := []) (σs := σs) (vs := []) (by simp) (by simp)
+      (by simp)
+    simp only [List.nil_append, List.map_cons, List.length_nil, List.length_cons, Nat.zero_add,
+      Nat.sub_zero, List.replicate_succ, VList_cons] at this ⊢
+    exact ⟨V_maybe.mpr (.inl rfl), this⟩
+  | [], σ :: σs, v :: vs, _, hn, h => by
+    simp only [List.nil_append, List.length_cons, List.take_succ_cons, VList_cons] at h hn
+    have := VList.pad (k := k) (W := W) (τs := []) (σs := σs) (vs := vs) (by simp) (by simpa using hn)
+      (by simpa using h.2)
+    simp only [List.nil_append, List.map_cons, List.length_nil, List.length_cons, Nat.zero_add,
+      Nat.add_sub_add_right, List.cons_append, VList_cons] at this ⊢
+    exact ⟨V_maybe.mpr (.inr h.1), this⟩
+  | [], [], _ :: _, _, hn, _ => by simp at hn
+  | _ :: _, _, [], hr, _, _ => by simp at hr
+  | τ :: τs, σs, v :: vs, hr, hn, h => by
+    simp only [List.cons_append, List.length_cons, List.take_succ_cons, VList_cons] at h hr hn ⊢
+    refine ⟨h.1, ?_⟩
+    have := VList.pad (k := k) (W := W) (τs := τs) (σs := σs) (vs := vs) (by omega) (by omega) h.2
+    rwa [show τs.length + 1 + σs.length - (vs.length + 1) = τs.length + σs.length - vs.length by
+      omega]
+
 theorem VList.length : ∀ {τs : List Ty} {vs : List Value}, VList k W τs vs →
     vs.length = τs.length
   | [], [], _ => rfl
@@ -3309,6 +3346,31 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       exact Lands.safe ((V_fn.mp (V.mono hc₂ hW₂ hvf)).2 _ (Nat.le_refl _) W₂ (List.prefix_refl _)
         _ .undefined vs hvs.length (fun i hi => hH₂.mono (by omega)) (by simp)
         (fun i hi => hvs.mono (by omega) (List.prefix_refl _)))
+  | appOpt r n f args ihf iha =>
+    intro k C Γ R rm md W env h τ ht hC hG hH
+    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+    refine Safe.lift hC hτ₀ ?_
+    cases ht with
+    | appOpt hf hr hn h₁ h₂ hargs =>
+      rename_i τs σs
+      rw [run]
+      refine Safe.bindC (ihf hf hC hG hH) fun vf W₁ _ hW₁ hH₁ hvf => ?_
+      have hc₁ := run_clock_le k env h f
+      rw [Nat.min_eq_left hc₁]
+      have hargs' : ∀ p ∈ args.zip ((τs ++ σs).take args.length),
+          HasTypeS Sys.wide L C Γ R rm .synth p.1 p.2 := fun p hp =>
+        hargs p (by rw [List.zip_take_length] at hp; exact hp)
+      refine Safe.bindArgs (runArgs_sound hC args _ iha (by simp; omega) hargs' (G.mono hW₁ hG) hH₁)
+        fun vs W₂ _ hW₂ hH₂ hvs => ?_
+      have hc₂ := runArgs_clock_le (run k env h f).2.1 env (run k env h f).2.2 args
+      rw [Nat.min_eq_left (Nat.le_trans hc₂ hc₁)]
+      have hvl : vs.length = args.length := by have := hvs.length; simp at this; omega
+      have hpad := VList.pad (k := (runArgs (run k env h f).2.1 env (run k env h f).2.2 args).2.1)
+        (W := W₂) (τs := τs) (σs := σs) (vs := vs) (by omega) (by omega) (by rw [hvl]; exact hvs)
+      rw [hn] at hpad
+      exact Lands.safe ((V_fn.mp (V.mono hc₂ hW₂ hvf)).2 _ (Nat.le_refl _) W₂ (List.prefix_refl _)
+        _ .undefined _ hpad.length (fun i hi => hH₂.mono (by omega)) (by simp)
+        (fun i hi => hpad.mono (by omega) (List.prefix_refl _)))
   | letrec fs e _ ihb ih =>
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top

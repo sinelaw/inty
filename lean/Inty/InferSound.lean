@@ -1512,6 +1512,39 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     replace hf := hf.conv ((unify_sound hu).subst φ)
     simp only [Ty.subst_fn, List.map_map, Function.comp_def] at hf ha
     exact .app hf (by simp [ha.1]) ha.2
+  | appOpt r k f args ihf iha =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    rotate_left
+    · cases h
+    rename_i hrk
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    split at h
+    · cases h
+    rename_i σ₃ hu
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have hf := ihf h₁ (by ret_ok) .none _ C hsat.1
+    have ha := inferArgs_sound args iha h₂ (by ret_ok) .none _ C hsat.2
+    simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at hf ha ⊢
+    replace hf := hf.conv ((unify_sound hu).subst φ)
+    have hl : o₂.τs.length = args.length := by have := ha.1; omega
+    refine .appOpt (τs := (o₂.τs.take r).map (·.subst (Subst.compose φ σ₃)))
+      (σs := (o₂.τs.drop r ++ varBlock o₂.next (k - args.length)).map
+        (·.subst (Subst.compose φ σ₃))) ?_ (by simp; omega) (by simp [varBlock]; omega)
+      hrk.1 hrk.2 (fun p hp => ?_)
+    · simpa [Ty.subst_fn, List.map_map, List.map_append, Function.comp_def] using hf
+    · rw [← List.map_append, ← List.append_assoc, List.take_append_drop, List.map_append,
+        ← List.zip_take_length, List.take_append_of_le_length (by simp; omega),
+        List.zip_take_length] at hp
+      exact ha.2 p (by simpa [List.map_map, Function.comp_def] using hp)
   | let_ mb ann e₁ e₂ ih₁ ih₂ =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_pushes (fun _ => rfl)]

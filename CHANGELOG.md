@@ -124,6 +124,14 @@
 - `dynamics` converts a value in a template literal as JavaScript does: an
   object through its own `toString` (then `valueOf`), else as `[object
   Object]`; an array as its elements joined. It wrote `<object @1>`.
+- `dynamics` applies a parameter's default as JavaScript does: a call may
+  leave out a parameter with a default, which then gets the default (or
+  keeps an argument other than `undefined`). It stopped with an arity
+  error on `f(1)` for `function f(a, b = 10)`, and never ran the default,
+  so `f(1, undefined)` was `NaN`.
+- `dynamics` reads a field that may be left out (`x?: T`, which inty types
+  `T | Undefined`) as `undefined` where the object hasn't it, as
+  JavaScript does; it got stuck.
 
 ### Fixes from checking all of Rosadore's `web/`
 

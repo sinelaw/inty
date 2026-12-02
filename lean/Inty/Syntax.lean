@@ -215,6 +215,13 @@ inductive Expr where
   presence is a variable): its value, a `τ`, or `undefined` if the object
   hasn't the field, as in JavaScript. -/
   | getOpt (e : Expr) (l : String)
+  /-- A call `f(a₀, …)` of a function of `n` parameters whose last `n - r`
+  are optional (`function f(a, b = 1)`): at least `r` arguments, at most
+  `n`; a parameter left out gets `undefined`, as in JavaScript. An
+  optional parameter's type is `σ?`, and the function's body takes it
+  apart (its default). The lowering knows `r` and `n` from the callee's
+  declaration. -/
+  | appOpt (r n : Nat) (f : Expr) (args : List Expr)
   deriving Repr
 
 /-- Syntactic values, which the value restriction lets a `const` generalise:
@@ -259,142 +266,148 @@ theorem Expr.ind {motive : Expr → Prop} (lit : ∀ l, motive (.lit l))
     (forOf : ∀ m e body, motive e → motive body → motive (.forOf m e body))
     (letOpt : ∀ body, motive body → motive (.letOpt body))
     (assignOpt : ∀ i e, motive e → motive (.assignOpt i e))
-    (getOpt : ∀ e l, motive e → motive (.getOpt e l)) :
+    (getOpt : ∀ e l, motive e → motive (.getOpt e l))
+    (appOpt : ∀ r n f args, motive f → (∀ a ∈ args, motive a) → motive (.appOpt r n f args)) :
     ∀ e, motive e
   | .lit l => lit l
   | .var i => var i
   | .func n body => func n body (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt body)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt body)
   | .app f args =>
     app f args (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt f)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt f)
       (fun a _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt a)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt a)
   | .let_ m a e₁ e₂ =>
     let_ m a e₁ e₂ (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₁)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₁)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₂)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₂)
   | .cond c t e =>
     cond c t e (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt c)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt c)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt t)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt t)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
   | .assign i e => assign i e (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
   | .unop op e => unop op e (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
   | .binop op e₁ e₂ =>
     binop op e₁ e₂ (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₁)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₁)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₂)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₂)
   | .ret e => ret e (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
   | .throw_ e => throw_ e (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
   | .seq e₁ e₂ =>
     seq e₁ e₂ (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₁)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₁)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₂)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₂)
   | .while_ c body =>
     while_ c body
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt c)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt c)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt body)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt body)
   | .break_ => break_
   | .continue_ => continue_
   | .tryCatch body handler =>
     tryCatch body handler
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt body)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt body)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt handler)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt handler)
   | .tryFinally body fin =>
     tryFinally body fin
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt body)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt body)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt fin)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt fin)
   | .obj ls es ks => obj ls es ks (fun a _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt a)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt a)
   | .get e l => get e l (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
   | .set e l v => set e l v (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt v)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt v)
   | .spread e₁ e₂ => spread e₁ e₂
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₁)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₁)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₂)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₂)
   | .arr es => arr es (fun a _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt a)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt a)
   | .index e i => index e i
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt i)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt i)
   | .setIndex e i v => setIndex e i v
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt i)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt i)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt v)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt v)
   | .mcall e l args => mcall e l args
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
       (fun a _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_
-        break_ continue_ tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt a)
+        break_ continue_ tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt a)
   | .cls ls es ks => cls ls es ks (fun a _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt a)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt a)
   | .ctor n body => ctor n body (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt body)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt body)
   | .new_ f args =>
     new_ f args (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt f)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt f)
       (fun a _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt a)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt a)
   | .unwrap e₁ e₂ e₃ =>
     unwrap e₁ e₂ e₃ (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_
         break_ continue_ tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_
-        unwrap caseTag letrec forOf letOpt assignOpt getOpt e₁)
+        unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₁)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₂)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₂)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₃)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₃)
   | .caseTag e₁ d t e₂ e₃ =>
     caseTag e₁ d t e₂ e₃ (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_
         break_ continue_ tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_
-        unwrap caseTag letrec forOf letOpt assignOpt getOpt e₁)
+        unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₁)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₂)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₂)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e₃)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e₃)
   | .letrec fs e =>
     letrec fs e (fun a _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt a)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt a)
       (fun _ b _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt b)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt b)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
   | .forOf m e body =>
     forOf m e body (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
       (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt body)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt body)
   | .letOpt body => letOpt body (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt body)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt body)
   | .assignOpt i e => assignOpt i e (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
   | .getOpt e l => getOpt e l (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
-        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt e)
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt e)
+  | .appOpt r n f args =>
+    appOpt r n f args (Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt f)
+      (fun a _ => Expr.ind lit var func app let_ assign cond unop binop ret throw_ seq while_ break_ continue_
+        tryCatch tryFinally obj get set spread arr index setIndex mcall cls ctor new_ unwrap caseTag letrec forOf letOpt assignOpt getOpt appOpt a)
 termination_by e => sizeOf e
 decreasing_by
   all_goals simp_wf
@@ -411,7 +424,7 @@ mutual
 def Expr.writes (i : Nat) : Expr → Bool
   | .lit _ | .var _ => false
   | .func n body => body.writes (i + n + 2)
-  | .app f args => f.writes i || Expr.writesList i args
+  | .app f args | .appOpt _ _ f args => f.writes i || Expr.writesList i args
   | .let_ _ _ e₁ e₂ => e₁.writes i || e₂.writes (i + 1)
   | .assign j e => j == i || e.writes i
   | .cond c t e => c.writes i || t.writes i || e.writes i
@@ -454,7 +467,8 @@ typing rules, not one of them: the assignment would be type-safe. -/
 def Expr.assignsMutable (mutables : List Bool) : Expr → Bool
   | .lit _ | .var _ => true
   | .func n body => body.assignsMutable (List.replicate n true ++ false :: false :: mutables)
-  | .app f args => f.assignsMutable mutables && Expr.assignsMutableList mutables args
+  | .app f args | .appOpt _ _ f args =>
+    f.assignsMutable mutables && Expr.assignsMutableList mutables args
   | .let_ m _ e₁ e₂ => e₁.assignsMutable mutables && e₂.assignsMutable (m :: mutables)
   | .assign j e => mutables[j]? == some true && e.assignsMutable mutables
   | .cond c t e => c.assignsMutable mutables && t.assignsMutable mutables &&
@@ -509,7 +523,7 @@ same function: JavaScript rejects the program otherwise. -/
 def Expr.jumpsInLoop (inLoop : Bool) : Expr → Bool
   | .lit _ | .var _ => true
   | .func _ body => body.jumpsInLoop false
-  | .app f args => f.jumpsInLoop inLoop && Expr.jumpsInLoopList inLoop args
+  | .app f args | .appOpt _ _ f args => f.jumpsInLoop inLoop && Expr.jumpsInLoopList inLoop args
   | .let_ _ _ e₁ e₂ | .binop _ e₁ e₂ | .seq e₁ e₂ | .tryCatch e₁ e₂ | .tryFinally e₁ e₂
   | .spread e₁ e₂ | .index e₁ e₂ => e₁.jumpsInLoop inLoop && e₂.jumpsInLoop inLoop
   | .assign _ e | .unop _ e | .ret e | .throw_ e => e.jumpsInLoop inLoop

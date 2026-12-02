@@ -797,6 +797,11 @@ def run (clock : Nat) (env : Env) (heap : Heap) (e : Expr) : Ran :=
     bindC (run clock env heap f) fun vf c₁ h₁ =>
     bindArgs (runArgs (min c₁ clock) env h₁ args) fun vs c₂ h₂ =>
       call (min c₂ clock) h₂ vf .undefined vs
+  -- A call that may leave optional parameters out: they get `undefined`.
+  | .appOpt _ n f args =>
+    bindC (run clock env heap f) fun vf c₁ h₁ =>
+    bindArgs (runArgs (min c₁ clock) env h₁ args) fun vs c₂ h₂ =>
+      call (min c₂ clock) h₂ vf .undefined (vs ++ List.replicate (n - vs.length) .undefined)
   -- `new f(…)`: as a call, with a new object as `this`, which is the
   -- result unless the call gives an object; stuck if `f` isn't a
   -- constructor (`Value.asCtor`).

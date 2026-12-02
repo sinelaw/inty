@@ -560,6 +560,7 @@ def Expr.extAnn (L L' : List String) : Expr → Expr
   | .var i => .var i
   | .func n body => .func n (body.extAnn L L')
   | .app f args => .app (f.extAnn L L') (Expr.extAnns L L' args)
+  | .appOpt r n f args => .appOpt r n (f.extAnn L L') (Expr.extAnns L L' args)
   | .let_ m a e₁ e₂ => .let_ m (a.map (Scheme.ext L L')) (e₁.extAnn L L') (e₂.extAnn L L')
   | .assign i e => .assign i (e.extAnn L L')
   | .letOpt body => .letOpt (body.extAnn L L')
@@ -1188,6 +1189,15 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
     rw [List.zip_map] at hp
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
     exact iha q hq
+  | @appOpt _ _ _ _ _ τs _ _ _ _ σs _ hr hn h₁ h₂ _ ihf iha =>
+    simp only [Expr.extAnn, Expr.extAnns_eq]
+    refine .appOpt (τs := τs.map (·.ext L L')) (σs := σs.map (·.ext L L')) ?_
+      (by simpa using hr) (by simpa using hn) (by simpa using h₁) (by simpa using h₂)
+      (fun p hp => ?_)
+    · simpa [List.map_append, List.map_map, Function.comp_def] using ihf
+    · rw [← List.map_append, List.zip_map] at hp
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      exact iha q hq
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     simp only [Expr.extAnn]
     refine .let_ (s.ext L L') F (fun m hm => ?_) ?_ (hs.imp id (·.ext L L')) (ha.ext L L')

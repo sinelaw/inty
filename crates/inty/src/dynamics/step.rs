@@ -237,6 +237,7 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
                         let closure = Value::Closure(Closure {
                             name: None,
                             params: params.iter().map(|p| p.name.clone()).collect(),
+                            optional: optional_params(params),
                             body: body.clone(),
                             env: env.clone(),
                             arrow: false,
@@ -249,6 +250,7 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
                         let getter = Value::Getter(Closure {
                             name: None,
                             params: Vec::new(),
+                            optional: Vec::new(),
                             body: body.clone(),
                             env: env.clone(),
                             arrow: false,
@@ -319,6 +321,7 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
         } => Ok(Value::Closure(Closure {
             name: name.clone(),
             params: params.iter().map(|p| p.name.clone()).collect(),
+            optional: optional_params(params),
             body: body.clone(),
             env: env.clone(),
             arrow: *arrow,
@@ -1114,8 +1117,10 @@ fn apply(
     };
     // Extra arguments are ignored, as in JavaScript: inty's typing lets a
     // function literal with fewer parameters stand for a function type
-    // with more (`check_function_literal`). Missing ones are an error.
-    if args.len() < closure.params.len() {
+    // with more (`check_function_literal`). Missing ones are an error, but
+    // to a function with optional parameters (defaults), whose missing
+    // ones get `undefined`, as in JavaScript and the Lean model's `appOpt`.
+    if closure.optional.is_empty() && args.len() < closure.params.len() {
         return Err(Stuck::ArityMismatch {
             expected: closure.params.len(),
             got: args.len(),
@@ -1133,15 +1138,81 @@ fn apply(
         let self_loc = state.alloc_var(Value::Closure(closure.clone()));
         call_env = call_env.extend(name.clone(), self_loc);
     }
-    for (param, arg) in closure.params.iter().zip(args) {
-        let loc = state.alloc_var(arg);
+    let mut args = args.into_iter();
+    for param in &closure.params {
+        let loc = state.alloc_var(args.next().unwrap_or(Value::Undefined));
         call_env = call_env.extend(param.clone(), loc);
     }
+    apply_defaults(state, &call_env, &closure)?;
     match eval_stmt(state, &call_env, &closure.body)? {
         (StmtOutcome::Return(v), _) => Ok(v),
         (StmtOutcome::Throw(v), _) => Err(Stuck::UncaughtThrow(v)),
         (_, _) => Ok(Value::Undefined),
     }
+}
+
+/// A function's optional parameters: those with a default (JavaScript's
+/// `b = d`), not a rest parameter's slots.
+fn optional_params(params: &[crate::ast::Param]) -> Vec<String> {
+    params
+        .iter()
+        .filter(|p| p.optional && crate::types::rest_param_of(&p.name).is_none())
+        .map(|p| p.name.clone())
+        .collect()
+}
+
+/// Each optional parameter's default, where the call left it `undefined`,
+/// as JavaScript does: the parser writes `b = d` as a dead `if (false) { b =
+/// d; }` at the start of the body (which only types `b`), so the default
+/// assignment it holds runs here, in order, each seeing the parameters
+/// before it.
+fn apply_defaults(state: &mut State, env: &RuntimeEnv, closure: &Closure) -> Result<(), Stuck> {
+    if closure.optional.is_empty() {
+        return Ok(());
+    }
+    let Stmt::Block { body, .. } = &*closure.body else {
+        return Ok(());
+    };
+    for s in body {
+        let Stmt::If {
+            test:
+                Expr::Lit {
+                    value: crate::ast::Literal::Boolean(false),
+                    ..
+                },
+            consequent,
+            alternate: None,
+            ..
+        } = s
+        else {
+            break;
+        };
+        let Stmt::Block { body: inner, .. } = &**consequent else {
+            break;
+        };
+        let [Stmt::Expr {
+            expression:
+                assign @ Expr::Assign {
+                    op: AssignOp::Assign,
+                    left,
+                    ..
+                },
+            ..
+        }] = inner.as_slice()
+        else {
+            break;
+        };
+        let Expr::Ident { name, .. } = &**left else {
+            break;
+        };
+        if !closure.optional.contains(name) {
+            break;
+        }
+        if matches!(eval_expr(state, env, left)?, Value::Undefined) {
+            eval_expr(state, env, assign)?;
+        }
+    }
+    Ok(())
 }
 
 /// The operator a compound assignment applies.
@@ -1649,6 +1720,7 @@ pub fn eval_stmt(
             let closure = Value::Closure(Closure {
                 name: Some(name.clone()),
                 params: params.iter().map(|p| p.name.clone()).collect(),
+                optional: optional_params(params),
                 body: body.clone(),
                 env: env.clone(),
                 arrow: false,
@@ -2039,6 +2111,7 @@ fn eval_block(
             let closure = Value::Closure(Closure {
                 name: Some(name.clone()),
                 params: params.iter().map(|p| p.name.clone()).collect(),
+                optional: optional_params(params),
                 body: body.clone(),
                 env: block_env.clone(),
                 arrow: false,

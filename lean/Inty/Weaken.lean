@@ -281,6 +281,12 @@ theorem HasTypeS.weaken {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {
       (fun p hp => iha p hp (hg.sub fun i hw => ?_) hR hRc)
     simp only [Expr.writes, Bool.or_eq_false_iff] at hw
     exact Expr.writesList_false' hw.2 _ (List.of_mem_zip hp).1
+  | appOpt _ hr hn h₁ h₂ _ ihf iha =>
+    intro Γ' R' hg hR hRc
+    refine .appOpt (ihf (hg.sub fun i hw => by simp_all [Expr.writes]) hR hRc) hr hn h₁ h₂
+      (fun p hp => iha p hp (hg.sub fun i hw => ?_) hR hRc)
+    simp only [Expr.writes, Bool.or_eq_false_iff] at hw
+    exact Expr.writesList_false' hw.2 _ (List.of_mem_zip hp).1
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     intro Γ' R' hg hR hRc
     refine .let_ s F (fun m hm => ih₁ m hm ((hg.weaken (fun c h => List.mem_append_left _ h)).sub
@@ -559,6 +565,9 @@ theorem HasTypeS.checkRet {L : List String} {C : List Pred} {Γ : Ctx} {R : Opti
   | app _ hlen _ ihf iha =>
     intro ρ' ρ hm hR he hρ
     exact .app (ihf hm hR he hρ) hlen (fun p hp => iha p hp hm hR he hρ)
+  | appOpt _ hr hn h₁ h₂ _ ihf iha =>
+    intro ρ' ρ hm hR he hρ
+    exact .appOpt (ihf hm hR he hρ) hr hn h₁ h₂ (fun p hp => iha p hp hm hR he hρ)
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     intro ρ' ρ hm hR he hρ
     exact .let_ s F (fun m hm' => ih₁ m hm' hm hR he hρ) hv hs ha (ih₂ hm hR he hρ)

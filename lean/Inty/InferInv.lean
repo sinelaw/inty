@@ -1209,6 +1209,48 @@ theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
     rcases hq with ⟨q', hq', rfl⟩ | hq
     · exact hσ₂.pred_below ((hp₁ q' hq').mono hn₂)
     · exact hp₂ q hq
+  | appOpt r k f args ihf iha =>
+    intro Γ R rm ex n o hRo hex hΓ hR h
+    simp only [infer] at h
+    split at h
+    rotate_left
+    · cases h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    split at h
+    · cases h
+    rename_i σ₃ hu
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨hn₁, hσ₁, hτ₁, hp₁⟩ := ihf (by ret_ok) .none hΓ hR h₁
+    obtain ⟨hn₂, hσ₂, hτs₂, hp₂⟩ := inferArgs_inv args iha (by ret_ok) .none
+      (hσ₁.ctx_below (hΓ.mono hn₁)) (hσ₁.ret_below (hR.mono hn₁)) h₂
+    have hle : o₂.next ≤ o₂.next + (k - args.length) + 1 := by omega
+    have hps : ∀ τ ∈ o₂.τs.take r ++ (o₂.τs.drop r ++ varBlock o₂.next (k - args.length)).map
+        (.maybe .undefined), τ.Below (o₂.next + (k - args.length) + 1) := by
+      intro τ hτ
+      simp only [List.mem_append, List.mem_map] at hτ
+      rcases hτ with hτ | ⟨x, hx, rfl⟩
+      · exact (hτs₂ τ (List.mem_of_mem_take hτ)).mono hle
+      · refine Ty.Below.app.mpr (fun y hy => ?_)
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hy; subst hy
+        rcases hx with hx | hx
+        · exact (hτs₂ _ (List.mem_of_mem_drop hx)).mono hle
+        · exact (varBlock_below _ hx).mono (by omega)
+    have hσ₃ := unify_within ((hσ₂.subst_below (hτ₁.mono hn₂)).mono hle)
+      (Ty.Below.fn.mpr ⟨fun a ha => by simp [Ty.ftv] at ha, hps, .var (by omega)⟩) hu
+    refine ⟨by dsimp only; omega, (((hσ₁.mono hn₂).compose hσ₂).mono hle).compose hσ₃,
+      hσ₃.subst_below (.var (by omega)), ?_⟩
+    intro p hp
+    simp only [List.mem_map, List.mem_append] at hp
+    obtain ⟨q, hq, rfl⟩ := hp
+    refine hσ₃.pred_below (Pred.Below.mono ?_ hle)
+    rcases hq with ⟨q', hq', rfl⟩ | hq
+    · exact hσ₂.pred_below ((hp₁ q' hq').mono hn₂)
+    · exact hp₂ q hq
   | let_ _ ann e₁ e₂ ih₁ ih₂ =>
     intro Γ R rm ex n o hRo hex hΓ hR h
     cases ann with

@@ -41,7 +41,7 @@ theorem run_clock_le (clock : Nat) (env : Env) (heap : Heap) (e : Expr) :
   match e with
   | .lit _ | .func _ _ | .ctor _ _ | .break_ | .continue_ => by simp [run]
   | .var _ => by rw [run]; split <;> (try split) <;> simp
-  | .app f args => by
+  | .app f args | .appOpt _ _ f args => by
     rw [run]
     refine bindC_le (run_clock_le clock env heap f) fun vf _ => ?_
     refine bindArgs_le (Nat.le_trans (runArgs_clock_le _ env _ args) lt_min_le) fun vs _ => ?_
@@ -436,7 +436,7 @@ theorem run_mono (clock : Nat) (env : Env) (heap : Heap) (e : Expr) (k : Nat)
   match e with
   | .lit _ | .func _ _ | .ctor _ _ | .break_ | .continue_ => by simp [run, Ran.addClock]
   | .var _ => by simp only [run]; split <;> (try split) <;> simp [Ran.addClock]
-  | .app f args => by
+  | .app f args | .appOpt _ _ f args => by
     simp only [run] at hne ⊢
     refine bindC_mono (run_mono clock env heap f k) (fun vf _ h => ?_) hne
     have hc₁ := run_clock_le clock env heap f

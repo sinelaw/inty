@@ -55,6 +55,8 @@ theorem HasTypeS.cutC {S : Sys} {L : List String} {D : List Pred} {Γ : Ctx} {R 
   | func hlen _ ih => intro C hD; exact .func hlen (ih hD)
   | funcCheck hT hT₀ hlen _ ih => intro C hD; exact .funcCheck hT hT₀ hlen (ih hD)
   | app _ hlen _ ihf iha => intro C hD; exact .app (ihf hD) hlen (fun p hp => iha p hp hD)
+  | appOpt _ hr hn h₁ h₂ _ ihf iha =>
+    intro C hD; exact .appOpt (ihf hD) hr hn h₁ h₂ (fun p hp => iha p hp hD)
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     intro C hD
     refine .let_ s F (fun m hm => ih₁ m hm (fun d hd => ?_)) hv hs ha (ih₂ hD)

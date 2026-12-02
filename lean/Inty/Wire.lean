@@ -268,6 +268,14 @@ partial def parseForm (L : Option (List String)) (tag : String) (ts : List Strin
     let (f, rest) ← parseExpr L rest
     let (args, rest) ← parseMany L rest
     some (.app f args, rest)
+  -- `(appopt r n f a₀ …)`: a call of a function of `n` parameters, the
+  -- last `n - r` optional.
+  | "appopt", r :: n :: rest => do
+    let r ← r.toNat?
+    let n ← n.toNat?
+    let (f, rest) ← parseExpr L rest
+    let (args, rest) ← parseMany L rest
+    some (.appOpt r n f args, rest)
   | "let", rest => do
     let (e₁, rest) ← parseExpr L rest
     let (e₂, rest) ← parseExpr L rest
@@ -981,6 +989,14 @@ def verdict (clock : Nat) (line : String) : String :=
   s!"type number;value num {(2 : Float).toBits}"
 #guard verdict 100 "(letopt (seq (assignopt 0 (num 1 0)) (plus (var 0) (num 1 0))))" == "reject;value num " ++ toString ((2 : Float).toBits)
 #guard verdict 100 "(letopt (var 0))" == "type optional;value undef"
+-- A function whose second parameter is optional (`function f(a, b = 10)
+-- { return a + b; }`: the default takes `b`, a `number?`, apart), called
+-- with one argument and with two; with none, or a string for `b`, it is
+-- rejected.
+#guard verdict 100 "(let (func 2 (ret (plus (var 0) (unwrap (var 1) (num 10 0) (var 0))))) (plus (appopt 1 2 (var 0) (num 1 0)) (appopt 1 2 (var 0) (num 1 0) (num 2 0))))" ==
+  s!"type number;value num {(14 : Float).toBits}"
+#guard (verdict 100 "(let (func 2 (ret (plus (var 0) (unwrap (var 1) (num 10 0) (var 0))))) (appopt 1 2 (var 0)))").startsWith "reject"
+#guard (verdict 100 "(let (func 2 (ret (plus (var 0) (unwrap (var 1) (num 10 0) (var 0))))) (appopt 1 2 (var 0) (num 1 0) (str s:a)))").startsWith "reject"
 -- A field that may be left out (`{x?: Number}`, its presence the
 -- annotation's variable): a caller may leave it out or give it, and the
 -- function reads it as `Number?` (`getopt`); reading it as a field that is

@@ -653,6 +653,27 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
         | some σ₃ =>
           some ⟨Subst.compose σ₃ (Subst.compose o₂.σ o₁.σ), β.subst σ₃,
             (o₁.preds.map (·.subst o₂.σ) ++ o₂.preds).map (·.subst σ₃), o₂.next + 1⟩
+  -- A call that may leave optional parameters out: the required ones are
+  -- the arguments' types, an optional one is `σ?` for its argument's `σ`
+  -- or, left out, a fresh `σ`.
+  | Γ, R, rm, _, .appOpt r k f args, n =>
+    if r ≤ args.length ∧ args.length ≤ k then
+      match infer Γ R rm none f n with
+      | none => none
+      | some o₁ =>
+        match inferArgs (Ctx.subst o₁.σ Γ) (Ret.subst o₁.σ R) rm none args o₁.next with
+        | none => none
+        | some o₂ =>
+          let m := k - args.length
+          let β := Ty.var (o₂.next + m)
+          let ps := o₂.τs.take r ++
+            (o₂.τs.drop r ++ varBlock o₂.next m).map (.maybe .undefined)
+          match unify (o₁.τ.subst o₂.σ) (.fn .undefined ps β) with
+          | none => none
+          | some σ₃ =>
+            some ⟨Subst.compose σ₃ (Subst.compose o₂.σ o₁.σ), β.subst σ₃,
+              (o₁.preds.map (·.subst o₂.σ) ++ o₂.preds).map (·.subst σ₃), o₂.next + m + 1⟩
+    else none
   -- An annotated binding: the initialiser is checked against the declared
   -- type, which has no variables, and which the variable gets.
   | Γ, R, rm, ex, .let_ _ (some a) e₁ e₂, n =>
@@ -1254,7 +1275,7 @@ slots for. -/
 def Expr.labels : Expr → List String
   | .lit _ | .var _ | .break_ | .continue_ => []
   | .func _ b | .ret b | .throw_ b | .unop _ b | .assign _ b => b.labels
-  | .app f args => f.labels ++ Expr.labelsList args
+  | .app f args | .appOpt _ _ f args => f.labels ++ Expr.labelsList args
   | .let_ _ _ a b | .binop _ a b | .seq a b | .while_ a b | .tryCatch a b | .tryFinally a b =>
     a.labels ++ b.labels
   | .cond a b c => a.labels ++ b.labels ++ c.labels

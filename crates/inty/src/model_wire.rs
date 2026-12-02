@@ -508,6 +508,7 @@ fn lower_modules_with(modules: Vec<Module>, collected: &mut Option<Vec<String>>)
         builtins: false,
         declared: Default::default(),
         unassigned: Default::default(),
+        opt_fns: HashMap::default(),
     };
     let wire = cx.enter_module(0);
     *collected = cx.collected.take();
@@ -747,6 +748,10 @@ struct Cx {
     /// `let x;` is assigned (`ast::tdz::TdzReport::maybe_unassigned`), by
     /// span: of `τ?`. Any other read of one is after an assignment, of `τ`.
     unassigned: crate::fxhash::HashSet<(usize, usize)>,
+    /// The function declarations with optional parameters (defaults), by
+    /// binder id: how many parameters are required, and how many there are.
+    /// A call of one is the model's `appopt`.
+    opt_fns: HashMap<usize, (usize, usize)>,
 }
 
 /// What the end of a statement list is.
@@ -1092,6 +1097,9 @@ impl Cx {
                 }
                 let f = self.function_named(Some(name), Kind::FnName, params, body, false)?;
                 self.push(Some(name), Kind::FnName);
+                if let Some(o) = opt_params(params)? {
+                    self.opt_fns.insert(self.next_id, o);
+                }
                 if let Some(Ann::Mono(t)) = &ann {
                     self.scope.last_mut().expect("pushed").ann = Some(t.clone());
                 }
@@ -1207,8 +1215,11 @@ impl Cx {
         }
         // The group's functions, the first innermost: `var j` is `fns[j]`.
         // (An arrow function's `this` is its context's.)
-        for (name, _, body, arrow) in fns.iter().rev() {
+        for (name, params, body, arrow) in fns.iter().rev() {
             self.push(Some(name), Kind::FnName);
+            if let Some(o) = opt_params(params)? {
+                self.opt_fns.insert(self.next_id, o);
+            }
             if !arrow && crate::ast::free_idents::mentions_this_in_stmt(body) {
                 self.this_users.push(self.next_id);
             }
@@ -1443,6 +1454,15 @@ impl Cx {
         );
         if let Some(Ann::Mono(t)) = &ann {
             self.scope.last_mut().expect("pushed").ann = Some(t.clone());
+        }
+        // A `const` of a function with optional parameters: a call by its
+        // name may leave them out (`appopt`).
+        if let Some(Expr::Function { params, .. }) = &d.init {
+            if !mutable && ann.is_none() {
+                if let Some(o) = opt_params(params)? {
+                    self.opt_fns.insert(self.next_id, o);
+                }
+            }
         }
         if let Some(k) = self.iteration.iter().position(|n| *n == d.name) {
             self.iteration.remove(k);
@@ -1809,10 +1829,14 @@ impl Cx {
                 return unsupported("an optional or annotated parameter");
             }
         }
+        let opt = opt_params(params)?;
         // `this`, the function itself, then the parameters, the first
         // innermost.
         self.push(None, if arrow { Kind::ArrowThis } else { Kind::This });
         self.push(name, kind);
+        if let Some(o) = opt {
+            self.opt_fns.insert(self.next_id, o);
+        }
         self.depth += 1;
         let var_ok = std::mem::replace(&mut self.var_ok, true);
         let sums = std::mem::take(&mut self.param_sums);
@@ -1820,6 +1844,7 @@ impl Cx {
             self.push_sum(Some(&p.name), Kind::Mut, sums.get(i).copied().flatten());
         }
         let b = match body {
+            Stmt::Block { body, .. } if opt.is_some() => self.defaulted(body, params),
             Stmt::Block { body, .. } => self.block(body, Tail::Body),
             // An arrow's expression body.
             Stmt::Return {
@@ -1831,6 +1856,55 @@ impl Cx {
         self.depth -= 1;
         self.pop(params.len() + 2);
         Ok(format!("(func {} {})", params.len(), b?))
+    }
+
+    /// A function's body that starts by taking its optional parameters'
+    /// defaults: the parser writes `b = d` as a dead `if (false) { b = d;
+    /// }`, which only types `b`; JavaScript gives `b` the default where the
+    /// call leaves it out (or passes `undefined`). In the model `b` is a
+    /// `σ?` (`appopt` passes `undefined` for it), and the body sees, in its
+    /// place, `b` taken apart with `d` for nothing.
+    fn defaulted(&mut self, stmts: &[Stmt], params: &[Param]) -> Lowered {
+        if let Some(Stmt::If {
+            test:
+                Expr::Lit {
+                    value: Literal::Boolean(false),
+                    ..
+                },
+            consequent,
+            alternate: None,
+            ..
+        }) = stmts.first()
+        {
+            if let Stmt::Block { body, .. } = &**consequent {
+                if let [Stmt::Expr {
+                    expression:
+                        Expr::Assign {
+                            op: AssignOp::Assign,
+                            left,
+                            right,
+                            ..
+                        },
+                    ..
+                }] = body.as_slice()
+                {
+                    if let Expr::Ident { name, .. } = &**left {
+                        if params.iter().any(|p| p.optional && &p.name == name) {
+                            let (i, _) = self.binder(name)?;
+                            let d = self.expr(right)?;
+                            self.push(Some(name), Kind::Mut);
+                            let rest = self.defaulted(&stmts[1..], params);
+                            self.pop(1);
+                            return Ok(format!(
+                                "(letmut (unwrap (var {i}) {d} (var 0)) {})",
+                                rest?
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        self.block(stmts, Tail::Body)
     }
 
     /// An assignment to the binding `name` of `value`, given `name`'s
@@ -1886,6 +1960,12 @@ impl Cx {
                 // assignment, of `τ` where it surely doesn't.
                 Ok((i, _)) => {
                     let (_, b) = self.binder(name)?;
+                    // (A function with optional parameters is called by its
+                    // name, `appopt`; as a value, inty takes it at any number
+                    // of them, which the model's function types don't say.)
+                    if self.opt_fns.contains_key(&b.id) {
+                        return unsupported("a function with default parameters used as a value");
+                    }
                     if b.opt && !self.unassigned.contains(&(span.start, span.end)) {
                         Ok(Self::assigned_read(i, &b))
                     } else {
@@ -2027,6 +2107,20 @@ impl Cx {
                             acc = format!("(app (var {}) {acc} {a})", self.builtin(k));
                         }
                         Ok(acc)
+                    }
+                    // A call of a function with optional parameters: those
+                    // left out get `undefined`.
+                    Expr::Ident { name, .. }
+                        if self
+                            .binder(name)
+                            .is_ok_and(|(_, b)| self.opt_fns.contains_key(&b.id)) =>
+                    {
+                        let (i, b) = self.binder(name)?;
+                        let (r, n) = self.opt_fns[&b.id];
+                        Ok(format!(
+                            "(appopt {r} {n} (var {i}){})",
+                            self.exprs(arguments)?
+                        ))
                     }
                     Expr::Ident { name, .. }
                         if name == "Boolean"
@@ -3285,6 +3379,20 @@ impl TyWire<'_> {
 /// parameter is lowered as a required one: the two agree on every call
 /// that passes it, and a call that leaves it out (which inty accepts and
 /// the model rejects) shows as a disagreement rather than being hidden.
+/// A function's optional parameters (JavaScript defaults): how many are
+/// required, and how many parameters there are, if any is optional. The
+/// optional ones are the last.
+fn opt_params(params: &[Param]) -> Result<Option<(usize, usize)>, Unsupported> {
+    let r = params.iter().take_while(|p| !p.optional).count();
+    if r == params.len() {
+        return Ok(None);
+    }
+    if !params[r..].iter().all(is_js_default) {
+        return unsupported("a required parameter after an optional one");
+    }
+    Ok(Some((r, params.len())))
+}
+
 fn lowerable_param(p: &Param) -> bool {
     p.type_ast.is_none() && p.default.is_none() && (!p.optional || is_js_default(p))
 }
@@ -3302,6 +3410,22 @@ mod tests {
 
     fn lower(src: &str) -> Lowered {
         lower_program(&crate::frontends::javascript::parse_source(src).unwrap())
+    }
+
+    #[test]
+    fn lowers_a_default_parameter() {
+        // The default takes the parameter, a `σ?`, apart; a call by the
+        // function's name may leave it out (`appopt`).
+        assert_eq!(
+            lower("function f(a, b = 10) { return a + b; } f(1) + f(1, 2);").unwrap(),
+            "(let (func 2 (letmut (unwrap (var 1) (num 10 0) (var 0)) (ret (plus (var 1) \
+             (var 0))))) (plus (appopt 1 2 (var 0) (num 1 0)) (appopt 1 2 (var 0) (num 1 0) \
+             (num 2 0))))"
+        );
+        assert_eq!(
+            lower("function f(a, b = 1) { return a + b; } const h = f;"),
+            Err("a function with default parameters used as a value".into())
+        );
     }
 
     #[test]

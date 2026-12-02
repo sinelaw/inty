@@ -268,6 +268,21 @@ cheapest first.
      differential test generates such functions and calls; the 12 corpus
      programs the optional field kept out now agree. The corpus has
      37,022 programs, all agreeing but for known reasons.
+   - Done: optional parameters (defaults), proved. inty's own rule
+     depends on order (a call with fewer arguments of a callee whose type
+     isn't known yet fails there), so the model's is a call that knows the
+     callee's arity: `appOpt r n f args`, of a function of `n` parameters
+     the last `n - r` optional, each a `σ?`; a parameter left out gets
+     `undefined`, as in JavaScript, and the body's default takes it apart.
+     No new types or closures were needed. Soundness, inference, and
+     inference's soundness and completeness are proved; no sorry.
+     model_wire writes a function's default (which inty's parser keeps as
+     a dead `if (false) { b = d; }`, there only to type `b`) as `b` taken
+     apart with `d` for nothing, and a call by the function's name as
+     `appopt`; the function as a value, which inty takes at any number of
+     arguments, stays out. `dynamics` now applies defaults as JavaScript
+     does (it never ran them). The differential test generates such
+     functions and calls; the corpus has few (4 of 26,818 programs).
    - The corpus is no longer checked in (it had grown to 5 MB, most of a
      pull request's diff). CI makes it each run from the programs the unit
      tests check, with the property tests' seed fixed so it is the same

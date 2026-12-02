@@ -18,6 +18,7 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.func` | `infer_function`, `infer_function_with_this`, `infer_body_return_type` |
 | `HasTypeS.funcCheck` | `check_function_literal`, `infer_function_expecting`, `infer_body_return_type_expecting` |
 | `HasTypeS.app` | `infer_call`, `check_argument` |
+| `HasTypeS.appOpt` | `infer_call` (a call of a function whose last parameters have defaults, which may leave them out: a parameter left out is undefined, and the function's body applies its default) |
 | `HasTypeS.let_` | `infer_stmt_var`, `infer_stmt_function_decl`, `generalize` (a module's import is the exporting module's binding) |
 | `HasTypeS.letrec` | `infer_function_group`, `infer_group_bodies`, `infer_group_with_deps`, `infer_ready_groups`, `generalize` (a group of mutually recursive function declarations, monomorphic inside, generalised as one after) |
 | `HasTypeS.letPoly` | `check_polymorphic_annotation`, `check_function_annotation` (a `function` declaration's), `skolemize` |

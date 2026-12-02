@@ -1460,7 +1460,7 @@ complete where no rigid type variable escapes (`Expr.PolyOK`,
 def Expr.monoAnn : Expr → Bool
   | .lit _ | .var _ | .break_ | .continue_ => true
   | .func _ body | .ctor _ body => body.monoAnn
-  | .app f args | .mcall f _ args | .new_ f args => f.monoAnn && Expr.monoAnnList args
+  | .app f args | .appOpt _ _ f args | .mcall f _ args | .new_ f args => f.monoAnn && Expr.monoAnnList args
   | .let_ _ ann e₁ e₂ => (ann.all fun a => a.arity == 0) && e₁.monoAnn && e₂.monoAnn
   | .assign _ e | .unop _ e | .ret e | .throw_ e | .get e _ => e.monoAnn
   | .cond c t e | .setIndex c t e | .unwrap c t e | .caseTag c _ _ t e =>
@@ -1510,7 +1510,7 @@ monomorphic (`Expr.polyOK_of_monoAnn`). -/
 def Expr.PolyOK (L : List String) : Expr → Prop
   | .lit _ | .var _ | .break_ | .continue_ => True
   | .func _ body | .ctor _ body => body.PolyOK L
-  | .app f args | .mcall f _ args | .new_ f args => f.PolyOK L ∧ Expr.PolyOKList L args
+  | .app f args | .appOpt _ _ f args | .mcall f _ args | .new_ f args => f.PolyOK L ∧ Expr.PolyOKList L args
   | .let_ _ ann e₁ e₂ =>
     ((∀ a ∈ ann, 0 < a.arity → RigidStays L a e₁) ∧ e₁.PolyOK L) ∧ e₂.PolyOK L
   | .assign _ e | .unop _ e | .ret e | .throw_ e | .get e _ => e.PolyOK L
@@ -3466,6 +3466,103 @@ theorem infer_complete_app (L : List String) (f : Expr) (args : List Expr) (ihf 
         exact hσ₂.pred_below ((hp₁ q hq).mono hn₂)
       · exact Sat.fresh hp₂ hsat₂
 
+theorem TyEqs.take : ∀ {xs ys : List Ty} (n : Nat), TyEqs xs ys → TyEqs (xs.take n) (ys.take n)
+  | _, _, 0, _ => by simpa using TyEqs.nil
+  | [], [], _ + 1, _ => by simpa using TyEqs.nil
+  | _ :: _, _ :: _, n + 1, .cons h hs => by simpa using TyEqs.cons h (TyEqs.take n hs)
+
+theorem TyEqs.drop : ∀ {xs ys : List Ty} (n : Nat), TyEqs xs ys → TyEqs (xs.drop n) (ys.drop n)
+  | _, _, 0, h => by simpa using h
+  | [], [], _ + 1, _ => by simpa using TyEqs.nil
+  | _ :: _, _ :: _, n + 1, .cons _ hs => by simpa using TyEqs.drop n hs
+
+theorem TyEqs.map_maybe : ∀ {xs ys : List Ty}, TyEqs xs ys →
+    TyEqs (xs.map (.maybe .undefined)) (ys.map (.maybe .undefined))
+  | [], [], _ => by simpa using TyEqs.nil
+  | _ :: _, _ :: _, .cons h hs => by
+    simpa using TyEqs.cons (TyEq.app_eqs (.cons h .nil)) (TyEqs.map_maybe hs)
+
+theorem infer_complete_appOpt (L : List String) (r k : Nat) (f : Expr) (args : List Expr)
+    (ihf : f.PolyOK L → InferComplete L f) (iha : ∀ a ∈ args, a.PolyOK L → InferComplete L a) :
+    (Expr.appOpt r k f args).PolyOK L → InferComplete L (Expr.appOpt r k f args) := by
+  intro hm
+  simp only [Expr.PolyOK, Expr.PolyOKList_eq] at hm
+  replace ihf : InferComplete L f := ihf hm.1
+  replace iha : ∀ a ∈ args, InferComplete L a := fun a ha => iha a ha (hm.2 a ha)
+  intro Γ R rm ex n ψ C md τ' Γ' R' hRo hRc hex hm hΓ hR hC hΓ' hR' ht
+  obtain ⟨hmd, -⟩ := hm
+  rw [exMode_synth (fun _ => rfl)] at hmd; subst hmd
+  obtain ⟨τ₀, hτ₀, ht⟩ := ht.top_synth
+  cases ht with
+  | appOpt hf hr hn h₁ h₂ hargs =>
+    rename_i τs σs
+    have hargs' : ∀ p ∈ args.zip ((τs ++ σs).take args.length),
+        HasType L C Γ' R' rm .synth p.1 p.2 := fun p hp =>
+      hargs p (by rw [List.zip_take_length] at hp; exact hp)
+    obtain ⟨o₁, h₁', φ₁, hag₁, hτ₁, hsat₁⟩ :=
+      ihf (by ret_ok) (by ret_eq) .none .none hΓ hR hC hΓ' hR' hf
+    obtain ⟨hn₁, hσ₁, hτb₁, hp₁⟩ := infer_inv L f (by ret_ok) .none hΓ hR h₁'
+    have hΓ₁ := hσ₁.ctx_below (hΓ.mono hn₁)
+    have hR₁ := hσ₁.ret_below (hR.mono hn₁)
+    obtain ⟨o₂, h₂', φ₂, hag₂, hτs₂, hsat₂⟩ := inferArgs_complete args _ iha (by ret_ok)
+      (by ret_eq) .none (fun _ h => nomatch h) (ψ := φ₁) hΓ₁ hR₁ hC
+      (hΓ'.trans (hag₁.ctx hΓ).symm) (hR'.trans (hag₁.ret hR).symm) (by simp; omega) hargs'
+    obtain ⟨hn₂, hσ₂, hτsb₂, hp₂⟩ :=
+      inferArgs_inv args (fun a _ => infer_inv L a) (by ret_ok) .none hΓ₁ hR₁ h₂'
+    have hl₂ : o₂.τs.length = args.length := by
+      have := hτs₂.length; simp only [List.length_map, List.length_take, List.length_append] at this
+      omega
+    -- The optional parameters left out, at fresh variables from `o₂.next`,
+    -- then the result's.
+    let φ : Subst := (o₂.next + (k - args.length), τ₀) :: (Subst.block o₂.next (σs.drop (args.length - r)) ++ φ₂)
+    have hfr : ∀ τ : Ty, τ.Below o₂.next → τ.subst φ = τ.subst φ₂ := fun τ hτ => by
+      rw [Ty.subst_cons_fresh (hτ.mono (by omega)), Ty.subst_block_fresh hτ]
+    have hdl : (σs.drop (args.length - r)).length = (k - args.length) := by simp; omega
+    have hblk : (varBlock o₂.next (k - args.length)).map (·.subst φ) = σs.drop (args.length - r) := by
+      rw [List.map_congr_left (fun τ hτ => Ty.subst_cons_fresh ((varBlock_below τ hτ).mono
+        (by omega))), ← hdl, varBlock_subst_block]
+    have hτs₂' : TyEqs (o₂.τs.map (·.subst φ)) ((τs ++ σs).take args.length) := by
+      rw [List.map_congr_left (fun τ hτ => hfr τ (hτsb₂ τ hτ))]; exact hτs₂
+    have hu : TyEq ((o₁.τ.subst o₂.σ).subst φ)
+        ((Ty.fn .undefined (o₂.τs.take r ++ (o₂.τs.drop r ++ varBlock o₂.next (k - args.length)).map
+          (.maybe .undefined)) (.var (o₂.next + (k - args.length)))).subst φ) := by
+      rw [hfr _ (hσ₂.subst_below (hτb₁.mono hn₂))]
+      refine (hag₂.ty hτb₁).trans (hτ₁.trans ?_)
+      simp only [Ty.subst_fn]
+      refine TyEq.fn_mk (TyEq.refl _) (by simp [φ, Ty.subst, Subst.find]; exact TyEq.refl _) ?_
+      simp only [List.map_append, List.map_map]
+      have ht₁ : TyEqs ((o₂.τs.take r).map (·.subst φ)) τs := by
+        have := TyEqs.take r hτs₂'
+        rw [← List.map_take, ← hr, List.take_take, Nat.min_eq_left (by omega),
+          List.take_left] at this
+        simpa only [hr] using this
+      have ht₂ : TyEqs ((o₂.τs.drop r).map (·.subst φ)) (σs.take (args.length - r)) := by
+        have := TyEqs.drop r hτs₂'
+        rw [← List.map_drop, ← hr, List.drop_take, List.drop_left] at this
+        simpa only [hr] using this
+      refine TyEqs.symm (TyEqs.append ht₁ ?_)
+      have h3 : TyEqs ((o₂.τs.drop r).map (·.subst φ) ++ (varBlock o₂.next (k - args.length)).map (·.subst φ))
+          σs := by
+        rw [hblk]
+        have := TyEqs.append ht₂ (TyEqs.refl (σs.drop (args.length - r)))
+        rw [List.take_append_drop] at this
+        exact this
+      simpa [Function.comp_def, List.map_append] using TyEqs.map_maybe h3
+    obtain ⟨σ₃, hσ₃, habs⟩ := unify_mgu hu
+    have hrk : r ≤ args.length ∧ args.length ≤ k := ⟨h₁, h₂⟩
+    refine ⟨_, by simp only [infer, hrk, and_self, ↓reduceIte, h₁', h₂', hσ₃]; rfl, φ, ?_, ?_, ?_⟩
+    · exact Agree.absorb (((hag₁.trans hσ₁ hn₁ hag₂).block ((hσ₁.mono hn₂).compose hσ₂)
+        (by omega)).fresh (((hσ₁.mono hn₂).compose hσ₂).mono (by omega)) (by omega)) habs
+    · refine (habs _).trans ?_
+      simp only [φ, Ty.subst, Subst.find, ↓reduceIte, Option.getD_some]; exact hτ₀
+    · refine Sat.absorb habs (Sat.app ?_ ?_)
+      · refine Sat.fresh (fun p hp => ?_) (Sat.block (fun p hp => ?_) (Sat.agree hag₂ hp₁ hsat₁))
+        · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+          exact (hσ₂.pred_below ((hp₁ q hq).mono hn₂)).mono (by omega)
+        · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+          exact hσ₂.pred_below ((hp₁ q hq).mono hn₂)
+      · exact Sat.fresh (fun p hp => (hp₂ p hp).mono (by omega)) (Sat.block hp₂ hsat₂)
+
 theorem Pred.AssumableAt.rsub {p : Pred} (h : p.AssumableAt false) (ρ : RSubst) :
     (p.rsub ρ).AssumableAt false := by
   obtain ⟨cls, args⟩ := p
@@ -5273,6 +5370,7 @@ theorem infer_complete_polyOK (L : List String) : ∀ e, e.PolyOK L → InferCom
   | var i => exact infer_complete_var L i
   | func k body ih => exact infer_complete_func L k body ih
   | app f args ihf iha => exact infer_complete_app L f args ihf iha
+  | appOpt r k f args ihf iha => exact infer_complete_appOpt L r k f args ihf iha
   | let_ mb ann e₁ e₂ ih₁ ih₂ => exact infer_complete_let_ L mb ann e₁ e₂ ih₁ ih₂
   | letrec fs e ihf _ ihe => exact infer_complete_letrec L fs e ihf ihe
   | assign i e ih => exact infer_complete_assign L i e ih

@@ -286,6 +286,14 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | app : HasTypeS S L C Γ R rm .synth f (.fn .undefined τs ρ) → args.length = τs.length →
       (∀ p ∈ args.zip τs, HasTypeS S L C Γ R rm .synth p.1 p.2) →
       HasTypeS S L C Γ R rm .synth (.app f args) ρ
+  /-- `f(a₀, …)` of a function whose last parameters are optional, each
+  of a `σ?`: an argument for each required parameter (`τs`) and some of
+  the optional ones, each a `σ` (`σs`); one left out is `undefined`. -/
+  | appOpt : HasTypeS S L C Γ R rm .synth f
+        (.fn .undefined (τs ++ σs.map (.maybe .undefined)) ρ) →
+      τs.length = r → τs.length + σs.length = n → r ≤ args.length → args.length ≤ n →
+      (∀ p ∈ args.zip (τs ++ σs), HasTypeS S L C Γ R rm .synth p.1 p.2) →
+      HasTypeS S L C Γ R rm .synth (.appOpt r n f args) ρ
   /-- `const x = e₁; e₂` or `let x = e₁; e₂` gives `x` a scheme `s`. The
   first premise says `e₁` has every opening of `s` at fresh type variables,
   assuming the opened constraints: `m` ranges over all starting points
@@ -547,6 +555,11 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | app : HasTypeS S L C Γ R rm .synth f (.fn .undefined τs ρ) → args.length = τs.length →
       (∀ p ∈ args.zip τs, HasTypeS S L C Γ R rm .synth p.1 p.2) →
       HasTypeTopS S L C Γ R rm .synth (.app f args) ρ
+  | appOpt : HasTypeS S L C Γ R rm .synth f
+        (.fn .undefined (τs ++ σs.map (.maybe .undefined)) ρ) →
+      τs.length = r → τs.length + σs.length = n → r ≤ args.length → args.length ≤ n →
+      (∀ p ∈ args.zip (τs ++ σs), HasTypeS S L C Γ R rm .synth p.1 p.2) →
+      HasTypeTopS S L C Γ R rm .synth (.appOpt r n f args) ρ
   | let_ (s : Scheme) (F : List Nat) :
       (∀ m, (∀ a ∈ F, a < m) →
         HasTypeS S L (C ++ s.openPreds m) Γ R rm (annMode ann) e₁ (s.open m)) →
@@ -715,6 +728,7 @@ theorem HasTypeS.top {S : Sys} (h : HasTypeS S L C Γ R rm md e τ) :
   | func hl hb => exact ⟨_, _, .func hl hb, .refl⟩
   | funcCheck hw hT hl hb => exact ⟨_, _, .funcCheck hw hT hl hb, .refl⟩
   | app hf hl ha => exact ⟨_, _, .app hf hl ha, .refl⟩
+  | appOpt hf hr hn h₁ h₂ ha => exact ⟨_, _, .appOpt hf hr hn h₁ h₂ ha, .refl⟩
   | let_ s F h₁ hv hs ha h₂ => exact ⟨_, _, .let_ s F h₁ hv hs ha h₂, .refl⟩
   | letPoly a K h0 h1 h2 h3 h₁ hv hw h₂ =>
     exact ⟨_, _, .letPoly a K h0 h1 h2 h3 h₁ hv hw h₂, .refl⟩
