@@ -50,6 +50,7 @@ theorem BinOpTyS.mono {S₁ S₂ : Sys} (hle : S₁.Le S₂) {C : List Pred} {op
   | num h => exact .num h
   | cmp h hp => exact .cmp h (hp.mono hle)
   | strictEq => exact .strictEq
+  | strcat hp => exact .strcat (hp.mono hle)
 
 theorem MemberSlotS.mono {S₁ S₂ : Sys} (hle : S₁.Le S₂) {C : List Pred} {T : Ty} {k : ClassKind}
     {e : Expr} {τ s : Ty} (h : MemberSlotS S₁ C T k e τ s) : MemberSlotS S₂ C T k e τ s := by

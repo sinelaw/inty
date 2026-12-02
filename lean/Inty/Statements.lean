@@ -344,7 +344,7 @@ example : Pred.AssumableAt top p ↔
         (top = true → (∃ a, q = .var a) ∨ p.MergeOnVar) := Iff.rfl
 
 example : Cls.arity c = match c with
-    | .plus | .indexWrite | .notNew | .testable | .inject _ => 1
+    | .plus | .indexWrite | .notNew | .testable | .stringable | .inject _ => 1
     | .strip | .injectW => 2
     | .hasProp _ | .indexable | .caseTag _ _ => 3
     | .merge => 5 := by
@@ -487,7 +487,8 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     (∃ T x s, Inst ⟨.inject T, [x]⟩ ∧ TyEq x .string ∧ p = ⟨.inject T, [.strLit s]⟩) ∨
     (∃ l σ, stringMethod l = some σ ∧ p = ⟨.hasProp l, [.string, .proto, σ]⟩) ∨
     (∃ τ l σ, arrayMethod τ l = some σ ∧ p = ⟨.hasProp l, [.array τ, .proto, σ]⟩) ∨
-    ∃ c args, ¬ (c = .fn ∨ c.isRigid) ∧ p = ⟨.testable, [.app c args]⟩ :=
+    (∃ c args, ¬ (c = .fn ∨ c.isRigid) ∧ p = ⟨.testable, [.app c args]⟩) ∨
+    ∃ c args, c.isPrim = true ∧ p = ⟨.stringable, [.app c args]⟩ :=
   ⟨fun h => by
     cases h with
     | plusNumber => exact .inl rfl
@@ -528,7 +529,9 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     | methodArray h =>
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, h, rfl⟩))))))))))))))))))))))
     | testable hc =>
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, hc, rfl⟩)))))))))))))))))))))),
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, hc, rfl⟩)))))))))))))))))))))))
+    | stringable hc =>
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, hc, rfl⟩))))))))))))))))))))))),
    fun h => by
     rcases h with rfl | rfl | ⟨l, ls, fs, k, σ, hf, rfl⟩ | ⟨τ, s, rfl⟩ | ⟨τ, s, rfl⟩ |
       ⟨k, τ, s, r, hc, rfl⟩ | ⟨τ, s, r, hc, rfl⟩ | ⟨τ, rfl⟩ | rfl | ⟨τ, rfl⟩ | rfl | ⟨τ, rfl⟩ |
@@ -536,7 +539,8 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
       ⟨T, z, c, args, he, hT, ha, hc, hn, rfl⟩ | ⟨z, σ, rfl⟩ | ⟨c, args, hm, hn, hu, rfl⟩ |
       ⟨l, ts, Rs, t, R, i, hnd, hi, hR, rfl⟩ |
       ⟨T, ts, Rs, c, t, R, args, i, hT, hw, hn, htag, hti, hR', he, ha, rfl⟩ |
-      ⟨T, x, s, h, hx, rfl⟩ | ⟨l, σ, hm, rfl⟩ | ⟨τ, l, σ, hm, rfl⟩ | ⟨c, args, hc, rfl⟩
+      ⟨T, x, s, h, hx, rfl⟩ | ⟨l, σ, hm, rfl⟩ | ⟨τ, l, σ, hm, rfl⟩ | ⟨c, args, hc, rfl⟩ |
+      ⟨c, args, hc, rfl⟩
     · exact .plusNumber
     · exact .plusString
     · exact .hasProp hf
@@ -560,7 +564,8 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     · exact .injectLit h hx
     · exact .methodString hm
     · exact .methodArray hm
-    · exact .testable hc⟩
+    · exact .testable hc
+    · exact .stringable hc⟩
 
 /-- A constraint left on a type variable, or a `Merge` waiting on one (each
 looked at unfolded), is all `HoldsOrVar` allows beside the instances. -/
@@ -1339,6 +1344,9 @@ example : ∀ {S : Sys} {C : List Pred} {τ : Ty} {op : BinOp},
   @BinOpTyS.cmp
 example : ∀ {S : Sys} {C : List Pred} {neg : Bool} {τ₁ τ₂ : Ty}, BinOpTyS S C (BinOp.strictEq neg) τ₁ τ₂ Ty.boolean :=
   @BinOpTyS.strictEq
+example : ∀ {S : Sys} {C : List Pred} {τ : Ty},
+      EntailsS S C { cls := Cls.stringable, args := [τ] } → BinOpTyS S C BinOp.strcat Ty.string τ Ty.string :=
+  @BinOpTyS.strcat
 example : ∀ {ls : List String} {es : List Inty.Expr} {T : Ty}, ObjCase ls es T T :=
   @ObjCase.self
 example : ∀ {ls : List String} {es : List Inty.Expr} {l : String} {t : Tag} {ts : List Tag} {i : Nat} {Ps : List Ty} {P T : Ty},
@@ -2001,24 +2009,31 @@ example : ∀ (a b : String),
 example : ∀ (x x_1 : Value) (neg : Bool),
       BinOp.eval (BinOp.strictEq neg) x x_1 = Result.ok (Value.boolean (Value.strictEq x x_1 != neg)) :=
   @BinOp.eval.eq_15
+example : ∀ (x : Value) (a : String),
+      BinOp.eval BinOp.strcat (Value.string a) x =
+        match Value.toPrimString x with
+        | some s => Result.ok (Value.string (a ++ s))
+        | none => Result.stuck Stuck.typeMismatch :=
+  @BinOp.eval.eq_16
 example : ∀ (x : BinOp) (x_1 x_2 : Value),
       (∀ (neg : Bool), x = BinOp.strictEq neg → False) →
-        (∀ (a b : Float), x = BinOp.plus → x_1 = Value.number a → x_2 = Value.number b → False) →
-          (∀ (a b : String), x = BinOp.plus → x_1 = Value.string a → x_2 = Value.string b → False) →
-            (∀ (a b : Float), x = BinOp.minus → x_1 = Value.number a → x_2 = Value.number b → False) →
-              (∀ (a b : Float), x = BinOp.times → x_1 = Value.number a → x_2 = Value.number b → False) →
-                (∀ (a b : Float), x = BinOp.div → x_1 = Value.number a → x_2 = Value.number b → False) →
-                  (∀ (a b : Float), x = BinOp.mod → x_1 = Value.number a → x_2 = Value.number b → False) →
-                    (∀ (a b : Float), x = BinOp.lt → x_1 = Value.number a → x_2 = Value.number b → False) →
-                      (∀ (a b : Float), x = BinOp.le → x_1 = Value.number a → x_2 = Value.number b → False) →
-                        (∀ (a b : Float), x = BinOp.gt → x_1 = Value.number a → x_2 = Value.number b → False) →
-                          (∀ (a b : Float), x = BinOp.ge → x_1 = Value.number a → x_2 = Value.number b → False) →
-                            (∀ (a b : String), x = BinOp.lt → x_1 = Value.string a → x_2 = Value.string b → False) →
-                              (∀ (a b : String), x = BinOp.le → x_1 = Value.string a → x_2 = Value.string b → False) →
-                                (∀ (a b : String), x = BinOp.gt → x_1 = Value.string a → x_2 = Value.string b → False) →
-                                  (∀ (a b : String), x = BinOp.ge → x_1 = Value.string a → x_2 = Value.string b → False) →
-                                    BinOp.eval x x_1 x_2 = Result.stuck Stuck.typeMismatch :=
-  @BinOp.eval.eq_16
+        (∀ (a : String), x = BinOp.strcat → x_1 = Value.string a → False) →
+          (∀ (a b : Float), x = BinOp.plus → x_1 = Value.number a → x_2 = Value.number b → False) →
+            (∀ (a b : String), x = BinOp.plus → x_1 = Value.string a → x_2 = Value.string b → False) →
+              (∀ (a b : Float), x = BinOp.minus → x_1 = Value.number a → x_2 = Value.number b → False) →
+                (∀ (a b : Float), x = BinOp.times → x_1 = Value.number a → x_2 = Value.number b → False) →
+                  (∀ (a b : Float), x = BinOp.div → x_1 = Value.number a → x_2 = Value.number b → False) →
+                    (∀ (a b : Float), x = BinOp.mod → x_1 = Value.number a → x_2 = Value.number b → False) →
+                      (∀ (a b : Float), x = BinOp.lt → x_1 = Value.number a → x_2 = Value.number b → False) →
+                        (∀ (a b : Float), x = BinOp.le → x_1 = Value.number a → x_2 = Value.number b → False) →
+                          (∀ (a b : Float), x = BinOp.gt → x_1 = Value.number a → x_2 = Value.number b → False) →
+                            (∀ (a b : Float), x = BinOp.ge → x_1 = Value.number a → x_2 = Value.number b → False) →
+                              (∀ (a b : String), x = BinOp.lt → x_1 = Value.string a → x_2 = Value.string b → False) →
+                                (∀ (a b : String), x = BinOp.le → x_1 = Value.string a → x_2 = Value.string b → False) →
+                                  (∀ (a b : String), x = BinOp.gt → x_1 = Value.string a → x_2 = Value.string b → False) →
+                                    (∀ (a b : String), x = BinOp.ge → x_1 = Value.string a → x_2 = Value.string b → False) →
+                                      BinOp.eval x x_1 x_2 = Result.stuck Stuck.typeMismatch :=
+  @BinOp.eval.eq_17
 example : BinOp.numeric BinOp.minus = true :=
   @BinOp.numeric.eq_1
 example : BinOp.numeric BinOp.times = true :=
@@ -2039,6 +2054,8 @@ example : BinOp.numeric BinOp.ge = false :=
   @BinOp.numeric.eq_9
 example : ∀ (negated : Bool), BinOp.numeric (BinOp.strictEq negated) = false :=
   @BinOp.numeric.eq_10
+example : BinOp.numeric BinOp.strcat = false :=
+  @BinOp.numeric.eq_11
 example : BinOp.compare BinOp.lt = true :=
   @BinOp.compare.eq_1
 example : BinOp.compare BinOp.le = true :=
@@ -2059,6 +2076,107 @@ example : BinOp.compare BinOp.mod = false :=
   @BinOp.compare.eq_9
 example : ∀ (negated : Bool), BinOp.compare (BinOp.strictEq negated) = false :=
   @BinOp.compare.eq_10
+example : BinOp.compare BinOp.strcat = false :=
+  @BinOp.compare.eq_11
+example : ∀ (n : Float), Value.toPrimString (Value.number n) = some (Float.jsToString n) :=
+  @Value.toPrimString.eq_1
+example : ∀ (s : String), Value.toPrimString (Value.string s) = some s :=
+  @Value.toPrimString.eq_2
+example : ∀ (b : Bool), Value.toPrimString (Value.boolean b) = some (if b = true then "true" else "false") :=
+  @Value.toPrimString.eq_3
+example : Value.toPrimString Value.undefined = some "undefined" :=
+  @Value.toPrimString.eq_4
+example : Value.toPrimString Value.null = some "null" :=
+  @Value.toPrimString.eq_5
+example : ∀ (x : Value),
+      (∀ (n : Float), x = Value.number n → False) →
+        (∀ (s : String), x = Value.string s → False) →
+          (∀ (b : Bool), x = Value.boolean b → False) →
+            (x = Value.undefined → False) → (x = Value.null → False) → Value.toPrimString x = none :=
+  @Value.toPrimString.eq_6
+example : ∀ (x : Float),
+      Float.jsToString x =
+        if Float.isNaN x = true then "NaN"
+        else
+          if (x == 0) = true then "0"
+          else
+            have bits := UInt64.toNat (Float.toBits x);
+            let neg := bits ≥ 2 ^ 63;
+            have sign := if neg then "-" else "";
+            have expBits := bits / 2 ^ 52 % 2048;
+            have frac := bits % 2 ^ 52;
+            if (expBits == 2047) = true then sign ++ "Infinity"
+            else
+              match if (expBits == 0) = true then (frac, -1074) else (frac + 2 ^ 52, ↑expBits - 1075) with
+              | (m, e) =>
+                match JsNumber.shortest m e (frac == 0 && decide (expBits > 1)) with
+                | (s, n) => sign ++ JsNumber.layout s n :=
+  @Float.jsToString.eq_1
+example : ∀ (a : Nat) (b : Int) (s : Nat) (t : Int),
+      JsNumber.cmp a b s t = compare (a * 2 ^ Int.toNat b * 10 ^ Int.toNat (-t)) (s * 10 ^ Int.toNat t * 2 ^ Int.toNat (-b)) :=
+  @JsNumber.cmp.eq_1
+example : ∀ (a : Nat) (b t : Int),
+      JsNumber.quot a b t = a * 2 ^ Int.toNat b * 10 ^ Int.toNat (-t) / (10 ^ Int.toNat t * 2 ^ Int.toNat (-b)) :=
+  @JsNumber.quot.eq_1
+example : ∀ (a : Nat) (b x : Int), JsNumber.decExp a b 0 x = x :=
+  @JsNumber.decExp.eq_1
+example : ∀ (a : Nat) (b x : Int) (fuel : Nat),
+      JsNumber.decExp a b (Nat.succ fuel) x =
+        if (JsNumber.cmp a b 1 x != Ordering.lt) = true then JsNumber.decExp a b fuel (x + 1)
+        else if (JsNumber.cmp a b 1 (x - 1) == Ordering.lt) = true then JsNumber.decExp a b fuel (x - 1) else x :=
+  @JsNumber.decExp.eq_2
+example : ∀ (m : Nat) (e : Int) (lowerHalf : Bool),
+      JsNumber.shortest m e lowerHalf =
+        JsNumber.shortest.go (e - 2) (4 * m) (JsNumber.decExp (4 * m) (e - 2) 700 ((e + 53) * 30103 / 100000))
+          (fun s t =>
+            have above := JsNumber.cmp (if lowerHalf = true then 4 * m - 1 else 4 * m - 2) (e - 2) s t;
+            have below := JsNumber.cmp (4 * m + 2) (e - 2) s t;
+            (above == Ordering.lt || m % 2 == 0 && above == Ordering.eq) &&
+              (below == Ordering.gt || m % 2 == 0 && below == Ordering.eq))
+          17 1 :=
+  @JsNumber.shortest.eq_1
+example : ∀ (b : Int) (x : Nat) (n : Int) (inside : Nat → Int → Bool) (a : Nat),
+      JsNumber.shortest.go b x n inside 0 a = (JsNumber.quot x b (n - 17), n) :=
+  @JsNumber.shortest.go.eq_1
+example : ∀ (b : Int) (x : Nat) (n : Int) (inside : Nat → Int → Bool) (a fuel : Nat),
+      JsNumber.shortest.go b x n inside (Nat.succ fuel) a =
+        match
+          if (JsNumber.cmp x b (JsNumber.quot x b (n - ↑a)) (n - ↑a) == Ordering.eq) = true then
+            some (JsNumber.quot x b (n - ↑a))
+          else
+            match inside (JsNumber.quot x b (n - ↑a)) (n - ↑a), inside (JsNumber.quot x b (n - ↑a) + 1) (n - ↑a) with
+            | true, true =>
+              match JsNumber.cmp (2 * x) b (2 * JsNumber.quot x b (n - ↑a) + 1) (n - ↑a) with
+              | Ordering.lt => some (JsNumber.quot x b (n - ↑a))
+              | Ordering.gt => some (JsNumber.quot x b (n - ↑a) + 1)
+              | Ordering.eq =>
+                some
+                  (if (JsNumber.quot x b (n - ↑a) % 2 == 0) = true then JsNumber.quot x b (n - ↑a)
+                  else JsNumber.quot x b (n - ↑a) + 1)
+            | true, false => some (JsNumber.quot x b (n - ↑a))
+            | false, true => some (JsNumber.quot x b (n - ↑a) + 1)
+            | false, false => none with
+        | some s => if (s == 10 ^ a) = true then (1, n + 1) else (s, n)
+        | none => JsNumber.shortest.go b x n inside fuel (a + 1) :=
+  @JsNumber.shortest.go.eq_2
+example : ∀ (s : Nat) (n : Int),
+      JsNumber.layout s n =
+        if ↑(String.length (toString s)) ≤ n ∧ n ≤ 21 then
+          toString s ++ String.ofList (List.replicate (Int.toNat (n - ↑(String.length (toString s)))) '0')
+        else
+          if 0 < n ∧ n ≤ 21 then
+            String.ofList (List.take (Int.toNat n) (String.toList (toString s))) ++ "." ++
+              String.ofList (List.drop (Int.toNat n) (String.toList (toString s)))
+          else
+            if -6 < n ∧ n ≤ 0 then "0." ++ String.ofList (List.replicate (Int.toNat (-n)) '0') ++ toString s
+            else
+              have x := n - 1;
+              have exp := (if 0 ≤ x then "+" else "-") ++ toString (Int.natAbs x);
+              match String.toList (toString s) with
+              | [d] => String.ofList [d] ++ "e" ++ exp
+              | d :: rest => String.ofList [d] ++ "." ++ String.ofList rest ++ "e" ++ exp
+              | [] => "0" :=
+  @JsNumber.layout.eq_1
 example : ∀ (c : Char),
       Char.utf16 c =
         if Char.toNat c < 65536 then [Char.toNat c]
@@ -2470,7 +2588,7 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #rules HasTypeS 42
 #rules LitTy 5
 #rules UnOpTy 3
-#rules BinOpTyS 4
+#rules BinOpTyS 5
 #rules ObjCase 4
 #rules Expr.IsValue 4
 #equations run 32
@@ -2502,9 +2620,17 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #equations isNegZero 1
 #equations Prim.apply 14
 #equations UnOp.eval 4
-#equations BinOp.eval 16
-#equations BinOp.numeric 10
-#equations BinOp.compare 10
+#equations BinOp.eval 17
+#equations BinOp.numeric 11
+#equations BinOp.compare 11
+#equations Value.toPrimString 6
+#equations Float.jsToString 1
+#equations JsNumber.cmp 1
+#equations JsNumber.quot 1
+#equations JsNumber.decExp 2
+#equations JsNumber.shortest 1
+#equations JsNumber.shortest.go 2
+#equations JsNumber.layout 1
 #equations Char.utf16 1
 #equations String.utf16 1
 #equations unitsLt 4

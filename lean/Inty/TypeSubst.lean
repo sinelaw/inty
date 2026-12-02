@@ -270,6 +270,7 @@ theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S
     | num h => exact .binop (.num h) ih₁ ih₂
     | cmp h hc => exact .binop (.cmp h (hc.substS hS σ)) ih₁ ih₂
     | strictEq => exact .binop .strictEq ih₁ ih₂
+    | strcat hc => exact .binop (.strcat (hc.substS hS σ)) ih₁ ih₂
   | ret _ ih => exact .ret ih
   | throw_ _ ih => exact .throw_ ih
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂

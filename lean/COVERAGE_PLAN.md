@@ -165,6 +165,21 @@ cheapest first.
      types a program using builtins with inty's standard library. The
      regenerated corpus has 15,297 programs, all agreeing but for known
      reasons.
+   - Done: template literals. A template literal is its parts joined in
+     turn by a new operator, `strcat`, of a string and a value of a type
+     in a new class, `Stringable` (a primitive's type; inty's also takes
+     arrays and objects declaring a `toString()`, GAPS.md). Its soundness,
+     inference, inference's soundness and completeness are proved. A
+     number is written as JavaScript writes it (`Float.jsToString`: the
+     shortest decimal that reads back as it, exact, from its bits), which
+     agrees with Node on 30,000 numbers. model_wire lowers template
+     literals; the differential generator makes them. Found on the way and
+     fixed in inty: a value converted to a string wasn't required to
+     convert (`` `${{ toString: 1 }}` `` passed and threw a `TypeError`: the
+     new `Stringable` class), a substitution holding braces (`` `${ {a:
+     1}.a }` ``) didn't parse, and `dynamics` wrote an object in a template
+     as `<object @1>`. The regenerated corpus has 17,420 programs, all
+     agreeing but for known reasons.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further
@@ -442,9 +457,6 @@ soundness, inference soundness and completeness, and pins in
   `toUpperCase`, `trim`, `at`, `push`) and builtin namespaces (`Math`,
   `JSON`). Follow `Builtins.lean`: a `Prim` arm, its type in
   `builtinCtx`, its case in the logical relation.
-- **Template literals.** Not pure sugar: interpolating a number needs
-  JavaScript's Number-to-String formatting (shortest round-trip), which
-  `Float.toString` isn't.
 - **Regex literals, `switch` with fall-through, destructuring, optional
   parameters.** Each needs its semantics decided, then follows the recipe.
 

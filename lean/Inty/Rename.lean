@@ -174,6 +174,9 @@ theorem Inst.rsub {ρ : RSubst} (hρ : ρ.Renaming) {p : Pred} (h : Inst p) : In
       · exact absurd (.inr hc') hn
     simpa [Pred.rsub, Ty.rsub_app_nr hr] using
       Inst.testable (c := c) (args := args.map (·.rsub ρ)) hn
+  | @stringable c args hn =>
+    simpa [Pred.rsub, Ty.rsub_app_nr (Con.isRigid_of_isPrim hn)] using
+      Inst.stringable (c := c) (args := args.map (·.rsub ρ)) hn
   | @injectSelf T hT =>
     simpa [Pred.rsub, Cls.rsub] using
       Inst.injectSelf (T := T.rsub ρ) (by rw [Ty.ftv_rsub_ren hρ]; exact hT)

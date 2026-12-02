@@ -224,6 +224,7 @@ def Pred.decide₀ : Cls → Ty → List Ty → Improve
   | .indexWrite, .array _, [] => .eq .number .number
   | .notNew, .app c _, [] => if c = .newTarget ∨ c.isRigid then .fail else .eq .number .number
   | .testable, .app c _, [] => if c = .fn ∨ c.isRigid then .fail else .eq .number .number
+  | .stringable, .app c _, [] => if c.isPrim then .eq .number .number else .fail
   | .merge, .pre, [k, τ, s, r] => Pred.decidePre k τ s r
   | .merge, .abs, [_, _, s, r] => Pred.decideCopy s r
   | .inject T, τ, [] => Pred.decideInject τ T
@@ -775,6 +776,13 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
               (preds ++ [(⟨.plus, [o₂.τ]⟩ : Pred)]).map (·.subst σ₃), o₂.next⟩
         -- `===` and `!==` take any two values.
         | .strictEq _ => some ⟨σ₂₁, .boolean, preds, o₂.next⟩
+        -- A template literal's joining: a string and a value that converts.
+        | .strcat =>
+          match unify (o₁.τ.subst o₂.σ) .string with
+          | none => none
+          | some σ₃ =>
+            some ⟨Subst.compose σ₃ σ₂₁, .string,
+              (preds ++ [(⟨.stringable, [o₂.τ]⟩ : Pred)]).map (·.subst σ₃), o₂.next⟩
         -- `-`, `*`, `/`, `%` take two numbers.
         | .minus | .times | .div | .mod =>
           match unify (o₁.τ.subst o₂.σ) .number with

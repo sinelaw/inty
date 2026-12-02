@@ -48,8 +48,8 @@ pub fn lower_program(program: &Program) -> Lowered {
 /// [`lower_program`] says only the first: empty for a program in the
 /// fragment. The common reasons (a type alias, a class, a name the program
 /// doesn't bind or uses before its declaration, an annotated function, a
-/// declaration without an initialiser, an operator or a template literal,
-/// a property no object has) are each noted and passed over; any other
+/// declaration without an initialiser, an operator, a property no object
+/// has) are each noted and passed over; any other
 /// stops the lowering, and is the last reason given. Reasons can repeat
 /// and each appears once.
 pub fn blockers(program: &Program) -> Vec<String> {
@@ -2093,7 +2093,22 @@ impl Cx {
             }
             Expr::Spread { .. } => unsupported("a spread"),
             Expr::RestArray { .. } | Expr::RestRow { .. } => unsupported("destructuring"),
-            Expr::TemplateLiteral { .. } => self.skip("a template literal", "(undef)".to_string()),
+            // `` `q₀${e₀}q₁…` ``: each part joined in turn, a substitution
+            // converted as it is reached (the model's `strcat`).
+            Expr::TemplateLiteral {
+                quasis,
+                expressions,
+                ..
+            } => {
+                let mut out = format!("(str s:{})", tok(&quasis[0])?);
+                for (e, q) in expressions.iter().zip(&quasis[1..]) {
+                    out = format!("(strcat {out} {})", self.expr(e)?);
+                    if !q.is_empty() {
+                        out = format!("(strcat {out} (str s:{}))", tok(q)?);
+                    }
+                }
+                Ok(out)
+            }
         }
     }
 
@@ -2840,6 +2855,19 @@ mod tests {
         );
         assert!(lower("let x; for (x of [1]) {}").is_err());
         assert!(lower("for (var x of [1]) {}").is_err());
+    }
+
+    #[test]
+    fn lowers_a_template_literal_as_its_parts_joined() {
+        assert_eq!(
+            lower("const n = 1; `n is ${n}!`;").unwrap(),
+            "(let (num 1 0) (strcat (strcat (str s:n%20is%20) (var 0)) (str s:!)))"
+        );
+        assert_eq!(
+            lower("`${1}${2}`;").unwrap(),
+            "(strcat (strcat (str s:) (num 1 0)) (num 2 0))"
+        );
+        assert_eq!(lower("`plain`;").unwrap(), "(str s:plain)");
     }
 
     #[test]

@@ -314,6 +314,7 @@ partial def parseForm (L : Option (List String)) (tag : String) (ts : List Strin
   | "ge", rest => parseBin L .ge rest
   | "eq", rest => parseBin L (.strictEq false) rest
   | "ne", rest => parseBin L (.strictEq true) rest
+  | "strcat", rest => parseBin L .strcat rest
   | "ret", rest => do let (e, rest) ← parseExpr L rest; some (.ret e, rest)
   | "throw", rest => do let (e, rest) ← parseExpr L rest; some (.throw_ e, rest)
   | "seq", rest => do
@@ -838,5 +839,17 @@ def verdict (clock : Nat) (line : String) : String :=
   "(let (obj (field s:me (func 0 (var 1)))) (mcall (var 0) s:me))" == "type obj;value obj"
 #guard verdict 100 "(mcall (obj (field s:f (num 1 0))) s:f)" == "reject;stuck notCallable"
 #guard verdict 100 "(mcall (obj) s:f)" == "reject;stuck propertyNotFound"
+
+-- A template literal's parts joined (`` `n=${1.5}, ${null}` ``): a number as
+-- JavaScript writes it; a value of a type variable needs `Stringable`, and
+-- a function's doesn't hold.
+#guard verdict 100 "(strcat (strcat (strcat (str s:n=) (num 15 1)) (str s:,%20)) (null))" ==
+  "type string;value str s:n=1.5,%20null"
+#guard verdict 100 "(strcat (str s:) (num 1 21))" == "type string;value str s:1e-21"
+#guard verdict 100 "(strcat (str s:) (num 1000000000000000000000 0))" == "type string;value str s:1e+21"
+#guard verdict 100 "(let (func 1 (strcat (str s:) (var 0))) (app (var 0) (bool true)))" ==
+  "type string;value str s:true"
+#guard (verdict 100 "(strcat (str s:) (func 0 (num 1 0)))").startsWith "reject"
+#guard (verdict 100 "(strcat (num 1 0) (str s:))").startsWith "reject"
 
 end Inty.Wire

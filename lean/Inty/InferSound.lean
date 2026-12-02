@@ -365,6 +365,12 @@ theorem Pred.decide₀_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}
       cases h
       simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
       exact (Inst.testable hc).instEq
+  · split at h
+    · rename_i hc
+      cases h
+      simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+      exact (Inst.stringable hc).instEq
+    · cases h
   · -- A `Merge` whose operand's field is present.
     rename_i k τ s r
     unfold Pred.decidePre at h
@@ -2000,6 +2006,18 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
       have he₂ := ih₂ h₂ (by ret_ok) .none _ C hsat.2
       simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at he₁ he₂ ⊢
       exact .binop .strictEq he₁ he₂
+    | strcat =>
+      simp only at h
+      split at h
+      · cases h
+      rename_i σ₃ hu
+      simp only [Option.some.injEq] at h; subst h
+      simp only [Sat.map, Sat.append, Sat.singleton] at hsat
+      have he₁ := ih₁ h₁ (by ret_ok) .none _ C hsat.1.1
+      have he₂ := ih₂ h₂ (by ret_ok) .none _ C hsat.1.2
+      simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at he₁ he₂ hsat ⊢
+      replace he₁ := he₁.conv ((unify_sound hu).subst φ)
+      exact .binop (.strcat (by simpa [Pred.subst] using hsat.2)) (by simpa using he₁) he₂
     | lt | le | gt | ge =>
       simp only at h
       split at h

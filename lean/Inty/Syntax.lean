@@ -53,17 +53,21 @@ inductive BinOp where
   | lt | le | gt | ge
   /-- `===` (`negated = false`) or `!==`: of any two values. -/
   | strictEq (negated : Bool)
+  /-- A string followed by a value written as a string, as a template
+  literal joins its parts (`` `a${x}b` `` is `("a" strcat x) strcat "b"`):
+  the value must convert (`Stringable`). -/
+  | strcat
   deriving DecidableEq, Repr
 
 /-- The operators of `Number`s only: `-`, `*`, `/`, `%`. -/
 def BinOp.numeric : BinOp → Bool
   | .minus | .times | .div | .mod => true
-  | .plus | .lt | .le | .gt | .ge | .strictEq _ => false
+  | .plus | .lt | .le | .gt | .ge | .strictEq _ | .strcat => false
 
 /-- The comparisons: `<`, `<=`, `>`, `>=`. -/
 def BinOp.compare : BinOp → Bool
   | .lt | .le | .gt | .ge => true
-  | .plus | .minus | .times | .div | .mod | .strictEq _ => false
+  | .plus | .minus | .times | .div | .mod | .strictEq _ | .strcat => false
 
 /-- How an object literal's field is written. -/
 inductive FieldKind where

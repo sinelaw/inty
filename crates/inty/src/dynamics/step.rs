@@ -596,7 +596,7 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
                 out.push_str(q);
                 if let Some(e) = expressions.get(i) {
                     let v = eval_expr(state, env, e)?;
-                    out.push_str(&value_to_string(&v));
+                    out.push_str(&to_js_string(state, &v, &mut Vec::new())?);
                 }
             }
             Ok(Value::String(out))
@@ -1505,6 +1505,73 @@ pub fn js_number_to_string(n: f64) -> String {
         } else {
             format!("{}.{}e{sign}{x}", &digits[..1], &digits[1..])
         }
+    }
+}
+
+/// JavaScript's ToString of `v`, as a template literal's `${v}` runs it:
+/// a primitive as it is written; an array its elements', joined by `,`
+/// (`null` and `undefined` as nothing, an array met again inside itself as
+/// nothing); an object through its own `toString`, if it has one that is a
+/// function giving a primitive, and then its own `valueOf`, a `TypeError`
+/// (stuck) if neither gives one, and `[object Object]` if it has no
+/// `toString` (`Object.prototype`'s). A function's source text isn't kept.
+fn to_js_string(state: &mut State, v: &Value, seen: &mut Vec<Loc>) -> Result<String, Stuck> {
+    match v {
+        Value::Array(loc) => {
+            if seen.contains(loc) {
+                return Ok(String::new());
+            }
+            let items = match state.heap.get(*loc) {
+                Some(Cell::Array(items)) => items.clone(),
+                _ => return Err(Stuck::NotImplemented("array loc not Array cell")),
+            };
+            seen.push(*loc);
+            let mut parts = Vec::with_capacity(items.len());
+            for x in &items {
+                parts.push(match x {
+                    Value::Null | Value::Undefined => String::new(),
+                    x => to_js_string(state, x, seen)?,
+                });
+            }
+            seen.pop();
+            Ok(parts.join(","))
+        }
+        Value::Object(_) => {
+            for (i, name) in ["toString", "valueOf"].into_iter().enumerate() {
+                let Ok(m) = read_member(&state.heap, v, name) else {
+                    if i == 0 {
+                        return Ok("[object Object]".to_string());
+                    }
+                    break;
+                };
+                let m = run_getter(state, v, m)?;
+                if !matches!(m, Value::Closure(_) | Value::Builtin(_)) {
+                    continue;
+                }
+                let r = apply(state, m, Some(v.clone()), Vec::new())?;
+                if !matches!(
+                    r,
+                    Value::Array(_)
+                        | Value::Object(_)
+                        | Value::Closure(_)
+                        | Value::Builtin(_)
+                        | Value::Promise(_)
+                        | Value::Getter(_)
+                ) {
+                    return Ok(value_to_string(&r));
+                }
+            }
+            Err(Stuck::TypeMismatch {
+                op: "a conversion to a string",
+                expected: "an object that converts to a primitive",
+                got: "object",
+            })
+        }
+        Value::Closure(_) | Value::Builtin(_) | Value::Getter(_) => {
+            Err(Stuck::NotImplemented("a function's source text"))
+        }
+        Value::Promise(_) => Ok("[object Promise]".to_string()),
+        _ => Ok(value_to_string(v)),
     }
 }
 

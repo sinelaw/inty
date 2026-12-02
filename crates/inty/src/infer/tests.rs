@@ -7413,6 +7413,21 @@ fn a_recursive_function_type_is_not_testable() {
     .is_ok());
 }
 
+/// A template literal's substitution may hold braces of its own (an object
+/// literal, a function body): the substitution ends at the `}` that closes
+/// it, not at the first one. It ended there, and the rest didn't parse.
+/// Found by the Lean model's differential test.
+#[test]
+fn a_substitution_holds_braces() {
+    for src in [
+        "const s = `a${({ a: 1 }).a}b`;",
+        "const s = `${[1].map((x) => { return x + 1; })[0]}`;",
+        "const s = `${`${({ b: \"c\" }).b}`}d`;",
+    ] {
+        check_program(src, &[]).unwrap_or_else(|e| panic!("{src}: {e}"));
+    }
+}
+
 /// A value converted to a string must convert without throwing
 /// (`Stringable`): `{ toString: 1 }`, or a `toString` returning an object,
 /// throws a `TypeError` in a template literal, `String(x)`, `Number(x)` or

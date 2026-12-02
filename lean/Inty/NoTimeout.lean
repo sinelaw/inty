@@ -463,7 +463,8 @@ theorem UnOp.eval_good (op : UnOp) (v : Value) : (op.eval v).Good := by
   unfold UnOp.eval; split <;> simp [Result.Good, Value.plain]
 
 theorem BinOp.eval_good (op : BinOp) (a b : Value) : (op.eval a b).Good := by
-  unfold BinOp.eval; split <;> simp [Result.Good, Value.plain]
+  unfold BinOp.eval; split <;> try split
+  all_goals simp [Result.Good, Value.plain]
 
 /-- What the main theorem says of one expression. -/
 def NoClockGood (e : Expr) : Prop :=

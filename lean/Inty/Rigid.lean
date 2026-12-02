@@ -683,6 +683,9 @@ theorem InstW.rsub (ρ : RSubst) {p : Pred} (h : InstW p) : InstW (p.rsub ρ) :=
         · exact absurd (.inr hc') hn
       simpa [Pred.rsub, Ty.rsub_app_nr hr] using
         InstW.narrow (Inst.testable (c := c) (args := args.map (·.rsub ρ)) hn) (by simp)
+    | @stringable c args hn =>
+      simpa [Pred.rsub, Ty.rsub_app_nr (Con.isRigid_of_isPrim hn)] using
+        InstW.narrow (Inst.stringable (c := c) (args := args.map (·.rsub ρ)) hn) (by simp)
     | injectSelf _ => exact absurd rfl (hc _)
     | injectNothing _ _ => exact absurd rfl (hc _)
     | injectSome _ _ _ _ _ => exact absurd rfl (hc _)
@@ -1024,6 +1027,7 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
     | num h => exact .binop (.num h) ih₁ ih₂
     | cmp h hc => exact .binop (.cmp h (by simpa [Pred.rsub] using hc.rsubS hS)) ih₁ ih₂
     | strictEq => exact .binop .strictEq ih₁ ih₂
+    | strcat hc => exact .binop (.strcat (by simpa [Pred.rsub] using hc.rsubS hS)) ih₁ ih₂
   | ret _ ih => exact .ret ih
   | throw_ _ ih => exact .throw_ ih
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂

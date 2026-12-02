@@ -1,4 +1,5 @@
 import Inty.Syntax
+import Inty.JsNumber
 
 /-!
 # Operational semantics
@@ -340,6 +341,17 @@ def unitsLt : List Nat → List Nat → Bool
   | _ :: _, [] => false
   | x :: xs, y :: ys => x < y || (x == y && unitsLt xs ys)
 
+/-- A primitive written as a string, as `String(v)` and a template literal
+write it (`ToString`): a number as JavaScript writes it
+(`Float.jsToString`). `none` for a value that isn't a primitive. -/
+def Value.toPrimString : Value → Option String
+  | .number n => some n.jsToString
+  | .string s => some s
+  | .boolean b => some (if b then "true" else "false")
+  | .undefined => some "undefined"
+  | .null => some "null"
+  | _ => none
+
 def BinOp.eval : BinOp → Value → Value → Result
   | .plus, .number a, .number b => .ok (.number (a + b))
   | .plus, .string a, .string b => .ok (.string (a ++ b))
@@ -358,6 +370,10 @@ def BinOp.eval : BinOp → Value → Value → Result
   | .gt, .string a, .string b => .ok (.boolean (unitsLt b.utf16 a.utf16))
   | .ge, .string a, .string b => .ok (.boolean !(unitsLt a.utf16 b.utf16))
   | .strictEq neg, a, b => .ok (.boolean (a.strictEq b != neg))
+  | .strcat, .string a, b =>
+    match b.toPrimString with
+    | some s => .ok (.string (a ++ s))
+    | none => .stuck .typeMismatch
   | _, _, _ => .stuck .typeMismatch
 
 /-- `ToIntegerOrInfinity`: a number truncated toward zero, `NaN` as `0`. -/

@@ -515,6 +515,9 @@ theorem Pred.decide₀_below {n : Nat} {c : Cls} {t : Ty} {rest : List Ty} {a b 
   · split at h
     · cases h
     · cases h; exact ⟨hnum, hnum⟩
+  · split at h
+    · cases h; exact ⟨hnum, hnum⟩
+    · cases h
   · rename_i k τ s r
     unfold Pred.decidePre at h
     split at h
@@ -1485,6 +1488,24 @@ theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
       simp only [Option.some.injEq] at h; subst h
       exact ⟨by dsimp only; omega, (hσ₁.mono hn₂).compose hσ₂,
         fun a ha => by simp [Ty.ftv] at ha, hpre⟩
+    | strcat =>
+      simp only at h
+      split at h
+      · cases h
+      rename_i σ₃ hu
+      simp only [Option.some.injEq] at h; subst h
+      have hstr : Ty.string.Below o₂.next := fun a ha => by simp [Ty.ftv] at ha
+      have hσ₃ := unify_within (hσ₂.subst_below (hτ₁.mono hn₂)) hstr hu
+      refine ⟨by dsimp only; omega, ((hσ₁.mono hn₂).compose hσ₂).compose hσ₃,
+        fun a ha => by simp [Ty.ftv] at ha, ?_⟩
+      intro p hp
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      refine hσ₃.pred_below ?_
+      rcases List.mem_append.mp hq with hq | hq
+      · exact hpre q hq
+      · simp only [List.mem_singleton] at hq; subst hq
+        intro a ha; simp only [Pred.ftv, List.flatMap_cons, List.flatMap_nil,
+          List.append_nil] at ha; exact hτ₂ a ha
     | lt | le | gt | ge =>
       simp only at h
       split at h

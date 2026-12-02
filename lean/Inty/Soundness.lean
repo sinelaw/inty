@@ -1070,6 +1070,17 @@ theorem UnOp.eval_sound {W' : World} (hop : UnOpTy op τ₁ τ) (hv : V c W' τ�
   | typeof => exact Safe.ok hc hW hH (by simp)
   | neg => simp at hv; obtain ⟨n, rfl⟩ := hv; exact Safe.ok hc hW hH (by simp)
 
+/-- A value of a primitive's type (`Stringable`) has a string form. -/
+theorem V.toPrimString_of_isPrim {con : Con} {args : List Ty} {v : Value}
+    (hcon : con.isPrim = true) (hv : V k W (.app con args) v) : ∃ s, v.toPrimString = some s := by
+  cases con <;> simp [Con.isPrim] at hcon <;> cases args <;> simp [V] at hv
+  all_goals (try obtain ⟨_, rfl⟩ := hv)
+  all_goals (subst_vars; simp [Value.toPrimString])
+
+theorem BinOp.eval_strcat {a s : String} {v : Value} (h : v.toPrimString = some s) :
+    BinOp.strcat.eval (.string a) v = .ok (.string (a ++ s)) := by
+  simp [BinOp.eval, h]
+
 theorem BinOp.eval_sound {W' : World} (hC : HoldsOrVarW C) (hop : BinOpTyS Sys.wide C op τ₁ τ₂ τ)
     (hv₁ : V c W' τ₁ v₁) (hv₂ : V c W' τ₂ v₂) (hc : c ≤ k) (hW : W <+: W')
     (hH : HeapOK c W' h) : Safe (op.eval v₁ v₂, c, h) k W τ R := by
@@ -1108,6 +1119,15 @@ theorem BinOp.eval_sound {W' : World} (hC : HoldsOrVarW C) (hop : BinOpTyS Sys.w
       all_goals (obtain ⟨hcls, -, -⟩ := hq; cases hcls)
     · simp only [List.cons.injEq] at he; exact (V_whnf_var (by rw [he.1]; exact hw) hv₁).elim
   | strictEq => exact Safe.ok hc hW hH (by simp)
+  | strcat hp =>
+    simp at hv₁; obtain ⟨a, rfl⟩ := hv₁
+    rcases hp.instOrVarN hC (by simp) (by simp) (by simp) with ⟨q, hq, hi⟩ | ⟨_, x, _, he, hw⟩
+    · cases hi
+      case stringable con args hcon =>
+        obtain ⟨s, hs⟩ := V.toPrimString_of_isPrim hcon (V.tyEq _ (PredEq.one hq).2 hv₂)
+        rw [BinOp.eval_strcat hs]; exact Safe.ok hc hW hH (by simp)
+      all_goals (obtain ⟨hcls, -, -⟩ := hq; cases hcls)
+    · simp only [List.cons.injEq] at he; exact (V_whnf_var (by rw [he.1]; exact hw) hv₂).elim
 
 /-- Running a syntactic value gives a value, and takes no clock and no
 cell. -/

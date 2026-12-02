@@ -129,10 +129,19 @@ def Con.typeTag : Con → Option Tag
   | .fn => some (.str "function")
   | _ => none
 
+/-- Whether a type of this head is a primitive's: its values convert to a
+string (`Stringable`). -/
+def Con.isPrim : Con → Bool
+  | .number | .string | .boolean | .undefined | .null | .strLit _ | .boolLit _ => true
+  | _ => false
+
 /-- Whether a constructor is a rigid type variable. -/
 def Con.isRigid : Con → Bool
   | .rigid _ _ => true
   | _ => false
+
+theorem Con.isRigid_of_isPrim {c : Con} (h : c.isPrim = true) : c.isRigid = false := by
+  cases c <;> simp_all [Con.isPrim, Con.isRigid]
 
 theorem Con.isRigid_of_typeTag {c : Con} {t : Tag} (h : c.typeTag = some t) :
     c.isRigid = false := by
@@ -396,6 +405,11 @@ inductive Cls where
   which may stand for one. It waits while `a` is a type variable, so a test
   of a value whose type isn't known yet has a principal type. -/
   | testable
+  /-- `Stringable a`: a value of `a` converts to a string without throwing
+  (a template literal's `${x}`): a primitive, a number, string, boolean,
+  `null` or `undefined` (inty's takes more: arrays of such, and objects
+  that declare a `toString`). It waits while `a` is a type variable. -/
+  | stringable
   /-- `Inject T τ`: a value of `τ` is one of `T`, an annotation's type
   (which has no type variables, so a substitution doesn't reach it): `τ`
   is `T`; or `T` is a sum `Nullable σ` (`Optional σ`) and `τ` is `Null`
@@ -419,7 +433,7 @@ inductive Cls where
 
 /-- How many types a class is applied to. -/
 def Cls.arity : Cls → Nat
-  | .plus | .indexWrite | .notNew | .testable | .inject _ => 1
+  | .plus | .indexWrite | .notNew | .testable | .stringable | .inject _ => 1
   | .strip | .injectW => 2
   | .indexable | .hasProp _ | .caseTag _ _ => 3
   | .merge => 5

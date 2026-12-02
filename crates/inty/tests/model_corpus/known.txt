@@ -34,6 +34,8 @@
 # other branch's type (`c ? x : undefined` is `T | Undefined`), as an
 # annotation would; the model's branches have one type (the join of types
 # the branches don't share, left out on purpose: lean/GAPS.md).
+(cond (bool true) (str s:e6) (undef))
+(letmut (cond (bool true) (bool true) (null)) (undef))
 (cond (null) (neg (num 796 0)) (null))
 (cond (bool false) (typeof (str s:)) (null))
 (not (cond (bool true) (null) (neg (num 249 0))))
@@ -140,3 +142,16 @@
 # points, as inty and JavaScript do.
 (letmut (num 0 0) (seq (forof (str s:a😀b) (assign 1 (plus (var 1) (num 1 0)))) (var 0)))
 (letmut (str s:) (seq (forof (str s:ab) (assign 1 (plus (var 0) (var 1)))) (var 0)))
+
+# A template literal of an array, or of an object whose type declares a
+# `toString()` or `valueOf()` returning a primitive: inty's `Stringable`
+# takes them; the model's has the primitives only (lean/GAPS.md).
+(strcat (str s:) (obj (field s:toString (func 0 (ret (str s:t))))))
+(strcat (str s:) (obj (field s:toString (num 1 0)) (field s:valueOf (func 0 (ret (num 2 0))))))
+(let (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (str s:) (num 1 0)) (str s:%20)) (str s:a)) (str s:%20)) (bool true)) (str s:%20)) (null)) (str s:%20)) (undef)) (str s:%20)) (arr (num 1 0) (num 2 0))) (str s:%20)) (arr (arr (str s:a)) (arr (str s:b)))) (undef))
+(let (obj (field s:toString (func 0 (ret (str s:o))))) (let (strcat (str s:) (var 0)) (undef)))
+
+# A `throw` of a value that doesn't convert to a string: inty requires
+# what is thrown to (`Stringable`), so a caught value converts freely;
+# the model's `throw` takes any value, as it converts nothing caught.
+(seq (throw (obj (field s:toString (num 1 0)))) (undef))

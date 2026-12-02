@@ -588,3 +588,18 @@ fn math_and_boolean_as_javascript_computes_them() {
     assert_bool("Boolean(\"\") || Boolean(0)", false);
     assert_bool("Math.PI > 3.14", true);
 }
+
+/// A template literal converts as JavaScript's ToString does: an object
+/// without a `toString` of its own is `[object Object]`, one with one is
+/// what it gives (else what `valueOf` gives), an array its elements joined
+/// (`null` as nothing). It wrote its debugging form, `<object @1>`.
+/// Found by the Lean model's differential test. (Checked against Node.)
+#[test]
+fn a_template_literal_converts_as_javascript_does() {
+    assert_string("`${{ a: 1 }}`", "[object Object]");
+    assert_string("`${{ toString: () => \"t\" }}`", "t");
+    assert_string("`${{ toString: 1, valueOf: () => 2 }}`", "2");
+    assert_string("`${[1, null, [2, 3], \"a\"]}`", "1,,2,3,a");
+    assert_string("`${1e21} ${-0} ${true}`", "1e+21 0 true");
+    assert!(run("`${{ toString: () => ({}) }}`").is_err());
+}

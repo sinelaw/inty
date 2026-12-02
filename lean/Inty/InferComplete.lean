@@ -1076,6 +1076,18 @@ theorem Pred.improveArgs_inst {c : Cls} {args : List Ty} {φ : Subst} {q₀ : Pr
       · simp [ha, Ty.isVar] at hnv
       simp only [hxs, Pred.decide₀, hc₀, ↓reduceIte, Improve.Holds]
       exact TyEq.refl _
+  | @stringable c₀ xs₀ hc₀ =>
+    match args, hl with
+    | [t], _ =>
+      obtain ⟨rfl, ht⟩ := PredEq.one hq
+      rw [Pred.improveArgs_cons]
+      split
+      · simp [Cls.arity, Improve.Holds]
+      rename_i hnv
+      rcases Ty.whnf_app_of_tyEq ht with ⟨a, ha⟩ | ⟨xs, hxs, -, -⟩
+      · simp [ha, Ty.isVar] at hnv
+      simp only [hxs, Pred.decide₀, hc₀, ↓reduceIte, Improve.Holds]
+      exact TyEq.refl _
   | @injectSelf T hT =>
     match args, hl with
     | [t], _ =>
@@ -2268,7 +2280,7 @@ theorem Inst.fundep_tv {q : Pred} (h : Inst q) {ds rs : List Ty} (hf : q.fundep 
     obtain ⟨rfl, rfl⟩ := hf
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
     rcases hr with rfl | rfl <;> exact absurd hb Ty.tv_con
-  | writeArray | notNew _ | testable _ =>
+  | writeArray | notNew _ | testable _ | stringable _ =>
     simp only [Pred.fundep, Option.some.injEq, Prod.mk.injEq] at hf
     obtain ⟨rfl, rfl⟩ := hf
     simp at hr
@@ -4272,6 +4284,14 @@ theorem infer_complete_binop (L : List String) (op : BinOp) (e₁ : Expr) (e₂ 
       exact hent.of_predEq (PredEq.of_eqs (.cons hτ₂.symm .nil))
     | strictEq =>
       exact ⟨_, by simp only [infer, h₁, h₂]; rfl, φ₂, hag₁₂, by simpa using hτ₀, hsat₁₂⟩
+    | strcat hent =>
+      obtain ⟨σ₃, hσ₃, habs⟩ := unify_mgu (τ₁ := o₁.τ.subst o₂.σ) (τ₂ := .string) (ψ := φ₂)
+        (h₁₂.trans hτ₁)
+      refine ⟨_, by simp only [infer, h₁, h₂, hσ₃]; rfl, φ₂, hag₁₂.absorb habs,
+        by simpa using hτ₀, ?_⟩
+      refine Sat.absorb habs (Sat.app hsat₁₂ (fun p hp => ?_))
+      simp only [List.mem_singleton] at hp; subst hp
+      exact hent.of_predEq (PredEq.of_eqs (.cons hτ₂.symm .nil))
     | num hn =>
       obtain ⟨σ₃, hσ₃, habs₃⟩ := unify_mgu (τ₁ := o₁.τ.subst o₂.σ) (τ₂ := .number) (ψ := φ₂)
         (h₁₂.trans hτ₁)

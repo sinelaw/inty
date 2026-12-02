@@ -313,6 +313,7 @@ theorem BinOpTyS.toW {C : List Pred} (h : BinOpTy C op τ₁ τ₂ τ) :
   | num h => exact .num h
   | cmp h hc => exact .cmp h (by simpa [Pred.toW] using hc.toW)
   | strictEq => exact .strictEq
+  | strcat hc => exact .strcat (by simpa [Pred.toW] using hc.toW)
 
 theorem MemberSlotS.toW {C : List Pred} (h : MemberSlot C T k e τ s) :
     MemberSlotS Sys.wide (C.map Pred.toW) T k e τ s := by
@@ -353,6 +354,7 @@ theorem BinOpTyS.narrowOf {S : Sys} (hS : S.NarrowLike) {C : List Pred} {op : Bi
   | num h => exact .num h
   | cmp h hp => exact .cmp h (hp.narrowOf hS)
   | strictEq => exact .strictEq
+  | strcat hp => exact .strcat (hp.narrowOf hS)
 
 theorem MemberSlotS.narrowOf {S : Sys} (hS : S.NarrowLike) {C : List Pred} {T : Ty} {k : ClassKind}
     {e : Expr} {τ s : Ty} (h : MemberSlotS S C T k e τ s) : MemberSlot C T k e τ s := by

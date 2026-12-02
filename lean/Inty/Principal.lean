@@ -42,6 +42,7 @@ theorem BinOpTyS.cutC {S : Sys} {C D : List Pred} {op : BinOp} {τ₁ τ₂ τ :
   | num h => exact .num h
   | cmp h hp => exact .cmp h (hp.cutS hD)
   | strictEq => exact .strictEq
+  | strcat hp => exact .strcat (hp.cutS hD)
 
 /-- A typing under assumptions `D` is one under any `C` that entails each of
 them (the cut rule). -/

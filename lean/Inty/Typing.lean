@@ -48,6 +48,9 @@ inductive BinOpTyS (S : Sys) (C : List Pred) : BinOp → Ty → Ty → Ty → Pr
   /-- `===` and `!==`: of any two values, as inty's (JavaScript's is total,
   comparing values of disjoint types gives `false`). -/
   | strictEq : BinOpTyS S C (.strictEq neg) τ₁ τ₂ .boolean
+  /-- A template literal's joining: a string, then a value that converts
+  to one (`Stringable`). -/
+  | strcat : EntailsS S C ⟨.stringable, [τ]⟩ → BinOpTyS S C .strcat .string τ .string
 
 /-- The operator rules of the narrow system. -/
 abbrev BinOpTy := BinOpTyS Sys.narrow

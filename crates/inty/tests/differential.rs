@@ -162,6 +162,9 @@ enum Core {
     Cond(Box<Core>, Box<Core>, Box<Core>),
     Not(Box<Core>),
     Typeof(Box<Core>),
+    /// `` `a${e}b` ``: a template literal of one substitution, the model's
+    /// `(strcat (strcat (str a) e) (str b))`.
+    Template(String, Box<Core>, String),
     Neg(Box<Core>),
     Plus(Box<Core>, Box<Core>),
     Minus(Box<Core>, Box<Core>),
@@ -452,6 +455,16 @@ fn wire(e: &Core) -> String {
         Cond(c, t, e) => format!("(cond {} {} {})", wire(c), wire(t), wire(e)),
         Not(e) => format!("(not {})", wire(e)),
         Typeof(e) => format!("(typeof {})", wire(e)),
+        Template(a, e, z) => {
+            // (A space as the wire writes it.)
+            let (a, z) = (a.replace(' ', "%20"), z.replace(' ', "%20"));
+            let joined = format!("(strcat (str s:{a}) {})", wire(e));
+            if z.is_empty() {
+                joined
+            } else {
+                format!("(strcat {joined} (str s:{z}))")
+            }
+        }
         Neg(e) => format!("(neg {})", wire(e)),
         Plus(x, y) => format!("(plus {} {})", wire(x), wire(y)),
         Minus(x, y) => format!("(minus {} {})", wire(x), wire(y)),
@@ -642,6 +655,7 @@ impl Js {
             Cond(c, t, e) => format!("({} ? {} : {})", self.expr(c), self.expr(t), self.expr(e)),
             Not(e) => format!("!({})", self.expr(e)),
             Typeof(e) => format!("typeof ({})", self.expr(e)),
+            Template(a, e, z) => format!("`{a}${{{}}}{z}`", self.expr(e)),
             Neg(e) => format!("-({})", self.expr(e)),
             Plus(x, y) => format!("({} + {})", self.expr(x), self.expr(y)),
             Minus(x, y) => format!("({} - {})", self.expr(x), self.expr(y)),
@@ -1074,6 +1088,7 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
         Cond(x, y, z) => Cond(s(x, 0), s(y, 0), s(z, 0)),
         Not(x) => Not(s(x, 0)),
         Typeof(x) => Typeof(s(x, 0)),
+        Template(a, x, z) => Template(a.clone(), s(x, 0), z.clone()),
         Neg(x) => Neg(s(x, 0)),
         Ret(x) => Ret(s(x, 0)),
         Throw(x) => Throw(s(x, 0)),
@@ -1143,7 +1158,9 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
                 || refers_from_inner(t, i, inner)
                 || refers_from_inner(e, i, inner)
         }
-        Not(x) | Typeof(x) | Neg(x) | Ret(x) | Throw(x) => refers_from_inner(x, i, inner),
+        Not(x) | Typeof(x) | Neg(x) | Ret(x) | Throw(x) | Template(_, x, _) => {
+            refers_from_inner(x, i, inner)
+        }
         Plus(x, y)
         | Minus(x, y)
         | Bin(_, x, y)
@@ -1409,6 +1426,14 @@ impl Gen {
     fn string(&mut self) -> Core {
         const WORDS: [&str; 4] = ["", "a", "ab", "xyz"];
         Str(WORDS[self.rng.below(WORDS.len())].to_string())
+    }
+
+    /// `` `a${e}b` ``, with words around `e` (a space too).
+    fn template(&mut self, e: Core) -> Core {
+        const WORDS: [&str; 4] = ["", "a", "x=", "ab "];
+        let a = WORDS[self.rng.below(WORDS.len())].to_string();
+        let z = WORDS[self.rng.below(WORDS.len())].to_string();
+        Template(a, Box::new(e), z)
     }
 
     fn literal(&mut self, t: &T) -> Option<Core> {
@@ -1953,12 +1978,22 @@ impl Gen {
                     ),
                     _ => self.num(),
                 },
-                T::Str => match self.rng.below(3) {
+                T::Str => match self.rng.below(4) {
                     0 => Plus(
                         b(self.typed(&T::Str, d, scope, false)),
                         b(self.typed(&T::Str, d, scope, false)),
                     ),
                     1 => Typeof(b(self.any(d, scope, false))),
+                    // Of a primitive, which the model's `Stringable` takes.
+                    2 => {
+                        let t = match self.rng.below(3) {
+                            0 => T::Num,
+                            1 => T::Str,
+                            _ => T::Bool,
+                        };
+                        let e = self.typed(&t, d, scope, false);
+                        self.template(e)
+                    }
                     _ => self.string(),
                 },
                 T::Bool => match self.rng.below(4) {
@@ -2829,6 +2864,10 @@ impl Gen {
                 let n = self.rng.below(3);
                 Arr((0..n).map(|_| self.any(d, scope, false)).collect())
             }
+            5 if self.rng.chance(30) => {
+                let e = self.any(d, scope, false);
+                self.template(e)
+            }
             5 => Typeof(b(self.any(d, scope, false))),
             6 => Neg(b(self.any(d, scope, false))),
             7 | 8 => Plus(b(self.any(d, scope, false)), b(self.any(d, scope, false))),
@@ -3068,6 +3107,11 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
         {
             Some("an empty array's element left with constraints no type meets (the model accepts)")
         }
+        // inty iterates a string in `for … of`; the model's rule takes an
+        // array only (an `Iterable` constraint, GAPS.md).
+        (Typing::Type(_), Typing::Reject) if features.contains("string iterated") => {
+            Some("a `for … of` over a string, which only inty types")
+        }
         // inty requires what is thrown to convert to a string (a caught
         // value is converted freely: `ClassName::Stringable`); the model's
         // `throw` takes any value, as it converts nothing to a string.
@@ -3203,6 +3247,17 @@ fn reads_empty_array(e: &Core) -> bool {
         &mut Vec::new(),
         true,
         &|e, _, _| matches!(e, Index(a, _) if matches!(&**a, Arr(es) if es.is_empty())),
+    )
+}
+
+/// Whether `e` has a `for … of` over a string literal: inty iterates a
+/// string (by code points), the model's rule only an array.
+fn iterates_a_string(e: &Core) -> bool {
+    scan_held(
+        e,
+        &mut Vec::new(),
+        true,
+        &|e, _, _| matches!(e, ForOf(_, x, _) if matches!(&**x, Str(_))),
     )
 }
 
@@ -3371,6 +3426,7 @@ fn scan_held(
             go(held, f) || args.iter().any(|a| go(held, a))
         }
         Assign(_, x) | Not(x) | Typeof(x) | Neg(x) | Ret(x) | Throw(x) | Get(x, _) => go(held, x),
+        Template(_, x, _) => go(held, x),
         // A statement's value is dropped.
         Seq(x, y) => scan_held(x, held, false, hit) || scan_held(y, held, used, hit),
         While(x, y) => go(held, x) || scan_held(y, held, false, hit),
@@ -3474,6 +3530,9 @@ fn inty_agrees_with_the_lean_model() {
         if tests_maybe_function(core) {
             features.insert("maybe function tested");
         }
+        if iterates_a_string(core) {
+            features.insert("string iterated");
+        }
         if reads_empty_array(core) {
             features.insert("empty array read");
         }
@@ -3571,6 +3630,7 @@ fn inty_agrees_with_the_lean_model() {
             ("(eq ", "with `===`"),
             ("(letrec ", "with a recursive group of functions"),
             ("(forof", "with a `for … of` loop"),
+            ("(strcat ", "with a template literal"),
         ] {
             if wire(&programs[i]).contains(form) {
                 *counts
@@ -3638,7 +3698,14 @@ fn inty_agrees_with_the_lean_model() {
                 Run::Value(_) | Run::Stuck(_) | Run::Thrown(_) | Run::Fault(_)
             )
         };
-        if finished(&run) && finished(&model_run) && run != model_run {
+        // (Where the model's template literal converts only a primitive: it
+        // is stuck on an object or a function, which JavaScript writes as
+        // `[object Object]`, its elements or its source text, and
+        // `dynamics` does, going on, perhaps to be stuck later. A program
+        // that converts one is rejected by both.)
+        let converts_an_object = model_run == Run::Stuck("typeMismatch".to_string())
+            && wire(&programs[i]).contains("(strcat ");
+        if finished(&run) && finished(&model_run) && run != model_run && !converts_an_object {
             failures.push(report("the interpreters disagree"));
         }
         // The engine. Where an interpreter finishes, the engine agrees; a

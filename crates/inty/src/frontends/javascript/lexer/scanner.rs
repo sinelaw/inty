@@ -21,9 +21,10 @@ pub struct Scanner<'a> {
     type_aliases: Vec<TypeAlias>,
     /// Whether the last token allows a regex to follow (for disambiguation)
     last_token_allows_regex: bool,
-    /// Stack of template literal depth (for nested templates)
-    /// When > 0, a `}` should be scanned as template continuation
-    template_depth: usize,
+    /// For each template literal whose substitution is being scanned
+    /// (innermost last), the braces opened in it and not yet closed: a
+    /// `}` with none open ends the substitution (`` `${ {a: 1}.a }` ``).
+    template_braces: Vec<usize>,
     /// Most recently emitted identifier and its end position, used to
     /// attach inline `/*: T */` annotations to the name that precedes them.
     last_ident: Option<(String, usize)>,
@@ -66,7 +67,7 @@ impl<'a> Scanner<'a> {
             type_annotations: Vec::new(),
             type_aliases: Vec::new(),
             last_token_allows_regex: true, // At start of file, / is regex
-            template_depth: 0,
+            template_braces: Vec::new(),
             last_ident: None,
             annotation_comments: Vec::new(),
         }
@@ -143,15 +144,21 @@ impl<'a> Scanner<'a> {
             }
             '{' => {
                 self.advance();
+                if let Some(open) = self.template_braces.last_mut() {
+                    *open += 1;
+                }
                 Token::LBrace
             }
             '}' => {
-                if self.template_depth > 0 {
+                if self.template_braces.last() == Some(&0) {
                     // We're inside a template literal, scan the continuation
                     self.advance(); // consume the }
                     self.scan_template_continuation()?
                 } else {
                     self.advance();
+                    if let Some(open) = self.template_braces.last_mut() {
+                        *open -= 1;
+                    }
                     Token::RBrace
                 }
             }
@@ -873,7 +880,7 @@ impl<'a> Scanner<'a> {
         let (value, has_substitution) = self.scan_template_chars(start_pos)?;
 
         if has_substitution {
-            self.template_depth += 1;
+            self.template_braces.push(0);
             Ok(Token::TemplateHead(value))
         } else {
             Ok(Token::TemplateNoSub(value))
@@ -889,7 +896,7 @@ impl<'a> Scanner<'a> {
         if has_substitution {
             Ok(Token::TemplateMiddle(value))
         } else {
-            self.template_depth -= 1;
+            self.template_braces.pop();
             Ok(Token::TemplateTail(value))
         }
     }

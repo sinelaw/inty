@@ -55,6 +55,9 @@
   `true ? [null] : [c ? xs[0] : null]` "Branches have different types". A
   sum whose value is still unknown, or is its own nothing, is that nothing
   where it meets it (`Null | Null` is `Null`).
+- A template literal's substitution may hold braces of its own: `` `${ {
+  a: 1 }.a }` `` and `` `${xs.map((x) => { return x; })}` `` didn't parse,
+  the substitution ending at the first `}`.
 - A value converted to a string or a number must convert without throwing
   (`Stringable`): `` `${o}` ``, `String(o)`, `Number(o)` and `[o].join()`
   passed with `o = { toString: 1 }`, or a `toString` returning an object,
@@ -90,6 +93,9 @@
 - `dynamics` knows `Math` (`PI` and its functions of numbers, `round`,
   `sign`, `max` and `min` as ECMAScript defines them on NaN and ±0) and
   `Boolean(x)`, which it lacked.
+- `dynamics` converts a value in a template literal as JavaScript does: an
+  object through its own `toString` (then `valueOf`), else as `[object
+  Object]`; an array as its elements joined. It wrote `<object @1>`.
 
 ### Fixes from checking all of Rosadore's `web/`
 

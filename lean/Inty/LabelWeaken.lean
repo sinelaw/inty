@@ -927,6 +927,11 @@ theorem Inst.ext (L L' : List String) {p : Pred} (h : Inst p) : Inst (p.ext L L'
       rw [Con.extL_eq_iff (by simp), Con.extL_isRigid]; exact hn
     simpa [Pred.ext, Cls.ext] using Inst.testable (args := args.map (·.ext L L') ++
       c.padL L L' Ty.absSlot) hn'
+  | @stringable c args hn =>
+    have hn' : (c.extL L L').isPrim = true := by
+      cases c <;> simp_all [Con.extL, Con.isPrim]
+    simpa [Pred.ext, Cls.ext] using Inst.stringable (args := args.map (·.ext L L') ++
+      c.padL L L' Ty.absSlot) hn'
   | @injectSelf T hT =>
     simpa [Pred.ext, Cls.ext] using Inst.injectSelf (T := T.ext L L') (by rw [Ty.ftv_ext, hT])
   | injectNothing he hT =>
@@ -1197,6 +1202,7 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
     | num h => exact .binop (.num h) ih₁ ih₂
     | cmp h hc => exact .binop (.cmp h (by simpa using hc.extS hS)) ih₁ ih₂
     | strictEq => exact .binop .strictEq ih₁ ih₂
+    | strcat hc => exact .binop (.strcat (by simpa using hc.extS hS)) ih₁ ih₂
   | ret _ ih => exact .ret ih
   | throw_ _ ih => exact .throw_ ih
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
