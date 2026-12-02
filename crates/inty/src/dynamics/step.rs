@@ -695,7 +695,7 @@ fn read_member(heap: &Heap, obj: &Value, property: &str) -> Result<Value, Stuck>
                 .iter()
                 .find(|(m, _)| *m == property)
                 .map(|(_, b)| Value::Builtin(b))
-                .ok_or_else(|| Stuck::NotImplemented("a `Math` member the semantics lacks")),
+                .ok_or(Stuck::NotImplemented("a `Math` member the semantics lacks")),
         },
         // Any other member of a number is stuck as before numbers had
         // methods, as in the Lean model (`notIndexable`).
@@ -1498,7 +1498,7 @@ pub fn js_number_to_string(n: f64) -> String {
     } else if -6 < p && p <= 0 {
         format!("0.{}{digits}", "0".repeat((-p) as usize))
     } else {
-        let sign = if p - 1 >= 0 { "+" } else { "-" };
+        let sign = if p >= 1 { "+" } else { "-" };
         let x = (p - 1).abs();
         if k == 1 {
             format!("{digits}e{sign}{x}")
