@@ -30,7 +30,13 @@
 //! * A function that is declared and never escapes nor is called (an
 //!   exported API, one only another such function mentions) is assumed to
 //!   run later; its body is checked at the end, once everything that was
-//!   going to be initialised has been.
+//!   going to be initialised has been. Such functions run in any order (an
+//!   importer chooses), so what one assigns isn't assigned for another.
+//!
+//! A read of a `let x;` (or a `var`) that may run before it is assigned
+//! isn't an error here: it reads `undefined`, and the type checker types it
+//! as the binding's type or `undefined` (`TdzReport::maybe_unassigned`), so
+//! a use that needs a value is rejected there, and a test first passes.
 //!
 //! Recursion is cut, and each function body is re-walked only when some
 //! binding was initialised since its last walk, so the pass is linear in
@@ -70,6 +76,26 @@ impl TdzViolation {
 
 /// Check a whole program (or module) body.
 pub fn check_program(stmts: &[Stmt]) -> Vec<TdzViolation> {
+    analyse(stmts).violations
+}
+
+/// What the pass finds: the reads that throw, and those that may read
+/// `undefined` from a binding that holds it until it is assigned (a `let
+/// x;`, or a `var` before its assignment has run).
+#[derive(Debug, Default)]
+pub struct TdzReport {
+    pub violations: Vec<TdzViolation>,
+    /// The spans `(start, end)` of the reads of a `let x;` or a `var` that
+    /// may run before it is assigned: their type is the binding's or
+    /// `undefined`. A read the pass finds assigned wherever it runs is of
+    /// the binding's type: an assignment stores one of those, so once
+    /// assigned a binding never holds `undefined` again, whatever runs in
+    /// between.
+    pub maybe_unassigned: HashSet<(usize, usize)>,
+}
+
+/// [`check_program`], with the reads that may be of `undefined`.
+pub fn analyse(stmts: &[Stmt]) -> TdzReport {
     let mut w = Walker::default();
     w.frames.push(Frame {
         bindings: HashMap::default(),
@@ -79,12 +105,16 @@ pub fn check_program(stmts: &[Stmt]) -> Vec<TdzViolation> {
     // Functions that were only referenced run "later": check their bodies
     // now that the program has run to completion.
     w.later = true;
+    w.later_frames = w.frames.len();
     while let Some(f) = w.deferred.pop() {
         if !w.ever.contains(&f.id) {
             w.call(&f);
         }
     }
-    w.violations
+    TdzReport {
+        violations: w.violations,
+        maybe_unassigned: w.maybe_unassigned,
+    }
 }
 
 #[derive(Clone)]
@@ -103,12 +133,13 @@ enum State {
     /// Parameters, function declarations, imports, catch parameters.
     Always,
     Uninit(VarKind),
-    /// A `let x;` whose declaration has run: it holds `undefined`, which
-    /// isn't a value of the type its assignments give it, until something
-    /// assigns it. A read where it runs is of `undefined` (`let s;
-    /// s.length; s = "a";` throws a `TypeError`); one in a function only
-    /// referenced, which runs later, is taken to follow an assignment, as
-    /// the pass takes such a function to follow every initialisation.
+    /// A `let x;` whose declaration has run: it holds `undefined` until
+    /// something assigns it. A read that may run before that is of the
+    /// binding's type or `undefined` (`TdzReport::maybe_unassigned`): `let
+    /// s; s.length; s = "a";` reads `undefined`, a `TypeError` the type
+    /// checker then rejects. In a function run after the program, what the
+    /// program assigned is assigned, and what such functions assign is
+    /// not, as they run in any order.
     Unassigned,
     Init,
 }
@@ -133,6 +164,11 @@ struct Walker<'a> {
     /// Whether the bodies being walked are of functions only referenced,
     /// run "later", after the program.
     later: bool,
+    /// How many frames the program had made when it finished: the
+    /// bindings of the scopes the functions run later share.
+    later_frames: usize,
+    /// The reads that may be of `undefined` (see `TdzReport`).
+    maybe_unassigned: HashSet<(usize, usize)>,
     frames: Vec<Frame<'a>>,
     violations: Vec<TdzViolation>,
     seen: HashSet<(usize, usize)>,
@@ -244,12 +280,14 @@ impl<'a> Walker<'a> {
         let frame = self.lookup(chain, name)?;
         let b = &self.frames[frame].bindings[name];
         match b.state {
-            State::Uninit(kind) => {
-                self.violation(name, span, kind);
+            // A `var` or a `let x;` holds `undefined` until it is
+            // assigned: the read may be of it.
+            State::Uninit(VarKind::Var) | State::Unassigned => {
+                self.maybe_unassigned.insert((span.start, span.end));
                 None
             }
-            State::Unassigned if !self.later => {
-                self.violation(name, span, VarKind::Var);
+            State::Uninit(kind) => {
+                self.violation(name, span, kind);
                 None
             }
             _ => b.func.clone(),
@@ -258,6 +296,14 @@ impl<'a> Walker<'a> {
 
     fn initialise(&mut self, chain: &[usize], name: &str) {
         if let Some(frame) = self.lookup(chain, name) {
+            // What runs after the program runs in any order: an assignment
+            // there sets nothing for the others (`export function init() { s
+            // = …; }` doesn't run before `export function get() { return
+            // s.length; }` unless the importer says so). A function's own
+            // bindings, made as it runs, are its own.
+            if self.later && frame < self.later_frames {
+                return;
+            }
             let b = self.frames[frame].bindings.get_mut(name).expect("bound");
             if matches!(b.state, State::Uninit(_) | State::Unassigned) {
                 b.state = State::Init;
@@ -673,7 +719,7 @@ impl<'a> Walker<'a> {
                     }
                     State::Uninit(kind) => self.violation(name, *span, kind),
                     // `x += 1` reads `x` first.
-                    State::Unassigned if !self.later => self.violation(name, *span, VarKind::Var),
+                    State::Unassigned => self.violation(name, *span, VarKind::Var),
                     _ => {}
                 }
             }
@@ -843,6 +889,21 @@ impl<'a> Walker<'a> {
 mod tests {
     use super::*;
 
+    /// The names read where they may be `undefined` (`maybe_unassigned`),
+    /// in order.
+    fn maybe(src: &str) -> Vec<String> {
+        let program = crate::frontends::javascript::parse_source(src).unwrap();
+        let mut spans: Vec<(usize, usize)> = analyse(&program.statements)
+            .maybe_unassigned
+            .into_iter()
+            .collect();
+        spans.sort();
+        spans
+            .into_iter()
+            .map(|(a, b)| src[a..b].to_string())
+            .collect()
+    }
+
     fn violations(src: &str) -> Vec<String> {
         let program = crate::frontends::javascript::parse_source(src).unwrap();
         check_program(&program.statements)
@@ -890,10 +951,16 @@ mod tests {
     /// and called through it, an alias called.
     #[test]
     fn an_escaping_function_may_run_where_it_escapes() {
+        // (A `let x;` read too early is of `undefined`: typed so, not an
+        // error here.)
         for src in [
             "let s;\nconst g = (x) => s.length + x;\nconst r = [1].map(g);\ns = \"abc\";",
             "let s;\nfunction f() { return s.length; }\nconst o = { run: f };\no.run();\ns = \"abc\";",
             "let s;\nconst g = () => s.length;\nconst h = g;\nh();\ns = \"abc\";",
+        ] {
+            assert_eq!(maybe(src), ["s"], "{src}");
+        }
+        for src in [
             "[1].forEach(() => x);\nconst x = 1;",
             "const m = make(() => m);\nfunction make(f) { return f(); }",
         ] {
@@ -905,7 +972,7 @@ mod tests {
             "let s;\ns = \"abc\";\nconst g = () => s.length;\nconst r = [1].map(g);",
             "function helper() { return lib.foo; }\nconst lib = { foo: 1, run: helper };\nlib.run();",
         ] {
-            assert!(violations(src).is_empty(), "{src}");
+            assert!(violations(src).is_empty() && maybe(src).is_empty(), "{src}");
         }
     }
 
@@ -932,9 +999,10 @@ mod tests {
 
     #[test]
     fn var_read_before_assignment() {
-        assert_eq!(violations("const y = v * 2;\nvar v = 3;"), ["v"]);
-        assert!(violations("var v = 3;\nconst y = v * 2;").is_empty());
-        assert!(violations("var v;\nv = 3;\nconst y = v * 2;").is_empty());
+        // A `var` holds `undefined` until it is assigned.
+        assert_eq!(maybe("const y = v * 2;\nvar v = 3;"), ["v"]);
+        assert!(maybe("var v = 3;\nconst y = v * 2;").is_empty());
+        assert!(maybe("var v;\nv = 3;\nconst y = v * 2;").is_empty());
     }
 
     #[test]
@@ -947,22 +1015,25 @@ mod tests {
 
     #[test]
     fn let_without_initialiser_is_unassigned_until_assigned() {
-        // A read where it runs is of `undefined`.
-        assert_eq!(violations("let x;\nconst y = x;\nx = 1;"), ["x"]);
-        assert_eq!(violations("let s;\ns.length;\ns = \"a\";"), ["s"]);
+        // A read that may run before the assignment is of `undefined`.
+        assert_eq!(maybe("let x;\nconst y = x;\nx = 1;"), ["x"]);
+        assert_eq!(maybe("let s;\ns.length;\ns = \"a\";"), ["s"]);
+        // `x += 1` reads it first: an error.
         assert_eq!(violations("let n;\nn += 1;"), ["n"]);
         // So is one in a function called before the assignment.
         assert_eq!(
-            violations("let x;\nfunction f() { return x; }\nf();\nx = 1;"),
+            maybe("let x;\nfunction f() { return x; }\nf();\nx = 1;"),
             ["x"]
         );
-        // After an assignment, or in a function only referenced (run
-        // later), it is fine.
-        assert!(violations("let x;\nx = 1;\nconst y = x;").is_empty());
-        assert!(violations("let x;\nif (c) { x = 1; } else { x = 2; }\nx;").is_empty());
-        assert!(violations(
-            "let h;\nfunction attach(v) { h = v; }\nfunction use() { return h.k; }"
-        )
-        .is_empty());
+        // After an assignment, wherever it runs, it isn't.
+        assert!(maybe("let x;\nx = 1;\nconst y = x;").is_empty());
+        assert!(maybe("let x;\nif (c) { x = 1; } else { x = 2; }\nx;").is_empty());
+        assert!(maybe("let x;\nx = 1;\nexport function f() { return x; }").is_empty());
+        // A function run after the program, which another such function
+        // assigns (an importer may call `use` first): it may be.
+        assert_eq!(
+            maybe("let h;\nexport function attach(v) { h = v; }\nexport function use() { return h.k; }"),
+            ["h"]
+        );
     }
 }

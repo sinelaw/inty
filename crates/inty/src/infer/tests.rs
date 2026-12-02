@@ -4035,11 +4035,14 @@ fn use_before_initialisation_is_reported() {
         "const r = f(1);\nconst f = (x) => x + 1;",
         "const a = b;\nconst b = a;",
         "f();\nconst x = 1;\nfunction f() { return x; }",
-        "const y = v * 2;\nvar v = 3;",
     ] {
         let err = check_program(src, &[]).unwrap_err();
         assert!(err.contains("before"), "{}: {}", src, err);
     }
+    // A `var` read before its assignment is of `undefined`, which its type
+    // then says.
+    let err = check_program("const y = v * 2;\nvar v = 3;", &[]).unwrap_err();
+    assert!(err.contains("Undefined"), "{err}");
     // Hoisted function declarations may be called early; functions that
     // run later may read later bindings.
     for src in [
@@ -6276,7 +6279,8 @@ fn this_mismatch_points_at_the_call_that_made_a_method() {
     // doesn't fit: both are located.
     let module = "let editor;\n\
                   function attach(e) { editor = e; }\n\
-                  function rename(w) { const n = editor.ask(w); editor.say(n); }";
+                  function got() { const w = editor; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function rename(w) { const editor = got(); const n = editor.ask(w); editor.say(n); }";
     let user = "attach({ say: (t) => {}, ask: (t) => t + 1 });";
     let (err, text) = first_error_across(module, user);
     let Some(crate::error::TypeError::ThisMismatch {
@@ -6305,9 +6309,10 @@ fn member_mismatch_through_subsume_locates_both_sides() {
     // constructor: the class read `count` as a number, the literal's is a
     // string. The read and the field are where the two types came from.
     let module = "let source;\n\
+                  function got() { const w = source; if (w === undefined) { throw \"unset\"; } return w; }\n\
                   class Counter {\n\
                     constructor(s) { source = s; }\n\
-                    total() { return source.count * 2; }\n\
+                    total() { const source = got(); return source.count * 2; }\n\
                   }";
     let user = "const src = { count: \"three\" };\nconst c = new Counter(src);";
     let (err, text) = first_error_across(module, user);
@@ -6716,7 +6721,8 @@ fn a_failure_inside_a_member_names_the_member() {
 fn an_array_has_the_methods_a_record_of_reads_needs() {
     let module = "let holder;\n\
                   function attach(h) { holder = h; }\n\
-                  function firsts() { return holder.cursors.map((c) => c.pos).some((p) => p > 0); }";
+                  function got() { const w = holder; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function firsts() { const holder = got(); return holder.cursors.map((c) => c.pos).some((p) => p > 0); }";
     let ok = "attach({ cursors: [{pos: 1}, {pos: 2}] });";
     let mut state = InferState::new();
     let program = crate::frontends::javascript::parse_source(module).unwrap();
@@ -6748,8 +6754,9 @@ fn a_flag_mismatch_names_the_member() {
     // a getter fits.)
     let module = "let view;\n\
                   function attach(v) { view = v; }\n\
-                  function reset() { view.primary = {pos: 0}; }\n\
-                  function pos() { return view.primary.pos + 1; }";
+                  function got() { const w = view; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function reset() { const view = got(); view.primary = {pos: 0}; }\n\
+                  function pos() { const view = got(); return view.primary.pos + 1; }";
     let user = "class View {\n\
                   constructor() { this.cursors = [{pos: 1}]; }\n\
                   get primary() { return this.cursors[0]; }\n\
@@ -6783,7 +6790,8 @@ fn a_flag_mismatch_names_the_member() {
 fn a_read_of_an_imported_value_takes_a_getter() {
     let module = "let view;\n\
                   function attach(v) { view = v; }\n\
-                  function pos() { return view.primary.pos + view.top(); }";
+                  function got() { const w = view; if (w === undefined) { throw \"unset\"; } return w; }\n\
+                  function pos() { const view = got(); return view.primary.pos + view.top(); }";
     let user = "class View {\n\
                   constructor() { this.cursors = [{pos: 1}]; }\n\
                   get primary() { return this.cursors[0]; }\n\
@@ -6889,7 +6897,9 @@ fn a_record_of_reads_can_be_iterated() {
         "f([1, 2]);",
         "let buf;\n\
          function attach(b) { buf = b; }\n\
+         function got() { const w = buf; if (w === undefined) { throw \"unset\"; } return w; }\n\
          function draw() {\n\
+           const buf = got();\n\
            for (const o of buf.items(1)) o.start + 1;\n\
            return buf.items(2).find((o) => o.start > 0);\n\
          }",

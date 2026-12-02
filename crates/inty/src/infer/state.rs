@@ -307,6 +307,10 @@ pub struct InferState {
     /// The rigid variables `catch (e)` gives a caught exception, for the
     /// diagnostic when one is used at a concrete type.
     pub(crate) caught_exceptions: crate::fxhash::HashSet<crate::types::TVarId>,
+    /// The program's reads that may be of `undefined` (a `let x;` or a
+    /// `var` read before it may be assigned, `ast::tdz::TdzReport`), by
+    /// span: of the binding's type or `undefined`.
+    pub(crate) maybe_unassigned: crate::fxhash::HashSet<(usize, usize)>,
     /// The type of every caught value (`catch (e)`, a promise's
     /// `.catch((e) => …)`): one rigid type, so that the values two
     /// handlers catch are of one type (`thrown_type`).
@@ -944,6 +948,7 @@ impl InferState {
             last_index_container: None,
             last_member_receiver: None,
             caught_exceptions: crate::fxhash::HashSet::default(),
+            maybe_unassigned: crate::fxhash::HashSet::default(),
             thrown: None,
             never_absent: crate::fxhash::HashSet::default(),
             annotation_type_params: crate::fxhash::HashMap::default(),

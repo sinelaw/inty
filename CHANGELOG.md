@@ -55,6 +55,18 @@
   `true ? [null] : [c ? xs[0] : null]` "Branches have different types". A
   sum whose value is still unknown, or is its own nothing, is that nothing
   where it meets it (`Null | Null` is `Null`).
+- A read of a `let x;` (or of a `var`) that may run before it is assigned
+  has the binding's type or `undefined` (soundness): it holds `undefined`
+  until then, so a use that needs a value is an error, and one that tests
+  it first (`const v = x; if (v !== undefined) …`) passes. Where every
+  path assigns it first, a read has the binding's type: an assignment
+  stores one, so it never holds `undefined` again, whatever runs in
+  between. A function that runs after the program (an export, called by
+  an importer) sees what the program assigned, not what another such
+  function assigns, as an importer calls them in any order: `let s;
+  export function init() { s = "a"; } export function get() { return
+  s.length; }` passed and threw when `get` ran first. Such a read was an
+  error, or, in a function run later, taken to be assigned.
 - A function that escapes is checked where it escapes for what it reads
   before that is set (soundness). A callback passed to a call, a function
   stored in an object or array, an alias: from there on, the code it went
