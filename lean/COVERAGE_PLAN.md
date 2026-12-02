@@ -300,6 +300,22 @@ cheapest first.
      type contains itself is too big for the model's structural inference.
      Step 2 is a brand type in the model; step 3, `extends` of a declared
      base.
+   - Done, classes step 2, without a brand type. Looking closer, the
+     model needs none. Soundness doesn't: a nominal type only rejects more
+     than its record, which the model proves sound. Recursion doesn't: the
+     model's types are equi-recursive, and its inference already solves a
+     type containing itself (`(x) => x(x)` types, and so does a class
+     whose instance holds a function giving a new one). So model_wire gives
+     each class's instance a method only that class has, on its prototype,
+     which makes its record no other class's, nor a record type's or a
+     literal's, as inty's brand does (`[new A(), new B()]`, an instance
+     where `{n: Number}` is expected, and an array of an instance and a
+     literal are rejected by both), while a function reading `o.n` takes
+     either, and a spread, copying no prototype member, isn't an instance.
+     The differential test's classes get the same method. One recursive
+     class stays in too_big.txt: each use of its type costs the model's
+     unifier, which compares recursive types by their subterm graphs,
+     several times the last.
    - The corpus is no longer checked in (it had grown to 5 MB, most of a
      pull request's diff). CI makes it each run from the programs the unit
      tests check, with the property tests' seed fixed so it is the same

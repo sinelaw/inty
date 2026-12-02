@@ -1111,7 +1111,7 @@ impl Cx {
                     .classes
                     .contains(&(span.start, span.end))
                 {
-                    self.class(name, params, body)?
+                    self.class(name, params, body, span.start)?
                 } else {
                     self.function_named(Some(name), Kind::FnName, params, body, false)?
                 };
@@ -1891,7 +1891,15 @@ impl Cx {
     /// fields (functions whose `this` is the instance), and its methods
     /// and getters, on the prototype. A constructor doing more than set
     /// fields, a field set twice, and a base class are left out.
-    fn class(&mut self, name: &str, params: &[Param], body: &Stmt) -> Lowered {
+    ///
+    /// inty's classes are nominal: an instance is of its class, not of
+    /// another class with the same members, nor of a record type. The
+    /// instance has, in the model, a method only its class has (on its
+    /// prototype, which nothing reads, calls or copies), so its record
+    /// type is no other's; reading its members is as before. (A nominal
+    /// type only rejects more programs than its record would: the model's
+    /// soundness covers it without one.)
+    fn class(&mut self, name: &str, params: &[Param], body: &Stmt, at: usize) -> Lowered {
         let Stmt::Block { body: stmts, .. } = body else {
             return unsupported("a class whose constructor isn't a block");
         };
@@ -2051,11 +2059,14 @@ impl Cx {
         self.depth -= 1;
         self.pop(params.len() + 2);
         r?;
+        let brand = tok(&format!("$class${name}${at}"))?;
+        out.push_str(&format!(" (method s:{brand} (func 0 (undef)))"));
         let mut labels: Vec<String> = fields;
         labels.extend(members.iter().filter_map(|m| match m {
             PropDef::Method { key, .. } | PropDef::Getter { key, .. } => key_label(key).ok(),
             _ => None,
         }));
+        labels.push(brand);
         self.defined.extend(labels);
         Ok(format!("(ctor {} (class{out}))", params.len()))
     }
@@ -3627,7 +3638,8 @@ mod tests {
     fn lowers_a_class() {
         // A class is the model's constructor of its instance: its fields,
         // each initialiser seeing the fields before it, its arrow fields,
-        // methods and getters. Called without `new`, it is rejected.
+        // methods and getters, and a method only it has (inty's classes
+        // are nominal). Called without `new`, it is rejected.
         assert_eq!(
             lower(
                 "class C { k = 5; constructor(n) { this.n = n + this.k; } get() { return this.n; } \
@@ -3636,7 +3648,8 @@ mod tests {
             .unwrap(),
             "(let (ctor 1 (class (field s:k (num 5 0)) (field s:n (plus (var 1) (var 0))) \
              (method s:get (func 0 (ret (get (var 1) s:n)))) (getter s:twice (func 0 (ret \
-             (times (get (var 1) s:n) (num 2 0))))))) (mcall (new (var 0) (num 1 0)) s:get))"
+             (times (get (var 1) s:n) (num 2 0))))) (method s:$class$C$0 (func 0 (undef))))) \
+             (mcall (new (var 0) (num 1 0)) s:get))"
         );
         assert_eq!(
             lower("class C { private n = 1; }"),

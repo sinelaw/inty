@@ -10,6 +10,8 @@
 
 # A class whose instance holds a function giving a new instance (`this.c =
 # f`, `f` returning `new C()`): its type contains itself, which inty
-# breaks with the class's nominal type; the model's structural inference
-# runs for over a minute (classes step 2, the brand, lean/COVERAGE_PLAN.md).
-(let (func 0 (let (ctor 0 (class (field s:c (var 2)) (getter s:g (func 0 (ret (var 1)))))) (ret (new (var 0))))) (let (get (get (app (var 0)) s:g) s:c) (get (app (var 0)) s:g)))
+# names (`Type::Named`); the model's recursive type is a system of
+# equations, which its unifier compares by the graphs of their subterms, and
+# each use of it here costs several times the last (over a minute and a
+# half for this program).
+(let (func 0 (let (ctor 0 (class (field s:c (var 2)) (getter s:g (func 0 (ret (var 1)))) (method s:$class$C7$16 (func 0 (undef))))) (ret (new (var 0))))) (let (get (get (app (var 0)) s:g) s:c) (get (app (var 0)) s:g)))

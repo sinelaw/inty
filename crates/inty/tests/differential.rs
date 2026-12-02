@@ -444,6 +444,11 @@ fn js_scheme(t: &T) -> String {
     }
 }
 
+thread_local! {
+    /// The classes written so far, for each a label of its own.
+    static CLASS_BRAND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The model's wire format.
 fn wire(e: &Core) -> String {
     match e {
@@ -561,7 +566,18 @@ fn wire(e: &Core) -> String {
                     format!(" ({} s:{} {})", kind, l, wire(e))
                 })
                 .collect();
-            format!("(ctor {} (class{}))", n, members.concat())
+            // A method only this class has, as model_wire writes inty's
+            // nominal classes (a label of its own each time it is
+            // written, so two classes' are different).
+            let brand = CLASS_BRAND.with(|c| {
+                c.set(c.get() + 1);
+                c.get()
+            });
+            format!(
+                "(ctor {} (class{} (method s:$class${brand} (func 0 (undef)))))",
+                n,
+                members.concat()
+            )
         }
         New(f, args) => {
             let args: Vec<String> = args.iter().map(|a| format!(" {}", wire(a))).collect();
