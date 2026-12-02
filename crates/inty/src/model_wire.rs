@@ -917,6 +917,15 @@ impl Cx {
         };
         let last = rest.is_empty();
         match first {
+            Stmt::FunctionDecl { .. } | Stmt::Var { .. }
+                if self.groups.contains_key(&(*first as *const Stmt)) =>
+            {
+                let k = self
+                    .groups
+                    .remove(&(*first as *const Stmt))
+                    .expect("a group");
+                self.group(&stmts[..k], &stmts[k..], tail, falls_off)
+            }
             Stmt::Var {
                 kind, declarations, ..
             } => {
@@ -924,13 +933,6 @@ impl Cx {
                     return unsupported("a `var` in a nested block");
                 }
                 self.decls(declarations, rest, tail, falls_off)
-            }
-            Stmt::FunctionDecl { .. } if self.groups.contains_key(&(*first as *const Stmt)) => {
-                let k = self
-                    .groups
-                    .remove(&(*first as *const Stmt))
-                    .expect("a group");
-                self.group(&stmts[..k], &stmts[k..], tail, falls_off)
             }
             Stmt::FunctionDecl {
                 name,
@@ -1039,6 +1041,23 @@ impl Cx {
     fn group(&mut self, members: &[&Stmt], rest: &[&Stmt], tail: Tail, falls_off: bool) -> Lowered {
         let mut fns = Vec::new();
         for s in members {
+            if let Some((name, params, body, arrow)) = const_definition(s) {
+                let Stmt::Var { declarations, .. } = s else {
+                    unreachable!("a `const` definition");
+                };
+                if declarations[0].type_annotation.is_some() {
+                    self.skip("an annotated function", ())?;
+                }
+                if let Some(Expr::Function {
+                    type_annotation: Some(_),
+                    ..
+                }) = &declarations[0].init
+                {
+                    self.skip("an annotated function", ())?;
+                }
+                fns.push((name, params, body, arrow));
+                continue;
+            }
             let Stmt::FunctionDecl {
                 name,
                 params,
@@ -1048,7 +1067,7 @@ impl Cx {
                 ..
             } = s
             else {
-                unreachable!("a group holds function declarations");
+                unreachable!("a group holds definitions");
             };
             if type_annotation.is_some() || return_type_ast.is_some() {
                 self.skip("an annotated function", ())?;
@@ -1056,22 +1075,23 @@ impl Cx {
             if !self.var_ok {
                 return unsupported("a function declaration in a nested block");
             }
-            fns.push((name.as_str(), params.as_slice(), &**body));
+            fns.push((name.as_str(), params.as_slice(), &**body, false));
         }
         for (name, ..) in &fns {
             self.unlater(name);
         }
         // The group's functions, the first innermost: `var j` is `fns[j]`.
-        for (name, _, body) in fns.iter().rev() {
+        // (An arrow function's `this` is its context's.)
+        for (name, _, body, arrow) in fns.iter().rev() {
             self.push(Some(name), Kind::FnName);
-            if crate::ast::free_idents::mentions_this_in_stmt(body) {
+            if !arrow && crate::ast::free_idents::mentions_this_in_stmt(body) {
                 self.this_users.push(self.next_id);
             }
         }
         let lowered: Result<Vec<String>, Unsupported> = fns
             .iter()
-            .map(|(name, params, body)| {
-                self.function_named(Some(name), Kind::FnName, params, body, false)
+            .map(|(name, params, body, arrow)| {
+                self.function_named(Some(name), Kind::FnName, params, body, *arrow)
             })
             .collect();
         let rest = match lowered {
@@ -2213,16 +2233,29 @@ impl Cx {
     }
 }
 
-/// A block with its function declarations moved up, as JavaScript hoists
-/// them, each after the declarations it refers to: the model has no
-/// forward reference. The other statements keep their order (a function's
-/// declaration has no effect, so it can move). Functions calling each
-/// other are a group, moved as one, and returned beside the block; a
-/// block refusing every order is left as it is (and the program is left
-/// out by `Later`).
+/// A block with its definitions in an order the model takes, each after
+/// the declarations it refers to: the model has no forward reference.
+///
+/// A definition makes a function and runs nothing: a function
+/// declaration, or a `const` whose initialiser is a function literal
+/// (`const_definition`). A function declaration may go anywhere before its
+/// first use, as JavaScript initialises it on entry to the block. A
+/// `const` definition stays within its run, between the statements that
+/// evaluate something around it: in that run nothing runs, so no read can
+/// see the order the run's functions were made in, and moving it is
+/// invisible. The other statements keep their order. A use of a name
+/// before its definition that something runs (`f(); const g = …;`, `f`
+/// calling `g`: a `ReferenceError` in JavaScript) leaves no order, and the
+/// block is left as it is (and out of the model, by `Later`).
+///
+/// Definitions reaching each other through the ones they mention are a
+/// group, moved as one (the model's `letrec`), and returned beside the
+/// block; the groups are placed in the order of what they mention, as
+/// inty generalises a block's strongly connected components.
 fn hoist(stmts: Vec<&Stmt>) -> (Vec<&Stmt>, Vec<(*const Stmt, usize)>) {
     let n = stmts.len();
-    let is_fn = |s: &Stmt| matches!(s, Stmt::FunctionDecl { .. });
+    let is_fn = |s: &Stmt| matches!(s, Stmt::FunctionDecl { .. }) || const_definition(s).is_some();
+    let is_decl = |s: &Stmt| matches!(s, Stmt::FunctionDecl { .. });
     let declares: Vec<Vec<String>> = stmts.iter().map(|s| declared(s)).collect();
     // `after[j]`: the statements `j` must follow.
     let mut after: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -2233,10 +2266,18 @@ fn hoist(stmts: Vec<&Stmt>) -> (Vec<&Stmt>, Vec<(*const Stmt, usize)>) {
                 after[j].push(i);
             }
         }
-        // Statements other than functions keep their order.
-        if !is_fn(s) {
+        // Statements other than definitions keep their order; a `const`
+        // definition stays between the two around it.
+        if !is_decl(s) {
             if let Some(i) = (0..j).rev().find(|&i| !is_fn(stmts[i])) {
                 after[j].push(i);
+            }
+        }
+        if !is_fn(s) {
+            for i in (0..j).rev().take_while(|&i| is_fn(stmts[i])) {
+                if !is_decl(stmts[i]) {
+                    after[j].push(i);
+                }
             }
         }
     }
@@ -2371,6 +2412,34 @@ fn continues(s: &Stmt) -> bool {
 }
 
 /// The names a statement declares in its block.
+/// A `const` definition, `const f = (…) => …` or `const f = function (…)
+/// {…}`: one binding, of an anonymous function literal, which makes a
+/// function and runs nothing. Its name, parameters, body and whether it is
+/// an arrow function.
+fn const_definition(s: &Stmt) -> Option<(&str, &[Param], &Stmt, bool)> {
+    let Stmt::Var {
+        kind: VarKind::Const,
+        declarations,
+        ..
+    } = s
+    else {
+        return None;
+    };
+    let [d] = declarations.as_slice() else {
+        return None;
+    };
+    match &d.init {
+        Some(Expr::Function {
+            name: None,
+            params,
+            body,
+            arrow,
+            ..
+        }) if d.type_ast.is_none() => Some((&d.name, params, body, *arrow)),
+        _ => None,
+    }
+}
+
 fn declared(s: &Stmt) -> Vec<String> {
     match s {
         Stmt::Var { declarations, .. } => declarations.iter().map(|d| d.name.clone()).collect(),
@@ -2855,6 +2924,48 @@ mod tests {
         );
         assert!(lower("let x; for (x of [1]) {}").is_err());
         assert!(lower("for (var x of [1]) {}").is_err());
+    }
+
+    #[test]
+    fn orders_a_run_of_const_definitions_by_what_they_mention() {
+        // `h0` mentions `h1`, declared after it: nothing runs between them,
+        // so `h1` is made first.
+        assert_eq!(
+            lower("const h0 = (x) => h1(x); const h1 = (y) => y; h0(1);").unwrap(),
+            "(let (func 1 (ret (var 0))) (let (func 1 (ret (app (var 3) (var 0)))) \
+             (app (var 0) (num 1 0))))"
+        );
+        // Two that mention each other are a group.
+        assert!(lower(
+            "const ev = (n) => n === 0 ? true : od(n - 1); \
+             const od = (n) => n === 0 ? false : ev(n - 1); ev(4);"
+        )
+        .unwrap()
+        .starts_with("(letrec "));
+        // A function declaration and a `const` definition, together.
+        assert!(lower(
+            "function f(n) { return n === 0 ? 0 : g(n - 1); } \
+             const g = (n) => f(n); f(3);"
+        )
+        .unwrap()
+        .starts_with("(letrec "));
+    }
+
+    #[test]
+    fn leaves_out_a_use_that_runs_before_the_definition() {
+        // Each throws a `ReferenceError` in JavaScript: what runs reads the
+        // `const` before it is made.
+        for src in [
+            "const r = f(1); const f = (x) => x;",
+            "const f = () => g(); f(); const g = () => 1;",
+            "f(); const g = () => 1; function f() { return g(); }",
+            "const h = g; const g = () => 1;",
+        ] {
+            assert!(lower(src).is_err(), "{src}");
+        }
+        // A `let`, or a `const` of what isn't a function literal, keeps its
+        // place.
+        assert!(lower("const f = () => g; let g = 1; f();").is_err());
     }
 
     #[test]

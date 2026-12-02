@@ -7413,6 +7413,31 @@ fn a_recursive_function_type_is_not_testable() {
     .is_ok());
 }
 
+/// Definitions out of order: a function declaration, or a `const` of a
+/// function literal, may mention one declared after it, as long as nothing
+/// runs the mention before the declaration (the Lean model's lowering
+/// reorders such a run; Node checks the programs in its corpus). What does
+/// run it first throws a `ReferenceError`, and inty rejects it.
+#[test]
+fn definitions_out_of_order_and_uses_that_run_too_early() {
+    for src in [
+        "const a = (x) => b(x) + 1; const b = (y) => y * 2; const r = a(3);",
+        "const ev = (n) => n === 0 ? true : od(n - 1); const od = (n) => n === 0 ? false : ev(n - 1); const r = ev(4);",
+        "function f(n) { return n === 0 ? 0 : g(n - 1) + 1; } const g = (n) => f(n); const r = f(3);",
+        "const k = () => one() + two(); function two() { return 2; } const one = () => 1; const r = k();",
+        "const show = (n) => `${n}!`; const twice = (n) => show(n) + show(n); const r = twice(2);",
+    ] {
+        check_program(src, &[]).unwrap_or_else(|e| panic!("{src}: {e}"));
+    }
+    for src in [
+        "const r = f(1); const f = (x) => x;",
+        "const f = () => g(); const r = f(); const g = () => 1;",
+        "const r = f(); const g = () => 1; function f() { return g(); }",
+    ] {
+        assert!(check_program(src, &[]).is_err(), "{src}");
+    }
+}
+
 /// A template literal's substitution may hold braces of its own (an object
 /// literal, a function body): the substitution ends at the `}` that closes
 /// it, not at the first one. It ended there, and the rest didn't parse.

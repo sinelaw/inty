@@ -180,6 +180,22 @@ cheapest first.
      1}.a }` ``) didn't parse, and `dynamics` wrote an object in a template
      as `<object @1>`. The regenerated corpus has 17,420 programs, all
      agreeing but for known reasons.
+   - Done: definitions out of order. A run of definitions, consecutive
+     statements that make a function and run nothing (a function
+     declaration, or a `const` of a function literal), is lowered in the
+     order of what its functions mention, a group that mention each other
+     as the model's `letrec`: ML's `let rec` over function values, in
+     Haskell's dependency order, as inty generalises a block's strongly
+     connected components. No proof changes. Moving a definition within its
+     run can't be seen in JavaScript: nothing runs there, so nothing reads
+     the names before they're made, and a function's creation runs no
+     code. A use that something runs before the definition (`f(); const g
+     = …;` with `f` calling `g`, a `ReferenceError`) leaves no order, and
+     stays out, as inty rejects it. The argument is in the lowering, not
+     yet in Lean: proving the move needs the uninitialised cells of `let
+     x;`. "Used before its declaration" keeps 25 programs out, from 198;
+     the regenerated corpus has 19,696, all agreeing but for known reasons,
+     its runs compared with Node.
 2. **Dependency-ordered generalisation**: a block's bindings generalised
    in the order of their strongly connected components, as inty does
    (`docs/scc-inference.md`), so a function may use one declared further

@@ -16,6 +16,7 @@
 # []` is an array; `false || "s"` is `false` or a string), the model's
 # `const t = a; t ? b : t` gives both branches one type (a join left out
 # on purpose, lean/GAPS.md).
+(letmut (let (bool false) (cond (var 0) (str s:%20A6X%20) (var 0))) (undef))
 (letmut (let (undef) (cond (var 0) (var 0) (str s:B))) (undef))
 (let (str s:F%20%207I7xRvS) (cond (var 0) (arr) (var 0)))
 (let (undef) (cond (var 0) (var 0) (bool true)))
@@ -34,6 +35,9 @@
 # other branch's type (`c ? x : undefined` is `T | Undefined`), as an
 # annotation would; the model's branches have one type (the join of types
 # the branches don't share, left out on purpose: lean/GAPS.md).
+(cond (undef) (null) (num 214 0))
+(letmut (cond (bool false) (bool false) (undef)) (undef))
+(letmut (cond (bool true) (neg (num 74 1)) (null)) (undef))
 (cond (bool true) (str s:e6) (undef))
 (letmut (cond (bool true) (bool true) (null)) (undef))
 (cond (null) (neg (num 796 0)) (null))
