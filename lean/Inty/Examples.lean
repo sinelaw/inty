@@ -533,4 +533,36 @@ def evenOdd : Expr :=
 #guard inferProgram (.letrec [.func 1 (.seq (.app (.var 3) [num 1]) (.app (.var 3) [str "s"]))]
   (num 0)) == none
 
+/-! ### `async`, `await` and exceptions -/
+
+/-- `const g = async () => 7;
+const f = async () => { try { const x = await g(); throw x + 1; } catch (e) { return e * 2; } };
+f()`: the call gives `f`'s promise, pending on `g`'s, which is fulfilled. -/
+def asyncProg : Expr :=
+  .let_ false none (.funcAsync 0 (.ret (num 7)))
+    (.let_ false none (.funcAsync 0
+        (.tryCatch (.await_ (.app (.var 2) []) (.throw_ (.binop .plus (.var 0) (num 1))))
+          (.ret (.binop .times (.var 0) (num 2)))))
+      (.app (.var 0) []))
+
+/-- A promise's state in the cell `ℓ`, if it is settled. -/
+def promState (h : Heap) (ℓ : Nat) : Option (Bool × Float) :=
+  match h[ℓ]? with
+  | some (.pcell (some (ok, .number n)) _) => some (ok, n)
+  | _ => none
+
+-- The program gives `f`'s promise (cell 7), pending; `g`'s (cell 6) is
+-- fulfilled with 7, and has one job: `f`'s body, resumed.
+#guard match run 100 [] [] asyncProg with
+  | (.ok (.prom 7), _, h) => promState h 6 == some (true, 7) && promState h 7 == none
+  | _ => false
+-- The job: `x` is 7, `8` is thrown and caught, and `f`'s promise is
+-- fulfilled with 16; a choice that is no job is passed over.
+#guard match run 100 [] [] asyncProg with
+  | (.ok _, c, h) =>
+    match runJobs c h [(6, 0), (6, 0)] with
+    | (.ok _, _, h') => promState h' 7 == some (true, 16)
+    | _ => false
+  | _ => false
+
 end Inty.Examples

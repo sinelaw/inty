@@ -683,13 +683,15 @@ def valueWire : Value → String
   | .boolean b => s!"bool {b}"
   | .undefined => "undef"
   | .null => "null"
-  | .closure .. | .prim _ | .bound .. => "fun"
+  | .closure .. | .prim _ | .bound .. | .aclosure .. => "fun"
+  | .prom _ => "promise"
   | .obj _ => "obj"
   | .arr _ => "arr"
   -- An object's and an array's contents are in its cell, never a
   -- program's value.
   | .fields _ => "fields"
   | .items _ => "items"
+  | .pcell .. => "pcell"
 
 def stuckWire : Stuck → String
   | .undefinedVariable => "undefinedVariable"
@@ -701,6 +703,7 @@ def stuckWire : Stuck → String
   | .badAssignmentTarget => "badAssignmentTarget"
   | .notSpreadable => "notSpreadable"
   | .readOnly => "readOnly"
+  | .notAsync => "notAsync"
 
 /-- The interpreter's verdict: `value V`, `stuck R`, or `timeout`. -/
 def evalVerdict (clock : Nat) (e : Expr) (builtins : Bool) : String :=
@@ -716,6 +719,8 @@ def evalVerdict (clock : Nat) (e : Expr) (builtins : Bool) : String :=
   | .continued => "stuck continue"
   -- A fault the typing rules allow, such as an index out of bounds.
   | .fault .outOfBounds => "fault outOfBounds"
+  -- Only inside an `async` function's body.
+  | .awaiting .. => "stuck awaiting"
 
 /-- The answer to one line. -/
 def verdict (clock : Nat) (line : String) : String :=

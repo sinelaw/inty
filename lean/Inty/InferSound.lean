@@ -1536,6 +1536,11 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     replace hf := hf.conv ((unify_sound hu).subst φ)
     simp only [Ty.subst_fn, List.map_map, Function.comp_def] at hf ha
     exact .app hf (by simp [ha.1]) ha.2
+  -- Not inferred yet.
+  | funcAsync _ _ _ =>
+    intro Γ R rm ex n o h; simp [infer] at h
+  | await_ _ _ _ _ =>
+    intro Γ R rm ex n o h; simp [infer] at h
   | appOpt r k f args ihf iha =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_synth (fun _ => rfl)]

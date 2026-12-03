@@ -1509,7 +1509,8 @@ def Expr.monoAnn : Expr → Bool
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.monoAnnList es
   | .letrec fs e => Expr.monoAnnList fs && e.monoAnn
   | .forOf _ e body => e.monoAnn && body.monoAnn
-  | .letOpt e | .assignOpt _ e | .getOpt e _ => e.monoAnn
+  | .letOpt e | .assignOpt _ e | .getOpt e _ | .funcAsync _ e => e.monoAnn
+  | .await_ e body => e.monoAnn && body.monoAnn
 /-- `monoAnn`, for a list of expressions. -/
 def Expr.monoAnnList : List Expr → Bool
   | [] => true
@@ -1560,7 +1561,8 @@ def Expr.PolyOK (L : List String) : Expr → Prop
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.PolyOKList L es
   | .letrec fs e => Expr.PolyOKList L fs ∧ e.PolyOK L
   | .forOf _ e body => e.PolyOK L ∧ body.PolyOK L
-  | .letOpt e | .assignOpt _ e | .getOpt e _ => e.PolyOK L
+  | .letOpt e | .assignOpt _ e | .getOpt e _ | .funcAsync _ e => e.PolyOK L
+  | .await_ e body => e.PolyOK L ∧ body.PolyOK L
 /-- `PolyOK`, for a list of expressions. -/
 def Expr.PolyOKList (L : List String) : List Expr → Prop
   | [] => True
@@ -5428,6 +5430,15 @@ theorem infer_complete_polyOK (L : List String) : ∀ e, e.PolyOK L → InferCom
   | func k body ih => exact infer_complete_func L k body ih
   | app f args ihf iha => exact infer_complete_app L f args ihf iha
   | appOpt r k f args ihf iha => exact infer_complete_appOpt L r k f args ihf iha
+  -- No typing rule types `async` or `await` yet.
+  | funcAsync _ _ _ =>
+    intro _ Γ R rm ex n ψ C md τ' Γ' R' _ _ _ _ _ _ _ _ _ ht
+    obtain ⟨_, _, ht, _⟩ := ht.top
+    cases ht
+  | await_ _ _ _ _ =>
+    intro _ Γ R rm ex n ψ C md τ' Γ' R' _ _ _ _ _ _ _ _ _ ht
+    obtain ⟨_, _, ht, _⟩ := ht.top
+    cases ht
   | let_ mb ann e₁ e₂ ih₁ ih₂ => exact infer_complete_let_ L mb ann e₁ e₂ ih₁ ih₂
   | letrec fs e ihf _ ihe => exact infer_complete_letrec L fs e ihf ihe
   | assign i e ih => exact infer_complete_assign L i e ih

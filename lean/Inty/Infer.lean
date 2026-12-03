@@ -1201,6 +1201,9 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
                 [(⟨.caseTag d t, [o₁.τ.subst o₂.σ, σv, ρv.subst o₂.σ]⟩ : Pred)]).map
                   (·.subst o₃.σ) ++ o₃.preds).map (·.subst σ₄),
               o₃.next⟩
+  -- `async` and `await`: not inferred yet.
+  | _, _, _, _, .funcAsync .., _ => none
+  | _, _, _, _, .await_ .., _ => none
 
 /-- Infer an object literal's fields, left to right, threading the
 substitution, each checked against its own type. -/
@@ -1302,7 +1305,8 @@ def Expr.labels : Expr → List String
   | .caseTag a .typeOf _ b c => a.labels ++ b.labels ++ c.labels
   | .letrec fs e => Expr.labelsList fs ++ e.labels
   | .forOf _ e body => e.labels ++ body.labels
-  | .letOpt e | .assignOpt _ e => e.labels
+  | .letOpt e | .assignOpt _ e | .funcAsync _ e => e.labels
+  | .await_ a b => a.labels ++ b.labels
 /-- `labels`, for a list of expressions. -/
 def Expr.labelsList : List Expr → List String
   | [] => []

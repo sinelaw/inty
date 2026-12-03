@@ -1626,6 +1626,7 @@ theorem call_prim {p : Prim} (hp : p.callsBack = false) (c : Nat) (h : Heap) (th
   rw [call.eq_def]; split
   · rename_i h'; cases h'
   · rename_i h'; cases h'
+  · rename_i h'; cases h'
   · rename_i k h'; cases h'; simp [Prim.callsBack] at hp
   · rename_i p' h'; cases h'; rfl
   · rename_i hn; exact absurd rfl (hn p)
@@ -3388,6 +3389,15 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       exact Lands.safe ((V_fn.mp (V.mono hc₂ hW₂ hvf)).2 _ (Nat.le_refl _) W₂ (List.prefix_refl _)
         _ .undefined vs hvs.length (fun i hi => hH₂.mono (by omega)) (by simp)
         (fun i hi => hvs.mono (by omega) (List.prefix_refl _)))
+  -- No typing rule types `async` or `await` yet.
+  | funcAsync n body _ =>
+    intro k C Γ R rm md W env h τ ht hC hG hH
+    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+    cases ht
+  | await_ e body _ _ =>
+    intro k C Γ R rm md W env h τ ht hC hG hH
+    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+    cases ht
   | appOpt r n f args ihf iha =>
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top

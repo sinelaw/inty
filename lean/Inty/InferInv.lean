@@ -1219,6 +1219,11 @@ theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
     rcases hq with ⟨q', hq', rfl⟩ | hq
     · exact hσ₂.pred_below ((hp₁ q' hq').mono hn₂)
     · exact hp₂ q hq
+  -- Not inferred yet.
+  | funcAsync _ _ _ =>
+    intro Γ R rm ex n o hRo hex hΓ hR h; simp [infer] at h
+  | await_ _ _ _ _ =>
+    intro Γ R rm ex n o hRo hex hΓ hR h; simp [infer] at h
   | appOpt r k f args ihf iha =>
     intro Γ R rm ex n o hRo hex hΓ hR h
     simp only [infer] at h

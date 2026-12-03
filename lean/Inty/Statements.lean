@@ -1439,17 +1439,23 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (n : Nat) (body : Inty.Exp
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (n : Nat) (body : Inty.Expr),
       run clock env heap (Expr.ctor n body) = (Result.ok (Value.closure env n body), clock, heap) :=
   @run.eq_4
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (n : Nat) (body : Inty.Expr),
+      run clock env heap (Expr.funcAsync n body) = (Result.ok (Value.aclosure env n body), clock, heap) :=
+  @run.eq_5
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 body : Inty.Expr),
+      run clock env heap (Expr.await_ e_2 body) = (Result.stuck Stuck.notAsync, clock, heap) :=
+  @run.eq_6
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (f : Inty.Expr) (args : List Inty.Expr),
       run clock env heap (Inty.Expr.app f args) =
         bindC (run clock env heap f) fun vf c₁ h₁ =>
           bindArgs (runArgs (min c₁ clock) env h₁ args) fun vs c₂ h₂ => call (min c₂ clock) h₂ vf Value.undefined vs :=
-  @run.eq_5
+  @run.eq_7
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (r n : Nat) (f : Inty.Expr) (args : List Inty.Expr),
       run clock env heap (Expr.appOpt r n f args) =
         bindC (run clock env heap f) fun vf c₁ h₁ =>
           bindArgs (runArgs (min c₁ clock) env h₁ args) fun vs c₂ h₂ =>
             call (min c₂ clock) h₂ vf Value.undefined (vs ++ List.replicate (n - List.length vs) Value.undefined) :=
-  @run.eq_6
+  @run.eq_8
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (f : Inty.Expr) (args : List Inty.Expr),
       run clock env heap (Expr.new_ f args) =
         bindC (run clock env heap f) fun vf c₁ h₁ =>
@@ -1458,11 +1464,11 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (f : Inty.Expr) (args : Li
             | (Result.ok v, c₃, h₃) =>
               (Result.ok (if Value.isObject v = true then v else Value.obj (List.length h₂)), c₃, h₃)
             | p => p :=
-  @run.eq_7
+  @run.eq_9
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (mutable : Bool) (ann : Option Scheme) (e₁ e₂ : Inty.Expr),
       run clock env heap (Expr.let_ mutable ann e₁ e₂) =
         bindC (run clock env heap e₁) fun v c₁ h₁ => run (min c₁ clock) (List.length h₁ :: env) (h₁ ++ [v]) e₂ :=
-  @run.eq_8
+  @run.eq_10
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (i : Nat) (e_2 : Inty.Expr),
       run clock env heap (Expr.assign i e_2) =
         bindC (run clock env heap e_2) fun v c₁ h₁ =>
@@ -1471,10 +1477,10 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (i : Nat) (e_2 : Inty.Expr
             if ℓ < List.length h₁ then (Result.ok v, c₁, List.set h₁ ℓ v)
             else (Result.stuck Stuck.undefinedVariable, c₁, h₁)
           | none => (Result.stuck Stuck.undefinedVariable, c₁, h₁) :=
-  @run.eq_9
+  @run.eq_11
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (body : Inty.Expr),
       run clock env heap (Expr.letOpt body) = run clock (List.length heap :: env) (heap ++ [Value.undefined]) body :=
-  @run.eq_10
+  @run.eq_12
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (i : Nat) (e_2 : Inty.Expr),
       run clock env heap (Expr.assignOpt i e_2) =
         bindC (run clock env heap e_2) fun v c₁ h₁ =>
@@ -1483,29 +1489,29 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (i : Nat) (e_2 : Inty.Expr
             if ℓ < List.length h₁ then (Result.ok v, c₁, List.set h₁ ℓ v)
             else (Result.stuck Stuck.undefinedVariable, c₁, h₁)
           | none => (Result.stuck Stuck.undefinedVariable, c₁, h₁) :=
-  @run.eq_11
+  @run.eq_13
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (c t e_2 : Inty.Expr),
       run clock env heap (Expr.cond c t e_2) =
         bindC (run clock env heap c) fun v c₁ h₁ =>
           if Value.truthy v = true then run (min c₁ clock) env h₁ t else run (min c₁ clock) env h₁ e_2 :=
-  @run.eq_12
+  @run.eq_14
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (op : UnOp) (e_2 : Inty.Expr),
       run clock env heap (Expr.unop op e_2) = bindC (run clock env heap e_2) fun v c₁ h₁ => (UnOp.eval op v, c₁, h₁) :=
-  @run.eq_13
+  @run.eq_15
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (op : BinOp) (e₁ e₂ : Inty.Expr),
       run clock env heap (Expr.binop op e₁ e₂) =
         bindC (run clock env heap e₁) fun v₁ c₁ h₁ =>
           bindC (run (min c₁ clock) env h₁ e₂) fun v₂ c₂ h₂ => (BinOp.eval op v₁ v₂, c₂, h₂) :=
-  @run.eq_14
+  @run.eq_16
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr),
       run clock env heap (Expr.ret e_2) = bindC (run clock env heap e_2) fun v c₁ h₁ => (Result.returned v, c₁, h₁) :=
-  @run.eq_15
+  @run.eq_17
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr),
       run clock env heap (Expr.throw_ e_2) = bindC (run clock env heap e_2) fun v c₁ h₁ => (Result.thrown v, c₁, h₁) :=
-  @run.eq_16
+  @run.eq_18
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ e₂ : Inty.Expr),
       run clock env heap (Expr.seq e₁ e₂) = bindC (run clock env heap e₁) fun x c₁ h₁ => run (min c₁ clock) env h₁ e₂ :=
-  @run.eq_17
+  @run.eq_19
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (test body : Inty.Expr),
       run clock env heap (Expr.while_ test body) =
         bindC (run clock env heap test) fun v c₁ h₁ =>
@@ -1522,26 +1528,26 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (test body : Inty.Expr),
             | (Result.broke, c₂, h₂) => (Result.ok Value.undefined, c₂, h₂)
             | p => p
           else (Result.ok Value.undefined, c₁, h₁) :=
-  @run.eq_18
-example : ∀ (clock : Nat) (env : Env) (heap : Heap), run clock env heap Expr.break_ = (Result.broke, clock, heap) :=
-  @run.eq_19
-example : ∀ (clock : Nat) (env : Env) (heap : Heap), run clock env heap Expr.continue_ = (Result.continued, clock, heap) :=
   @run.eq_20
+example : ∀ (clock : Nat) (env : Env) (heap : Heap), run clock env heap Expr.break_ = (Result.broke, clock, heap) :=
+  @run.eq_21
+example : ∀ (clock : Nat) (env : Env) (heap : Heap), run clock env heap Expr.continue_ = (Result.continued, clock, heap) :=
+  @run.eq_22
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ e₂ e₃ : Inty.Expr),
       run clock env heap (Expr.unwrap e₁ e₂ e₃) =
         bindC (run clock env heap e₁) fun v c₁ h₁ =>
           if Value.isNothing v = true then run (min c₁ clock) env h₁ e₂
           else run (min c₁ clock) (List.length h₁ :: env) (h₁ ++ [v]) e₃ :=
-  @run.eq_21
+  @run.eq_23
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (mutable : Bool) (e_2 body : Inty.Expr),
       run clock env heap (Expr.forOf mutable e_2 body) =
         bindC (run clock env heap e_2) fun v c₁ h₁ => ofLoop (min c₁ clock) env h₁ v 0 body :=
-  @run.eq_22
+  @run.eq_24
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (fs : List Inty.Expr) (e_2 : Inty.Expr),
       run clock env heap (Expr.letrec fs e_2) =
         run clock (recEnv heap (List.length fs) env) (heap ++ List.map (recClosure (recEnv heap (List.length fs) env)) fs)
           e_2 :=
-  @run.eq_23
+  @run.eq_25
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ : Inty.Expr) (d : Disc) (t : Tag) (e₂ e₃ : Inty.Expr),
       run clock env heap (Expr.caseTag e₁ d t e₂ e₃) =
         bindC (run clock env heap e₁) fun v c₁ h₁ =>
@@ -1552,13 +1558,13 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ : Inty.Expr) (d : Di
             fun w c₂ h₂ =>
             if Value.isTag w t = true then run (min c₂ clock) (List.length h₂ :: env) (h₂ ++ [v]) e₃
             else run (min c₂ clock) (List.length h₂ :: env) (h₂ ++ [v]) e₂ :=
-  @run.eq_24
+  @run.eq_26
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (body handler : Inty.Expr),
       run clock env heap (Expr.tryCatch body handler) =
         match run clock env heap body with
         | (Result.thrown v, c₁, h₁) => run (min c₁ clock) (List.length h₁ :: env) (h₁ ++ [v]) handler
         | p => p :=
-  @run.eq_25
+  @run.eq_27
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (body fin : Inty.Expr),
       run clock env heap (Expr.tryFinally body fin) =
         match run clock env heap body with
@@ -1569,34 +1575,34 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (body fin : Inty.Expr),
           match run (min c₁ clock) env h₁ fin with
           | (Result.ok v, c₂, h₂) => (r, c₂, h₂)
           | p => p :=
-  @run.eq_26
+  @run.eq_28
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (ls : List String) (es : List Inty.Expr) (ks : List FieldKind),
       run clock env heap (Expr.obj ls es ks) =
         bindArgs (runArgs clock env heap es) fun vs c₁ h₁ =>
           (Result.ok (Value.obj (List.length h₁)), c₁, h₁ ++ [objFields ls ks vs]) :=
-  @run.eq_27
+  @run.eq_29
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (ls : List String) (es : List Inty.Expr) (ks : List ClassKind),
       run clock env heap (Expr.cls ls es ks) =
         bindArgs (runInits clock env heap es ks) fun vs c₁ h₁ =>
           match clsMembers env (Value.obj (List.length h₁)) ls es ks vs with
           | some fs => (Result.ok (Value.obj (List.length h₁)), c₁, h₁ ++ [Value.fields (List.reverse fs)])
           | none => (Result.stuck Stuck.typeMismatch, c₁, h₁) :=
-  @run.eq_28
+  @run.eq_30
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr) (l : String),
       run clock env heap (Expr.get e_2 l) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ => getter (min c₁ clock) h₁ vo (Value.read h₁ l vo) :=
-  @run.eq_29
+  @run.eq_31
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr) (l : String),
       run clock env heap (Expr.getOpt e_2 l) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ => getter (min c₁ clock) h₁ vo (Value.readOpt h₁ l vo) :=
-  @run.eq_30
+  @run.eq_32
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr) (l : String) (v : Inty.Expr),
       run clock env heap (Expr.set e_2 l v) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ =>
           bindC (run (min c₁ clock) env h₁ v) fun vv c₂ h₂ =>
             have p := Value.setProp vo h₂ l vv;
             (Prod.fst p, c₂, Prod.snd p) :=
-  @run.eq_31
+  @run.eq_33
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ e₂ : Inty.Expr),
       run clock env heap (Expr.spread e₁ e₂) =
         bindC (run clock env heap e₁) fun v₁ c₁ h₁ =>
@@ -1604,17 +1610,17 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ e₂ : Inty.Expr),
             bindC (run (min c₂ clock) env h₂ e₂) fun v₂ c₃ h₃ =>
               bindFields (own (min c₃ clock) h₃ v₂) fun fs₂ c₄ h₄ =>
                 (Result.ok (Value.obj (List.length h₄)), c₄, h₄ ++ [Value.fields (fs₂ ++ fs₁)]) :=
-  @run.eq_32
+  @run.eq_34
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (es : List Inty.Expr),
       run clock env heap (Expr.arr es) =
         bindArgs (runArgs clock env heap es) fun vs c₁ h₁ =>
           (Result.ok (Value.arr (List.length h₁)), c₁, h₁ ++ [Value.items vs]) :=
-  @run.eq_33
+  @run.eq_35
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 i : Inty.Expr),
       run clock env heap (Expr.index e_2 i) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ =>
           bindC (run (min c₁ clock) env h₁ i) fun vi c₂ h₂ => getter (min c₂ clock) h₂ vo (Value.index h₂ vo vi) :=
-  @run.eq_34
+  @run.eq_36
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 i v : Inty.Expr),
       run clock env heap (Expr.setIndex e_2 i v) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ =>
@@ -1622,13 +1628,13 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 i v : Inty.Expr),
             bindC (run (min c₂ clock) env h₂ v) fun vv c₃ h₃ =>
               have p := Value.setIndex vo h₃ vi vv;
               (Prod.fst p, c₃, Prod.snd p) :=
-  @run.eq_35
+  @run.eq_37
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 : Inty.Expr) (l : String) (args : List Inty.Expr),
       run clock env heap (Expr.mcall e_2 l args) =
         bindC (run clock env heap e_2) fun vo c₁ h₁ =>
           bindC (getter (min c₁ clock) h₁ vo (Value.read h₁ l vo)) fun vf c₂ h₂ =>
             bindArgs (runArgs (min c₂ clock) env h₂ args) fun vs c₃ h₃ => call (min c₃ clock) h₃ vf vo vs :=
-  @run.eq_36
+  @run.eq_38
 example : ∀ (clock : Nat) (h : Heap) (thisv : Value) (args : List Value) (cenv : List Nat) (n : Nat) (body : Inty.Expr),
       call clock h (Value.closure cenv n body) thisv args =
         callClosure clock h (Value.closure cenv n body) cenv n body thisv args :=
@@ -1638,9 +1644,13 @@ example : ∀ (clock : Nat) (h : Heap) (thisv : Value) (args : List Value) (cenv
       call clock h (Value.bound (Value.closure cenv n body) t) thisv args =
         callClosure clock h (Value.closure cenv n body) cenv n body t args :=
   @call.eq_2
+example : ∀ (clock : Nat) (h : Heap) (thisv : Value) (args : List Value) (cenv : List Nat) (n : Nat) (body : Inty.Expr),
+      call clock h (Value.aclosure cenv n body) thisv args =
+        callAsync clock h (Value.aclosure cenv n body) cenv n body thisv args :=
+  @call.eq_3
 example : ∀ (h : Heap) (thisv : Value) (args : List Value) (k : IterKind),
       call 0 h (Value.prim (Prim.arrIter k)) thisv args = (Result.timeout, 0, h) :=
-  @call.eq_3
+  @call.eq_4
 example : ∀ (h : Heap) (thisv : Value) (k : IterKind) (n ℓ : Nat) (f : Value),
       call (Nat.succ n) h (Value.prim (Prim.arrIter k)) thisv [Value.arr ℓ, f] =
         match h[ℓ]? with
@@ -1648,27 +1658,28 @@ example : ∀ (h : Heap) (thisv : Value) (k : IterKind) (n ℓ : Nat) (f : Value
           bindArgs (iterLoop k n h f vs []) fun xs c' h' =>
             (Prod.fst (IterKind.finish k xs h'), c', Prod.snd (IterKind.finish k xs h'))
         | x => (Result.stuck Stuck.typeMismatch, n, h) :=
-  @call.eq_4
+  @call.eq_5
 example : ∀ (h : Heap) (thisv : Value) (args : List Value) (k : IterKind) (n : Nat),
       (∀ (ℓ : Nat) (f : Value), args = [Value.arr ℓ, f] → False) →
         call (Nat.succ n) h (Value.prim (Prim.arrIter k)) thisv args = (Result.stuck Stuck.typeMismatch, n, h) :=
-  @call.eq_5
+  @call.eq_6
 example : ∀ (h : Heap) (thisv : Value) (args : List Value) (p : Prim),
       (∀ (k : IterKind), p = Prim.arrIter k → False) → call 0 h (Value.prim p) thisv args = (Result.timeout, 0, h) :=
-  @call.eq_6
+  @call.eq_7
 example : ∀ (h : Heap) (thisv : Value) (args : List Value) (p : Prim) (n : Nat),
       (∀ (k : IterKind), p = Prim.arrIter k → False) →
         call (Nat.succ n) h (Value.prim p) thisv args =
           (Prod.fst (Prim.apply p h thisv args), n, Prod.snd (Prim.apply p h thisv args)) :=
-  @call.eq_7
+  @call.eq_8
 example : ∀ (clock : Nat) (h : Heap) (vf thisv : Value) (args : List Value),
       (∀ (cenv : List Nat) (n : Nat) (body : Inty.Expr), vf = Value.closure cenv n body → False) →
         (∀ (cenv : List Nat) (n : Nat) (body : Inty.Expr) (t : Value),
             vf = Value.bound (Value.closure cenv n body) t → False) →
-          (∀ (k : IterKind), vf = Value.prim (Prim.arrIter k) → False) →
-            (∀ (p : Prim), vf = Value.prim p → False) →
-              call clock h vf thisv args = (Result.stuck Stuck.notCallable, clock, h) :=
-  @call.eq_8
+          (∀ (cenv : List Nat) (n : Nat) (body : Inty.Expr), vf = Value.aclosure cenv n body → False) →
+            (∀ (k : IterKind), vf = Value.prim (Prim.arrIter k) → False) →
+              (∀ (p : Prim), vf = Value.prim p → False) →
+                call clock h vf thisv args = (Result.stuck Stuck.notCallable, clock, h) :=
+  @call.eq_9
 example : ∀ (h : Heap) (vf : Value) (cenv : Env) (n : Nat) (body : Inty.Expr) (thisv : Value) (args : List Value),
       callClosure 0 h vf cenv n body thisv args =
         if n ≤ List.length args then (Result.timeout, 0, h) else (Result.stuck Stuck.arityMismatch, 0, h) :=
@@ -1773,6 +1784,418 @@ example : ∀ (clock : Nat) (env : Env) (heap : Heap) (v : Value) (i : Nat) (bod
         | some none => (Result.ok Value.undefined, clock, heap)
         | none => (Result.stuck Stuck.typeMismatch, clock, heap) :=
   @ofLoop.eq_1
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e_2 body : Inty.Expr),
+      runA clock env heap (Expr.await_ e_2 body) =
+        bindC (run clock env heap e_2) fun v c₁ h₁ => (Result.awaiting v [Frame.bind body env], c₁, h₁) :=
+  @runA.eq_1
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ e₂ : Inty.Expr),
+      runA clock env heap (Expr.seq e₁ e₂) =
+        match runA clock env heap e₁ with
+        | (Result.ok v, c₁, h₁) => runA (min c₁ clock) env h₁ e₂
+        | (Result.awaiting p fs, c₁, h₁) => (Result.awaiting p (fs ++ [Frame.seq e₂ env]), c₁, h₁)
+        | p => p :=
+  @runA.eq_2
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (test body : Inty.Expr),
+      runA clock env heap (Expr.while_ test body) =
+        bindC (run clock env heap test) fun v c₁ h₁ =>
+          if Value.truthy v = true then
+            match runA (min c₁ clock) env h₁ body with
+            | (Result.ok v, c₂, h₂) =>
+              match _h : min c₂ clock with
+              | 0 => (Result.timeout, 0, h₂)
+              | Nat.succ c => runA c env h₂ (Expr.while_ test body)
+            | (Result.continued, c₂, h₂) =>
+              match _h : min c₂ clock with
+              | 0 => (Result.timeout, 0, h₂)
+              | Nat.succ c => runA c env h₂ (Expr.while_ test body)
+            | (Result.broke, c₂, h₂) => (Result.ok Value.undefined, c₂, h₂)
+            | (Result.awaiting p fs, c₂, h₂) => (Result.awaiting p (fs ++ [Frame.loop test body env]), c₂, h₂)
+            | p => p
+          else (Result.ok Value.undefined, c₁, h₁) :=
+  @runA.eq_3
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (mutable : Bool) (e_2 body : Inty.Expr),
+      runA clock env heap (Expr.forOf mutable e_2 body) =
+        bindC (run clock env heap e_2) fun v c₁ h₁ => ofLoopA (min c₁ clock) env h₁ v 0 body :=
+  @runA.eq_4
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (body handler : Inty.Expr),
+      runA clock env heap (Expr.tryCatch body handler) =
+        match runA clock env heap body with
+        | (Result.thrown v, c₁, h₁) => runA (min c₁ clock) (List.length h₁ :: env) (h₁ ++ [v]) handler
+        | (Result.awaiting p fs, c₁, h₁) => (Result.awaiting p (fs ++ [Frame.catch_ handler env]), c₁, h₁)
+        | p => p :=
+  @runA.eq_5
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (body fin : Inty.Expr),
+      runA clock env heap (Expr.tryFinally body fin) =
+        match runA clock env heap body with
+        | (Result.timeout, c₁, h₁) => (Result.timeout, c₁, h₁)
+        | (Result.stuck s, c₁, h₁) => (Result.stuck s, c₁, h₁)
+        | (Result.fault f, c₁, h₁) => (Result.fault f, c₁, h₁)
+        | (Result.awaiting p fs, c₁, h₁) => (Result.awaiting p (fs ++ [Frame.finally_ fin env]), c₁, h₁)
+        | (r, c₁, h₁) =>
+          match run (min c₁ clock) env h₁ fin with
+          | (Result.ok v, c₂, h₂) => (r, c₂, h₂)
+          | p => p :=
+  @runA.eq_6
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (c t e_2 : Inty.Expr),
+      runA clock env heap (Expr.cond c t e_2) =
+        bindC (run clock env heap c) fun v c₁ h₁ =>
+          if Value.truthy v = true then runA (min c₁ clock) env h₁ t else runA (min c₁ clock) env h₁ e_2 :=
+  @runA.eq_7
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (mutable : Bool) (ann : Option Scheme) (e₁ e₂ : Inty.Expr),
+      runA clock env heap (Expr.let_ mutable ann e₁ e₂) =
+        bindC (run clock env heap e₁) fun v c₁ h₁ => runA (min c₁ clock) (List.length h₁ :: env) (h₁ ++ [v]) e₂ :=
+  @runA.eq_8
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (body : Inty.Expr),
+      runA clock env heap (Expr.letOpt body) = runA clock (List.length heap :: env) (heap ++ [Value.undefined]) body :=
+  @runA.eq_9
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (fs : List Inty.Expr) (e_2 : Inty.Expr),
+      runA clock env heap (Expr.letrec fs e_2) =
+        runA clock (recEnv heap (List.length fs) env) (heap ++ List.map (recClosure (recEnv heap (List.length fs) env)) fs)
+          e_2 :=
+  @runA.eq_10
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ e₂ e₃ : Inty.Expr),
+      runA clock env heap (Expr.unwrap e₁ e₂ e₃) =
+        bindC (run clock env heap e₁) fun v c₁ h₁ =>
+          if Value.isNothing v = true then runA (min c₁ clock) env h₁ e₂
+          else runA (min c₁ clock) (List.length h₁ :: env) (h₁ ++ [v]) e₃ :=
+  @runA.eq_11
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e₁ : Inty.Expr) (d : Disc) (t : Tag) (e₂ e₃ : Inty.Expr),
+      runA clock env heap (Expr.caseTag e₁ d t e₂ e₃) =
+        bindC (run clock env heap e₁) fun v c₁ h₁ =>
+          bindC
+            (match d with
+            | Disc.field l => getter (min c₁ clock) h₁ v (Value.read h₁ l v)
+            | Disc.typeOf => (Result.ok (Value.string (Value.typeString v)), min c₁ clock, h₁))
+            fun w c₂ h₂ =>
+            if Value.isTag w t = true then runA (min c₂ clock) (List.length h₂ :: env) (h₂ ++ [v]) e₃
+            else runA (min c₂ clock) (List.length h₂ :: env) (h₂ ++ [v]) e₂ :=
+  @runA.eq_12
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (e : Inty.Expr),
+      (∀ (e_1 body : Inty.Expr), e = Expr.await_ e_1 body → False) →
+        (∀ (e₁ e₂ : Inty.Expr), e = Expr.seq e₁ e₂ → False) →
+          (∀ (test body : Inty.Expr), e = Expr.while_ test body → False) →
+            (∀ (mutable : Bool) (e_1 body : Inty.Expr), e = Expr.forOf mutable e_1 body → False) →
+              (∀ (body handler : Inty.Expr), e = Expr.tryCatch body handler → False) →
+                (∀ (body fin : Inty.Expr), e = Expr.tryFinally body fin → False) →
+                  (∀ (c t e_1 : Inty.Expr), e = Expr.cond c t e_1 → False) →
+                    (∀ (mutable : Bool) (ann : Option Scheme) (e₁ e₂ : Inty.Expr),
+                        e = Expr.let_ mutable ann e₁ e₂ → False) →
+                      (∀ (body : Inty.Expr), e = Expr.letOpt body → False) →
+                        (∀ (fs : List Inty.Expr) (e_1 : Inty.Expr), e = Expr.letrec fs e_1 → False) →
+                          (∀ (e₁ e₂ e₃ : Inty.Expr), e = Expr.unwrap e₁ e₂ e₃ → False) →
+                            (∀ (e₁ : Inty.Expr) (d : Disc) (t : Tag) (e₂ e₃ : Inty.Expr),
+                                e = Expr.caseTag e₁ d t e₂ e₃ → False) →
+                              runA clock env heap e = run clock env heap e :=
+  @runA.eq_13
+example : ∀ (clock : Nat) (env : Env) (heap : Heap) (v : Value) (i : Nat) (body : Inty.Expr),
+      ofLoopA clock env heap v i body =
+        match Value.elemAt heap v i with
+        | some (some x) =>
+          match runA clock (List.length heap :: env) (heap ++ [x]) body with
+          | (Result.ok v_1, c₂, h₂) =>
+            match _h : min c₂ clock with
+            | 0 => (Result.timeout, 0, h₂)
+            | Nat.succ c => ofLoopA c env h₂ v (i + 1) body
+          | (Result.continued, c₂, h₂) =>
+            match _h : min c₂ clock with
+            | 0 => (Result.timeout, 0, h₂)
+            | Nat.succ c => ofLoopA c env h₂ v (i + 1) body
+          | (Result.broke, c₂, h₂) => (Result.ok Value.undefined, c₂, h₂)
+          | (Result.awaiting p fs, c₂, h₂) => (Result.awaiting p (fs ++ [Frame.ofLoop v i body env]), c₂, h₂)
+          | p => p
+        | some none => (Result.ok Value.undefined, clock, heap)
+        | none => (Result.stuck Stuck.typeMismatch, clock, heap) :=
+  @ofLoopA.eq_1
+example : ∀ (h : Heap) (vf : Value) (cenv : Env) (n : Nat) (body : Inty.Expr) (thisv : Value) (args : List Value),
+      callAsync 0 h vf cenv n body thisv args =
+        if n ≤ List.length args then (Result.timeout, 0, h) else (Result.stuck Stuck.arityMismatch, 0, h) :=
+  @callAsync.eq_1
+example : ∀ (h : Heap) (vf : Value) (cenv : Env) (n : Nat) (body : Inty.Expr) (thisv : Value) (args : List Value) (n_1 : Nat),
+      callAsync (Nat.succ n_1) h vf cenv n body thisv args =
+        if n ≤ List.length args then settleCall (runA n_1 (callEnv h n cenv) (h ++ List.take n args ++ [vf, thisv]) body)
+        else (Result.stuck Stuck.arityMismatch, Nat.succ n_1, h) :=
+  @callAsync.eq_2
+example : ∀ (c : Nat) (h : Heap), settleCall (Result.timeout, c, h) = (Result.timeout, c, h) :=
+  @settleCall.eq_1
+example : ∀ (s : Stuck) (c : Nat) (h : Heap), settleCall (Result.stuck s, c, h) = (Result.stuck s, c, h) :=
+  @settleCall.eq_2
+example : ∀ (f : Fault) (c : Nat) (h : Heap), settleCall (Result.fault f, c, h) = (Result.fault f, c, h) :=
+  @settleCall.eq_3
+example : ∀ (r : Result) (c : Nat) (h : Heap),
+      (r = Result.timeout → False) →
+        (∀ (s : Stuck), r = Result.stuck s → False) →
+          (∀ (f : Fault), r = Result.fault f → False) →
+            settleCall (r, c, h) =
+              match settle (h ++ [Value.pcell none []]) (List.length h) r with
+              | some h' => (Result.ok (Value.prom (List.length h)), c, h')
+              | none => (Result.stuck Stuck.typeMismatch, c, h) :=
+  @settleCall.eq_4
+example : ∀ (h : Heap) (q : Nat) (v : Value), settle h q (Result.ok v) = resolveP h q v :=
+  @settle.eq_1
+example : ∀ (h : Heap) (q : Nat) (v : Value), settle h q (Result.returned v) = resolveP h q v :=
+  @settle.eq_2
+example : ∀ (h : Heap) (q : Nat) (v : Value), settle h q (Result.thrown v) = setState h q (false, v) :=
+  @settle.eq_3
+example : ∀ (h : Heap) (q : Nat) (p : Value) (fs : List (Frame Value)), settle h q (Result.awaiting p fs) = addWaiter h p (fs, q) :=
+  @settle.eq_4
+example : ∀ (h : Heap) (q : Nat) (x : Result),
+      (∀ (v : Value), x = Result.ok v → False) →
+        (∀ (v : Value), x = Result.returned v → False) →
+          (∀ (v : Value), x = Result.thrown v → False) →
+            (∀ (p : Value) (fs : List (Frame Value)), x = Result.awaiting p fs → False) → settle h q x = some h :=
+  @settle.eq_5
+example : ∀ (h : Heap) (q ℓ : Nat), resolveP h q (Value.prom ℓ) = addWaiter h (Value.prom ℓ) ([], q) :=
+  @resolveP.eq_1
+example : ∀ (h : Heap) (q : Nat) (v : Value), (∀ (ℓ : Nat), v = Value.prom ℓ → False) → resolveP h q v = setState h q (true, v) :=
+  @resolveP.eq_2
+example : ∀ (h : Heap) (w : List (Frame Value) × Nat) (ℓ : Nat),
+      addWaiter h (Value.prom ℓ) w =
+        match h[ℓ]? with
+        | some (Value.pcell st ws) => some (List.set h ℓ (Value.pcell st (ws ++ [w])))
+        | x => none :=
+  @addWaiter.eq_1
+example : ∀ (h : Heap) (p : Value) (w : List (Frame Value) × Nat),
+      (∀ (ℓ : Nat), p = Value.prom ℓ → False) → addWaiter h p w = none :=
+  @addWaiter.eq_2
+example : ∀ (h : Heap) (q : Nat) (st : Bool × Value),
+      setState h q st =
+        match h[q]? with
+        | some (Value.pcell none ws) => some (List.set h q (Value.pcell (some st) ws))
+        | some (Value.pcell (some val) ws) => some h
+        | x => none :=
+  @setState.eq_1
+example : ∀ (clock : Nat) (h : Heap) (body : Inty.Expr) (env : List Nat) (v : Value),
+      Frame.step clock h (Result.ok v) (Frame.bind body env) = runA clock (List.length h :: env) (h ++ [v]) body :=
+  @Frame.step.eq_1
+example : ∀ (clock : Nat) (h : Heap) (r : Result) (body : Inty.Expr) (env : List Nat),
+      (∀ (v : Value), r = Result.ok v → False) → Frame.step clock h r (Frame.bind body env) = (r, clock, h) :=
+  @Frame.step.eq_2
+example : ∀ (clock : Nat) (h : Heap) (e : Inty.Expr) (env : List Nat) (v : Value),
+      Frame.step clock h (Result.ok v) (Frame.seq e env) = runA clock env h e :=
+  @Frame.step.eq_3
+example : ∀ (clock : Nat) (h : Heap) (r : Result) (e : Inty.Expr) (env : List Nat),
+      (∀ (v : Value), r = Result.ok v → False) → Frame.step clock h r (Frame.seq e env) = (r, clock, h) :=
+  @Frame.step.eq_4
+example : ∀ (h : Heap) (test body : Inty.Expr) (env : List Nat) (v : Value),
+      Frame.step 0 h (Result.ok v) (Frame.loop test body env) = (Result.timeout, 0, h) :=
+  @Frame.step.eq_5
+example : ∀ (h : Heap) (test body : Inty.Expr) (env : List Nat) (v : Value) (n : Nat),
+      Frame.step (Nat.succ n) h (Result.ok v) (Frame.loop test body env) = runA n env h (Expr.while_ test body) :=
+  @Frame.step.eq_6
+example : ∀ (h : Heap) (test body : Inty.Expr) (env : List Nat),
+      Frame.step 0 h Result.continued (Frame.loop test body env) = (Result.timeout, 0, h) :=
+  @Frame.step.eq_7
+example : ∀ (h : Heap) (test body : Inty.Expr) (env : List Nat) (n : Nat),
+      Frame.step (Nat.succ n) h Result.continued (Frame.loop test body env) = runA n env h (Expr.while_ test body) :=
+  @Frame.step.eq_8
+example : ∀ (clock : Nat) (h : Heap) (test body : Inty.Expr) (env : List Nat),
+      Frame.step clock h Result.broke (Frame.loop test body env) = (Result.ok Value.undefined, clock, h) :=
+  @Frame.step.eq_9
+example : ∀ (clock : Nat) (h : Heap) (r : Result) (test body : Inty.Expr) (env : List Nat),
+      (∀ (v : Value), r = Result.ok v → False) →
+        (r = Result.continued → False) →
+          (r = Result.broke → False) → Frame.step clock h r (Frame.loop test body env) = (r, clock, h) :=
+  @Frame.step.eq_10
+example : ∀ (h : Heap) (v : Value) (i : Nat) (body : Inty.Expr) (env : List Nat) (v_1 : Value),
+      Frame.step 0 h (Result.ok v_1) (Frame.ofLoop v i body env) = (Result.timeout, 0, h) :=
+  @Frame.step.eq_11
+example : ∀ (h : Heap) (v : Value) (i : Nat) (body : Inty.Expr) (env : List Nat) (v_1 : Value) (n : Nat),
+      Frame.step (Nat.succ n) h (Result.ok v_1) (Frame.ofLoop v i body env) = ofLoopA n env h v (i + 1) body :=
+  @Frame.step.eq_12
+example : ∀ (h : Heap) (v : Value) (i : Nat) (body : Inty.Expr) (env : List Nat),
+      Frame.step 0 h Result.continued (Frame.ofLoop v i body env) = (Result.timeout, 0, h) :=
+  @Frame.step.eq_13
+example : ∀ (h : Heap) (v : Value) (i : Nat) (body : Inty.Expr) (env : List Nat) (n : Nat),
+      Frame.step (Nat.succ n) h Result.continued (Frame.ofLoop v i body env) = ofLoopA n env h v (i + 1) body :=
+  @Frame.step.eq_14
+example : ∀ (clock : Nat) (h : Heap) (v : Value) (i : Nat) (body : Inty.Expr) (env : List Nat),
+      Frame.step clock h Result.broke (Frame.ofLoop v i body env) = (Result.ok Value.undefined, clock, h) :=
+  @Frame.step.eq_15
+example : ∀ (clock : Nat) (h : Heap) (r : Result) (v : Value) (i : Nat) (body : Inty.Expr) (env : List Nat),
+      (∀ (v : Value), r = Result.ok v → False) →
+        (r = Result.continued → False) →
+          (r = Result.broke → False) → Frame.step clock h r (Frame.ofLoop v i body env) = (r, clock, h) :=
+  @Frame.step.eq_16
+example : ∀ (clock : Nat) (h : Heap) (handler : Inty.Expr) (env : List Nat) (v : Value),
+      Frame.step clock h (Result.thrown v) (Frame.catch_ handler env) = runA clock (List.length h :: env) (h ++ [v]) handler :=
+  @Frame.step.eq_17
+example : ∀ (clock : Nat) (h : Heap) (r : Result) (handler : Inty.Expr) (env : List Nat),
+      (∀ (v : Value), r = Result.thrown v → False) → Frame.step clock h r (Frame.catch_ handler env) = (r, clock, h) :=
+  @Frame.step.eq_18
+example : ∀ (clock : Nat) (h : Heap) (fin : Inty.Expr) (env : List Nat),
+      Frame.step clock h Result.timeout (Frame.finally_ fin env) = (Result.timeout, clock, h) :=
+  @Frame.step.eq_19
+example : ∀ (clock : Nat) (h : Heap) (fin : Inty.Expr) (env : List Nat) (s : Stuck),
+      Frame.step clock h (Result.stuck s) (Frame.finally_ fin env) = (Result.stuck s, clock, h) :=
+  @Frame.step.eq_20
+example : ∀ (clock : Nat) (h : Heap) (fin : Inty.Expr) (env : List Nat) (f : Fault),
+      Frame.step clock h (Result.fault f) (Frame.finally_ fin env) = (Result.fault f, clock, h) :=
+  @Frame.step.eq_21
+example : ∀ (clock : Nat) (h : Heap) (r : Result) (fin : Inty.Expr) (env : List Nat),
+      (r = Result.timeout → False) →
+        (∀ (s : Stuck), r = Result.stuck s → False) →
+          (∀ (f : Fault), r = Result.fault f → False) →
+            Frame.step clock h r (Frame.finally_ fin env) =
+              match run clock env h fin with
+              | (Result.ok v, c, h') => (r, c, h')
+              | p => p :=
+  @Frame.step.eq_22
+example : ∀ (clock : Nat) (h : Heap) (r : Result), resume clock h r [] = (r, clock, h) :=
+  @resume.eq_1
+example : ∀ (clock : Nat) (h : Heap) (r : Result) (f : Frame Value) (fs : List (Frame Value)),
+      resume clock h r (f :: fs) =
+        match Frame.step clock h r f with
+        | (Result.awaiting p fs', c, h') => (Result.awaiting p (fs' ++ fs), c, h')
+        | (r', c, h') => resume c h' r' fs :=
+  @resume.eq_2
+example : ∀ (q c : Nat) (h : Heap), settleJob q (Result.timeout, c, h) = (Result.timeout, c, h) :=
+  @settleJob.eq_1
+example : ∀ (q : Nat) (s : Stuck) (c : Nat) (h : Heap), settleJob q (Result.stuck s, c, h) = (Result.stuck s, c, h) :=
+  @settleJob.eq_2
+example : ∀ (q : Nat) (f : Fault) (c : Nat) (h : Heap), settleJob q (Result.fault f, c, h) = (Result.fault f, c, h) :=
+  @settleJob.eq_3
+example : ∀ (q : Nat) (r : Result) (c : Nat) (h : Heap),
+      (r = Result.timeout → False) →
+        (∀ (s : Stuck), r = Result.stuck s → False) →
+          (∀ (f : Fault), r = Result.fault f → False) →
+            settleJob q (r, c, h) =
+              match settle h q r with
+              | some h' => (Result.ok Value.undefined, c, h')
+              | none => (Result.stuck Stuck.typeMismatch, c, h) :=
+  @settleJob.eq_4
+example : ∀ (clock : Nat) (h : Heap) (ℓ i : Nat),
+      runJob clock h ℓ i =
+        match h[ℓ]? with
+        | some (Value.pcell (some (ok, v)) ws) =>
+          match ws[i]? with
+          | some (fs, q) =>
+            have h₁ := List.set h ℓ (Value.pcell (some (ok, v)) (List.eraseIdx ws i));
+            match clock with
+            | 0 => some (Result.timeout, 0, h₁)
+            | Nat.succ c => some (settleJob q (resume c h₁ (if ok = true then Result.ok v else Result.thrown v) fs))
+          | none => none
+        | x => none :=
+  @runJob.eq_1
+example : ∀ (clock : Nat) (h : Heap), runJobs clock h [] = (Result.ok Value.undefined, clock, h) :=
+  @runJobs.eq_1
+example : ∀ (clock : Nat) (h : Heap) (ℓ i : Nat) (js : List (Nat × Nat)),
+      runJobs clock h ((ℓ, i) :: js) =
+        match runJob clock h ℓ i with
+        | none => runJobs clock h js
+        | some (Result.ok v, c, h') => runJobs c h' js
+        | some p => p :=
+  @runJobs.eq_2
+example : ∀ (clock : Nat) (fr : Frame Value) (k : Nat → Heap → Ran) (q : Value) (fs : List (Frame Value)) (c₂ : Nat) (h₂ : Heap),
+      loopNextA clock (Result.awaiting q fs, c₂, h₂) fr k = (Result.awaiting q (fs ++ [fr]), c₂, h₂) :=
+  @loopNextA.eq_1
+example : ∀ (clock : Nat) (p : Ran) (fr : Frame Value) (k : Nat → Heap → Ran),
+      (∀ (q : Value) (fs : List (Frame Value)) (c₂ : Nat) (h₂ : Heap), p = (Result.awaiting q fs, c₂, h₂) → False) →
+        loopNextA clock p fr k = loopNext clock p k :=
+  @loopNextA.eq_2
+example : ∀ (inAsync : Bool) (l : Lit), Expr.awaits inAsync (Inty.Expr.lit l) = true :=
+  @Expr.awaits.eq_1
+example : ∀ (inAsync : Bool) (i : Nat), Expr.awaits inAsync (Expr.var i) = true :=
+  @Expr.awaits.eq_2
+example : ∀ (inAsync : Bool), Expr.awaits inAsync Expr.break_ = true :=
+  @Expr.awaits.eq_3
+example : ∀ (inAsync : Bool), Expr.awaits inAsync Expr.continue_ = true :=
+  @Expr.awaits.eq_4
+example : ∀ (inAsync : Bool) (arity : Nat) (body : Inty.Expr), Expr.awaits inAsync (Expr.func arity body) = Expr.awaits false body :=
+  @Expr.awaits.eq_5
+example : ∀ (inAsync : Bool) (arity : Nat) (body : Inty.Expr), Expr.awaits inAsync (Expr.ctor arity body) = Expr.awaits false body :=
+  @Expr.awaits.eq_6
+example : ∀ (inAsync : Bool) (arity : Nat) (body : Inty.Expr),
+      Expr.awaits inAsync (Expr.funcAsync arity body) = Expr.awaits true body :=
+  @Expr.awaits.eq_7
+example : ∀ (inAsync : Bool) (e body : Inty.Expr),
+      Expr.awaits inAsync (Expr.await_ e body) = (inAsync && Expr.awaits false e && Expr.awaits inAsync body) :=
+  @Expr.awaits.eq_8
+example : ∀ (inAsync : Bool) (e₁ e₂ : Inty.Expr),
+      Expr.awaits inAsync (Expr.seq e₁ e₂) = (Expr.awaits inAsync e₁ && Expr.awaits inAsync e₂) :=
+  @Expr.awaits.eq_9
+example : ∀ (inAsync : Bool) (e₁ e₂ : Inty.Expr),
+      Expr.awaits inAsync (Expr.tryCatch e₁ e₂) = (Expr.awaits inAsync e₁ && Expr.awaits inAsync e₂) :=
+  @Expr.awaits.eq_10
+example : ∀ (inAsync : Bool) (body fin : Inty.Expr),
+      Expr.awaits inAsync (Expr.tryFinally body fin) = (Expr.awaits inAsync body && Expr.awaits false fin) :=
+  @Expr.awaits.eq_11
+example : ∀ (inAsync : Bool) (c body : Inty.Expr),
+      Expr.awaits inAsync (Expr.while_ c body) = (Expr.awaits false c && Expr.awaits inAsync body) :=
+  @Expr.awaits.eq_12
+example : ∀ (inAsync mutable : Bool) (c body : Inty.Expr),
+      Expr.awaits inAsync (Expr.forOf mutable c body) = (Expr.awaits false c && Expr.awaits inAsync body) :=
+  @Expr.awaits.eq_13
+example : ∀ (inAsync mutable : Bool) (ann : Option Scheme) (e₁ e₂ : Inty.Expr),
+      Expr.awaits inAsync (Expr.let_ mutable ann e₁ e₂) = (Expr.awaits false e₁ && Expr.awaits inAsync e₂) :=
+  @Expr.awaits.eq_14
+example : ∀ (inAsync : Bool) (c t e : Inty.Expr),
+      Expr.awaits inAsync (Expr.cond c t e) = (Expr.awaits false c && Expr.awaits inAsync t && Expr.awaits inAsync e) :=
+  @Expr.awaits.eq_15
+example : ∀ (inAsync : Bool) (c t e : Inty.Expr),
+      Expr.awaits inAsync (Expr.unwrap c t e) = (Expr.awaits false c && Expr.awaits inAsync t && Expr.awaits inAsync e) :=
+  @Expr.awaits.eq_16
+example : ∀ (inAsync : Bool) (c : Inty.Expr) (d : Disc) (t : Tag) (t_1 e : Inty.Expr),
+      Expr.awaits inAsync (Expr.caseTag c d t t_1 e) =
+        (Expr.awaits false c && Expr.awaits inAsync t_1 && Expr.awaits inAsync e) :=
+  @Expr.awaits.eq_17
+example : ∀ (inAsync : Bool) (body : Inty.Expr), Expr.awaits inAsync (Expr.letOpt body) = Expr.awaits inAsync body :=
+  @Expr.awaits.eq_18
+example : ∀ (inAsync : Bool) (fs : List Inty.Expr) (e : Inty.Expr),
+      Expr.awaits inAsync (Expr.letrec fs e) = (Expr.awaitsList fs && Expr.awaits inAsync e) :=
+  @Expr.awaits.eq_19
+example : ∀ (inAsync : Bool) (f : Inty.Expr) (args : List Inty.Expr),
+      Expr.awaits inAsync (Inty.Expr.app f args) = (Expr.awaits false f && Expr.awaitsList args) :=
+  @Expr.awaits.eq_20
+example : ∀ (inAsync : Bool) (r n : Nat) (f : Inty.Expr) (args : List Inty.Expr),
+      Expr.awaits inAsync (Expr.appOpt r n f args) = (Expr.awaits false f && Expr.awaitsList args) :=
+  @Expr.awaits.eq_21
+example : ∀ (inAsync : Bool) (f : Inty.Expr) (l : String) (args : List Inty.Expr),
+      Expr.awaits inAsync (Expr.mcall f l args) = (Expr.awaits false f && Expr.awaitsList args) :=
+  @Expr.awaits.eq_22
+example : ∀ (inAsync : Bool) (f : Inty.Expr) (args : List Inty.Expr),
+      Expr.awaits inAsync (Expr.new_ f args) = (Expr.awaits false f && Expr.awaitsList args) :=
+  @Expr.awaits.eq_23
+example : ∀ (inAsync : Bool) (i : Nat) (e : Inty.Expr), Expr.awaits inAsync (Expr.assign i e) = Expr.awaits false e :=
+  @Expr.awaits.eq_24
+example : ∀ (inAsync : Bool) (op : UnOp) (e : Inty.Expr), Expr.awaits inAsync (Expr.unop op e) = Expr.awaits false e :=
+  @Expr.awaits.eq_25
+example : ∀ (inAsync : Bool) (e : Inty.Expr), Expr.awaits inAsync (Expr.ret e) = Expr.awaits false e :=
+  @Expr.awaits.eq_26
+example : ∀ (inAsync : Bool) (e : Inty.Expr), Expr.awaits inAsync (Expr.throw_ e) = Expr.awaits false e :=
+  @Expr.awaits.eq_27
+example : ∀ (inAsync : Bool) (e : Inty.Expr) (l : String), Expr.awaits inAsync (Expr.get e l) = Expr.awaits false e :=
+  @Expr.awaits.eq_28
+example : ∀ (inAsync : Bool) (e : Inty.Expr) (l : String), Expr.awaits inAsync (Expr.getOpt e l) = Expr.awaits false e :=
+  @Expr.awaits.eq_29
+example : ∀ (inAsync : Bool) (i : Nat) (e : Inty.Expr), Expr.awaits inAsync (Expr.assignOpt i e) = Expr.awaits false e :=
+  @Expr.awaits.eq_30
+example : ∀ (inAsync : Bool) (op : BinOp) (e₁ e₂ : Inty.Expr),
+      Expr.awaits inAsync (Expr.binop op e₁ e₂) = (Expr.awaits false e₁ && Expr.awaits false e₂) :=
+  @Expr.awaits.eq_31
+example : ∀ (inAsync : Bool) (e₁ e₂ : Inty.Expr),
+      Expr.awaits inAsync (Expr.spread e₁ e₂) = (Expr.awaits false e₁ && Expr.awaits false e₂) :=
+  @Expr.awaits.eq_32
+example : ∀ (inAsync : Bool) (e₁ e₂ : Inty.Expr),
+      Expr.awaits inAsync (Expr.index e₁ e₂) = (Expr.awaits false e₁ && Expr.awaits false e₂) :=
+  @Expr.awaits.eq_33
+example : ∀ (inAsync : Bool) (e₁ : Inty.Expr) (l : String) (e₂ : Inty.Expr),
+      Expr.awaits inAsync (Expr.set e₁ l e₂) = (Expr.awaits false e₁ && Expr.awaits false e₂) :=
+  @Expr.awaits.eq_34
+example : ∀ (inAsync : Bool) (e i v : Inty.Expr),
+      Expr.awaits inAsync (Expr.setIndex e i v) = (Expr.awaits false e && Expr.awaits false i && Expr.awaits false v) :=
+  @Expr.awaits.eq_35
+example : ∀ (inAsync : Bool) (labels : List String) (es : List Inty.Expr) (kinds : List FieldKind),
+      Expr.awaits inAsync (Expr.obj labels es kinds) = Expr.awaitsList es :=
+  @Expr.awaits.eq_36
+example : ∀ (inAsync : Bool) (es : List Inty.Expr), Expr.awaits inAsync (Expr.arr es) = Expr.awaitsList es :=
+  @Expr.awaits.eq_37
+example : ∀ (inAsync : Bool) (labels : List String) (es : List Inty.Expr) (kinds : List ClassKind),
+      Expr.awaits inAsync (Expr.cls labels es kinds) = Expr.awaitsList es :=
+  @Expr.awaits.eq_38
+example : Expr.awaitsList [] = true :=
+  @Expr.awaitsList.eq_1
+example : ∀ (e : Inty.Expr) (es : List Inty.Expr), Expr.awaitsList (e :: es) = (Expr.awaits false e && Expr.awaitsList es) :=
+  @Expr.awaitsList.eq_2
 example : ∀ (h : Heap) (x ℓ : Nat),
       Value.elemAt h (Value.arr ℓ) x =
         match h[ℓ]? with
@@ -1911,12 +2334,18 @@ example : ∀ (ℓ : Nat), Value.typeString (Value.arr ℓ) = "object" :=
   @Value.typeString.eq_8
 example : ∀ (vs : List Value), Value.typeString (Value.items vs) = "object" :=
   @Value.typeString.eq_9
-example : ∀ (env : List Nat) (arity : Nat) (body : Inty.Expr), Value.typeString (Value.closure env arity body) = "function" :=
+example : ∀ (ℓ : Nat), Value.typeString (Value.prom ℓ) = "object" :=
   @Value.typeString.eq_10
-example : ∀ (p : Prim), Value.typeString (Value.prim p) = "function" :=
+example : ∀ (st : Option (Bool × Value)) (ws : List (List (Frame Value) × Nat)), Value.typeString (Value.pcell st ws) = "object" :=
   @Value.typeString.eq_11
-example : ∀ (f thisv : Value), Value.typeString (Value.bound f thisv) = "function" :=
+example : ∀ (env : List Nat) (arity : Nat) (body : Inty.Expr), Value.typeString (Value.closure env arity body) = "function" :=
   @Value.typeString.eq_12
+example : ∀ (p : Prim), Value.typeString (Value.prim p) = "function" :=
+  @Value.typeString.eq_13
+example : ∀ (f thisv : Value), Value.typeString (Value.bound f thisv) = "function" :=
+  @Value.typeString.eq_14
+example : ∀ (env : List Nat) (arity : Nat) (body : Inty.Expr), Value.typeString (Value.aclosure env arity body) = "function" :=
+  @Value.typeString.eq_15
 example : ∀ (n : Float), Lit.eval (Lit.number n) = Value.number n :=
   @Lit.eval.eq_1
 example : ∀ (s : String), Lit.eval (Lit.string s) = Value.string s :=
@@ -2289,6 +2718,8 @@ example : ∀ (a b : Nat), Value.strictEq (Value.obj a) (Value.obj b) = (a == b)
   @Value.strictEq.eq_6
 example : ∀ (a b : Nat), Value.strictEq (Value.arr a) (Value.arr b) = (a == b) :=
   @Value.strictEq.eq_7
+example : ∀ (a b : Nat), Value.strictEq (Value.prom a) (Value.prom b) = (a == b) :=
+  @Value.strictEq.eq_8
 example : ∀ (x x_1 : Value),
       (∀ (a b : Float), x = Value.number a → x_1 = Value.number b → False) →
         (∀ (a b : String), x = Value.string a → x_1 = Value.string b → False) →
@@ -2296,8 +2727,9 @@ example : ∀ (x x_1 : Value),
             (x = Value.undefined → x_1 = Value.undefined → False) →
               (x = Value.null → x_1 = Value.null → False) →
                 (∀ (a b : Nat), x = Value.obj a → x_1 = Value.obj b → False) →
-                  (∀ (a b : Nat), x = Value.arr a → x_1 = Value.arr b → False) → Value.strictEq x x_1 = false :=
-  @Value.strictEq.eq_8
+                  (∀ (a b : Nat), x = Value.arr a → x_1 = Value.arr b → False) →
+                    (∀ (a b : Nat), x = Value.prom a → x_1 = Value.prom b → False) → Value.strictEq x x_1 = false :=
+  @Value.strictEq.eq_9
 example : ∀ (i : Nat) (l : Lit), Expr.writes i (Inty.Expr.lit l) = false :=
   @Expr.writes.eq_1
 example : ∀ (i i_1 : Nat), Expr.writes i (Expr.var i_1) = false :=
@@ -2386,6 +2818,10 @@ example : ∀ (i : Nat) (body : Inty.Expr), Expr.writes i (Expr.letOpt body) = E
   @Expr.writes.eq_35
 example : ∀ (i j : Nat) (e : Inty.Expr), Expr.writes i (Expr.assignOpt j e) = (j == i || Expr.writes i e) :=
   @Expr.writes.eq_36
+example : ∀ (i n : Nat) (body : Inty.Expr), Expr.writes i (Expr.funcAsync n body) = Expr.writes (i + n + 2) body :=
+  @Expr.writes.eq_37
+example : ∀ (i : Nat) (e body : Inty.Expr), Expr.writes i (Expr.await_ e body) = (Expr.writes i e || Expr.writes (i + 1) body) :=
+  @Expr.writes.eq_38
 example : ∀ (i : Nat), Expr.writesList i [] = false :=
   @Expr.writesList.eq_1
 example : ∀ (i : Nat) (e : Inty.Expr) (es : List Inty.Expr),
@@ -2550,6 +2986,14 @@ example : ∀ (mutables : List Bool) (body : Inty.Expr),
 example : ∀ (mutables : List Bool) (j : Nat) (e : Inty.Expr),
       Expr.assignsMutable mutables (Expr.assignOpt j e) = (mutables[j]? == some true && Expr.assignsMutable mutables e) :=
   @Expr.assignsMutable.eq_36
+example : ∀ (mutables : List Bool) (n : Nat) (body : Inty.Expr),
+      Expr.assignsMutable mutables (Expr.funcAsync n body) =
+        Expr.assignsMutable (List.replicate n true ++ false :: false :: mutables) body :=
+  @Expr.assignsMutable.eq_37
+example : ∀ (mutables : List Bool) (e body : Inty.Expr),
+      Expr.assignsMutable mutables (Expr.await_ e body) =
+        (Expr.assignsMutable mutables e && Expr.assignsMutable (false :: mutables) body) :=
+  @Expr.assignsMutable.eq_38
 example : ∀ (mutables : List Bool), Expr.assignsMutableList mutables [] = true :=
   @Expr.assignsMutableList.eq_1
 example : ∀ (mutables : List Bool) (e : Inty.Expr) (es : List Inty.Expr),
@@ -2670,6 +3114,12 @@ example : ∀ (inLoop : Bool) (body : Inty.Expr), Expr.jumpsInLoop inLoop (Expr.
 example : ∀ (inLoop : Bool) (i : Nat) (body : Inty.Expr),
       Expr.jumpsInLoop inLoop (Expr.assignOpt i body) = Expr.jumpsInLoop inLoop body :=
   @Expr.jumpsInLoop.eq_36
+example : ∀ (inLoop : Bool) (arity : Nat) (body : Inty.Expr),
+      Expr.jumpsInLoop inLoop (Expr.funcAsync arity body) = Expr.jumpsInLoop false body :=
+  @Expr.jumpsInLoop.eq_37
+example : ∀ (inLoop : Bool) (e body : Inty.Expr),
+      Expr.jumpsInLoop inLoop (Expr.await_ e body) = (Expr.jumpsInLoop inLoop e && Expr.jumpsInLoop inLoop body) :=
+  @Expr.jumpsInLoop.eq_38
 example : ∀ (inLoop : Bool), Expr.jumpsInLoopList inLoop [] = true :=
   @Expr.jumpsInLoopList.eq_1
 example : ∀ (inLoop : Bool) (e : Inty.Expr) (es : List Inty.Expr),
@@ -2699,14 +3149,20 @@ example : ∀ (a : Nat), Value.truthy (Value.arr a) = true :=
   @Value.truthy.eq_11
 example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
   @Value.truthy.eq_12
+example : ∀ (a : List Nat) (a_1 : Nat) (a_2 : Inty.Expr), Value.truthy (Value.aclosure a a_1 a_2) = true :=
+  @Value.truthy.eq_13
+example : ∀ (a : Nat), Value.truthy (Value.prom a) = true :=
+  @Value.truthy.eq_14
+example : ∀ (a : Option (Bool × Value)) (a_1 : List (List (Frame Value) × Nat)), Value.truthy (Value.pcell a a_1) = true :=
+  @Value.truthy.eq_15
 #rules HasTypeS 46
 #rules LitTy 5
 #rules UnOpTy 3
 #rules BinOpTyS 5
 #rules ObjCase 4
 #rules Expr.IsValue 4
-#equations run 36
-#equations call 8
+#equations run 38
+#equations call 9
 #equations callClosure 2
 #equations getter 3
 #equations own 2
@@ -2715,6 +3171,22 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #equations runInits 3
 #equations iterLoop 2
 #equations ofLoop 1
+#equations runA 13
+#equations ofLoopA 1
+#equations callAsync 2
+#equations settleCall 4
+#equations settle 5
+#equations resolveP 2
+#equations addWaiter 2
+#equations setState 1
+#equations Frame.step 22
+#equations resume 2
+#equations settleJob 4
+#equations runJob 1
+#equations runJobs 2
+#equations loopNextA 2
+#equations Expr.awaits 38
+#equations Expr.awaitsList 2
 #equations Value.elemAt 3
 #equations IterKind.stops 4
 #equations IterKind.keep 3
@@ -2727,7 +3199,7 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #equations recClosure 2
 #equations loopNext 4
 #equations Value.read 4
-#equations Value.typeString 12
+#equations Value.typeString 15
 #equations Lit.eval 5
 #equations Num1.eval 6
 #equations Num2.eval 2
@@ -2748,16 +3220,16 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #equations Char.utf16 1
 #equations String.utf16 1
 #equations unitsLt 4
-#equations Value.strictEq 8
-#equations Expr.writes 36
+#equations Value.strictEq 9
+#equations Expr.writes 38
 #equations Expr.writesList 2
 #equations Expr.writesCls 3
-#equations Expr.assignsMutable 36
+#equations Expr.assignsMutable 38
 #equations Expr.assignsMutableList 2
 #equations Expr.assignsMutableCls 3
-#equations Expr.jumpsInLoop 36
+#equations Expr.jumpsInLoop 38
 #equations Expr.jumpsInLoopList 2
-#equations Value.truthy 12
+#equations Value.truthy 15
 #equations Annotated 1
 #equations annMode 2
 #equations EntailsS 1

@@ -14,6 +14,19 @@ fuel counts something else. CakeML's `evaluate_clock` and
 
 namespace Inty
 
+/-- `p` with `k` more ticks left. -/
+def Ran.addClock (p : Ran) (k : Nat) : Ran := (p.1, p.2.1 + k, p.2.2)
+
+@[simp] theorem settleCall_clock (p : Ran) : (settleCall p).2.1 = p.2.1 := by
+  obtain ⟨r, c, h⟩ := p
+  unfold settleCall
+  cases r <;> simp only <;> split <;> rfl
+
+theorem settleCall_addClock (r : Result) (c k : Nat) (h : Heap) :
+    settleCall (r, c + k, h) = (settleCall (r, c, h)).addClock k := by
+  unfold settleCall Ran.addClock
+  cases r <;> simp only <;> split <;> rfl
+
 theorem bindC_le {p : Ran} {K : Value → Nat → Heap → Ran} {c : Nat}
     (hp : p.2.1 ≤ c) (hK : ∀ v, p.1 = .ok v → (K v p.2.1 p.2.2).2.1 ≤ c) :
     (bindC p K).2.1 ≤ c := by
@@ -39,7 +52,8 @@ mutual
 theorem run_clock_le (clock : Nat) (env : Env) (heap : Heap) (e : Expr) :
     (run clock env heap e).2.1 ≤ clock :=
   match e with
-  | .lit _ | .func _ _ | .ctor _ _ | .break_ | .continue_ => by simp [run]
+  | .lit _ | .func _ _ | .ctor _ _ | .break_ | .continue_ | .funcAsync _ _ | .await_ _ _ => by
+    simp [run]
   | .var _ => by rw [run]; split <;> (try split) <;> simp
   | .app f args | .appOpt _ _ f args => by
     rw [run]
@@ -228,6 +242,7 @@ theorem call_clock_le (clock : Nat) (h : Heap) (vf thisv : Value) (args : List V
   split
   · exact callClosure_clock_le _ _ _ _ _ _ _ _
   · exact callClosure_clock_le _ _ _ _ _ _ _ _
+  · exact callAsync_clock_le _ _ _ _ _ _ _ _
   · split
     · simp
     · rename_i c
@@ -280,6 +295,144 @@ theorem callClosure_clock_le (clock : Nat) (h : Heap) (vf : Value) (cenv : Env) 
   · cases clock <;> simp [callClosure, hn]
 termination_by (clock, 0, 0)
 decreasing_by all_goals exact lex3_left (by omega)
+
+theorem callAsync_clock_le (clock : Nat) (h : Heap) (vf : Value) (cenv : Env) (n : Nat)
+    (body : Expr) (thisv : Value) (args : List Value) :
+    (callAsync clock h vf cenv n body thisv args).2.1 ≤ clock := by
+  by_cases hn : n ≤ args.length
+  · cases clock with
+    | zero => simp [callAsync, hn]
+    | succ c =>
+      simp only [callAsync, hn, ite_true, settleCall_clock]
+      exact Nat.le_trans (runA_clock_le c _ _ _) (Nat.le_succ c)
+  · cases clock <;> simp [callAsync, hn]
+termination_by (clock, 0, 0)
+decreasing_by all_goals exact lex3_left (by omega)
+
+theorem runA_clock_le (clock : Nat) (env : Env) (heap : Heap) (e : Expr) :
+    (runA clock env heap e).2.1 ≤ clock :=
+  match e with
+  | .lit _ | .var _ | .func .. | .app .. | .assign .. | .unop .. | .binop .. | .ret _
+  | .throw_ _ | .break_ | .continue_ | .obj .. | .get .. | .set .. | .spread .. | .arr _
+  | .index .. | .setIndex .. | .mcall .. | .cls .. | .ctor .. | .new_ .. | .assignOpt ..
+  | .getOpt .. | .appOpt .. | .funcAsync .. => by
+    rw [runA_of_not_stmt rfl]; exact run_clock_le _ _ _ _
+  | .await_ e body => by
+    rw [runA]; exact bindC_le (run_clock_le clock env heap e) fun _ _ => run_clock_le clock env heap e
+  | .seq e₁ e₂ => by
+    rw [runA]
+    have hb := runA_clock_le clock env heap e₁
+    generalize runA clock env heap e₁ = q at hb ⊢
+    obtain ⟨r, c₁, h₁⟩ := q
+    simp only at hb
+    cases r <;> simp only <;> try omega
+    exact Nat.le_trans (runA_clock_le _ _ _ e₂) lt_min_le
+  | .while_ test body => by
+    rw [runA_while]
+    refine bindC_le (run_clock_le clock env heap test) fun v _ => ?_
+    split
+    · have hb := Nat.le_trans (runA_clock_le (min (run clock env heap test).2.1 clock) env
+        (run clock env heap test).2.2 body) lt_min_le
+      simp only [loopNextA, loopNext]
+      generalize runA (min (run clock env heap test).2.1 clock) env (run clock env heap test).2.2
+        body = q at hb ⊢
+      obtain ⟨r, c₂, h₂⟩ := q
+      simp only at hb
+      cases r <;> simp only <;> try omega
+      all_goals
+        split
+        · simp
+        · rename_i c hc
+          exact Nat.le_trans (runA_clock_le c env h₂ _) (by omega)
+    · simpa using run_clock_le clock env heap test
+  | .forOf _ e body => by
+    rw [runA]
+    exact bindC_le (run_clock_le clock env heap e) fun v _ =>
+      Nat.le_trans (ofLoopA_clock_le _ env _ v 0 body) lt_min_le
+  | .tryCatch body handler => by
+    rw [runA]
+    have hb := runA_clock_le clock env heap body
+    generalize runA clock env heap body = p at hb ⊢
+    obtain ⟨r, c₁, h₁⟩ := p
+    simp only at hb
+    cases r <;> simp only <;> try omega
+    exact Nat.le_trans (runA_clock_le _ _ _ handler) lt_min_le
+  | .tryFinally body fin => by
+    rw [runA]
+    have hb := runA_clock_le clock env heap body
+    generalize runA clock env heap body = p at hb ⊢
+    obtain ⟨r, c₁, h₁⟩ := p
+    simp only at hb
+    have hf := Nat.le_trans (run_clock_le (min c₁ clock) env h₁ fin) lt_min_le
+    cases r <;> simp only <;> try omega
+    all_goals
+      generalize run (min c₁ clock) env h₁ fin = q at hf ⊢
+      obtain ⟨r', c₂, h₂⟩ := q
+      cases r' <;> simp_all
+  | .cond c t f => by
+    rw [runA]
+    refine bindC_le (run_clock_le clock env heap c) fun v _ => ?_
+    split
+    · exact Nat.le_trans (runA_clock_le _ _ _ t) lt_min_le
+    · exact Nat.le_trans (runA_clock_le _ _ _ f) lt_min_le
+  | .let_ _ _ e₁ e₂ => by
+    rw [runA]
+    exact bindC_le (run_clock_le clock env heap e₁) fun v _ =>
+      Nat.le_trans (runA_clock_le _ _ _ e₂) lt_min_le
+  | .letOpt body => by rw [runA]; exact runA_clock_le _ _ _ body
+  | .letrec fs e => by rw [runA]; exact runA_clock_le _ _ _ e
+  | .unwrap e₁ e₂ e₃ => by
+    rw [runA]
+    refine bindC_le (run_clock_le clock env heap e₁) fun v _ => ?_
+    split
+    · exact Nat.le_trans (runA_clock_le _ _ _ e₂) lt_min_le
+    · exact Nat.le_trans (runA_clock_le _ _ _ e₃) lt_min_le
+  | .caseTag e₁ (.field l) t e₂ e₃ => by
+    rw [runA]
+    refine bindC_le (run_clock_le clock env heap e₁) fun v _ => ?_
+    refine bindC_le (Nat.le_trans (getter_clock_le _ _ _ _) lt_min_le) fun w _ => ?_
+    split
+    · exact Nat.le_trans (runA_clock_le _ _ _ e₃) lt_min_le
+    · exact Nat.le_trans (runA_clock_le _ _ _ e₂) lt_min_le
+  | .caseTag e₁ .typeOf t e₂ e₃ => by
+    rw [runA]
+    refine bindC_le (run_clock_le clock env heap e₁) fun v _ => ?_
+    refine bindC_le lt_min_le fun w _ => ?_
+    split
+    · exact Nat.le_trans (runA_clock_le _ _ _ e₃) lt_min_le
+    · exact Nat.le_trans (runA_clock_le _ _ _ e₂) lt_min_le
+termination_by (clock, 2 * sizeOf e, 1)
+decreasing_by
+  all_goals first
+    | exact lex3_of (Nat.le_refl _) (.inr ⟨rfl, by omega⟩)
+    | exact lex3_of (Nat.le_refl _) (.inl (by simp <;> omega))
+    | exact lex3_of (Nat.min_le_right _ _) (.inl (by simp <;> omega))
+    | exact lex3_of (Nat.le_trans (Nat.min_le_right _ _) (Nat.le_refl _)) (.inl (by simp <;> omega))
+    | exact lex3_left (by omega)
+
+theorem ofLoopA_clock_le (clock : Nat) (env : Env) (heap : Heap) (v : Value) (i : Nat)
+    (body : Expr) : (ofLoopA clock env heap v i body).2.1 ≤ clock := by
+  rw [ofLoopA_eq]
+  split
+  · rename_i x _
+    have hb := runA_clock_le clock (heap.length :: env) (heap ++ [x]) body
+    simp only [loopNextA, loopNext]
+    generalize runA clock (heap.length :: env) (heap ++ [x]) body = q at hb ⊢
+    obtain ⟨r, c₂, h₂⟩ := q
+    simp only at hb
+    cases r <;> simp only <;> try omega
+    all_goals
+      split
+      · simp
+      · rename_i c hc
+        exact Nat.le_trans (ofLoopA_clock_le c env h₂ _ _ body) (by omega)
+  · simp
+  · simp
+termination_by (clock, 2 * sizeOf body + 1, 1)
+decreasing_by
+  all_goals first
+    | exact lex3_of (Nat.le_refl _) (.inl (by omega))
+    | exact lex3_left (by omega)
 
 theorem getter_clock_le (clock : Nat) (h : Heap) (vo : Value) (r : Read) :
     (getter clock h vo r).2.1 ≤ clock := by
@@ -377,8 +530,6 @@ decreasing_by
     | exact lex3_of (Nat.min_le_right _ _) (.inl (by simp <;> omega))
 end
 
-/-- `p` with `k` more ticks left. -/
-def Ran.addClock (p : Ran) (k : Nat) : Ran := (p.1, p.2.1 + k, p.2.2)
 
 def RanArgs.addClock (p : RanArgs) (k : Nat) : RanArgs := (p.1, p.2.1 + k, p.2.2)
 
@@ -427,6 +578,7 @@ theorem bindFields_mono {p p' : RanFields} {K K' : List (String × MemberKind ×
 theorem min_add_clamp {a b : Nat} (k : Nat) (h : a ≤ b) : min (a + k) (b + k) = min a b + k := by
   rw [Nat.min_eq_left h, Nat.min_eq_left (Nat.add_le_add_right h k)]
 
+set_option maxHeartbeats 1000000
 mutual
 /-- More clock: the same result and heap, with the extra ticks left over;
 for `run` and the functions it calls. -/
@@ -434,7 +586,8 @@ theorem run_mono (clock : Nat) (env : Env) (heap : Heap) (e : Expr) (k : Nat)
     (hne : (run clock env heap e).1 ≠ .timeout) :
     run (clock + k) env heap e = (run clock env heap e).addClock k :=
   match e with
-  | .lit _ | .func _ _ | .ctor _ _ | .break_ | .continue_ => by simp [run, Ran.addClock]
+  | .lit _ | .func _ _ | .ctor _ _ | .break_ | .continue_ | .funcAsync _ _ | .await_ _ _ => by
+    simp [run, Ran.addClock]
   | .var _ => by simp only [run]; split <;> (try split) <;> simp [Ran.addClock]
   | .app f args | .appOpt _ _ f args => by
     simp only [run] at hne ⊢
@@ -732,6 +885,7 @@ theorem call_mono (clock : Nat) (h : Heap) (vf thisv : Value) (args : List Value
   split
   · exact callClosure_mono _ _ _ _ _ _ _ _ k hne
   · exact callClosure_mono _ _ _ _ _ _ _ _ k hne
+  · exact callAsync_mono _ _ _ _ _ _ _ _ k hne
   · cases clock with
     | zero => simp at hne
     | succ c =>
@@ -805,6 +959,225 @@ theorem callClosure_mono (clock : Nat) (h : Heap) (vf : Value) (cenv : Env) (n :
     rw [hc, hc]; rfl
 termination_by (clock, 0, 0)
 decreasing_by all_goals exact lex3_left (by omega)
+
+theorem callAsync_mono (clock : Nat) (h : Heap) (vf : Value) (cenv : Env) (n : Nat)
+    (body : Expr) (thisv : Value) (args : List Value) (k : Nat)
+    (hne : (callAsync clock h vf cenv n body thisv args).1 ≠ .timeout) :
+    callAsync (clock + k) h vf cenv n body thisv args =
+      (callAsync clock h vf cenv n body thisv args).addClock k := by
+  by_cases hn : n ≤ args.length
+  · cases clock with
+    | zero => simp [callAsync, hn] at hne
+    | succ c =>
+      have hb : (runA c (callEnv h n cenv) (h ++ args.take n ++ [vf, thisv]) body).1 ≠ .timeout := by
+        intro hb; apply hne; simp only [callAsync, hn, ite_true]
+        generalize runA c _ _ body = q at hb
+        obtain ⟨r, c', h'⟩ := q
+        simp only at hb; subst hb; rfl
+      rw [show c + 1 + k = (c + k) + 1 by omega]
+      simp only [callAsync, hn, ite_true, runA_mono c _ _ body k hb, Ran.addClock]
+      exact settleCall_addClock _ _ _ _
+  · have hc : ∀ c, callAsync c h vf cenv n body thisv args = (.stuck .arityMismatch, c, h) :=
+      fun c => by cases c <;> simp [callAsync, hn]
+    rw [hc, hc]; rfl
+termination_by (clock, 0, 0)
+decreasing_by all_goals exact lex3_left (by omega)
+
+theorem runA_mono (clock : Nat) (env : Env) (heap : Heap) (e : Expr) (k : Nat)
+    (hne : (runA clock env heap e).1 ≠ .timeout) :
+    runA (clock + k) env heap e = (runA clock env heap e).addClock k :=
+  match e with
+  | .lit _ | .var _ | .func .. | .app .. | .assign .. | .unop .. | .binop .. | .ret _
+  | .throw_ _ | .break_ | .continue_ | .obj .. | .get .. | .set .. | .spread .. | .arr _
+  | .index .. | .setIndex .. | .mcall .. | .cls .. | .ctor .. | .new_ .. | .assignOpt ..
+  | .getOpt .. | .appOpt .. | .funcAsync .. => by
+    rw [runA_of_not_stmt rfl] at hne ⊢; rw [runA_of_not_stmt rfl]
+    exact run_mono _ _ _ _ k hne
+  | .await_ e body => by
+    simp only [runA] at hne ⊢
+    exact bindC_mono (run_mono clock env heap e k) (fun _ _ _ => rfl) hne
+  | .seq e₁ e₂ => by
+    have hb := runA_clock_le clock env heap e₁
+    have ihb := runA_mono clock env heap e₁ k
+    simp only [runA] at hne ⊢
+    generalize runA clock env heap e₁ = p at hb hne ihb ⊢
+    obtain ⟨r, c₁, h₁⟩ := p
+    simp only at hb
+    cases r with
+    | ok v =>
+      rw [ihb (by simp)]
+      simp only [Ran.addClock] at hne ⊢
+      rw [min_add_clamp k hb]
+      exact runA_mono _ _ _ e₂ k hne
+    | timeout => simp at hne
+    | _ => rw [ihb (by simp)]; rfl
+  | .while_ test body => by
+    rw [runA_while] at hne ⊢
+    rw [runA_while]
+    refine bindC_mono (run_mono clock env heap test k) (fun v _ h => ?_) hne
+    have hc := run_clock_le clock env heap test
+    simp only [Nat.min_eq_left hc, Nat.min_eq_left (Nat.add_le_add_right hc k)] at h ⊢
+    split
+    · rename_i hv
+      simp only [hv, ite_true] at h
+      have hc₂ := runA_clock_le (run clock env heap test).2.1 env (run clock env heap test).2.2 body
+      have ihb' := runA_mono (run clock env heap test).2.1 env (run clock env heap test).2.2 body k
+      generalize hq : runA (run clock env heap test).2.1 env (run clock env heap test).2.2 body = q
+        at h ihb' hc₂ ⊢
+      obtain ⟨r, c₂, h₂⟩ := q
+      simp only at hc₂
+      cases r
+      case timeout => simp [loopNextA, loopNext] at h
+      case broke => rw [ihb' (by simp)]; rfl
+      case ok | continued =>
+        rw [ihb' (by simp)]
+        simp only [loopNextA, loopNext, Ran.addClock] at h ⊢
+        rw [Nat.min_eq_left (show c₂ ≤ clock by omega)] at h ⊢
+        rw [Nat.min_eq_left (show c₂ + k ≤ clock + k by omega)]
+        cases c₂ with
+        | zero => simp at h
+        | succ c =>
+          rw [show c + 1 + k = (c + k) + 1 by omega]
+          exact runA_mono c env h₂ (.while_ test body) k h
+      all_goals (rw [ihb' (by simp)]; rfl)
+    · rfl
+  | .forOf _ e body => by
+    simp only [runA] at hne ⊢
+    refine bindC_mono (run_mono clock env heap e k) (fun v _ h => ?_) hne
+    have hc := run_clock_le clock env heap e
+    simp only [Nat.min_eq_left hc, Nat.min_eq_left (Nat.add_le_add_right hc k)] at h ⊢
+    exact ofLoopA_mono _ env _ v 0 body k h
+  | .tryCatch body handler => by
+    have hb := runA_clock_le clock env heap body
+    have ihb := runA_mono clock env heap body k
+    simp only [runA] at hne ⊢
+    generalize runA clock env heap body = p at hb hne ihb ⊢
+    obtain ⟨r, c₁, h₁⟩ := p
+    simp only at hb
+    cases r with
+    | thrown v =>
+      rw [ihb (by simp)]
+      simp only [Ran.addClock] at hne ⊢
+      rw [min_add_clamp k hb]
+      exact runA_mono _ _ _ handler k hne
+    | timeout => simp at hne
+    | _ => rw [ihb (by simp)]; rfl
+  | .tryFinally body fin => by
+    have hb := runA_clock_le clock env heap body
+    have ihb := runA_mono clock env heap body k
+    simp only [runA] at hne ⊢
+    generalize runA clock env heap body = p at hb hne ihb ⊢
+    obtain ⟨r, c₁, h₁⟩ := p
+    simp only at hb
+    have ihf := run_mono (min c₁ clock) env h₁ fin k
+    cases r with
+    | timeout => simp at hne
+    | stuck s => rw [ihb (by simp)]; rfl
+    | fault f => rw [ihb (by simp)]; rfl
+    | awaiting p fs => rw [ihb (by simp)]; rfl
+    | _ =>
+      rw [ihb (by simp)]
+      simp only [Ran.addClock] at hne ⊢
+      rw [min_add_clamp k hb]
+      generalize hq : run (min c₁ clock) env h₁ fin = q at hne ihf ⊢
+      obtain ⟨r', c₂, h₂⟩ := q
+      cases r' with
+      | timeout => simp at hne
+      | _ => rw [ihf (by simp)]; rfl
+  | .cond c t f => by
+    simp only [runA] at hne ⊢
+    refine bindC_mono (run_mono clock env heap c k) (fun v _ h => ?_) hne
+    have hc := run_clock_le clock env heap c
+    simp only [Nat.min_eq_left hc, Nat.min_eq_left (Nat.add_le_add_right hc k)] at h ⊢
+    split at h
+    · rename_i hv; simp only [hv, ite_true]; exact runA_mono _ _ _ t k h
+    · rename_i hv; simp only [hv]; exact runA_mono _ _ _ f k h
+  | .let_ _ _ e₁ e₂ => by
+    simp only [runA] at hne ⊢
+    refine bindC_mono (run_mono clock env heap e₁ k) (fun v _ h => ?_) hne
+    have hc := run_clock_le clock env heap e₁
+    simp only [Nat.min_eq_left hc, Nat.min_eq_left (Nat.add_le_add_right hc k)] at h ⊢
+    exact runA_mono _ _ _ e₂ k h
+  | .letOpt body => by
+    simp only [runA] at hne ⊢
+    exact runA_mono _ _ _ body k hne
+  | .letrec fs e => by simp only [runA] at hne ⊢; exact runA_mono _ _ _ e k hne
+  | .unwrap e₁ e₂ e₃ => by
+    simp only [runA] at hne ⊢
+    refine bindC_mono (run_mono clock env heap e₁ k) (fun v _ h => ?_) hne
+    have hc := run_clock_le clock env heap e₁
+    simp only [Nat.min_eq_left hc, Nat.min_eq_left (Nat.add_le_add_right hc k)] at h ⊢
+    split at h
+    · rename_i hv; simp only [hv, ite_true]; exact runA_mono _ _ _ e₂ k h
+    · rename_i hv; simp only [hv]; exact runA_mono _ _ _ e₃ k h
+  | .caseTag e₁ .typeOf t e₂ e₃ => by
+    simp only [runA] at hne ⊢
+    refine bindC_mono (run_mono clock env heap e₁ k) (fun v _ h => ?_) hne
+    have hc₁ := run_clock_le clock env heap e₁
+    simp only [Nat.min_eq_left hc₁, Nat.min_eq_left (Nat.add_le_add_right hc₁ k)] at h ⊢
+    refine bindC_mono (fun _ => rfl) (fun w _ h => ?_) h
+    simp only [Nat.min_eq_left hc₁, Nat.min_eq_left (Nat.add_le_add_right hc₁ k)] at h ⊢
+    split at h
+    · rename_i hs; simp only [hs, ite_true]; exact runA_mono _ _ _ e₃ k h
+    · rename_i hs; simp only [hs]; exact runA_mono _ _ _ e₂ k h
+  | .caseTag e₁ (.field l) t e₂ e₃ => by
+    simp only [runA] at hne ⊢
+    refine bindC_mono (run_mono clock env heap e₁ k) (fun v _ h => ?_) hne
+    have hc₁ := run_clock_le clock env heap e₁
+    simp only [Nat.min_eq_left hc₁, Nat.min_eq_left (Nat.add_le_add_right hc₁ k)] at h ⊢
+    refine bindC_mono (getter_mono _ _ _ _ k) (fun w _ h => ?_) h
+    have hc₂ := Nat.le_trans (getter_clock_le (run clock env heap e₁).2.1 (run clock env heap e₁).2.2
+      v (v.read (run clock env heap e₁).2.2 l)) hc₁
+    simp only [Nat.min_eq_left hc₂, Nat.min_eq_left (Nat.add_le_add_right hc₂ k)] at h ⊢
+    split at h
+    · rename_i hs; simp only [hs, ite_true]; exact runA_mono _ _ _ e₃ k h
+    · rename_i hs; simp only [hs]; exact runA_mono _ _ _ e₂ k h
+termination_by (clock, 2 * sizeOf e, 1)
+decreasing_by
+  all_goals first
+    | exact lex3_of (Nat.le_refl _) (.inr ⟨rfl, by omega⟩)
+    | exact lex3_of (Nat.le_refl _) (.inl (by simp <;> omega))
+    | exact lex3_of (Nat.min_le_right _ _) (.inl (by simp <;> omega))
+    | exact lex3_of (Nat.le_trans (run_clock_le _ _ _ _) (Nat.le_refl _)) (.inl (by simp <;> omega))
+    | exact lex3_left (by omega)
+    | exact lex3_of (by assumption) (.inl (by simp <;> omega))
+
+theorem ofLoopA_mono (clock : Nat) (env : Env) (heap : Heap) (v : Value) (i : Nat) (body : Expr)
+    (k : Nat) (hne : (ofLoopA clock env heap v i body).1 ≠ .timeout) :
+    ofLoopA (clock + k) env heap v i body = (ofLoopA clock env heap v i body).addClock k := by
+  rw [ofLoopA_eq] at hne ⊢
+  rw [ofLoopA_eq]
+  cases hx : v.elemAt heap i with
+  | none => rfl
+  | some o =>
+    cases o with
+    | none => rfl
+    | some x =>
+      simp only [hx] at hne ⊢
+      have hc₂ := runA_clock_le clock (heap.length :: env) (heap ++ [x]) body
+      have ihb' := runA_mono clock (heap.length :: env) (heap ++ [x]) body k
+      generalize hq : runA clock (heap.length :: env) (heap ++ [x]) body = q at hne ihb' hc₂ ⊢
+      obtain ⟨r, c₂, h₂⟩ := q
+      simp only at hc₂
+      cases r
+      case timeout => simp [loopNextA, loopNext] at hne
+      case broke => rw [ihb' (by simp)]; rfl
+      case ok | continued =>
+        rw [ihb' (by simp)]
+        simp only [loopNextA, loopNext, Ran.addClock] at hne ⊢
+        rw [Nat.min_eq_left (show c₂ ≤ clock by omega)] at hne ⊢
+        rw [Nat.min_eq_left (show c₂ + k ≤ clock + k by omega)]
+        cases c₂ with
+        | zero => simp at hne
+        | succ c =>
+          rw [show c + 1 + k = (c + k) + 1 by omega]
+          exact ofLoopA_mono c env h₂ _ _ body k hne
+      all_goals (rw [ihb' (by simp)]; rfl)
+termination_by (clock, 2 * sizeOf body + 1, 1)
+decreasing_by
+  all_goals first
+    | exact lex3_of (Nat.le_refl _) (.inl (by omega))
+    | exact lex3_left (by omega)
 
 theorem getter_mono (clock : Nat) (h : Heap) (vo : Value) (r : Read) (k : Nat)
     (hne : (getter clock h vo r).1 ≠ .timeout) :
@@ -952,6 +1325,7 @@ decreasing_by
     | exact lex3_of (Nat.le_refl _) (.inl (by simp <;> omega))
     | exact lex3_of (Nat.min_le_right _ _) (.inl (by simp <;> omega))
 end
+set_option maxHeartbeats 200000
 
 /-- More clock never changes a result that didn't run out. -/
 theorem eval_mono (c : Nat) {env : Env} {h : Heap} {e : Expr} (k : Nat)

@@ -60,6 +60,22 @@ open Inty
 #pinEqns Inty.runInits
 #pinEqns Inty.iterLoop
 #pinEqns Inty.ofLoop
+#pinEqns Inty.runA
+#pinEqns Inty.ofLoopA
+#pinEqns Inty.callAsync
+#pinEqns Inty.settleCall
+#pinEqns Inty.settle
+#pinEqns Inty.resolveP
+#pinEqns Inty.addWaiter
+#pinEqns Inty.setState
+#pinEqns Inty.Frame.step
+#pinEqns Inty.resume
+#pinEqns Inty.settleJob
+#pinEqns Inty.runJob
+#pinEqns Inty.runJobs
+#pinEqns Inty.loopNextA
+#pinEqns Inty.Expr.awaits
+#pinEqns Inty.Expr.awaitsList
 #pinEqns Inty.Value.elemAt
 #pinEqns Inty.IterKind.stops
 #pinEqns Inty.IterKind.keep
@@ -113,7 +129,8 @@ open Inty
 
 #pinCounts Inty.HasTypeS Inty.LitTy Inty.UnOpTy Inty.BinOpTyS Inty.ObjCase Inty.Expr.IsValue ;
   Inty.run Inty.call Inty.callClosure Inty.getter Inty.own Inty.copyOwn Inty.runArgs
-  Inty.runInits Inty.iterLoop Inty.ofLoop Inty.Value.elemAt Inty.IterKind.stops Inty.IterKind.keep Inty.IterKind.finish Inty.bindC Inty.bindArgs Inty.bindFields Inty.callEnv Inty.recEnv Inty.recClosure Inty.loopNext Inty.Value.read
+  Inty.runInits Inty.iterLoop Inty.ofLoop Inty.runA Inty.ofLoopA Inty.callAsync Inty.settleCall Inty.settle Inty.resolveP Inty.addWaiter Inty.setState Inty.Frame.step Inty.resume Inty.settleJob Inty.runJob Inty.runJobs Inty.loopNextA Inty.Expr.awaits Inty.Expr.awaitsList
+  Inty.Value.elemAt Inty.IterKind.stops Inty.IterKind.keep Inty.IterKind.finish Inty.bindC Inty.bindArgs Inty.bindFields Inty.callEnv Inty.recEnv Inty.recClosure Inty.loopNext Inty.Value.read
   Inty.Value.typeString Inty.Lit.eval Inty.Num1.eval Inty.Num2.eval Inty.isNegZero Inty.Prim.apply Inty.UnOp.eval Inty.BinOp.eval Inty.BinOp.numeric
   Inty.BinOp.compare Inty.Value.toPrimString Float.jsToString Inty.JsNumber.cmp Inty.JsNumber.quot
   Inty.JsNumber.decExp Inty.JsNumber.shortest Inty.JsNumber.shortest.go Inty.JsNumber.layout Inty.Char.utf16 String.utf16 Inty.unitsLt Inty.Value.strictEq Inty.Expr.writes

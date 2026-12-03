@@ -592,6 +592,8 @@ def Expr.extAnn (L L' : List String) : Expr → Expr
   | .caseTag e₁ d t e₂ e₃ => .caseTag (e₁.extAnn L L') d t (e₂.extAnn L L') (e₃.extAnn L L')
   | .letrec fs e => .letrec (Expr.extAnns L L' fs) (e.extAnn L L')
   | .forOf m e body => .forOf m (e.extAnn L L') (body.extAnn L L')
+  | .funcAsync n body => .funcAsync n (body.extAnn L L')
+  | .await_ e body => .await_ (e.extAnn L L') (body.extAnn L L')
 def Expr.extAnns (L L' : List String) : List Expr → List Expr
   | [] => []
   | e :: es => e.extAnn L L' :: Expr.extAnns L L' es

@@ -20,6 +20,9 @@ def Expr.noClock : Expr → Bool
   | .app .. | .new_ .. | .mcall .. | .while_ .. | .forOf .. => false
   -- (Taken to use the clock: what follows is for programs without them.)
   | .letOpt .. | .assignOpt .. | .getOpt .. | .appOpt .. => false
+  -- An `await` is only in an `async` function's body, which never runs here.
+  | .await_ .. => false
+  | .funcAsync .. => true
   | .lit _ | .var _ | .break_ | .continue_ | .func .. | .ctor .. => true
   -- A group's functions are only made.
   | .letrec _ e => e.noClock
@@ -581,6 +584,8 @@ theorem run_good : ∀ e, NoClockGood e := by
   | assignOpt _ _ _ => intro hn; simp [Expr.noClock] at hn
   | getOpt _ _ _ => intro hn; simp [Expr.noClock] at hn
   | appOpt _ _ _ _ _ _ => intro hn; simp [Expr.noClock] at hn
+  | await_ _ _ _ _ => intro hn; simp [Expr.noClock] at hn
+  | funcAsync n body _ => intro _ clock env heap hh _; rw [run]; exact ⟨rfl, hh, HeapExt.refl _⟩
   | break_ => intro _ clock env heap hh _; rw [run]; exact ⟨trivial, hh, HeapExt.refl _⟩
   | continue_ => intro _ clock env heap hh _; rw [run]; exact ⟨trivial, hh, HeapExt.refl _⟩
   | let_ mb ann e₁ e₂ ih₁ ih₂ =>
@@ -705,6 +710,7 @@ theorem run_good : ∀ e, NoClockGood e := by
     | thrown v => exact hfin _ hb.1
     | broke => exact hfin _ hb.1
     | continued => exact hfin _ hb.1
+    | awaiting _ _ => exact hfin _ hb.1
   | obj ls es ks ih =>
     intro hn clock env heap hh he
     simp only [Expr.noClock, Bool.and_eq_true, Bool.not_eq_true', Expr.noClockList_eq] at hn
