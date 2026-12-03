@@ -875,6 +875,7 @@ theorem infer_pushes {T : Ty} (hT : T.ftv = []) : ∀ {e : Expr} {Γ : Ctx} {R :
   | ret e _ =>
     intro Γ R rm n o h _
     match R, rm with
+    | none, _ => simp [infer] at h
     | some τr, .synth =>
       simp only [infer] at h
       split at h
@@ -1375,7 +1376,8 @@ theorem inferMembers_sound : ∀ (es : List Expr) (ks : List ClassKind), (∀ e 
       simp only [Sat.map, Sat.append] at hsat
       have he := ih e List.mem_cons_self h₁ RetOk.synth .none _ C hsat.1
       have hr := inferMembers_sound es ks ih' h₂ φ C hsat.2
-      simp only [Ctx.subst, List.map_append, List.map_map, Function.comp_def, List.map_cons] at he hr ⊢
+      simp only [Ctx.subst, List.map_append, List.map_map, Function.comp_def,
+        List.map_cons] at he hr ⊢
       refine ⟨by simp [hr.1], by simp [hr.2.1], fun i e' k τ h₁ h₂ h₃ => ?_⟩
       cases i with
       | zero =>

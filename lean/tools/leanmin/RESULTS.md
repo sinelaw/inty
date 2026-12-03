@@ -2,10 +2,10 @@
 
 ## What the PR keeps
 
-**Proof edits.** 230 theorems keep shorter proofs, made only by deleting
+**Proof edits.** 208 theorems keep shorter proofs, made only by deleting
 steps that weren't needed and dropping `simp` arguments that weren't
-needed. Their proof text shrinks 4.7%, from 183,361 to 174,799
-non-whitespace characters. Over `Inty/*.lean`, that is 408 lines out and
+needed. Their proof text shrinks 4.3%, from 165,117 to 158,046
+non-whitespace characters. Over `Inty/*.lean`, that is 355 lines out and
 261 in; the 261 include the comments on the kept theorems.
 
 The run also tried replacing steps with one closing tactic (`grind`,
@@ -21,7 +21,22 @@ deletion edits sound but objected to the rest:
 
 So every theorem whose minimization used a closing tactic or dropped a
 `show` is back to its original proof (141), as are the example files and
-Modes. leanmin now never deletes a `show`.
+Modes.
+
+The review's smaller points led to 22 more theorems going back:
+
+- **20 theorems** had lost an impossible `match` arm. That leaves the case
+  analysis complete for Lean, but no longer visibly so for a reader.
+- **`V.app_congr_base`** had lost its explicit case split.
+- **`infer_complete_ctor`** had lost a named argument, `(ψ := ...)`, that
+  documented an instantiation.
+
+Seven `simp` lists that a dropped argument had joined onto one line, past
+100 characters, are wrapped again.
+
+leanmin now never deletes any of these: a `show`, a match arm or a
+`case`/`next` alternative, or a named argument. It also keeps a `simp`
+list's line breaks when it drops an argument.
 
 A re-run that would trim the 141 restored proofs by deletion only was
 stopped. Those proofs are as originally written; `run.sh --no-automation`
@@ -50,7 +65,7 @@ technique:
 | `closer-whole`: a whole proof → one closing tactic | 24 | 532 |
 | `closer-bullet`: a bullet's body → one closing tactic | 8 | 206 |
 
-Only `delete` and `simp-args` edits remain, in the 230 theorems above. The
+Only `delete` and `simp-args` edits remain, in the 208 theorems above. The
 most common `simp-args` edit drops `Option.getD_some` beside a hypothesis
 `hv : τ.view = some _`. Simp closes that case on its own, so the argument
 is used but redundant, which core's `linter.unusedSimpArgs` doesn't flag.

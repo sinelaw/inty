@@ -239,7 +239,8 @@ theorem varBlock_subst_block_mid (m : Nat) (xs ys zs : List Ty) (φ : Subst) :
   intro i h₁ h₂
   have := Subst.block_find m (xs ++ ys ++ zs) (xs.length + i)
   have hi : xs.length + i < (xs ++ ys ++ zs).length := by simp; omega
-  simp only [varBlock, List.getElem_map, List.getElem_range', Nat.one_mul, Ty.subst, Subst.find_append, Nat.add_assoc, this, List.getElem?_eq_getElem hi]
+  simp only [varBlock, List.getElem_map, List.getElem_range', Nat.one_mul, Ty.subst,
+    Subst.find_append, Nat.add_assoc, this, List.getElem?_eq_getElem hi]
   simp [h₂]
 
 theorem varBlock_below {m k : Nat} : ∀ τ ∈ varBlock m k, τ.Below (m + k) := by
@@ -280,6 +281,7 @@ theorem Pred.normHead_ftv {p : Pred} {a : Nat} (h : a ∈ p.normHead.ftv) : a �
   obtain ⟨c, args⟩ := p
   unfold Pred.normHead at h
   match args with
+  | [] => exact h
   | t :: rest =>
     simp only at h
     split at h

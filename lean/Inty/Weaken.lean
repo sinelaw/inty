@@ -157,6 +157,7 @@ theorem memberCtx_prefix_length : ∀ {ks : List ClassKind} {τs : List Ty}, ks.
       simp only [List.zip_cons_cons, List.take_succ_cons, List.filter_cons]
       have := memberCtx_prefix_length (ks := ks) (τs := τs) (by simpa using hl) j
       split <;> simp_all
+  | [], _ :: _, hl, _ | _ :: _, [], hl, _ => by simp at hl
 
 /-! ## Equal schemes -/
 
@@ -169,6 +170,7 @@ theorem List.exists_of_zip {α β : Type} {R : α → β → Prop} : ∀ {l₁ :
         (fun x hx => h x (List.mem_cons_of_mem _ hx)) b hb
       exact ⟨a', List.mem_cons_of_mem _ ha', hr⟩
   | [], [], _, _, _, hb => by cases hb
+  | [], _ :: _, hl, _, _, _ | _ :: _, [], hl, _, _, _ => by simp at hl
 
 /-- An equal scheme is as general. -/
 theorem SchemeEq.generalizes {S : Sys} {s s' : Scheme} (h : SchemeEq s s') (C : List Pred) :

@@ -43,7 +43,7 @@ deterministic cleanup passes of the Lean Refactor Arena entries.
 | `closer-whole` | Replace the whole proof with one closing tactic: `rfl`, `simp`, `omega`, `simp_all`, `decide` or `grind`. |
 | `closer-tail` | Replace the tail of a tactic sequence, from some step to the end of its block, with one closing tactic. |
 | `closer-bullet` | Replace a `·` bullet's whole body with one closing tactic. |
-| `delete` | Delete one proof step: a tactic line with its continuation and children. Includes the first tactic of a `·` bullet. This is 1-minimal delta debugging. |
+| `delete` | Delete one proof step: a tactic line with its continuation and children. It never deletes a `show`, a match arm or a `case`/`next` alternative, or a named argument `(x := ...)`, since each tells the reader something. Includes the first tactic of a `·` bullet. This is 1-minimal delta debugging. |
 | `simp-args` | Drop one argument of a `simp`/`simp only`/`simp_all`/`simpa`/`dsimp` list, or the whole list of a non-`only` simp. Core's `linter.unusedSimpArgs` already removes unused arguments; this pass removes *used* ones that simp can do without. |
 | `dead` | Delete theorems no root depends on, except those with an attribute (`@[simp]`, …) or named anywhere in the sources, whose use a proof term may not show. Roots are `Statements.lean`, `Examples.lean`, `Axioms.lean`, `Main.lean`, the leaf result modules, and any name the markdown docs mention. Dependencies are read from the elaborated proof terms (`leanmin-deps`). A `mutual` block is kept or dropped as a whole. |
 

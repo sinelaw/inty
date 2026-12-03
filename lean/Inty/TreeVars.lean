@@ -739,6 +739,7 @@ theorem zip_trans_mem {α β γ : Type} : ∀ {l₁ : List α} {l₂ : List β} 
     · obtain ⟨b', h₁, h₂⟩ := zip_trans_mem (by simpa using hl) h
       exact ⟨b', List.mem_cons_of_mem _ h₁, List.mem_cons_of_mem _ h₂⟩
   | [], _, _, _, _, _, h | _ :: _, _, [], _, _, _, h => by simp at h
+  | _ :: _, [], _ :: _, hl, _, _, _ => by simp at hl
 
 theorem SchemeEq.trans {s s' s'' : Scheme} (h₁ : SchemeEq s s') (h₂ : SchemeEq s' s'') :
     SchemeEq s s'' :=
@@ -758,6 +759,7 @@ theorem zip_map_map_mem {α β : Type} {f g : α → β} : ∀ {l : List α} {x 
     · exact ⟨a, List.mem_cons_self, rfl⟩
     · obtain ⟨b, hb, rfl⟩ := zip_map_map_mem h
       exact ⟨b, List.mem_cons_of_mem _ hb, rfl⟩
+  | [], _, h => by simp at h
 
 /-- Substitutions that agree on a scheme's tree variables give equal
 schemes. -/

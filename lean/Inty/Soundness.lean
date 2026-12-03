@@ -756,6 +756,13 @@ theorem V.app_congr_base {k : Nat} {W : World} {c : Con} {args args' : List Ty} 
     (harr : c ≠ .array) (hprom : c ≠ .promise) (hmay : ∀ z, c ≠ .maybe z)
     (hvar : ∀ l ts, c ≠ .variant l ts) :
     V k W (.app c args) v ↔ V k W (.app c args') v := by
+  cases c
+  case promise => exact absurd rfl hprom
+  case variant l ts => exact absurd rfl (hvar l ts)
+  case fn => exact absurd rfl hfn
+  case record ls => exact absurd rfl (hrec ls)
+  case array => exact absurd rfl harr
+  case maybe z => exact absurd rfl (hmay z)
   all_goals
     rw [V.eq_def, V.eq_def]
     try (cases args <;> cases args' <;> simp_all)
@@ -1959,6 +1966,7 @@ theorem Prim.arrConcat_sound {τ : Ty} {k : Nat} {W : World} :
           | _ + 1, hs, _ => simp at hs)
       · rw [V_array, hb]
         exact ⟨_, _, rfl, by simp, hτc⟩
+    | [], ha | _ :: _ :: _, ha => simp at ha
 
 /-- An array's methods: each name `arrayMethod` types is a native of that
 type (`Prim.ofArray`). -/
@@ -2927,7 +2935,7 @@ theorem closure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ : Ty} 
     refine ⟨⟨rfl, fun _ => rfl⟩, ?_⟩
     intro i hi W' _ h' thisv args hl _ _ _
     obtain rfl : i = 0 := by omega
-    simp only [call, callClosure, hl, Nat.le_refl]
+    simp only [call, callClosure, hl, Nat.le_refl, ↓reduceIte]
     exact ⟨Nat.le_refl 0, .inl rfl⟩
   | succ j ihj =>
     intro W hGW
@@ -2957,6 +2965,7 @@ theorem closure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ : Ty} 
         | 1, hs, hv =>
           simp at hs hv; subst hs hv
           exact SchemeV.mono_iff.mpr ((hthis i (by omega)).mono (Nat.le_refl i) hW₂)
+        | _ + 2, hs, _ => simp at hs
       have hGb := G.call (θ := θ) (ρ := ρ) (τs := τs) (G.mono hW' hGW) hH'.1
       exact (ih hb hC hGb hcells).catchReturn (j := i + 1) (by omega) hW₂
 
@@ -3644,7 +3653,9 @@ theorem EntailsS.awaited {C : List Pred} {τb ρ : Ty} (hC : HoldsOrVarW C)
       cases hi with
       | awaitedProm => exact .inl ⟨ρ', hv', hρ.symm⟩
       | awaitedSelf hpf => exact .inr ⟨V_promFree hpf hv', V.tyEq _ hρ.symm hv'⟩
-  · obtain ⟨rfl, -⟩ := ht
+      | _ => cases hq.1
+  · simp only [List.cons.injEq] at ht
+    obtain ⟨rfl, -⟩ := ht
     exact (V_whnf_var hw hv).elim
 
 theorem resolveP_of_not_prom {h : Heap} {q : Nat} {v : Value} (hv : v.isProm = false) :
@@ -3804,7 +3815,7 @@ theorem asyncClosure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ �
     refine ⟨⟨rfl, hctor⟩, ?_⟩
     intro i hi W' _ h' thisv args hl _ _ _
     obtain rfl : i = 0 := by omega
-    simp only [call, callAsync, hl, Nat.le_refl]
+    simp only [call, callAsync, hl, Nat.le_refl, ↓reduceIte]
     exact ⟨Nat.le_refl 0, .inl rfl⟩
   | succ j ihj =>
     intro W hGW
@@ -3836,6 +3847,7 @@ theorem asyncClosure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ �
         | 1, hs, hv =>
           simp at hs hv; subst hs hv
           exact SchemeV.mono_iff.mpr ((hthis i (by omega)).mono (Nat.le_refl i) hW₂)
+        | _ + 2, hs, _ => simp at hs
       have hGb := G.call (θ := θ) (ρ := .promise ρ) (τs := τs) (G.mono hW' hGW) hH'.1
       exact settleCall_sound (ih hb hC hGb hcells) (by omega) hW₂ hC ha
 

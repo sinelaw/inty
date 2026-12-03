@@ -239,6 +239,23 @@ def split_args(s):
     return parts
 
 
+def drop_arg(args, j):
+    """The argument list `args` (raw pieces, as `split_args` gives them)
+    without its `j`th piece, keeping the layout: the piece after it moves
+    into its place, unless it starts a line, where it stays; dropping the
+    last piece leaves the ones before it as they were."""
+    if j == len(args) - 1:
+        rest = args[:j]
+        rest[-1] = rest[-1].rstrip()
+        return ",".join(rest)
+    lead = args[j][:len(args[j]) - len(args[j].lstrip())]
+    lead2 = args[j + 1][:len(args[j + 1]) - len(args[j + 1].lstrip())]
+    if "\n" in lead2:
+        lead = lead2
+    nxt = lead + args[j + 1].lstrip()
+    return ",".join(args[:j] + [nxt] + args[j + 2:])
+
+
 def simp_lists(body):
     """(start of `[`, end after `]`, args) for every simp argument list."""
     mask = code_mask(body)
@@ -314,8 +331,11 @@ def candidates(body, automation=True, big=False):
                     new = lines[:a] + [" " * d + "· " + c] + lines[b:]
                     yield key_of("bullet-" + c, a, b), "closer-bullet", "\n".join(new)
     for (a, b, d) in reversed(its):
-        # a `show` states the goal for the reader: never a candidate
-        if re.match(r"(· )?show\b", lines[a].lstrip()):
+        # never candidates: a `show` states the goal for the reader; a
+        # match arm or `case`/`next` alternative, even an impossible one,
+        # shows the reader the case analysis is complete; a named argument
+        # `(x := ...)` documents an instantiation
+        if re.match(r"(· )?show\b|\||case\b|next\b|\(\S+ := ", lines[a].lstrip()):
             continue
         yield key_of("del", a, b), "delete", "\n".join(lines[:a] + lines[b:])
         s = lines[a].lstrip()
@@ -331,9 +351,8 @@ def candidates(body, automation=True, big=False):
         if not tac.endswith("only"):
             yield ("simp-noargs", ctx), "simp-args", body[:lb].rstrip(" ") + body[rb:]
         if len(args) > 1:
-            for j, a in enumerate(args):
-                rest = [x.strip() for k, x in enumerate(args) if k != j]
-                new = body[:lb] + "[" + ", ".join(rest) + "]" + body[rb:]
+            for j in range(len(args)):
+                new = body[:lb] + "[" + drop_arg(args, j) + "]" + body[rb:]
                 yield ("simp-arg", ctx, j), "simp-args", new
 
 
