@@ -1201,9 +1201,43 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
                 [(⟨.caseTag d t, [o₁.τ.subst o₂.σ, σv, ρv.subst o₂.σ]⟩ : Pred)]).map
                   (·.subst o₃.σ) ++ o₃.preds).map (·.subst σ₄),
               o₃.next⟩
-  -- `async` and `await`: not inferred yet.
-  | _, _, _, _, .funcAsync .., _ => none
-  | _, _, _, _, .await_ .., _ => none
+  -- An `async` function: as a function, `this` the variable `n` and the
+  -- parameters `n + 1, …`; its body returns the variable after them, `τb`,
+  -- and its call gives a promise of the next, `ρ`, with `Awaited τb ρ` (what
+  -- the body returns, resolved: a promise's value, or a value that can't be
+  -- a promise) and `this` not `newTarget` (it isn't a constructor).
+  | Γ, _, _, _, .funcAsync k body, n =>
+    let θ := Ty.var n
+    let τs := varBlock (n + 1) k
+    let τb := Ty.var (n + 1 + k)
+    let ρ := Ty.var (n + 2 + k)
+    match infer (τs.map .mono ++ .mono (.fn θ τs (.promise ρ)) :: .mono θ :: Γ) (some τb) .synth
+        none body (n + 3 + k) with
+    | none => none
+    | some o =>
+      match unify (τb.subst o.σ) o.τ with
+      | none => none
+      | some σ' =>
+        let σ := Subst.compose σ' o.σ
+        some ⟨σ, (Ty.fn θ τs (.promise ρ)).subst σ,
+          (o.preds ++ [(⟨.awaited, [τb.subst o.σ, ρ.subst o.σ]⟩ : Pred),
+            ⟨.notNew, [θ.subst o.σ]⟩]).map (·.subst σ'), o.next⟩
+  -- `const x = await e; body`: `e` is a promise of a fresh variable, the
+  -- type of `x` in `body`, which takes in an expected type.
+  | Γ, R, rm, ex, .await_ e body, n =>
+    match infer Γ R rm none e n with
+    | none => none
+    | some o₁ =>
+      let β := Ty.var o₁.next
+      match (infer (.mono β :: Ctx.subst o₁.σ Γ) (Ret.subst o₁.σ R) rm ex body (o₁.next + 1)).map
+          (checkEx ex body) with
+      | none => none
+      | some o₂ =>
+        match unify (o₁.τ.subst o₂.σ) (.promise (β.subst o₂.σ)) with
+        | none => none
+        | some σ₃ =>
+          some ⟨Subst.compose σ₃ (Subst.compose o₂.σ o₁.σ), o₂.τ.subst σ₃,
+            (o₁.preds.map (·.subst o₂.σ) ++ o₂.preds).map (·.subst σ₃), o₂.next⟩
 
 /-- Infer an object literal's fields, left to right, threading the
 substitution, each checked against its own type. -/

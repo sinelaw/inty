@@ -1219,11 +1219,78 @@ theorem infer_inv (L : List String) : ∀ e, InferInv L e := by
     rcases hq with ⟨q', hq', rfl⟩ | hq
     · exact hσ₂.pred_below ((hp₁ q' hq').mono hn₂)
     · exact hp₂ q hq
-  -- Not inferred yet.
-  | funcAsync _ _ _ =>
-    intro Γ R rm ex n o hRo hex hΓ hR h; simp [infer] at h
-  | await_ _ _ _ _ =>
-    intro Γ R rm ex n o hRo hex hΓ hR h; simp [infer] at h
+  | funcAsync k body ih =>
+    intro Γ R rm ex n o hRo hex hΓ _ h
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σ' hu
+    simp only [Option.some.injEq] at h; subst h
+    have hθ : (Ty.var n).Below (n + 3 + k) := .var (by omega)
+    have hτs : ∀ τ ∈ varBlock (n + 1) k, τ.Below (n + 3 + k) := fun τ hτ =>
+      (varBlock_below τ hτ).mono (by omega)
+    have hτb : (Ty.var (n + 1 + k)).Below (n + 3 + k) := .var (by omega)
+    have hρ : (Ty.var (n + 2 + k)).Below (n + 3 + k) := .var (by omega)
+    have hfn : (Ty.fn (.var n) (varBlock (n + 1) k) (.promise (.var (n + 2 + k)))).Below
+        (n + 3 + k) :=
+      Ty.Below.fn.mpr ⟨hθ, hτs, Ty.Below.app.mpr (fun p hp => by
+        simp only [List.mem_singleton] at hp; subst hp; exact hρ)⟩
+    obtain ⟨hn₁, hσ₁, hτ₁, hp₁⟩ := ih RetOk.synth .none
+      (Ctx.Below.append_mono hτs (Ctx.Below.mono_cons hfn (Ctx.Below.mono_cons hθ
+        (hΓ.mono (by omega)))))
+      (fun a ha => hτb a (by simpa [Ret.ftv] using ha)) h₁
+    have hσ' := unify_within (hσ₁.subst_below (hτb.mono hn₁)) hτ₁ hu
+    refine ⟨by dsimp only; omega, hσ₁.compose hσ', ?_, ?_⟩
+    · rw [Ty.subst_compose]; exact hσ'.subst_below (hσ₁.subst_below (hfn.mono hn₁))
+    · intro p hp
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      refine hσ'.pred_below ?_
+      rcases List.mem_append.mp hq with hq | hq
+      · exact hp₁ q hq
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+        rcases hq with rfl | rfl
+        all_goals
+          refine Pred.below_of_args (fun τ hτ => ?_)
+          simp only [List.mem_cons, List.not_mem_nil, or_false] at hτ
+        · rcases hτ with rfl | rfl
+          · exact hσ₁.subst_below (hτb.mono hn₁)
+          · exact hσ₁.subst_below (hρ.mono hn₁)
+        · subst hτ; exact hσ₁.subst_below (hθ.mono hn₁)
+  | await_ e body ih₁ ih₂ =>
+    intro Γ R rm ex n o hRo hex hΓ hR h
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    split at h
+    · cases h
+    rename_i σ₃ hu
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨hn₁, hσ₁, hτ₁, hp₁⟩ := ih₁ (by ret_ok) .none hΓ hR h₁
+    have hΓ₁ := hσ₁.ctx_below (hΓ.mono hn₁)
+    have hR₁ := hσ₁.ret_below (hR.mono hn₁)
+    have hβ : (Ty.var o₁.next).Below (o₁.next + 1) := .var (by omega)
+    obtain ⟨hn₂, hσ₂, hτ₂, hp₂⟩ := InferInv.check ih₂ (by ret_ok) hex
+      (Ctx.Below.mono_cons hβ (hΓ₁.mono (by omega))) (hR₁.mono (by omega)) h₂
+    have hσ₃ := unify_within (hσ₂.subst_below (hτ₁.mono (by omega)))
+      (Ty.Below.app.mpr (fun p hp => by
+        simp only [List.mem_singleton] at hp; subst hp
+        exact hσ₂.subst_below (hβ.mono hn₂))) hu
+    refine ⟨by dsimp only; omega,
+      (((hσ₁.mono (by omega)).compose hσ₂)).compose hσ₃, hσ₃.subst_below hτ₂, ?_⟩
+    intro p hp
+    simp only [List.mem_map, List.mem_append] at hp
+    obtain ⟨q, hq, rfl⟩ := hp
+    refine hσ₃.pred_below ?_
+    rcases hq with ⟨q', hq', rfl⟩ | hq
+    · exact hσ₂.pred_below ((hp₁ q' hq').mono (by omega))
+    · exact hp₂ q hq
   | appOpt r k f args ihf iha =>
     intro Γ R rm ex n o hRo hex hΓ hR h
     simp only [infer] at h

@@ -565,4 +565,17 @@ def promState (h : Heap) (ℓ : Nat) : Option (Bool × Float) :=
     | _ => false
   | _ => false
 
+
+/-- Inference covers async functions and `await`: `g` gives a promise of a
+number, `f` awaits it and adds one, so calling `f` gives `Promise<number>`. -/
+def asyncInfer : Expr :=
+  .let_ false none (.funcAsync 0 (.ret (num 7)))
+    (.let_ false none (.funcAsync 0
+        (.await_ (.app (.var 2) []) (.ret (.binop .plus (.var 0) (num 1)))))
+      (.app (.var 0) []))
+
+#guard inferProgram asyncInfer == some (.promise .number)
+-- Awaiting a number is rejected, as in inty: `await` takes a promise.
+#guard inferProgram (.let_ false none (.funcAsync 0 (.await_ (num 1) (.ret (.var 0)))) (num 0)) == none
+
 end Inty.Examples

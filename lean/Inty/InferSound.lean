@@ -998,7 +998,19 @@ theorem infer_pushes {T : Ty} (hT : T.ftv = []) : ∀ {e : Expr} {Γ : Ctx} {R :
     simp only [Option.some.injEq] at h; subst h
     obtain ⟨o₂', h₂', rfl⟩ := Option.map_eq_some_iff.mp h₂
     exact checkEx_ty (ihe h₂')
-  | await_ => intro _ _ _ _ _ h; simp [infer] at h
+  | await_ e body _ ihb =>
+    intro Γ R rm n o h _
+    simp only [infer] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    split at h
+    · cases h
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨o₂', h₂', rfl⟩ := Option.map_eq_some_iff.mp h₂
+    simp only [checkEx_ty (ihb h₂'), Ty.closed_subst hT]
   | _ => intro _ _ _ _ _ _ hp; simp [Expr.pushes] at hp
 
 /-- Inferring `e` against `ex`, as its caller sees it (`checkEx`): the
@@ -1537,11 +1549,49 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     replace hf := hf.conv ((unify_sound hu).subst φ)
     simp only [Ty.subst_fn, List.map_map, Function.comp_def] at hf ha
     exact .app hf (by simp [ha.1]) ha.2
-  -- Not inferred yet.
-  | funcAsync _ _ _ =>
-    intro Γ R rm ex n o h; simp [infer] at h
-  | await_ _ _ _ _ =>
-    intro Γ R rm ex n o h; simp [infer] at h
+  | funcAsync k body ih =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σ' hu
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have hb := ih h₁ RetOk.synth .none _ C hsat.1
+    have ha := hsat.2 _ (List.mem_cons_self ..)
+    have hn := hsat.2 _ (List.mem_cons_of_mem _ (List.mem_singleton_self _))
+    simp only [Pred.subst, List.map_cons, List.map_nil] at ha hn
+    simp only [Ctx.subst, List.map_append, List.map_map, List.map_cons, Function.comp_def,
+      Scheme.mono_subst, Ty.subst_fn, Ty.subst_promise, Ty.subst_compose, Ret.subst_compose,
+      Ret.subst_some] at hb ha hn ⊢
+    replace hb := hb.conv ((unify_sound hu).subst φ).symm
+    exact .funcAsync (by simp [varBlock]) (by simpa [Function.comp_def] using hb) ha hn
+  | await_ e body ih₁ ih₂ =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_pushes (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    split at h
+    · cases h
+    rename_i σ₃ hu
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have he := ih₁ h₁ (by ret_ok) .none _ C hsat.1
+    have hb := InferSound.check ih₂ h₂ (by ret_ok) hex _ C hsat.2
+    simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose, Ctx.subst_cons,
+      Scheme.mono_subst] at he hb ⊢
+    replace he := he.conv ((unify_sound hu).subst φ)
+    simp only [Ty.subst_promise] at he
+    exact .await_ he hb
   | appOpt r k f args ihf iha =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_synth (fun _ => rfl)]

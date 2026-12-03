@@ -754,6 +754,10 @@ theorem Ty.subst_fn (σ : Subst) (t : Ty) (ps : List Ty) (r : Ty) :
     (Ty.fn t ps r).subst σ = .fn (t.subst σ) (ps.map (·.subst σ)) (r.subst σ) := by
   simp
 
+@[simp] theorem Ty.subst_promise (σ : Subst) (τ : Ty) :
+    (Ty.promise τ).subst σ = .promise (τ.subst σ) := by
+  simp [Ty.promise]
+
 mutual
 def PTy.subst (σ : Subst) : PTy → PTy
   | .free a => ((σ.find a).getD (.var a)).toPTy

@@ -1509,9 +1509,8 @@ def Expr.monoAnn : Expr → Bool
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.monoAnnList es
   | .letrec fs e => Expr.monoAnnList fs && e.monoAnn
   | .forOf _ e body => e.monoAnn && body.monoAnn
-  | .letOpt e | .assignOpt _ e | .getOpt e _ => e.monoAnn
-  -- Inference doesn't type `async` or `await` yet.
-  | .funcAsync _ _ | .await_ _ _ => false
+  | .letOpt e | .assignOpt _ e | .getOpt e _ | .funcAsync _ e => e.monoAnn
+  | .await_ e body => e.monoAnn && body.monoAnn
 /-- `monoAnn`, for a list of expressions. -/
 def Expr.monoAnnList : List Expr → Bool
   | [] => true
@@ -1562,9 +1561,8 @@ def Expr.PolyOK (L : List String) : Expr → Prop
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.PolyOKList L es
   | .letrec fs e => Expr.PolyOKList L fs ∧ e.PolyOK L
   | .forOf _ e body => e.PolyOK L ∧ body.PolyOK L
-  | .letOpt e | .assignOpt _ e | .getOpt e _ => e.PolyOK L
-  -- Inference doesn't type `async` or `await` yet.
-  | .funcAsync _ _ | .await_ _ _ => False
+  | .letOpt e | .assignOpt _ e | .getOpt e _ | .funcAsync _ e => e.PolyOK L
+  | .await_ e body => e.PolyOK L ∧ body.PolyOK L
 /-- `PolyOK`, for a list of expressions. -/
 def Expr.PolyOKList (L : List String) : List Expr → Prop
   | [] => True
@@ -3490,6 +3488,142 @@ theorem infer_complete_func (L : List String) (k : Nat) (body : Expr) (ih : body
       · refine ((hag₁.absorb habs).ty hfn).trans ?_
         simp only [Ty.subst_fn, funSubst_this, funSubst_ret, hparams]; exact hτ₀
       · exact Sat.absorb habs hsat₁
+
+theorem infer_complete_funcAsync (L : List String) (k : Nat) (body : Expr)
+    (ih : body.PolyOK L → InferComplete L body) :
+    (Expr.funcAsync k body).PolyOK L → InferComplete L (Expr.funcAsync k body) := by
+  intro hm
+  simp only [Expr.PolyOK] at hm
+  replace ih : InferComplete L body := ih hm
+  intro Γ R rm ex n ψ C md τ' Γ' R' hRo hRc hex hm hΓ hR hC hΓ' _ ht
+  obtain ⟨hmd, -⟩ := hm
+  rw [exMode_synth (fun _ => rfl)] at hmd; subst hmd
+  obtain ⟨τ₀, hτ₀, ht⟩ := ht.top_synth
+  cases ht with
+  | @funcAsync _ _ _ τb' _ ρ' θ' _ _ τs' hlen hb ha hn =>
+    subst hlen
+    let ψ₀ : Subst := (n + 2 + τs'.length, ρ') :: ψ
+    have hfind : ∀ a, a < n → (funSubst n θ' τs' τb' ψ₀).find a = ψ.find a := fun a ha => by
+      rw [funSubst_below ha]
+      have : a ≠ n + 2 + τs'.length := by omega
+      simp [ψ₀, Subst.find, this]
+    have hψΓ : Ctx.subst (funSubst n θ' τs' τb' ψ₀) Γ = Ctx.subst ψ Γ :=
+      Ctx.subst_congr (fun a ha => hfind a (hΓ a ha))
+    have hparams := funSubst_params (n := n) (θ := θ') (ρ := τb') (τs := τs') (ψ := ψ₀)
+    have hprom : (Ty.var (n + 2 + τs'.length)).subst (funSubst n θ' τs' τb' ψ₀) = ρ' := by
+      have h₁ : n + 2 + τs'.length ≠ n := by omega
+      simp [ψ₀, funSubst, Ty.subst, Subst.find, h₁, Subst.find_append,
+        Subst.block_find_ge (show n + 1 + τs'.length ≤ n + 2 + τs'.length by omega)]
+    have hθ : (Ty.var n).Below (n + 3 + τs'.length) := .var (by omega)
+    have hτs : ∀ τ ∈ varBlock (n + 1) τs'.length, τ.Below (n + 3 + τs'.length) := fun τ hτ =>
+      (varBlock_below τ hτ).mono (by omega)
+    have hτb : (Ty.var (n + 1 + τs'.length)).Below (n + 3 + τs'.length) := .var (by omega)
+    have hρ : (Ty.var (n + 2 + τs'.length)).Below (n + 3 + τs'.length) := .var (by omega)
+    have hfn : (Ty.fn (.var n) (varBlock (n + 1) τs'.length)
+        (.promise (.var (n + 2 + τs'.length)))).Below (n + 3 + τs'.length) :=
+      Ty.Below.fn.mpr ⟨hθ, hτs, Ty.Below.app.mpr (fun p hp => by
+        simp only [List.mem_singleton] at hp; subst hp; exact hρ)⟩
+    have hctx : τs'.map .mono ++ .mono (.fn θ' τs' (.promise ρ')) :: .mono θ' :: Ctx.subst ψ Γ =
+        Ctx.subst (funSubst n θ' τs' τb' ψ₀)
+          ((varBlock (n + 1) τs'.length).map .mono ++
+            .mono (.fn (.var n) (varBlock (n + 1) τs'.length)
+              (.promise (.var (n + 2 + τs'.length)))) :: .mono (.var n) :: Γ) := by
+      rw [← hψΓ]
+      simp only [Ctx.subst, List.map_append, List.map_map, List.map_cons, Function.comp_def,
+        Scheme.mono_subst, Ty.subst_fn, Ty.subst_promise, funSubst_this, hprom]
+      have e₁ : List.map (fun x => Scheme.mono (Ty.subst (funSubst n θ' τs' τb' ψ₀) x))
+          (varBlock (n + 1) τs'.length) = τs'.map Scheme.mono := by
+        conv => rhs; rw [← hparams]
+        rw [List.map_map]; rfl
+      rw [e₁, hparams]
+    obtain ⟨o₁, h₁, φ₁, hag₁, hτ₁, hsat₁⟩ := ih (by ret_ok) (by ret_eq) .none .none
+      (R := some (.var (n + 1 + τs'.length))) (ψ := funSubst n θ' τs' τb' ψ₀)
+      (Ctx.Below.append_mono hτs (Ctx.Below.mono_cons hfn (Ctx.Below.mono_cons hθ
+        (hΓ.mono (by omega)))))
+      (fun a ha => hτb a (by simpa [Ret.ftv] using ha)) hC
+      (by rw [← hctx]; exact CtxEq.append_left _ (CtxEq.cons (SchemeEq.refl _)
+        (CtxEq.cons (SchemeEq.refl _) hΓ')))
+      (by simp only [Ret.subst_some, funSubst_ret]; exact TyEq.refl _) hb
+    have hu : TyEq (((Ty.var (n + 1 + τs'.length)).subst o₁.σ).subst φ₁) (o₁.τ.subst φ₁) := by
+      refine (hag₁ _ (by omega)).trans ?_
+      rw [funSubst_ret]; exact hτ₁.symm
+    obtain ⟨σ', hσ', habs⟩ := unify_mgu hu
+    have hA := hag₁.absorb habs
+    refine ⟨_, by simp only [infer, h₁, hσ']; rfl, φ₁, fun a ha => ?_, ?_, ?_⟩
+    · refine (hA a (by omega)).trans ?_
+      simp only [Ty.subst, hfind a ha]; exact TyEq.refl _
+    · refine (hA.ty hfn).trans ?_
+      simp only [Ty.subst_fn, Ty.subst_promise, funSubst_this, hprom, hparams]; exact hτ₀
+    · rw [List.map_append]
+      refine Sat.app (Sat.absorb habs hsat₁) (fun p hp => ?_)
+      have eb := hA (n + 1 + τs'.length) (by omega)
+      have er := hA (n + 2 + τs'.length) (by omega)
+      have et := hA n (by omega)
+      rw [Ty.subst_compose, funSubst_ret] at eb
+      rw [Ty.subst_compose, hprom] at er
+      rw [Ty.subst_compose, funSubst_this] at et
+      simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hp
+      rcases hp with rfl | rfl
+      · simp only [Pred.subst, List.map_cons, List.map_nil]
+        exact ha.of_predEq (PredEq.of_eqs (.cons eb.symm (.cons er.symm .nil)))
+      · simp only [Pred.subst, List.map_cons, List.map_nil]
+        exact hn.of_predEq (PredEq.of_eqs (.cons et.symm .nil))
+
+theorem infer_complete_await_ (L : List String) (e body : Expr)
+    (ih₁ : e.PolyOK L → InferComplete L e) (ih₂ : body.PolyOK L → InferComplete L body) :
+    (Expr.await_ e body).PolyOK L → InferComplete L (Expr.await_ e body) := by
+  intro hm
+  simp only [Expr.PolyOK] at hm
+  replace ih₁ : InferComplete L e := ih₁ hm.1
+  replace ih₂ : InferComplete L body := ih₂ hm.2
+  intro Γ R rm ex n ψ C md τ' Γ' R' hRo hRc hex hm hΓ hR hC hΓ' hR' ht
+  obtain ⟨hmd, hmT⟩ := hm
+  rw [exMode_pushes (fun _ => rfl)] at hmd; subst hmd
+  obtain ⟨τ₀, hτ₀, hτT, ht⟩ := ht.top_ex hC hex (fun T hT => hmT T hT rfl) (fun _ _ => rfl)
+  generalize hmd' : Ex.mode ex = md' at ht
+  cases ht with
+  | @await_ _ _ _ _ _ σ _ _ _ h₁ h₂ =>
+    subst hmd'
+    obtain ⟨o₁, ho₁, φ₁, hag₁, hτ₁, hsat₁⟩ := ih₁ (by ret_ok) (by ret_eq) .none .none hΓ hR hC
+      hΓ' hR' h₁
+    obtain ⟨hn₁, hσ₁, hτb₁, hp₁⟩ := infer_inv L e (by ret_ok) .none hΓ hR ho₁
+    have hΓ₁ := hσ₁.ctx_below (hΓ.mono hn₁)
+    have hR₁ := hσ₁.ret_below (hR.mono hn₁)
+    have hc₁ := hΓ'.trans (hag₁.ctx hΓ).symm
+    have hr₁ := hR'.trans (hag₁.ret hR).symm
+    have hfr := Agree.cons_fresh o₁.next σ φ₁
+    have hβ : (Ty.var o₁.next).Below (o₁.next + 1) := .var (by omega)
+    have hΓ₂ : Ctx.Below (o₁.next + 1) (.mono (.var o₁.next) :: Ctx.subst o₁.σ Γ) :=
+      Ctx.Below.mono_cons hβ (hΓ₁.mono (by omega))
+    have hR₂ := hR₁.mono (Nat.le_succ o₁.next)
+    obtain ⟨o₂, ho₂, φ₂, hag₂, hτ₂, hsat₂⟩ := InferComplete.check ih₂ (by ret_ok) (by ret_eq) hex
+      hτT (ψ := (o₁.next, σ) :: φ₁) hΓ₂ hR₂ hC
+      (by
+        simp only [Ctx.subst_cons, Scheme.mono_subst]
+        refine CtxEq.cons (by simp [Ty.subst, Subst.find]; exact SchemeEq.refl _) ?_
+        have := hfr.ctx hΓ₁
+        simp only [Ctx.subst_nil] at this
+        exact hc₁.trans this.symm)
+      (by
+        have := hfr.ret hR₁
+        simp only [Ret.subst_nil] at this
+        exact hr₁.trans this.symm) h₂
+    obtain ⟨hn₂, hσ₂, hτb₂, hp₂⟩ := InferInv.check (infer_inv L body) (by ret_ok) hex hΓ₂ hR₂ ho₂
+    have hβσ : TyEq (((Ty.var o₁.next).subst o₂.σ).subst φ₂) σ := by
+      refine (hag₂.ty hβ).trans ?_
+      simp [Ty.subst, Subst.find]; exact TyEq.refl _
+    have hu : TyEq ((o₁.τ.subst o₂.σ).subst φ₂)
+        ((Ty.promise ((Ty.var o₁.next).subst o₂.σ)).subst φ₂) := by
+      refine (hag₂.ty (hτb₁.mono (Nat.le_succ _))).trans ?_
+      rw [Ty.subst_cons_fresh hτb₁, Ty.subst_promise]
+      exact hτ₁.trans (TyEq.app_eqs (.cons hβσ.symm .nil))
+    obtain ⟨σ₃, hσ₃, habs⟩ := unify_mgu hu
+    refine ⟨_, by simp only [infer, ho₁, ho₂, hσ₃]; rfl, φ₂, ?_, ?_, ?_⟩
+    · exact ((hag₁.fresh hσ₁ (by omega)).trans (hσ₁.mono (Nat.le_succ _)) (by omega) hag₂).absorb
+        habs
+    · exact (habs _).trans (hτ₂.trans hτ₀)
+    · have hb₁ : ∀ p ∈ o₁.preds, p.Below (o₁.next + 1) := fun p hp => (hp₁ p hp).mono (by omega)
+      exact Sat.absorb habs (Sat.app (Sat.agree hag₂ hb₁ (Sat.fresh hp₁ hsat₁)) hsat₂)
 
 theorem infer_complete_app (L : List String) (f : Expr) (args : List Expr) (ihf : f.PolyOK L → InferComplete L f) (iha : ∀ a ∈ args, a.PolyOK L → InferComplete L a) :
     (Expr.app f args).PolyOK L → InferComplete L (Expr.app f args) := by
@@ -5435,9 +5569,8 @@ theorem infer_complete_polyOK (L : List String) : ∀ e, e.PolyOK L → InferCom
   | func k body ih => exact infer_complete_func L k body ih
   | app f args ihf iha => exact infer_complete_app L f args ihf iha
   | appOpt r k f args ihf iha => exact infer_complete_appOpt L r k f args ihf iha
-  -- Inference doesn't type `async` or `await` yet.
-  | funcAsync _ _ _ => intro h; simp [Expr.PolyOK] at h
-  | await_ _ _ _ _ => intro h; simp [Expr.PolyOK] at h
+  | funcAsync k body ih => exact infer_complete_funcAsync L k body ih
+  | await_ e body ih₁ ih₂ => exact infer_complete_await_ L e body ih₁ ih₂
   | let_ mb ann e₁ e₂ ih₁ ih₂ => exact infer_complete_let_ L mb ann e₁ e₂ ih₁ ih₂
   | letrec fs e ihf _ ihe => exact infer_complete_letrec L fs e ihf ihe
   | assign i e ih => exact infer_complete_assign L i e ih

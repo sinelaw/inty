@@ -39,7 +39,7 @@ pins the version.
 | Unification is most general up to equal types | `unify_mgu` | `Unify.lean` |
 | What inference finds is a typing | `inferProgram_sound`, `inferIn_sound` | `InferSound.lean` |
 | A program inference accepts never gets stuck | `inferProgram_never_stuck` | `InferSound.lean` |
-| Inference finds a most general type whenever there is one | `inferIn_complete`, `inferProgram_complete` | `InferComplete.lean` |
+| Inference finds a most general type whenever there is one (async functions and `await` included) | `inferIn_complete`, `inferProgram_complete` | `InferComplete.lean` |
 | ... with polymorphic annotations, where no constraint left mentions a rigid variable | `infer_complete_polyOK`, `inferProgram_complete_polyOK` | `InferComplete.lean` |
 | Inference's type with its constraints is principal | `inferInC_principal`, `inferProgramC_principal`, `inferProgramC_principal_polyOK` | `Principal.lean` |
 | Where one does, inference is incomplete (implication constraints, planned) | `polyGap_separates` | `PolyAnn.lean` |
