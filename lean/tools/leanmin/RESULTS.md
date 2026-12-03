@@ -1,23 +1,46 @@
 # leanmin: first run over `lean/Inty`
 
-Run on 2026-12-03 with the defaults (4 workers, automation on, a time
-budget of 2× + 100 ms per theorem). Commit `1c85211` holds the proof
-edits.
+## What the PR keeps
 
-## Result
+**Proof edits.** 230 theorems keep shorter proofs, made only by deleting
+steps that weren't needed and dropping `simp` arguments that weren't
+needed. Their proof text shrinks 4.7%, from 183,361 to 174,799
+non-whitespace characters. Over `Inty/*.lean`, that is 408 lines out and
+261 in; the 261 include the comments on the kept theorems.
 
-| | Before | After |
-|---|---|---|
-| Lines in `Inty/*.lean` | 40,229 | 39,662 (−567) |
-| Bytes | 1,969,170 | 1,938,553 (−30,617) |
-| Proof text of the 382 changed theorems, without whitespace | 311,957 chars | 289,237 chars (−7.3%) |
-| `lake build`, elapsed | 2m54s | 2m46s |
-| `lake build`, CPU (user) | 6m35s | 5m43s |
+The run also tried replacing steps with one closing tactic (`grind`,
+`simp_all`, `simp`, `omega`, `decide`, `rfl`). It had shortened 382
+theorems that way (−7.3% of their proof text). A review found the
+deletion edits sound but objected to the rest:
 
-The minimize step took about 4 hours on 4 cores, for about 125,000 checks.
-InferComplete took about 2.2 h of that and Soundness about 1.6 h.
+- **`grind` was new to the project** (41 uses) and changes between Lean
+  releases.
+- **The example files lost their readable argument.** AssignSub, PolyAnn,
+  MergeScheme and Textbook dropped their `show` steps and the "inference
+  rejects it, so it is untyped" step.
 
-The edits, by technique:
+So every theorem whose minimization used a closing tactic or dropped a
+`show` is back to its original proof (141), as are the example files and
+Modes. leanmin now never deletes a `show`.
+
+A re-run that would trim the 141 restored proofs by deletion only was
+stopped. Those proofs are as originally written; `run.sh --no-automation`
+would trim them.
+
+## Checks
+
+- **`lake build` passes,** with `warningAsError`. That includes
+  `Statements.lean`, which restates every headline theorem and typing
+  rule, and `Axioms.lean`, which audits the main theorems' axioms.
+- **No statement or definition changed.** `leanmin.py compare` over all
+  4,918 constants reports 0 changed, 0 removed and 0 added.
+- **No proof gained an axiom.**
+- **The project uses no `grind`.**
+
+## The first run, for reference
+
+It took about 4 hours on 4 cores, for about 125,000 checks. Its edits, by
+technique:
 
 | Pass | Edits | Characters saved |
 |---|---|---|
@@ -27,22 +50,10 @@ The edits, by technique:
 | `closer-whole`: a whole proof → one closing tactic | 24 | 532 |
 | `closer-bullet`: a bullet's body → one closing tactic | 8 | 206 |
 
-The most common `simp-args` edit drops `Option.getD_some` beside a
-hypothesis `hv : τ.view = some _`. Simp closes that case on its own, so the
-argument is used but redundant, which core's `linter.unusedSimpArgs`
-doesn't flag.
-
-## Checks
-
-- **`lake build` passes,** with `warningAsError`. That includes
-  `Statements.lean`, which restates every headline theorem and every
-  typing rule, and `Axioms.lean`, which audits the main theorems' axioms.
-- **No statement or definition changed.** `leanmin.py compare` over all
-  4,918 constants reports 0 changed, 0 removed and 0 added. It lists 5
-  lemmas Lean generated on demand for `grind`/`simp`: a matcher's
-  congruence equations and `Decidable.decide.hcongr_2`.
-- **No theorem gained an axiom.** Each edit was kept only if its axioms
-  were a subset of the original's.
+Only `delete` and `simp-args` edits remain, in the 230 theorems above. The
+most common `simp-args` edit drops `Option.getD_some` beside a hypothesis
+`hv : τ.view = some _`. Simp closes that case on its own, so the argument
+is used but redundant, which core's `linter.unusedSimpArgs` doesn't flag.
 
 ## Unreachable theorems: reported, all kept
 
