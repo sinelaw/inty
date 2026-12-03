@@ -238,6 +238,29 @@ theorem Pred.decideInject_sound {τ T a b : Ty} (h : Pred.decideInject τ T = .e
       exact (h₀ _ _ h).elim
   · exact Pred.decideInject₀_sound h hab
 
+/-- What `Pred.decideAwaited`'s equation says. -/
+theorem Pred.decideAwaited_sound {t ρ a b : Ty} (h : Pred.decideAwaited t ρ = .eq a b) {ψ : Subst}
+    (hab : TyEq (a.subst ψ) (b.subst ψ)) : InstEq (Pred.subst ψ ⟨.awaited, [t, ρ]⟩) := by
+  simp only [Pred.subst, List.map_cons, List.map_nil]
+  unfold Pred.decideAwaited at h
+  split at h
+  · cases h
+    simp only [Ty.subst_app, List.map_cons, List.map_nil]
+    exact InstEq.of_predEq
+      (PredEq.of_pairs (by simp) (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons hab zip_tyEq_nil)))
+      Inst.awaitedProm.instEq
+  · rename_i c args _
+    split at h
+    · rename_i hc
+      cases h
+      simp only [Ty.subst_app] at hab ⊢
+      exact InstEq.of_predEq (q := ⟨.awaited, [.app c (args.map (·.subst ψ)),
+          .app c (args.map (·.subst ψ))]⟩)
+        (PredEq.of_pairs (by simp) (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons hab zip_tyEq_nil)))
+        (Inst.awaitedSelf hc).instEq
+    · cases h
+  · cases h
+
 /-- What `Pred.decideStrip`'s equation says. -/
 theorem Pred.decideStrip_sound {t σ a b : Ty} (h : Pred.decideStrip t σ = .eq a b) {ψ : Subst}
     (hab : TyEq (a.subst ψ) (b.subst ψ)) : InstEq (Pred.subst ψ ⟨.strip, [t, σ]⟩) := by
@@ -428,6 +451,7 @@ theorem Pred.decide₀_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}
       (Inst.mergeAbs hc).instEq
   · exact Pred.decideInject_sound h hab
   · exact Pred.decideStrip_sound h hab
+  · exact Pred.decideAwaited_sound h hab
   · exact Pred.decideCase_sound h hab
 
 theorem Pred.decide_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}

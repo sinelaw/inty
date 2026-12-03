@@ -201,6 +201,10 @@ theorem Inst.rsub {ρ : RSubst} (hρ : ρ.Renaming) {p : Pred} (h : Inst p) : In
         rw [← heq, Ty.ftv_rsub_ren hρ]; exact ha
       simpa [Pred.rsub, Cls.rsub, heq] using
         Inst.injectSome he' hT' ha' hc (by simpa using hz)
+  | awaitedProm => simpa [Pred.rsub, Ty.rsub_app_nr (c := .promise) rfl] using Inst.awaitedProm
+  | @awaitedSelf c args h =>
+    simpa [Pred.rsub, Ty.rsub_app_nr (Con.isRigid_of_promFreeHead h)] using
+      Inst.awaitedSelf (args := args.map (·.rsub ρ)) h
   | stripSome => simpa [Pred.rsub] using Inst.stripSome
   | injectArm hT hw hn htag hi hR he ha =>
     have hr := Con.isRigid_of_typeTag htag

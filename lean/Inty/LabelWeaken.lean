@@ -915,6 +915,13 @@ theorem ObjCase.ext (L L' : List String) {ls : List String} {es : List Expr} {T 
 
 theorem Inst.ext (L L' : List String) {p : Pred} (h : Inst p) : Inst (p.ext L L') := by
   induction h with
+  | awaitedProm =>
+    simpa [Pred.ext, Cls.ext, Ty.ext_app_nr (c := .promise) (by simp)] using Inst.awaitedProm
+  | @awaitedSelf c args h =>
+    have hn' : (c.extL L L').promFreeHead = true := by
+      cases c <;> simp_all [Con.extL, Con.promFreeHead]
+    simpa [Pred.ext, Cls.ext] using Inst.awaitedSelf (args := args.map (·.ext L L') ++
+      c.padL L L' Ty.absSlot) hn'
   | plusNumber => simpa [Pred.ext, Cls.ext] using Inst.plusNumber
   | plusString => simpa [Pred.ext, Cls.ext] using Inst.plusString
   | @hasProp l ls fs k σ hf =>

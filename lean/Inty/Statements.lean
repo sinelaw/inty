@@ -354,7 +354,7 @@ example : Pred.AssumableAt top p ↔
 
 example : Cls.arity c = match c with
     | .plus | .indexWrite | .notNew | .testable | .stringable | .inject _ => 1
-    | .strip | .injectW => 2
+    | .strip | .injectW | .awaited => 2
     | .hasProp _ | .optProp _ | .indexable | .caseTag _ _ => 3
     | .merge => 5 := by
   cases c <;> rfl
@@ -498,8 +498,10 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     (∃ τ l σ, arrayMethod τ l = some σ ∧ p = ⟨.hasProp l, [.array τ, .proto, σ]⟩) ∨
     (∃ c args, ¬ (c = .fn ∨ c.isRigid) ∧ p = ⟨.testable, [.app c args]⟩) ∨
     (∃ c args, c.isPrim = true ∧ p = ⟨.stringable, [.app c args]⟩) ∨
-    ∃ l ls fs π σ, Ty.field l ls fs = some (.slot π .data σ) ∧
-      p = ⟨.optProp l, [.record ls fs, π, σ]⟩ :=
+    (∃ l ls fs π σ, Ty.field l ls fs = some (.slot π .data σ) ∧
+      p = ⟨.optProp l, [.record ls fs, π, σ]⟩) ∨
+    (∃ τ, p = ⟨.awaited, [.promise τ, τ]⟩) ∨
+    ∃ c args, c.promFreeHead = true ∧ p = ⟨.awaited, [.app c args, .app c args]⟩ :=
   ⟨fun h => by
     cases h with
     | plusNumber => exact .inl rfl
@@ -544,7 +546,11 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     | stringable hc =>
       exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, hc, rfl⟩))))))))))))))))))))))))
     | optProp hf =>
-      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, _, _, _, hf, rfl⟩)))))))))))))))))))))))),
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, _, _, _, _, hf, rfl⟩)))))))))))))))))))))))))
+    | awaitedProm =>
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨_, rfl⟩))))))))))))))))))))))))))
+    | awaitedSelf hc =>
+      exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨_, _, hc, rfl⟩)))))))))))))))))))))))))),
    fun h => by
     rcases h with rfl | rfl | ⟨l, ls, fs, k, σ, hf, rfl⟩ | ⟨τ, s, rfl⟩ | ⟨τ, s, rfl⟩ |
       ⟨k, τ, s, r, hc, rfl⟩ | ⟨τ, s, r, hc, rfl⟩ | ⟨τ, rfl⟩ | rfl | ⟨τ, rfl⟩ | rfl | ⟨τ, rfl⟩ |
@@ -553,7 +559,7 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
       ⟨l, ts, Rs, t, R, i, hnd, hi, hR, rfl⟩ |
       ⟨T, ts, Rs, c, t, R, args, i, hT, hw, hn, htag, hti, hR', he, ha, rfl⟩ |
       ⟨T, x, s, h, hx, rfl⟩ | ⟨l, σ, hm, rfl⟩ | ⟨τ, l, σ, hm, rfl⟩ | ⟨c, args, hc, rfl⟩ |
-      ⟨c, args, hc, rfl⟩ | ⟨l, ls, fs, π, σ, hf, rfl⟩
+      ⟨c, args, hc, rfl⟩ | ⟨l, ls, fs, π, σ, hf, rfl⟩ | ⟨τ, rfl⟩ | ⟨c, args, hc, rfl⟩
     · exact .plusNumber
     · exact .plusString
     · exact .hasProp hf
@@ -579,7 +585,9 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     · exact .methodArray hm
     · exact .testable hc
     · exact .stringable hc
-    · exact .optProp hf⟩
+    · exact .optProp hf
+    · exact .awaitedProm
+    · exact .awaitedSelf hc⟩
 
 /-- A constraint left on a type variable, or a `Merge` waiting on one (each
 looked at unfolded), is all `HoldsOrVar` allows beside the instances. -/

@@ -116,6 +116,10 @@ inductive Con where
   its tag whatever is known of the cases. Only a test of the tag
   (`caseTag`) takes one apart. -/
   | variant (d : Disc) (ts : List Tag)
+  /-- `Promise τ` (`Type::Promise`): a promise, settled at most once,
+  fulfilled with a `τ` or rejected with anything. An `async` function's
+  call gives one, and `await` waits for it. -/
+  | promise
   deriving DecidableEq, Repr
 
 /-- The `typeof` of the values of a type of this head, if one string: what
@@ -306,6 +310,7 @@ as an absent field has no type in Rémy's rows. -/
 @[match_pattern] abbrev Ty.optional (τ : Ty) : Ty := .maybe .undefined τ
 @[match_pattern] abbrev Ty.strLit (s : String) : Ty := .app (.strLit s) []
 @[match_pattern] abbrev Ty.boolLit (b : Bool) : Ty := .app (.boolLit b) []
+@[match_pattern] abbrev Ty.promise (τ : Ty) : Ty := .app .promise [τ]
 @[match_pattern] abbrev Ty.variant (d : Disc) (ts : List Tag) (cases : List Ty) : Ty :=
   .app (.variant d ts) cases
 
@@ -435,12 +440,19 @@ inductive Cls where
   tags (`variantRest`). It waits while `τ` is a type variable, so taking a
   variant apart (`caseTag`) has a principal type. -/
   | caseTag (d : Disc) (t : Tag)
+  /-- `Awaited τ ρ`: what an `async` function returning a `τ` fulfils its
+  promise with is a `ρ`. JavaScript adopts a promise returned (a `return`
+  of a `Promise ρ` fulfils with what that one is fulfilled with), so `τ` is
+  `Promise ρ`, or `τ` is `ρ`; either way `ρ` holds no promise
+  (`Ty.promFreeN`), so the promise isn't one of a promise, which
+  JavaScript can't make. It waits while `τ` is a type variable. -/
+  | awaited
   deriving DecidableEq, Repr
 
 /-- How many types a class is applied to. -/
 def Cls.arity : Cls → Nat
   | .plus | .indexWrite | .notNew | .testable | .stringable | .inject _ => 1
-  | .strip | .injectW => 2
+  | .strip | .injectW | .awaited => 2
   | .indexable | .hasProp _ | .optProp _ | .caseTag _ _ => 3
   | .merge => 5
 

@@ -707,6 +707,12 @@ theorem InstW.rsub (ρ : RSubst) {p : Pred} (h : InstW p) : InstW (p.rsub ρ) :=
     | injectLit _ _ => exact absurd rfl (hc _)
     | stripSome => simpa [Pred.rsub] using InstW.narrow Inst.stripSome (by simp)
     | @stripSelf c args _ _ _ => simpa [Pred.rsub] using InstW.stripSelf (τ := (Ty.app c args).rsub ρ)
+    | awaitedProm =>
+      simpa [Pred.rsub, Ty.rsub_app_nr (c := .promise) rfl] using
+        InstW.narrow Inst.awaitedProm (by simp)
+    | @awaitedSelf c args h =>
+      simpa [Pred.rsub, Ty.rsub_app_nr (Con.isRigid_of_promFreeHead h)] using
+        InstW.narrow (Inst.awaitedSelf (args := args.map (·.rsub ρ)) h) (by simp)
     | @caseHit ts i t Rs R d hn hi hR =>
       refine InstW.narrow ?_ (by simp [Pred.rsub, Cls.rsub])
       simpa [Pred.rsub, Cls.rsub, variantRest_rsub, ← eraseIdx_map, Ty.rsub_app, Con.rimgA,

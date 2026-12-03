@@ -254,6 +254,20 @@ theorem arrayMethod_ftv {τ : Ty} {l : String} {σ : Ty} (h : arrayMethod τ l =
   unfold arrayMethod at h
   split at h <;> cases h <;> simp
 
+/-- Whether the values of a type's head are never a promise: a primitive's,
+a string or boolean literal's, an object's (a record, an array, a variant
+told apart by a field) or a function's. -/
+def Con.promFreeHead : Con → Bool
+  | .number | .string | .boolean | .undefined | .null | .strLit _ | .boolLit _ | .record _
+  | .array | .fn | .variant (.field _) _ => true
+  | _ => false
+
+theorem Con.promFreeHead_ne_promise {c : Con} (h : c.promFreeHead = true) : c ≠ .promise := by
+  rintro rfl; simp [Con.promFreeHead] at h
+
+theorem Con.isRigid_of_promFreeHead {c : Con} (h : c.promFreeHead = true) : c.isRigid = false := by
+  cases c <;> simp_all [Con.promFreeHead, Con.isRigid]
+
 /-- The instances, as `classes::instances` (and, for `HasProp`, inty's
 `resolve_has_prop`). -/
 inductive Inst : Pred → Prop where
@@ -326,6 +340,11 @@ inductive Inst : Pred → Prop where
   `Null` or `Undefined` (whose values are all nothing). -/
   | stripSelf : (∀ z, c ≠ .maybe z) → c ≠ .null → c ≠ .undefined →
       Inst ⟨.strip, [.app c args, .app c args]⟩
+  /-- `Awaited (Promise ρ) ρ`: a promise returned is adopted. -/
+  | awaitedProm : Inst ⟨.awaited, [.promise τ, τ]⟩
+  /-- `Awaited τ τ`, for a `τ` whose head says no value of it is a promise
+  (`Con.promFreeHead`): it fulfils the promise as it is. -/
+  | awaitedSelf : c.promFreeHead = true → Inst ⟨.awaited, [.app c args, .app c args]⟩
   /-- `Case_{d,t} (variant d ts Rs) R ρ`: the variant's tags differ, `R` is
   the case of the tag `t` and `ρ` the rest. -/
   | caseHit : ts.Nodup → ts[i]? = some t → Rs[i]? = some R →
@@ -389,6 +408,12 @@ theorem Inst.subst (σ : Subst) (h : Inst p) : Inst (p.subst σ) := by
     simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app, variantRest_subst,
       ← eraseIdx_map]
     exact .caseHit hn hi (by simp [hR])
+  | awaitedProm =>
+    simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+    exact .awaitedProm
+  | awaitedSelf h =>
+    simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+    exact .awaitedSelf h
 
 /-- The `Merge` constraints of a spread, label by label: the operand's
 presences `ps`, kinds `ks` and types `τs`, the slots `ss` it is written
@@ -629,6 +654,22 @@ theorem Pred.stripInst_sound {τ σ : Ty} (h : Pred.stripInst τ σ = true) :
       exact .stripSelf (fun z h => hm z h) hn hu
   · cases h
 
+/-- Decides `Inst` for an `Awaited`, on its first argument's head. -/
+def Pred.awaitedInst (τ ρ : Ty) : Bool :=
+  match τ with
+  | .app .promise [σ] => decide (σ = ρ)
+  | .app c args => c.promFreeHead && decide (ρ = .app c args)
+  | _ => false
+
+theorem Pred.awaitedInst_sound {τ ρ : Ty} (h : Pred.awaitedInst τ ρ = true) :
+    Inst ⟨.awaited, [τ, ρ]⟩ := by
+  unfold Pred.awaitedInst at h
+  split at h
+  · have := of_decide_eq_true h; subst this; exact .awaitedProm
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hc, rfl⟩ := h; exact .awaitedSelf hc
+  · cases h
+
 /-- Decides `Inst`. -/
 def Pred.isInst : Pred → Bool
   | ⟨.plus, [.number]⟩ | ⟨.plus, [.string]⟩ => true
@@ -650,6 +691,7 @@ def Pred.isInst : Pred → Bool
   | ⟨.stringable, [.app c _]⟩ => c.isPrim
   | ⟨.inject T, [τ]⟩ => Pred.injectInst T τ
   | ⟨.strip, [τ, σ]⟩ => Pred.stripInst τ σ
+  | ⟨.awaited, [τ, ρ]⟩ => Pred.awaitedInst τ ρ
   | _ => false
 
 theorem Pred.isInst_sound {p : Pred} (h : p.isInst = true) : Inst p := by
@@ -675,6 +717,7 @@ theorem Pred.isInst_sound {p : Pred} (h : p.isInst = true) : Inst p := by
   · exact .stringable h
   · exact Pred.injectInst_sound h
   · exact Pred.stripInst_sound h
+  · exact Pred.awaitedInst_sound h
   · cases h
 
 theorem List.eq_five_of_length {α : Type} : ∀ {l : List α}, l.length = 5 →

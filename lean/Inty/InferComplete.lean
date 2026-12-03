@@ -772,6 +772,14 @@ theorem Pred.decideInject_some₀ {t T : Ty} {z : Nothing} {c₀ : Con} {a₀ : 
 theorem Pred.decide₀_strip (t σ : Ty) : Pred.decide₀ .strip t [σ] = Pred.decideStrip t σ := by
   unfold Pred.decide₀; split <;> simp_all
 
+theorem Pred.decide₀_awaited (t ρ : Ty) :
+    Pred.decide₀ .awaited t [ρ] = Pred.decideAwaited t ρ := by
+  cases t <;> rfl
+
+theorem Pred.decideAwaited_app {c : Con} {xs : List Ty} {ρ : Ty} (hc : c.promFreeHead = true) :
+    Pred.decideAwaited (.app c xs) ρ = .eq ρ (.app c xs) := by
+  cases c <;> simp_all [Pred.decideAwaited, Con.promFreeHead]
+
 theorem Pred.decideStrip_app {c : Con} {xs : List Ty} {σ : Ty} (hm : ∀ z, c ≠ .maybe z)
     (hn : c ≠ .null) (hu : c ≠ .undefined) :
     Pred.decideStrip (.app c xs) σ = .eq σ (.app c xs) := by
@@ -1184,6 +1192,37 @@ theorem Pred.improveArgs_inst {c : Cls} {args : List Ty} {φ : Subst} {q₀ : Pr
       have hW : TyEq ((Ty.app c₀ xs).subst φ) (.app c₀ a₀) := by
         rw [← hxs]; exact ((TyEq.whnf t).subst φ).trans ht
       rw [hxs, Pred.decideStrip_app hm hn hu]
+      exact hs.trans hW.symm
+  | @awaitedProm σ₀ =>
+    match args, hl with
+    | [t, s], _ =>
+      obtain ⟨rfl, ht, hs⟩ := PredEq.two hq
+      rw [Pred.improveArgs_cons]
+      split
+      · simp [Cls.arity, Improve.Holds]
+      rename_i hnv
+      rw [Pred.decide₀_awaited]
+      rcases Ty.whnf_app_of_tyEq ht with ⟨a, ha⟩ | ⟨xs, hxs, hxl, hz⟩
+      · simp [ha, Ty.isVar] at hnv
+      match xs, hxl with
+      | [x], _ =>
+        rw [hxs]
+        simp only [Pred.decideAwaited, Improve.Holds]
+        exact hs.trans (hz (x, σ₀) (by simp)).symm
+  | @awaitedSelf c₀ a₀ hpf =>
+    match args, hl with
+    | [t, s], _ =>
+      obtain ⟨rfl, ht, hs⟩ := PredEq.two hq
+      rw [Pred.improveArgs_cons]
+      split
+      · simp [Cls.arity, Improve.Holds]
+      rename_i hnv
+      rw [Pred.decide₀_awaited]
+      rcases Ty.whnf_app_of_tyEq ht with ⟨a, ha⟩ | ⟨xs, hxs, -, -⟩
+      · simp [ha, Ty.isVar] at hnv
+      have hW : TyEq ((Ty.app c₀ xs).subst φ) (.app c₀ a₀) := by
+        rw [← hxs]; exact ((TyEq.whnf t).subst φ).trans ht
+      rw [hxs, Pred.decideAwaited_app hpf]
       exact hs.trans hW.symm
   | @caseHit ts i t₀ Rs R₀ l₀ hnd hi hR =>
     match args, hl with
@@ -2252,6 +2291,16 @@ theorem Inst.fundep_tv {q : Pred} (h : Inst q) {ds rs : List Ty} (hf : q.fundep 
     obtain ⟨rfl, rfl⟩ := hf
     simp only [List.mem_singleton] at hr; subst hr
     exact ⟨_, List.mem_singleton_self _, hb⟩
+  | awaitedProm =>
+    simp only [Pred.fundep, Option.some.injEq, Prod.mk.injEq] at hf
+    obtain ⟨rfl, rfl⟩ := hf
+    simp only [List.mem_singleton] at hr; subst hr
+    exact ⟨_, List.mem_singleton_self _, Ty.tv_app.mpr ⟨r, by simp, hb⟩⟩
+  | awaitedSelf _ =>
+    simp only [Pred.fundep, Option.some.injEq, Prod.mk.injEq] at hf
+    obtain ⟨rfl, rfl⟩ := hf
+    simp only [List.mem_singleton] at hr; subst hr
+    exact ⟨_, List.mem_singleton_self _, hb⟩
   | @hasProp l ls fs k σ hfl =>
     simp only [Pred.fundep, Option.some.injEq, Prod.mk.injEq] at hf
     obtain ⟨rfl, rfl⟩ := hf
@@ -2503,13 +2552,21 @@ theorem Pred.decideStrip_ne_keep {t σ : Ty} : Pred.decideStrip t σ ≠ .keep :
   · split at h <;> cases h
   · cases h
 
+theorem Pred.decideAwaited_ne_keep {t ρ : Ty} : Pred.decideAwaited t ρ ≠ .keep := by
+  intro h
+  unfold Pred.decideAwaited at h
+  split at h
+  · cases h
+  · split at h <;> cases h
+  · cases h
+
 theorem Pred.decide₀_keep_merge {c : Cls} {t : Ty} {rest : List Ty}
     (h : Pred.decide₀ c t rest = .keep) : c = .merge := by
   unfold Pred.decide₀ at h
   split at h <;> first | rfl | (split at h <;> cases h) | cases h |
     (split at h <;> (try split at h) <;> cases h) |
     exact absurd h Pred.decideInject_ne_keep | exact absurd h Pred.decideStrip_ne_keep |
-    exact absurd h Pred.decideCase_ne_keep
+    exact absurd h Pred.decideCase_ne_keep | exact absurd h Pred.decideAwaited_ne_keep
 
 /-- What improvement keeps where a binding generalises. -/
 theorem Pred.improve_keep_false {p : Pred} (h : p.improve false = .keep) :
@@ -5465,6 +5522,7 @@ theorem Pred.decide₀_merge_keep {t : Ty} {rest : List Ty} (h : Pred.decide₀ 
     | exact absurd h Pred.decideInject_ne_keep
     | exact absurd h Pred.decideStrip_ne_keep
     | exact absurd h Pred.decideCase_ne_keep
+    | exact absurd h Pred.decideAwaited_ne_keep
 
 /-- What improvement leaves at the top level of entailed constraints is
 settled: an instance, or on a type variable. -/

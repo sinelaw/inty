@@ -561,6 +561,16 @@ theorem Pred.decide₀_below {n : Nat} {c : Cls} {t : Ty} {rest : List Ty} {a b 
       · cases h
       · cases h; exact ⟨hσ, ht⟩
     · cases h
+  · rename_i ρ
+    have hρ : ρ.Below n := hr ρ (by simp)
+    unfold Pred.decideAwaited at h
+    split at h
+    · cases h
+      exact ⟨hρ, fun x hx => ht x (by simp [Ty.ftv, hx])⟩
+    · split at h
+      · cases h; exact ⟨hρ, ht⟩
+      · cases h
+    · cases h
   · exact Pred.decideCase_below ht (hr _ (by simp)) (hr _ (by simp)) h
 
 theorem Pred.decide_below {n : Nat} {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}

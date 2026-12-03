@@ -180,6 +180,14 @@ def Pred.decideStrip (t σ : Ty) : Improve :=
     | _ => .eq σ (.app c args)
   | _ => .fail
 
+/-- An `Awaited t ρ` on a known `t`: a promise's value, or `t` itself if its
+head says no value of it is a promise. -/
+def Pred.decideAwaited (t ρ : Ty) : Improve :=
+  match t with
+  | .app .promise [σ] => .eq ρ σ
+  | .app c args => if c.promFreeHead then .eq ρ (.app c args) else .fail
+  | _ => .fail
+
 /-- A `Case_{l,t}` on a variant tagged by `l'` with the tags `ts` and the
 cases `Ps`: the case of the tag `t` and the rest, if the tags differ. -/
 def Pred.decideCase (d : Disc) (t : Tag) (d' : Disc) (ts : List Tag) (Ps : List Ty)
@@ -233,6 +241,7 @@ def Pred.decide₀ : Cls → Ty → List Ty → Improve
   | .merge, .abs, [_, _, s, r] => Pred.decideCopy s r
   | .inject T, τ, [] => Pred.decideInject τ T
   | .strip, t, [σ] => Pred.decideStrip t σ
+  | .awaited, t, [ρ] => Pred.decideAwaited t ρ
   | .caseTag d t, .app (.variant d' ts) Ps, [σ, ρ] => Pred.decideCase d t d' ts Ps σ ρ
   | _, _, _ => .fail
 
