@@ -460,27 +460,57 @@ def cmd_minimize(opts):
         for k, b in enumerate(buckets):
             jobs.append((f, sorted(b), opts, k))
     jobs.sort(key=lambda j: -os.path.getsize(j[0]))
+    os.makedirs(opts.results, exist_ok=True)
+
+    def result_file(path, shard):
+        return os.path.join(opts.results, f"{os.path.basename(path)}#{shard}.json")
+
+    if opts.resume:
+        todo = [j for j in jobs if not os.path.exists(result_file(j[0], j[3]))]
+        print(f"resuming: {len(jobs) - len(todo)} jobs already done", flush=True)
+        jobs = todo
+    else:
+        for f in os.listdir(opts.results):
+            if f.endswith(".json"):
+                os.remove(os.path.join(opts.results, f))
     print(f"{len(jobs)} jobs over {len(files)} files", flush=True)
-    allres = {}
     with cf.ProcessPoolExecutor(max_workers=opts.jobs) as ex:
         futs = [ex.submit(run_job, j) for j in jobs]
         for fu in cf.as_completed(futs):
             path, shard, results, tries, secs, logs = fu.result()
+            # saved as each job finishes: an interrupted run loses only the
+            # jobs still running (`--resume` skips the rest)
+            json.dump({"path": path, "shard": shard, "tries": tries, "secs": secs,
+                       "results": results},
+                      open(result_file(path, shard), "w"), indent=1, ensure_ascii=False)
             print(f"done {path}#{shard}: {len(results)} theorems changed, {tries} tries, "
                   f"{secs:.0f}s", flush=True)
-            allres.setdefault(path, {}).update(results)
-    # write the files
+    if not opts.dry_run:
+        apply_results(opts.results, opts.report)
+
+
+def apply_results(results_dir, report_path):
+    """Write the edits saved in `results_dir` into the files. A theorem whose
+    text no longer matches what was minimized is skipped."""
+    allres = {}
+    for f in sorted(os.listdir(results_dir)):
+        if f.endswith(".json"):
+            d = json.load(open(os.path.join(results_dir, f)))
+            allres.setdefault(d["path"], {}).update(d["results"])
     report = {}
     for path, res in allres.items():
         src = open(path, "rb").read()
+        applied = []
         for i in sorted(res, key=lambda i: -res[i]["start"]):
             r = res[i]
-            assert src[r["start"]:r["stop"]].decode() == r["old"]
+            if src[r["start"]:r["stop"]].decode(errors="replace") != r["old"]:
+                print(f"{path}: {r['name']} changed since it was minimized; skipped")
+                continue
             src = src[:r["start"]] + r["new"].encode() + src[r["stop"]:]
-        if not opts.dry_run:
-            open(path, "wb").write(src)
-        report[path] = list(res.values())
-    json.dump(report, open(opts.report, "w"), indent=1, ensure_ascii=False)
+            applied.append(r)
+        open(path, "wb").write(src)
+        report[path] = applied
+    json.dump(report, open(report_path, "w"), indent=1, ensure_ascii=False)
     summarize(report)
 
 
@@ -728,6 +758,12 @@ def main():
     m.add_argument("--stats", default="/nonexistent")
     m.add_argument("--dry-run", action="store_true")
     m.add_argument("--report", default="leanmin-report.json")
+    m.add_argument("--results", default=".lake/leanmin/results",
+                   help="where each job saves its edits as it finishes")
+    m.add_argument("--resume", action="store_true", help="skip jobs whose results are saved")
+    ap_ = sub.add_parser("apply", help="write saved results into the files")
+    ap_.add_argument("--results", default=".lake/leanmin/results")
+    ap_.add_argument("--report", default="leanmin-report.json")
     d = sub.add_parser("dead")
     d.add_argument("--remove", action="store_true")
     d.add_argument("--tmp", default=".lake/leanmin")
@@ -749,6 +785,8 @@ def main():
         cmd_snapshot(opts)
     elif opts.cmd == "compare":
         cmd_compare(opts)
+    elif opts.cmd == "apply":
+        apply_results(opts.results, opts.report)
     elif opts.cmd == "summary":
         summarize(json.load(open(opts.report)))
 

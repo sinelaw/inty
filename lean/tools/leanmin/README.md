@@ -52,17 +52,41 @@ deterministic cleanup passes of the Lean Refactor Arena entries.
 
 ## Running it
 
-Run from `lean/`, after `lake build`:
+Commit first, since it edits `Inty/*.lean` in place. Then, from anywhere:
 
 ```sh
-(cd tools/leanmin && lake build)
-python3 tools/leanmin/leanmin.py snapshot before.json   # every constant's statement/definition hash
-python3 tools/leanmin/leanmin.py minimize --jobs 4       # edits Inty/*.lean in place
-python3 tools/leanmin/leanmin.py dead [--remove]         # report (or delete) unreachable theorems
-lake build                                               # the real check, incl. Statements and Axioms
+lean/tools/leanmin/run.sh                 # whole pipeline, below
+lean/tools/leanmin/run.sh --resume        # continue an interrupted run
+lean/tools/leanmin/run.sh --no-dead       # only report unreachable theorems
+lean/tools/leanmin/run.sh --jobs 8 --no-automation   # any `minimize` flag
+```
+
+`run.sh` does the following, keeping its outputs in `lean/.lake/leanmin/`:
+
+1. Builds the project and the tool.
+2. Records every statement and definition (`before.json`).
+3. Minimizes. Each job saves its edits to `results/` as it finishes, so an
+   interrupted run loses only the jobs still running.
+4. Writes the edits into the files and rebuilds.
+5. Removes unreachable theorems and rebuilds.
+6. Checks that no statement or definition changed (`compare`). The log is
+   `minimize.log`; the edits, before and after, are in `report.json`.
+
+The steps by hand, from `lean/`:
+
+```sh
+python3 tools/leanmin/leanmin.py snapshot before.json
+python3 tools/leanmin/leanmin.py minimize --jobs 4 [--resume] [FILES...]
+python3 tools/leanmin/leanmin.py apply          # write saved results (minimize does this at the end)
+python3 tools/leanmin/leanmin.py dead [--remove]
+lake build                                      # the real check, incl. Statements and Axioms
 python3 tools/leanmin/leanmin.py snapshot after.json
 python3 tools/leanmin/leanmin.py compare before.json after.json
 ```
 
 `compare` fails if any statement or definition changed, or if a constant
 appeared. It lists the theorems that were removed.
+
+On this machine (4 cores), a full run takes several hours. The minimize
+step dominates, and InferComplete and Soundness are the largest files.
+Restrict a run with `FILES...` or `--only NAME...`.
