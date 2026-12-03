@@ -316,6 +316,16 @@ cheapest first.
      class stays in too_big.txt: each use of its type costs the model's
      unifier, which compares recursive types by their subterm graphs,
      several times the last.
+   - Not done, on purpose: classes step 3, a checked class extending a
+     base declared without a body. JavaScript adds the subclass's members
+     to the object the base's constructor made, a change of that cell's
+     type the model's growing worlds can't state (a strong update); a copy
+     would be another object. One corpus program and no code in the two
+     codebases measured has one (lean/GAPS.md). Of the 7 corpus programs
+     with `extends`, 4 have it only in a declaration (`/** class Sub
+     extends Base { … } */ class Sub;`); a program's own declarations as
+     typed assumptions, as the standard library's are, would bring those
+     in, without a typing rule of their own.
    - The corpus is no longer checked in (it had grown to 5 MB, most of a
      pull request's diff). CI makes it each run from the programs the unit
      tests check, with the property tests' seed fixed so it is the same
