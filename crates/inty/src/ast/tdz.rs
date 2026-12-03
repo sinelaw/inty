@@ -418,10 +418,11 @@ impl<'a> Walker<'a> {
             Expr::Function {
                 name, params, body, ..
             } => self.defer(name.as_deref(), params, body, chain),
-            Expr::Ident { name, span } => match self.read(chain, name, *span) {
-                Some(f) => self.deferred.push(f),
-                None => {}
-            },
+            Expr::Ident { name, span } => {
+                if let Some(f) = self.read(chain, name, *span) {
+                    self.deferred.push(f);
+                }
+            }
             other => self.walk_expr(other, chain),
         }
     }

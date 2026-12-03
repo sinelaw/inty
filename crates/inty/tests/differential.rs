@@ -926,7 +926,7 @@ impl Js {
                 let ann = match a {
                     Some(t) if tvar_count(t) == 0 => {
                         self.annotations += 1;
-                        if self.annotations % 2 == 0 {
+                        if self.annotations.is_multiple_of(2) {
                             let alias = self.fresh("A");
                             format!(
                                 "/** type {alias} = {} */ /** {keyword} {v}: {alias} */ ",
