@@ -61,8 +61,8 @@ enclosing function's return type `R`, and every clock, writing
 after,
 
 ```
-HasType L C Γ R rm md e τ → HoldsOrVar C → G W (Γ.map Scheme.toW) env →
-  HeapOK clock W h →
+HasType L C Γ R rm md e τ → HoldsOrVar C → e.awaits false = true →
+  G W (Γ.map Scheme.toW) env → HeapOK clock W h →
   c ≤ clock ∧
   (r = timeout ∨ ∃ W', W <+: W' ∧ HeapOK c W' h' ∧
     ((∃ v, r = ok v ∧ V c W' τ v) ∨ r.Abrupt ∨
@@ -78,7 +78,10 @@ goes on, perhaps to a `TypeError` further on, so for a program that indexes,
 Soundness is relative to the model's interpreter: that `eval` is
 JavaScript on this fragment is the differential test's evidence (below),
 not a theorem. `rm` and `md` are the modes of the enclosing function's
-`return` and of the expression (`synth` or `check`); `Scheme.toW` reads a
+`return` and of the expression (`synth` or `check`); `e.awaits false` says
+each `await` is a statement of an `async` function's body, never inside an
+expression or a `finally` block (inference checks it, with the scope
+checks); `Scheme.toW` reads a
 context's schemes in the wide system, `Sys.wide`, which soundness is proved
 for and which every typing of `HasType` is one of (`HasTypeS.toWideOf`).
 
@@ -147,7 +150,8 @@ has no `return` of its own (`HasTypeS.ret_value`).
 finds is a valid typing,
 
 ```
-inferProgram e = some τ → ∃ C, HoldsOrVar C ∧ HasType e.labels.eraseDups C [] none e τ
+inferProgram e = some τ →
+  ∃ C, HoldsOrVar C ∧ HasType e.labels.eraseDups C [] none .synth .synth e τ
 ```
 
 The constraints `C` are what inference leaves on type variables (`Plus a`,
@@ -172,7 +176,7 @@ and getters, method calls, classes and `new`:
 
 ```
 ctxFtv Γ = [] → (∀ p ∈ C, p.OnVarShaped) → e.scoped (Γ.map fun _ => false) →
-  e.monoAnn → HasType L C Γ none e τ' →
+  e.monoAnn → HasType L C Γ none .synth .synth e τ' →
   ∃ τ, inferIn L Γ e = some τ ∧ ∃ φ, TyEq (τ.subst φ) τ'
 ```
 
