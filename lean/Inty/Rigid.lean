@@ -695,7 +695,7 @@ theorem InstW.rsub (ρ : RSubst) {p : Pred} (h : InstW p) : InstW (p.rsub ρ) :=
       have hr : c.isRigid = false := by
         cases hc' : c.isRigid
         · rfl
-        · exact absurd (.inr hc') hn
+        · exact absurd (.inr (.inr hc')) hn
       simpa [Pred.rsub, Ty.rsub_app_nr hr] using
         InstW.narrow (Inst.testable (c := c) (args := args.map (·.rsub ρ)) hn) (by simp)
     | @stringable c args hn =>

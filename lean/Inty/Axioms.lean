@@ -3,6 +3,7 @@ import Inty.InferComplete
 import Inty.Principal
 import Inty.Textbook
 import Inty.PolyAnn
+import Inty.Wire
 import Inty.NoTimeout
 import Inty.AssignSub
 import Inty.MergeScheme
@@ -24,6 +25,9 @@ new axiom changes this output and fails the build.
 
 /-- info: 'Inty.never_stuck_jobs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Inty.never_stuck_jobs
+
+/-- info: 'Inty.Wire.never_stuck_drain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Inty.Wire.never_stuck_drain
 
 /-- info: 'Inty.HasTypeS.subst' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Inty.HasTypeS.subst

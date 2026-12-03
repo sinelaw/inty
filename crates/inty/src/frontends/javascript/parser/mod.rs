@@ -1060,7 +1060,7 @@ impl Parser {
                     });
                 }
                 let value = if self.check(&Token::Function) {
-                    self.parse_function_expression()?
+                    self.parse_function_expression(false)?
                 } else {
                     self.parse_assignment_expression()?
                 };
@@ -4008,7 +4008,18 @@ impl Parser {
 
             Token::LBrace => self.parse_object_literal(),
 
-            Token::Function => self.parse_function_expression(),
+            Token::Function => self.parse_function_expression(false),
+
+            // `async function (…) { … }`, as an `async` declaration is.
+            Token::Async
+                if matches!(
+                    self.tokens.get(self.pos + 1).map(|s| &s.value),
+                    Some(Token::Function)
+                ) =>
+            {
+                self.advance();
+                self.parse_function_expression(true)
+            }
 
             Token::TemplateNoSub(_) | Token::TemplateHead(_) => self.parse_template_literal(),
 
@@ -4580,12 +4591,17 @@ impl Parser {
         })
     }
 
-    fn parse_function_expression(&mut self) -> Result<Expr> {
+    /// `function (…) { … }`, or with `is_async` (its `async` consumed)
+    /// `async function (…) { … }`, whose body is wrapped as an `async`
+    /// declaration's (`wrap_body_in_promise_resolve`).
+    fn parse_function_expression(&mut self, is_async: bool) -> Result<Expr> {
         let start = self.current_span().start;
         let func_span = self.current_span();
 
         self.expect(&Token::Function)?;
+        self.next_fn_is_async = is_async;
         let generator = self.parse_generator_star()?;
+        self.next_fn_is_async = false;
 
         let name = if let Token::Ident(name) = self.current().clone() {
             self.advance();
@@ -4606,11 +4622,14 @@ impl Parser {
         self.expect(&Token::RParen)?;
 
         self.next_fn_is_generator = generator;
+        self.next_fn_is_async = is_async;
         let body = Box::new(Self::prepend_param_destructuring(
             self.parse_function_body_block()?,
             prefix,
         ));
-        let body = if generator {
+        let body = if is_async {
+            Self::wrap_body_in_promise_resolve(body, Span::new(start, self.prev_span().end))
+        } else if generator {
             Self::wrap_generator_body(body, Span::new(start, self.prev_span().end))
         } else {
             body

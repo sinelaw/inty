@@ -264,7 +264,19 @@ fn the_model_agrees_with_inty_on_its_own_programs() {
     let inty: Vec<(Typing, Run)> = programs
         .iter()
         .zip(&wires)
-        .map(|(s, w)| inty_verdict(s, w.starts_with("(builtins ")))
+        .map(|(s, w)| {
+            let (typing, run) = inty_verdict(s, w.starts_with("(builtins "));
+            // `dynamics` runs an `async` function's body at once and has no
+            // promises: the model and the engine run its jobs.
+            (
+                typing,
+                if w.contains("(async ") {
+                    Run::Unsupported
+                } else {
+                    run
+                },
+            )
+        })
         .collect();
     let engine = run_engine(&programs);
     let mut agree = 0;

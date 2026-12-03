@@ -235,7 +235,7 @@ def Pred.decide₀ : Cls → Ty → List Ty → Improve
   -- (An instance holds: a trivial equation drops it.)
   | .indexWrite, .array _, [] => .eq .number .number
   | .notNew, .app c _, [] => if c = .newTarget ∨ c.isRigid then .fail else .eq .number .number
-  | .testable, .app c _, [] => if c = .fn ∨ c.isRigid then .fail else .eq .number .number
+  | .testable, .app c _, [] => if c = .fn ∨ c = .promise ∨ c.isRigid then .fail else .eq .number .number
   | .stringable, .app c _, [] => if c.isPrim then .eq .number .number else .fail
   | .merge, .pre, [k, τ, s, r] => Pred.decidePre k τ s r
   | .merge, .abs, [_, _, s, r] => Pred.decideCopy s r

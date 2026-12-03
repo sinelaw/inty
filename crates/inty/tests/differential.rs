@@ -151,6 +151,11 @@ enum Core {
     /// A getter `get l() { body }`, only as an object literal's field: a
     /// method of no parameters (`this` is variable 1) run when `l` is read.
     Getter(Box<Core>),
+    /// `async function f(x₀, …) { body }`, its variables as `Func`'s.
+    AsyncFunc(usize, Box<Core>),
+    /// `const v = await e₁; e₂`, with `v` bound in `e₂`; only in statement
+    /// position in an `async` function's body.
+    Await(Box<Core>, Box<Core>),
     /// A call outside any receiver, so `this` is `undefined`.
     App(Box<Core>, Vec<Core>),
     /// `const v = e₁; e₂` (`false`) or `let v = e₁; e₂` (`true`); only in
@@ -278,7 +283,7 @@ fn annotatable(t: &T) -> bool {
     match t {
         T::Num | T::Str | T::Bool | T::Undef | T::Null | T::StrLit(_) => true,
         T::Arrow(ps, r) => ps.iter().all(annotatable) && annotatable(r),
-        T::Arr(t) | T::Maybe(_, t) => annotatable(t),
+        T::Arr(t) | T::Maybe(_, t) | T::Promise(t) => annotatable(t),
         T::Variant(_, cases) => cases
             .iter()
             .all(|(_, fs)| fs.iter().all(|(_, t)| annotatable(t))),
@@ -302,6 +307,7 @@ fn wire_ty(t: &T) -> String {
             format!("({})", parts.join(" "))
         }
         T::Arr(t) => format!("(arr {})", wire_ty(t)),
+        T::Promise(t) => format!("(promise {})", wire_ty(t)),
         T::Maybe(true, t) => format!("(nullable {})", wire_ty(t)),
         T::Maybe(false, t) => format!("(optional {})", wire_ty(t)),
         T::TVar(i) => format!("(tv {})", i),
@@ -354,6 +360,7 @@ fn js_ty(t: &T) -> String {
             js_ty(r)
         ),
         T::Arr(t) => format!("{}[]", js_ty(t)),
+        T::Promise(t) => format!("Promise<{}>", js_ty(t)),
         T::Maybe(true, t) => format!("({} | Null)", js_ty(t)),
         T::Maybe(false, t) => format!("({} | Undefined)", js_ty(t)),
         T::TVar(i) => tvar_name(*i),
@@ -398,7 +405,7 @@ fn tvar_count(t: &T) -> usize {
             .chain([tvar_count(r)])
             .max()
             .unwrap_or(0),
-        T::Arr(t) | T::Maybe(_, t) => tvar_count(t),
+        T::Arr(t) | T::Maybe(_, t) | T::Promise(t) => tvar_count(t),
         T::Obj(fs) => fs.iter().map(|(_, t)| tvar_count(t)).max().unwrap_or(0),
         T::Variant(_, cases) => cases
             .iter()
@@ -473,6 +480,8 @@ fn wire(e: &Core) -> String {
             format!("(appopt {r} {n} {}{})", wire(f), args.concat())
         }
         Getter(body) => format!("(func 0 {})", wire(body)),
+        AsyncFunc(n, body) => format!("(async {} {})", n, wire(body)),
+        Await(e, body) => format!("(await {} {})", wire(e), wire(body)),
         App(f, args) => {
             let args: Vec<String> = args.iter().map(wire).collect();
             format!(
@@ -638,7 +647,8 @@ fn ends_in_statement(e: &Core) -> bool {
 fn is_stmt(e: &Core) -> bool {
     match e {
         Ret(_) | Throw(_) | Seq(..) | Let(..) | While(..) | Break | Continue | TryCatch(..)
-        | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) | ForOf(..) => true,
+        | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) | ForOf(..)
+        | Await(..) => true,
         Cond(_, t, f) => is_stmt(t) || is_stmt(f),
         _ => false,
     }
@@ -698,6 +708,10 @@ impl Js {
                 let (f, rest) = self.function(*n, body);
                 format!("(function {}{})", f, rest)
             }
+            AsyncFunc(n, body) => {
+                let (f, rest) = self.function(*n, body);
+                format!("(async function {}{})", f, rest)
+            }
             FuncOpt(n, d, body) => {
                 let f = self.fresh("f");
                 let xs: Vec<String> = (0..*n).map(|_| self.fresh("x")).collect();
@@ -739,7 +753,8 @@ impl Js {
                 format!("{}({})", callee, args.join(", "))
             }
             Let(..) | Ret(_) | Throw(_) | Seq(..) | While(..) | Break | Continue | TryCatch(..)
-            | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) | ForOf(..) => {
+            | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) | ForOf(..)
+            | Await(..) => {
                 unreachable!("statements only in statement position: {e:?}")
             }
             Assign(i, e) => format!("({} = {})", self.name(*i), self.expr(e)),
@@ -949,6 +964,14 @@ impl Js {
                 self.discard = discard;
                 format!("{} {}", first, self.stmts(e2, last))
             }
+            Await(e1, e2) => {
+                let v = self.fresh("v");
+                let init = self.expr(e1);
+                self.names.push(v.clone());
+                let rest = self.stmts(e2, last);
+                self.names.pop();
+                format!("const {v} = await {init}; {rest}")
+            }
             Ret(e) => format!("return {};", self.expr(e)),
             Throw(e) => format!("throw {};", self.expr(e)),
             // A loop completes with `undefined`: in a function, the
@@ -1150,6 +1173,8 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
         Var(j) => Var(v(*j)),
         Assign(j, x) => Assign(v(*j), s(x, 0)),
         Func(n, body) => Func(*n, s(body, n + 2)),
+        AsyncFunc(n, body) => AsyncFunc(*n, s(body, n + 2)),
+        Await(x, y) => Await(s(x, 0), s(y, 1)),
         FuncOpt(n, d, body) => FuncOpt(*n, d.clone(), s(body, n + 3)),
         AppOpt(r, n, f, args) => AppOpt(*r, *n, s(f, 0), args.iter().map(|a| *s(a, 0)).collect()),
         Method(n, body) => Method(*n, s(body, n + 2)),
@@ -1242,7 +1267,9 @@ fn truthy_test<'a>(y: &'a Core, z: &'a Core) -> Option<(&'a Core, &'a Core)> {
 fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
     match e {
         Var(j) => inner && *j == i,
-        Func(n, body) | Method(n, body) => refers_from_inner(body, i + n + 2, true),
+        Func(n, body) | Method(n, body) | AsyncFunc(n, body) => {
+            refers_from_inner(body, i + n + 2, true)
+        }
         FuncOpt(n, _, body) => refers_from_inner(body, i + n + 3, true),
         AppOpt(_, _, f, args) => {
             refers_from_inner(f, i, inner) || args.iter().any(|a| refers_from_inner(a, i, inner))
@@ -1269,7 +1296,7 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
         | TryFinally(x, y)
         | Spread(x, y)
         | Index(x, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i, inner),
-        TryCatch(x, y) | Logical(_, x, y) => {
+        TryCatch(x, y) | Logical(_, x, y) | Await(x, y) => {
             refers_from_inner(x, i, inner) || refers_from_inner(y, i + 1, inner)
         }
         Unwrap(x, y, z) => {
@@ -1390,6 +1417,8 @@ enum T {
     Obj(Vec<(String, T)>),
     /// An array of these elements.
     Arr(Box<T>),
+    /// `Promise<T>`, of a primitive: what an `async` function gives.
+    Promise(Box<T>),
     /// A sum: `Nullable<t>` (`true`) or `Optional<t>`, only as an
     /// annotation's (`ty` never makes one).
     Maybe(bool, Box<T>),
@@ -1447,9 +1476,37 @@ struct Gen {
     /// before any typing: the instance isn't complete yet), and holds no
     /// class.
     no_this: usize,
+    /// How many functions enclose an `async` function's body being
+    /// generated, where it may `await`: `funcs`' length there.
+    async_at: Option<usize>,
 }
 
 impl Gen {
+    /// Whether the point being generated is an `async` function's body
+    /// (not a function inside it).
+    fn in_async(&self) -> bool {
+        self.async_at == Some(self.funcs.len())
+    }
+
+    /// An `async` function of these parameters whose body returns `r`.
+    fn async_func(&mut self, ps: &[T], r: &T, d: usize, scope: &mut Vec<Binding>) -> Core {
+        let f = T::Arrow(ps.to_vec(), b2(T::Promise(b2(r.clone()))));
+        scope.push(self.this_binding(Binding::Mono(T::Undef)));
+        scope.push(Binding::Mono(f));
+        for p in ps.iter().rev() {
+            scope.push(Binding::Mut(p.clone()));
+        }
+        self.funcs.push(Some(r.clone()));
+        self.loops.push(0);
+        let outer = self.async_at.replace(self.funcs.len());
+        let body = self.typed(r, d, scope, true);
+        self.async_at = outer;
+        self.loops.pop();
+        self.funcs.pop();
+        scope.truncate(scope.len() - ps.len() - 2);
+        AsyncFunc(ps.len(), b(body))
+    }
+
     /// A function's `this`, as `b` but where it mustn't be referred to.
     fn this_binding(&self, b: Binding) -> Binding {
         if self.no_this > 0 {
@@ -1488,6 +1545,9 @@ impl Gen {
     fn ty(&mut self, depth: usize) -> T {
         if depth > 0 && self.rng.chance(8) {
             return T::Arr(b2(self.ty(depth - 1)));
+        }
+        if depth > 0 && self.rng.chance(5) {
+            return T::Promise(b2(self.base()));
         }
         if depth > 0 && self.rng.chance(15) {
             let l = self.label();
@@ -1548,6 +1608,7 @@ impl Gen {
             T::Arrow(..)
             | T::Obj(_)
             | T::Arr(_)
+            | T::Promise(_)
             | T::Maybe(..)
             | T::TVar(_)
             | T::Variant(..)
@@ -2219,7 +2280,7 @@ impl Gen {
                     // model's functions have no identity).
                     2 => {
                         let mut u = self.ty(1);
-                        if matches!(u, T::Arrow(..)) {
+                        if matches!(u, T::Arrow(..) | T::Promise(_)) {
                             u = T::Num;
                         }
                         let o = if self.rng.chance(50) {
@@ -2235,6 +2296,18 @@ impl Gen {
                     }
                     _ => Bool(self.rng.chance(50)),
                 },
+                T::Arrow(ps, r) if matches!(**r, T::Promise(_)) && self.rng.chance(70) => {
+                    let T::Promise(u) = &**r else { unreachable!() };
+                    self.async_func(ps, u, d, scope)
+                }
+                // A call of an `async` function.
+                T::Promise(u) => {
+                    let n = self.rng.below(2);
+                    let ss: Vec<T> = (0..n).map(|_| self.ty(1)).collect();
+                    let f = self.async_func(&ss, u, d, scope);
+                    let args = ss.iter().map(|s| self.typed(s, d, scope, false)).collect();
+                    App(b(f), args)
+                }
                 T::Arrow(ps, r) => {
                     // `this`, the function itself, then the parameters,
                     // the first innermost.
@@ -2717,6 +2790,15 @@ impl Gen {
     fn statement(&mut self, t: &T, d: usize, scope: &mut Vec<Binding>) -> Option<Core> {
         let in_func = !self.funcs.is_empty();
         let in_loop = self.loops.last().is_some_and(|&n| n > 0);
+        // `const v = await p; rest`, of a promise of a primitive.
+        if self.in_async() && self.rng.chance(40) {
+            let u = self.base();
+            let p = self.typed(&T::Promise(b2(u.clone())), d, scope, false);
+            scope.push(Binding::Mono(u));
+            let rest = self.typed(t, d, scope, true);
+            scope.pop();
+            return Some(Await(b(p), b(rest)));
+        }
         match self.rng.below(9) {
             0 if in_func => {
                 let e = match self.funcs.last().cloned().flatten() {
@@ -3157,12 +3239,19 @@ fn literal_arity(text: &str) -> Option<usize> {
 fn inty_typing(
     program: &inty::ast::Program,
     source: &str,
+    with_stdlib: bool,
 ) -> (Typing, Features, inty::fxhash::HashSet<(usize, usize)>) {
-    let mut state = InferState::new();
+    // With the standard library where the program needs it: the
+    // `Promise.resolve` the parser makes of an `async` function's body.
+    let (env, mut state) = if with_stdlib {
+        inty::stdlib::initial_env_with_stdlib().expect("the standard library loads")
+    } else {
+        (initial_env(), InferState::new())
+    };
     state.expr_types = Some(inty::fxhash::HashMap::default());
     // As the CLI checks: infer, then resolve the class constraints.
     let mut errors = Vec::new();
-    let typing = match state.infer_program(&initial_env(), program) {
+    let typing = match state.infer_program(&env, program) {
         Ok(ty) => {
             errors.extend(state.take_errors().iter().map(|e| e.to_string()));
             if let Err(e) = state.resolve_constraints() {
@@ -3611,7 +3700,10 @@ fn scan_held(
             };
             go(held, x) || under(held, &[rest], y, used) || under(held, &[None], z, used)
         }
-        Func(n, body) | Method(n, body) => under(held, &vec![None; n + 2], body, true),
+        Func(n, body) | Method(n, body) | AsyncFunc(n, body) => {
+            under(held, &vec![None; n + 2], body, true)
+        }
+        Await(x, y) => go(held, x) || under(held, &[None], y, used),
         FuncOpt(n, _, body) => under(held, &vec![None; n + 3], body, true),
         AppOpt(_, _, f, args) => go(held, f) || args.iter().any(|a| go(held, a)),
         Getter(body) => under(held, &[None, None], body, true),
@@ -3692,6 +3784,7 @@ fn inty_agrees_with_the_lean_model() {
         funcs: Vec::new(),
         loops: vec![0],
         no_this: 0,
+        async_at: None,
     };
     let programs: Vec<Core> = (0..cases).map(|_| gen.program()).collect();
     let answers = run_model(&model, &programs);
@@ -3716,6 +3809,7 @@ fn inty_agrees_with_the_lean_model() {
         let source = js.clone();
         let reads_variant = reads_variant_field(core);
         let sum_join = joins_sum(core);
+        let is_async = wire(core).contains("(async ");
         let (typing, mut features, run) =
             inty::worker::run_with_inference_stack("inty-differential", move || {
                 let parse = |src: &str| {
@@ -3724,8 +3818,15 @@ fn inty_agrees_with_the_lean_model() {
                     })
                 };
                 let program = parse(&source);
-                let (typing, features, optional_reads) = inty_typing(&program, &source);
-                (typing, features, inty_run(&program, optional_reads))
+                let (typing, features, optional_reads) = inty_typing(&program, &source, is_async);
+                // `dynamics` runs an `async` function's body at once and
+                // has no promises: the model and the engine run its jobs.
+                let run = if is_async {
+                    Run::Unsupported
+                } else {
+                    inty_run(&program, optional_reads)
+                };
+                (typing, features, run)
             });
         if reads_variant {
             features.insert("variant field");
@@ -3861,6 +3962,8 @@ fn inty_agrees_with_the_lean_model() {
             ("(getopt ", "with a field that may be left out"),
             ("s:concat/1", "with an array spread"),
             ("(appopt ", "with a default parameter"),
+            ("(async ", "with an async function"),
+            ("(await ", "with an await"),
         ] {
             if wire(&programs[i]).contains(form) {
                 *counts

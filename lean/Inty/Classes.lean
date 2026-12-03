@@ -312,9 +312,10 @@ inductive Inst : Pred → Prop where
   /-- `NotNew τ`, for every type but `newTarget`, and but a rigid type
   variable, which may stand for it. -/
   | notNew : ¬ (c = .newTarget ∨ c.isRigid) → Inst ⟨.notNew, [.app c args]⟩
-  /-- `Testable τ`, for every type but a function's, and but a rigid type
-  variable, which may stand for one. -/
-  | testable : ¬ (c = .fn ∨ c.isRigid) → Inst ⟨.testable, [.app c args]⟩
+  /-- `Testable τ`, for every type but a function's and a promise's (always
+  truthy, where inty takes the test for a missing call or `await`), and but
+  a rigid type variable, which may stand for one. -/
+  | testable : ¬ (c = .fn ∨ c = .promise ∨ c.isRigid) → Inst ⟨.testable, [.app c args]⟩
   /-- `Stringable τ`, for a primitive's type (`Con.isPrim`). -/
   | stringable : c.isPrim = true → Inst ⟨.stringable, [.app c args]⟩
   /-- `Inject T T`, for a `T` without type variables. -/
@@ -687,7 +688,7 @@ def Pred.isInst : Pred → Bool
   | ⟨.indexable, [.string, .number, .string]⟩ => true
   | ⟨.indexWrite, [.array _]⟩ => true
   | ⟨.notNew, [.app c _]⟩ => decide ¬ (c = .newTarget ∨ c.isRigid)
-  | ⟨.testable, [.app c _]⟩ => decide ¬ (c = .fn ∨ c.isRigid)
+  | ⟨.testable, [.app c _]⟩ => decide ¬ (c = .fn ∨ c = .promise ∨ c.isRigid)
   | ⟨.stringable, [.app c _]⟩ => c.isPrim
   | ⟨.inject T, [τ]⟩ => Pred.injectInst T τ
   | ⟨.strip, [τ, σ]⟩ => Pred.stripInst τ σ

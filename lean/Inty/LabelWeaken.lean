@@ -962,8 +962,8 @@ theorem Inst.ext (L L' : List String) {p : Pred} (h : Inst p) : Inst (p.ext L L'
     simpa [Pred.ext, Cls.ext] using Inst.notNew (args := args.map (·.ext L L') ++
       c.padL L L' Ty.absSlot) hn'
   | @testable c args hn =>
-    have hn' : ¬ (c.extL L L' = .fn ∨ (c.extL L L').isRigid) := by
-      rw [Con.extL_eq_iff (by simp), Con.extL_isRigid]; exact hn
+    have hn' : ¬ (c.extL L L' = .fn ∨ c.extL L L' = .promise ∨ (c.extL L L').isRigid) := by
+      rw [Con.extL_eq_iff (by simp), Con.extL_eq_iff (by simp), Con.extL_isRigid]; exact hn
     simpa [Pred.ext, Cls.ext] using Inst.testable (args := args.map (·.ext L L') ++
       c.padL L L' Ty.absSlot) hn'
   | @stringable c args hn =>

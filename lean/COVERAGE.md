@@ -33,6 +33,8 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.while_` | `infer_stmt_while`, `infer_stmt_for` (for (init; test; update) body is { init; while (test) { body; update } }, as the front end writes it, where no continue skips the update and no closure sees a loop variable) |
 | `HasTypeS.forOf` | `infer_stmt_for_of`, `require_iterable` (an array's elements; inty also iterates strings, maps and sets, which the model doesn't) |
 | `HasTypeS.letOpt` | `infer_stmt_var` (a `let x;`: it holds undefined until assigned, so a read the use-before-initialisation pass finds may come first, `analyse`, is the binding's type or undefined; any other is the binding's type, which the lowering writes as a test that can't fail) |
+| `HasTypeS.funcAsync` | `infer_function`, `infer_call`, `async_return`, `settle_async_returns` (the parser writes an async function's body as Promise.resolve of an arrow called at once, its return e marked: the promise's value is e's, or the value of the promise e is; the model's own rule, whose body runs until it awaits) |
+| `HasTypeS.await_` | `infer_unary` (await e takes a promise, Promise<T>, to its T; the model's binds const x = await e in the rest, as the lowering writes each await its statement evaluates first) |
 | `HasTypeS.assignOpt` | `infer_assign` (an assignment to a `let x;`: a value of its type stored where an optional of it is held) |
 | `HasTypeS.break_` | `infer_stmt` |
 | `HasTypeS.continue_` | `infer_stmt` |

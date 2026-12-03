@@ -517,7 +517,7 @@ example : Inst p ↔ p = ⟨.plus, [.number]⟩ ∨ p = ⟨.plus, [.string]⟩ �
     (∃ T x s, Inst ⟨.inject T, [x]⟩ ∧ TyEq x .string ∧ p = ⟨.inject T, [.strLit s]⟩) ∨
     (∃ l σ, stringMethod l = some σ ∧ p = ⟨.hasProp l, [.string, .proto, σ]⟩) ∨
     (∃ τ l σ, arrayMethod τ l = some σ ∧ p = ⟨.hasProp l, [.array τ, .proto, σ]⟩) ∨
-    (∃ c args, ¬ (c = .fn ∨ c.isRigid) ∧ p = ⟨.testable, [.app c args]⟩) ∨
+    (∃ c args, ¬ (c = .fn ∨ c = .promise ∨ c.isRigid) ∧ p = ⟨.testable, [.app c args]⟩) ∨
     (∃ c args, c.isPrim = true ∧ p = ⟨.stringable, [.app c args]⟩) ∨
     (∃ l ls fs π σ, Ty.field l ls fs = some (.slot π .data σ) ∧
       p = ⟨.optProp l, [.record ls fs, π, σ]⟩) ∨

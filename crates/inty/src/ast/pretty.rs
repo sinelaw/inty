@@ -1194,7 +1194,7 @@ fn write_stmt(w: &mut impl Write, stmt: &Stmt, indent: usize) -> fmt::Result {
 /// those nodes the same span (the function's), which no source text does
 /// (in `return Promise.resolve(…)` written out, `Promise` spans less than
 /// the call), so a body written that way is printed as written.
-fn async_body(body: &Stmt) -> (bool, &Stmt) {
+pub(crate) fn async_body(body: &Stmt) -> (bool, &Stmt) {
     if let Stmt::Block { body: stmts, .. } = body {
         if let [Stmt::Return {
             argument:

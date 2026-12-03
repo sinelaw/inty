@@ -472,8 +472,9 @@ These choices are meant to hold up as the calculus grows.
   spread's slot; `Indexable` and `IndexWrite`, indexing; `NotNew`, an
   arrow field's `this`, which `new` doesn't give; and `Testable`, a value
   tested for truthiness (`cond`, `while_`, `!`, and so `&&` / `||`, which
-  lower to `cond`): any type but a function's, which is always truthy, so
-  that a test always comes out the same (a forgotten call). A function
+  lower to `cond`): any type but a function's or a promise's, which are
+  always truthy, so that a test always comes out the same (a forgotten
+  call or `await`). A function
   that tests its parameter carries it in its scheme. A `const` types its
   initialiser assuming its scheme's constraints, and each use of the
   variable must establish them. Inference records a pending constraint at
@@ -690,6 +691,13 @@ interpreter's result. The test fails on:
   or the model accepts. `never_stuck` is about the model's `eval`; agreement with
   the engine is the (sampled, not proved) evidence that `eval` is
   JavaScript on this fragment.
+
+A program with `async` functions runs on: the model then runs its
+promises' jobs (`Wire.drain`, one of the orders `never_stuck_jobs` covers:
+`never_stuck_drain`), and the engine its microtasks, and a promise the
+program ends with is compared as each finds it settled (fulfilled or
+rejected, and with what) or pending. inty's `dynamics` runs an `async`
+body at once and has no promises, so it isn't compared on these.
 
 ```sh
 cd lean && lake build && cd ..

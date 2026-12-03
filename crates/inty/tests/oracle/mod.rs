@@ -47,6 +47,7 @@ pub fn core_type(t: &Type) -> String {
         Type::Row(_) if t.as_callable().is_some() => "fun".into(),
         Type::Row(_) => "obj".into(),
         Type::Array(_) => "array".into(),
+        Type::Promise(_) => "promise".into(),
         Type::Maybe(Nothing::Null, _) => "nullable".into(),
         Type::Maybe(Nothing::Undefined, _) => "optional".into(),
         Type::Var(_) => "var".into(),

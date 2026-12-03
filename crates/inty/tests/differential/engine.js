@@ -5,7 +5,9 @@
 // a fresh realm, and prints one verdict per line, in the model's value wire format
 // (lean/Inty/Wire.lean):
 //
-//   value V    the script's completion value
+//   value V    the script's completion value; a promise as it is once
+//              the script's jobs (microtasks) have run: `promise
+//              fulfilled V`, `promise rejected V` or `promise pending`
 //   thrown V   an uncaught `throw` of a value the program made
 //   error N    a native error the engine raised (TypeError, ...)
 //   limit      a resource limit: the stack, a string's length, the time
@@ -54,17 +56,43 @@ function run(source) {
     // `void 0` so that a program whose statements have no value (a
     // declaration) completes with `undefined`, not the directive's string.
     const strict = `"use strict"; void 0; ${source}`;
-    return `value ${wire(vm.runInNewContext(strict, {}, { timeout: 200 }))}`;
+    // The script's jobs (an `async` function's continuations) run as it
+    // ends, within its time.
+    const context = vm.createContext({}, { microtaskMode: "afterEvaluate" });
+    const v = vm.runInContext(strict, context, { timeout: 200 });
+    if (Object.prototype.toString.call(v) !== "[object Promise]") return `value ${wire(v)}`;
+    // A settled promise's `then` callback runs as this script ends.
+    context.$p = v;
+    vm.runInContext(
+      "$p.then((v) => { $s = [true, v]; }, (e) => { $s = [false, e]; })",
+      context,
+      { timeout: 200 },
+    );
+    const s = context.$s;
+    if (s === undefined) return "value promise pending";
+    if (s[0]) return `value promise fulfilled ${wire(s[1])}`;
+    // A native error the engine raised in a job, as in a script.
+    if (s[1] !== null && typeof s[1] === "object" && "stack" in s[1]) return native(s[1]);
+    return `value promise rejected ${wire(s[1])}`;
   } catch (e) {
     // The engine's own errors have a stack; the plain objects a program
     // makes don't (they come from the script's realm, where `instanceof
     // Error` doesn't hold).
     if (e === null || typeof e !== "object" || !("stack" in e)) return `thrown ${wire(e)}`;
-    if (e.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return "limit";
-    if (e.name === "RangeError") return "limit";
-    return `error ${e.name}`;
+    return native(e);
   }
 }
+
+// An error the engine raised.
+function native(e) {
+  if (e.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") return "limit";
+  if (e.name === "RangeError") return "limit";
+  return `error ${e.name}`;
+}
+
+// A rejection nothing handles is the program's to show, not this script's
+// to die of.
+process.on("unhandledRejection", () => {});
 
 const out = [];
 readline

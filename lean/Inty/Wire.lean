@@ -43,7 +43,14 @@ apart by `typeof` (`Number | String`)
 (spread A B)   `{...A, ...B}`
 (arr E₀ E₁ …)  `[E₀, E₁, …]`    (index E I)  `E[I]`    (setindex E I V)  `E[I] = V`
 (mcall E s:x A₀ A₁ …)  `E.x(A₀, A₁, …)`
+(async N BODY)   an `async` function, its variables as `func`'s
+(await E₁ E₂)    `const x = await E₁; E₂`, x as var 0 in E₂, in an `async`
+               function's body; annotations take (promise T), `Promise<T>`
 ```
+
+A program's value is followed, as `value V`, once its promises' jobs have
+run (`drain`); a promise it ends with is shown as it is then:
+`promise fulfilled V`, `promise rejected V` or `promise pending`.
 
 `inty-model` (`Main.lean`) answers each line with the model's verdicts, as
 `verdict` prints them. The parser and printer aren't part of what is proved;
@@ -147,6 +154,11 @@ partial def parseTy (L : Option (List String)) : List String → Option (Ty × L
     let (t, rest) ← parseTy L rest
     match rest with
     | ")" :: rest => some (.optional t, rest)
+    | _ => none
+  | "(" :: "promise" :: rest => do
+    let (t, rest) ← parseTy L rest
+    match rest with
+    | ")" :: rest => some (.promise t, rest)
     | _ => none
   | "(" :: "fn" :: rest => do
     let (r, rest) ← parseTy L rest
@@ -264,6 +276,14 @@ partial def parseForm (L : Option (List String)) (tag : String) (ts : List Strin
     let n ← n.toNat?
     let (b, rest) ← parseExpr L rest
     some (.func n b, rest)
+  | "async", n :: rest => do
+    let n ← n.toNat?
+    let (b, rest) ← parseExpr L rest
+    some (.funcAsync n b, rest)
+  | "await", rest => do
+    let (a, rest) ← parseExpr L rest
+    let (b, rest) ← parseExpr L rest
+    some (.await_ a b, rest)
   | "app", rest => do
     let (f, rest) ← parseExpr L rest
     let (args, rest) ← parseMany L rest
@@ -502,6 +522,9 @@ annotated `let`. The two evaluate alike. -/
 partial def annAssigns (anns : List (Option Scheme)) : Expr → Expr
   | .func n body => .func n (annAssigns (List.replicate n none ++ none :: none :: anns) body)
   | .ctor n body => .ctor n (annAssigns (List.replicate n none ++ none :: none :: anns) body)
+  | .funcAsync n body =>
+    .funcAsync n (annAssigns (List.replicate n none ++ none :: none :: anns) body)
+  | .await_ a b => .await_ (annAssigns anns a) (annAssigns (none :: anns) b)
   | .app f args => .app (annAssigns anns f) (args.map (annAssigns anns))
   | .let_ m s e₁ e₂ =>
     .let_ m s (annAssigns anns e₁) (annAssigns ((if m then s else none) :: anns) e₂)
@@ -652,6 +675,7 @@ def tyWire : Ty → String
   | .array _ => "array"
   | .nullable _ => "nullable"
   | .optional _ => "optional"
+  | .promise _ => "promise"
   -- inty's type for what a `catch` binds is a rigid type variable.
   | .unknown | .var _ => "var"
   -- A sum told apart by `typeof`, inty's union of its cases.
@@ -705,22 +729,92 @@ def stuckWire : Stuck → String
   | .readOnly => "readOnly"
   | .notAsync => "notAsync"
 
-/-- The interpreter's verdict: `value V`, `stuck R`, or `timeout`. -/
+/-- The first promise's cell with a job ready: settled, with a waiter. -/
+def readyJob (h : Heap) : Option Nat :=
+  (List.range h.length).find? fun ℓ =>
+    match h[ℓ]? with
+    | some (.pcell (some _) (_ :: _)) => true
+    | _ => false
+
+/-- The jobs run until none is ready, the first ready (`readyJob`) first,
+with `clock` calls to spare; `fuel` bounds how many. -/
+def drain : Nat → Nat → Heap → Ran
+  | 0, c, h => (.timeout, c, h)
+  | fuel + 1, c, h =>
+    match readyJob h with
+    | none => (.ok .undefined, c, h)
+    | some ℓ =>
+      match runJob c h ℓ 0 with
+      | some (.ok _, c', h') => drain fuel c' h'
+      | some p => p
+      | none => (.ok .undefined, c, h)
+
+/-- `drain` runs jobs in one of the orders `runJobs` takes, so
+`never_stuck_jobs` covers it (`never_stuck_drain`). -/
+theorem drain_runJobs : ∀ fuel c h,
+    (drain fuel c h).1 = .timeout ∨ ∃ js, drain fuel c h = runJobs c h js
+  | 0, _, _ => .inl rfl
+  | fuel + 1, c, h => by
+    unfold drain
+    cases readyJob h with
+    | none => exact .inr ⟨[], rfl⟩
+    | some ℓ =>
+      dsimp only
+      cases hj : runJob c h ℓ 0 with
+      | none => exact .inr ⟨[], rfl⟩
+      | some p =>
+        obtain ⟨r, c', h'⟩ := p
+        cases r with
+        | ok v =>
+          rcases drain_runJobs fuel c' h' with ht | ⟨js, hjs⟩
+          · exact .inl ht
+          · exact .inr ⟨(ℓ, 0) :: js, by simp [runJobs, hj, hjs]⟩
+        | _ => exact .inr ⟨[(ℓ, 0)], by simp [runJobs, hj]⟩
+
+/-- A well-typed program, then its jobs as `drain` runs them, never gets
+stuck. -/
+theorem never_stuck_drain {L C rm md e τ} (ht : HasType L C [] none rm md e τ)
+    (hC : HoldsOrVar C) (hA : e.awaits false = true) {clock c r h}
+    (hrun : run clock [] [] e = (r, c, h)) (hr : r ≠ .timeout) (fuel) (s) :
+    (drain fuel c h).1 ≠ .stuck s := by
+  rcases drain_runJobs fuel c h with ht' | ⟨js, hjs⟩
+  · rw [ht']; exact nofun
+  · rw [hjs]; exact never_stuck_jobs ht hC hA hrun hr js s
+
+/-- A promise's state, as the verdict prints it: `fulfilled V`,
+`rejected V`, or `pending`. -/
+def promWire (h : Heap) (ℓ : Nat) : String :=
+  match h[ℓ]? with
+  | some (.pcell (some (true, v)) _) => s!"fulfilled {valueWire v}"
+  | some (.pcell (some (false, v)) _) => s!"rejected {valueWire v}"
+  | _ => "pending"
+
+/-- The interpreter's verdict: `value V`, `stuck R`, or `timeout`. When the
+program ends, its promises' jobs run (`drain`), and a promise it ends with
+is shown as it is then (`value promise fulfilled V`, say). -/
 def evalVerdict (clock : Nat) (e : Expr) (builtins : Bool) : String :=
-  match (if builtins then eval clock builtinEnv builtinHeap e else eval clock [] [] e) with
-  | .ok v => s!"value {valueWire v}"
-  | .stuck s => s!"stuck {stuckWire s}"
-  | .timeout => "timeout"
-  | .thrown v => s!"thrown {valueWire v}"
+  match (if builtins then run clock builtinEnv builtinHeap e else run clock [] [] e) with
+  | (.ok v, c, h) =>
+    match drain (c + 1) c h with
+    | (.ok _, _, h') =>
+      match v with
+      | .prom ℓ => s!"value promise {promWire h' ℓ}"
+      | v => s!"value {valueWire v}"
+    | (.stuck s, _, _) => s!"stuck {stuckWire s}"
+    | (.fault .outOfBounds, _, _) => "fault outOfBounds"
+    | _ => "timeout"
+  | (.stuck s, _, _) => s!"stuck {stuckWire s}"
+  | (.timeout, _, _) => "timeout"
+  | (.thrown v, _, _) => s!"thrown {valueWire v}"
   -- Only inside a function; at the top level the typing rules rule it out.
-  | .returned v => s!"returned {valueWire v}"
+  | (.returned v, _, _) => s!"returned {valueWire v}"
   -- Only in a program that fails the scope checks.
-  | .broke => "stuck break"
-  | .continued => "stuck continue"
+  | (.broke, _, _) => "stuck break"
+  | (.continued, _, _) => "stuck continue"
   -- A fault the typing rules allow, such as an index out of bounds.
-  | .fault .outOfBounds => "fault outOfBounds"
+  | (.fault .outOfBounds, _, _) => "fault outOfBounds"
   -- Only inside an `async` function's body.
-  | .awaiting .. => "stuck awaiting"
+  | (.awaiting .., _, _) => "stuck awaiting"
 
 /-- The answer to one line. -/
 def verdict (clock : Nat) (line : String) : String :=
@@ -851,6 +945,22 @@ def verdict (clock : Nat) (line : String) : String :=
 #guard verdict 100 "(seq (cond (bool true) (num 1 0) (str s:a)) (num 2 0))" ==
   s!"type number;value num {(2 : Float).toBits}"
 #guard verdict 100 "(cond (bool true) (num 1 0) (str s:a))" == s!"reject;value num {(1 : Float).toBits}"
+-- Async functions: a promise, settled when the program's jobs have run. A
+-- `throw` in the body rejects it; a rejection is thrown at the `await`, where
+-- a `finally` runs (and its `return` wins); a promise returned is adopted.
+#guard verdict 100 "(let (async 0 (ret (num 7 0))) (let (async 0 (await (app (var 2)) (ret (plus (var 0) (num 1 0))))) (app (var 0))))" ==
+  s!"type promise;value promise fulfilled num {(8 : Float).toBits}"
+#guard verdict 100 "(app (async 0 (throw (num 1 0))))" ==
+  s!"type promise;value promise rejected num {(1 : Float).toBits}"
+#guard verdict 100 "(let (async 0 (await (app (async 0 (throw (str s:no)))) (ret (num 1 0)))) (app (var 0)))" ==
+  "type promise;value promise rejected str s:no"
+#guard verdict 100 "(let (async 0 (tryfinally (await (app (async 0 (throw (str s:no)))) (ret (num 1 0))) (ret (num 2 0)))) (app (var 0)))" ==
+  s!"type promise;value promise fulfilled num {(2 : Float).toBits}"
+#guard verdict 100 "(app (async 0 (ret (app (async 0 (ret (num 3 0)))))))" ==
+  s!"type promise;value promise fulfilled num {(3 : Float).toBits}"
+-- `await` takes a promise (the model's is stuck on anything else, where
+-- JavaScript would wrap it in one).
+#guard (verdict 100 "(app (async 0 (await (num 1 0) (ret (var 0)))))").startsWith "reject;"
 #guard verdict 100 "(throw (num 1 0))" == s!"type var;thrown num {(1 : Float).toBits}"
 #guard verdict 100 "(ret (num 1 0))" == "reject;returned num 4607182418800017408"
 #guard verdict 100 "(letmut (num 1 0) (seq (assign 0 (str s:a)) (var 0)))" ==

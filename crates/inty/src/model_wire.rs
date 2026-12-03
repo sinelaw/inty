@@ -1057,6 +1057,18 @@ impl Cx {
             return self.rest(&[], tail, falls_off);
         };
         let last = rest.is_empty();
+        // `… await e …`, where `e` is the first thing the statement
+        // evaluates: `const t = await e; … t …`, the model's `await`.
+        let name = format!("$await${}", self.next_id + 1);
+        if let Some((awaited, rewritten)) = await_first(first, &name) {
+            let a = self.expr(&awaited)?;
+            self.push(Some(&name), Kind::Const);
+            let mut list: Vec<&Stmt> = vec![&rewritten];
+            list.extend_from_slice(rest);
+            let r = self.stmts(&list, tail, falls_off);
+            self.pop(1);
+            return Ok(format!("(await {a} {})", r?));
+        }
         match first {
             Stmt::FunctionDecl { .. } | Stmt::Var { .. }
                 if self.groups.contains_key(&(*first as *const Stmt)) =>
@@ -1856,6 +1868,17 @@ impl Cx {
             }
         }
         let opt = opt_params(params)?;
+        // An `async` function's body, which the parser hands to
+        // `Promise.resolve` in an arrow called at once: the model's
+        // `async` function, whose body runs until it awaits.
+        let (is_async, body) = crate::ast::pretty::async_body(body);
+        if is_async && opt.is_some() {
+            return unsupported("an async function with default parameters");
+        }
+        // inty types that `Promise.resolve` with the standard library's
+        // `Promise`: the program is checked with it (`(builtins …)`, which
+        // a closed program runs alike).
+        self.builtins |= is_async;
         // `this`, the function itself, then the parameters, the first
         // innermost.
         self.push(None, if arrow { Kind::ArrowThis } else { Kind::This });
@@ -1881,7 +1904,8 @@ impl Cx {
         self.var_ok = var_ok;
         self.depth -= 1;
         self.pop(params.len() + 2);
-        Ok(format!("(func {} {})", params.len(), b?))
+        let head = if is_async { "async" } else { "func" };
+        Ok(format!("({head} {} {})", params.len(), b?))
     }
 
     /// A class, from the factory function the parser makes of it: the
@@ -2334,6 +2358,13 @@ impl Cx {
                 if arguments.iter().any(|a| matches!(a, Expr::Spread { .. })) {
                     return unsupported("a spread argument");
                 }
+                // An `async` body's `return e`, marked by the parser: the
+                // model's `return` from an `async` body adopts a promise.
+                if let ([a], Expr::Ident { name, .. }) = (arguments.as_slice(), &**callee) {
+                    if name == crate::types::ASYNC_RETURN {
+                        return self.expr(a);
+                    }
+                }
                 match &**callee {
                     // `Math.floor(x)` and the others the model has, and
                     // `Boolean(x)`: its builtins' variables. (`Math.max`
@@ -2549,6 +2580,17 @@ impl Cx {
                     Expr::Lit { .. } => Ok("(undef)".to_string()),
                     a => Ok(format!("(seq {} (undef))", self.expr(a)?)),
                 },
+                // What `stmts` doesn't take out, as the first thing its
+                // statement evaluates (`await_first`).
+                UnaryOp::Await => {
+                    if self.collected.is_some() {
+                        self.expr(argument)?;
+                    }
+                    self.skip(
+                        "an `await` the model can't take out of its statement",
+                        "(undef)".to_string(),
+                    )
+                }
                 op => {
                     // (Its operand, only for what else keeps it out.)
                     if self.collected.is_some() {
@@ -3094,6 +3136,176 @@ fn returns(s: &Stmt) -> bool {
                 || (returns(block) && handler.as_ref().is_none_or(|h| returns(&h.body)))
         }
         _ => false,
+    }
+}
+
+/// The statement `s` with the `await` it evaluates first replaced by the
+/// variable `name`, and what that `await` awaits; `None` if it evaluates
+/// something else first (a call, a read of a variable another job could
+/// assign while it waits), or has no `await` outside a nested function.
+fn await_first(s: &Stmt, name: &str) -> Option<(Expr, Stmt)> {
+    let first = match s {
+        Stmt::Expr { expression: e, .. }
+        | Stmt::Return {
+            argument: Some(e), ..
+        }
+        | Stmt::Throw { argument: e, .. }
+        | Stmt::If { test: e, .. }
+        | Stmt::ForOf { right: e, .. } => e,
+        Stmt::Var { declarations, .. } => declarations.first()?.init.as_ref()?,
+        _ => return None,
+    };
+    if !leads_with_await(first) {
+        return None;
+    }
+    let mut s = s.clone();
+    let first = match &mut s {
+        Stmt::Expr { expression: e, .. }
+        | Stmt::Return {
+            argument: Some(e), ..
+        }
+        | Stmt::Throw { argument: e, .. }
+        | Stmt::If { test: e, .. }
+        | Stmt::ForOf { right: e, .. } => e,
+        Stmt::Var { declarations, .. } => declarations[0].init.as_mut()?,
+        _ => return None,
+    };
+    let awaited = take_await(first, name)?;
+    Some((awaited, s))
+}
+
+/// Whether evaluating `e` reaches an `await` before anything with an
+/// effect: only literals and what earlier `await`s gave come before it.
+fn leads_with_await(e: &Expr) -> bool {
+    let seq = |es: &[&Expr]| {
+        for e in es {
+            if leads_with_await(e) {
+                return true;
+            }
+            if !inert(e) {
+                return false;
+            }
+        }
+        false
+    };
+    match e {
+        Expr::Unary {
+            op: UnaryOp::Await, ..
+        } => true,
+        Expr::Unary {
+            op: UnaryOp::Neg | UnaryOp::Not | UnaryOp::Typeof | UnaryOp::Void,
+            argument,
+            ..
+        } => leads_with_await(argument),
+        Expr::Binary { left, right, .. } => seq(&[left, right]),
+        Expr::ComputedMember {
+            object, property, ..
+        } => seq(&[object, property]),
+        Expr::Member { object, .. } => leads_with_await(object),
+        Expr::Call {
+            callee, arguments, ..
+        } if is_async_return(callee) => arguments.first().is_some_and(leads_with_await),
+        Expr::Call {
+            callee, arguments, ..
+        } => {
+            let mut es: Vec<&Expr> = vec![callee];
+            es.extend(arguments.iter());
+            seq(&es)
+        }
+        Expr::Array { elements, .. } => {
+            let es: Option<Vec<&Expr>> = elements.iter().map(|e| e.as_ref()).collect();
+            es.is_some_and(|es| seq(&es))
+        }
+        Expr::Assign {
+            op: AssignOp::Assign,
+            left,
+            right,
+            ..
+        } if matches!(**left, Expr::Ident { .. }) => leads_with_await(right),
+        Expr::Conditional { test, .. } => leads_with_await(test),
+        Expr::NullishCoalesce { left, .. } => leads_with_await(left),
+        _ => false,
+    }
+}
+
+/// What evaluates to the same value whenever it is evaluated: a literal,
+/// or what an earlier `await` gave (`await_first`'s variable).
+fn inert(e: &Expr) -> bool {
+    match e {
+        Expr::Lit { .. } => true,
+        Expr::Ident { name, .. } => name.starts_with("$await$"),
+        _ => false,
+    }
+}
+
+fn is_async_return(callee: &Expr) -> bool {
+    matches!(callee, Expr::Ident { name, .. } if name == crate::types::ASYNC_RETURN)
+}
+
+/// Replace the `await` `leads_with_await` finds in `e` with the variable
+/// `name`, and give what it awaits.
+fn take_await(e: &mut Expr, name: &str) -> Option<Expr> {
+    let seq = |es: Vec<&mut Expr>| {
+        for e in es {
+            if leads_with_await(e) {
+                return take_await(e, name);
+            }
+            if !inert(e) {
+                return None;
+            }
+        }
+        None
+    };
+    match e {
+        Expr::Unary {
+            op: UnaryOp::Await,
+            argument,
+            span,
+        } => {
+            if leads_with_await(argument) {
+                return take_await(argument, name);
+            }
+            let var = Expr::Ident {
+                name: name.to_string(),
+                span: *span,
+            };
+            let Expr::Unary { argument, .. } = std::mem::replace(e, var) else {
+                unreachable!("an await");
+            };
+            Some(*argument)
+        }
+        Expr::Unary {
+            op: UnaryOp::Neg | UnaryOp::Not | UnaryOp::Typeof | UnaryOp::Void,
+            argument,
+            ..
+        } => take_await(argument, name),
+        Expr::Binary { left, right, .. } => seq(vec![left, right]),
+        Expr::ComputedMember {
+            object, property, ..
+        } => seq(vec![object, property]),
+        Expr::Member { object, .. } => take_await(object, name),
+        Expr::Call {
+            callee, arguments, ..
+        } if is_async_return(callee) => take_await(arguments.first_mut()?, name),
+        Expr::Call {
+            callee, arguments, ..
+        } => {
+            let mut es: Vec<&mut Expr> = vec![&mut **callee];
+            es.extend(arguments.iter_mut());
+            seq(es)
+        }
+        Expr::Array { elements, .. } => {
+            let es: Option<Vec<&mut Expr>> = elements.iter_mut().map(|e| e.as_mut()).collect();
+            seq(es?)
+        }
+        Expr::Assign {
+            op: AssignOp::Assign,
+            right,
+            ..
+        } => take_await(right, name),
+        Expr::Conditional { test, .. } => take_await(test, name),
+        Expr::NullishCoalesce { left, .. } => take_await(left, name),
+        _ => None,
     }
 }
 
@@ -3707,6 +3919,53 @@ mod tests {
             lower("class C { private n = 1; }"),
             Err("TypeScript's syntax, which no JavaScript engine runs".into())
         );
+    }
+
+    #[test]
+    fn lowers_async_functions() {
+        // An `async` function is the model's (checked with the standard
+        // library, whose `Promise` inty's lowering of one uses); each `await` it evaluates
+        // first in its statement binds the rest of the body to what it
+        // gives, the first innermost.
+        assert_eq!(
+            lower(
+                "async function g() { return 7; } \
+                 async function f() { const x = await g(); return x + 1; } f();"
+            )
+            .unwrap(),
+            "(builtins (let (async 0 (ret (num 7 0))) (let (async 0 (await (app (var 2)) (let \
+             (var 0) (ret (plus (var 0) (num 1 0)))))) (app (var 0)))))"
+        );
+        assert_eq!(
+            lower("const f = async (p) => (await p) + (await p); f;").unwrap(),
+            "(builtins (let (async 1 (await (var 0) (await (var 1) (ret (plus (var 1) (var 0)))))) \
+             (var 0)))"
+        );
+        // An `async` function expression, as a declaration.
+        assert_eq!(
+            lower("const f = async function (p) { return await p; }; f;").unwrap(),
+            "(builtins (let (async 1 (await (var 0) (ret (var 0)))) (var 0)))"
+        );
+        // A rejection is thrown at the `await`, inside the `try`.
+        assert_eq!(
+            lower(
+                "async function f(p) { try { return await p; } catch (e) { return 0; } \
+                 finally { 1; } } f;"
+            )
+            .unwrap(),
+            "(builtins (let (async 1 (tryfinally (trycatch (await (var 0) (ret (var 0))) (ret \
+             (num 0 0))) (num 1 0))) (var 0)))"
+        );
+        // `g()` runs before the `await`, and a loop's test each time round.
+        for src in [
+            "async function f(g) { return g() + (await g()); } f;",
+            "async function f(p) { while (await p) { } } f;",
+        ] {
+            assert_eq!(
+                lower(src),
+                Err("an `await` the model can't take out of its statement".into())
+            );
+        }
     }
 
     #[test]

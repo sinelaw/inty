@@ -175,7 +175,7 @@ theorem Inst.rsub {ρ : RSubst} (hρ : ρ.Renaming) {p : Pred} (h : Inst p) : In
     have hr : c.isRigid = false := by
       cases hc' : c.isRigid
       · rfl
-      · exact absurd (.inr hc') hn
+      · exact absurd (.inr (.inr hc')) hn
     simpa [Pred.rsub, Ty.rsub_app_nr hr] using
       Inst.testable (c := c) (args := args.map (·.rsub ρ)) hn
   | @stringable c args hn =>
