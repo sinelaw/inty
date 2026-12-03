@@ -43,15 +43,15 @@ theorem InstW.subst (σ : Subst) {p : Pred} (h : InstW p) : InstW (p.subst σ) :
   cases h with
   | narrow h hc => exact .narrow (h.subst σ) hc
   | injectSelf => exact .injectSelf
-  | injectNothing => simpa [Pred.subst, Nothing.ty, Ty.subst_app] using InstW.injectNothing
-  | injectSome => simpa [Pred.subst, Ty.subst_app] using InstW.injectSome
+  | injectNothing => simpa [Pred.subst, Nothing.ty] using InstW.injectNothing
+  | injectSome => simpa [Pred.subst] using InstW.injectSome
   | @injectArm Rs i R c xs t ts hR hw hc hi =>
-    simpa [Pred.subst, Ty.subst_app] using
+    simpa [Pred.subst] using
       InstW.injectArm (Rs := Rs.map (·.subst σ)) (by simp [hR]) (Ty.whnf_subst_of_app hw σ) hc hi
   | injectLitSelf => exact .injectLitSelf
-  | injectLitSome => simpa [Pred.subst, Ty.subst_app] using InstW.injectLitSome
+  | injectLitSome => simpa [Pred.subst] using InstW.injectLitSome
   | @injectLitArm Rs i R ts s hR hw hi =>
-    simpa [Pred.subst, Ty.subst_app] using
+    simpa [Pred.subst] using
       InstW.injectLitArm (s := s) (Rs := Rs.map (·.subst σ)) (by simp [hR])
         (Ty.whnf_subst_of_app hw σ) hi
   | stripSelf => exact .stripSelf
@@ -123,9 +123,7 @@ theorem Pred.toW_of_cls {p : Pred} (h : ∀ T, p.cls ≠ .inject T) : p.toW = p 
   obtain ⟨c, args⟩ := p
   unfold Pred.toW
   split
-  · rename_i T τ heq
-    simp only [Pred.mk.injEq] at heq
-    exact absurd heq.1 (h T)
+  · simp_all
   · rfl
 
 theorem PPred.toW_inst (τs : List Ty) (p : PPred) : (p.toW).inst τs = (p.inst τs).toW := by
@@ -133,7 +131,6 @@ theorem PPred.toW_inst (τs : List Ty) (p : PPred) : (p.toW).inst τs = (p.inst 
   unfold PPred.toW
   split
   · rename_i T π heq
-    simp only [PPred.mk.injEq] at heq
     obtain ⟨rfl, rfl⟩ := heq
     simp [PPred.inst, Pred.toW]
   · rename_i hne
@@ -143,8 +140,7 @@ theorem PPred.toW_inst (τs : List Ty) (p : PPred) : (p.toW).inst τs = (p.inst 
       | [], _ => simp [PPred.inst, Pred.toW]
       | [π], hne => exact absurd rfl (hne T π)
       | _ :: _ :: _, _ => simp [PPred.inst, Pred.toW]
-    · simp only [not_exists] at hc
-      rw [Pred.toW_of_cls (by simpa [PPred.inst] using hc)]
+    · rw [Pred.toW_of_cls (by simpa [PPred.inst] using hc)]
 
 @[simp] theorem Scheme.toW_arity (s : Scheme) : s.toW.arity = s.arity := rfl
 
@@ -165,20 +161,17 @@ theorem PredEq.toW {p q : Pred} (h : PredEq p q) : PredEq p.toW q.toW := by
   obtain ⟨c, xs⟩ := p
   obtain ⟨c', ys⟩ := q
   obtain ⟨hc, hl, hz⟩ := h
-  simp only at hc hl hz
   subst hc
   by_cases hT : ∃ T, c = .inject T
   · obtain ⟨T, rfl⟩ := hT
     match xs, ys, hl, hz with
     | [], [], _, _ => exact PredEq.refl _
     | [x], [y], _, hz =>
-      simp only [Pred.toW]
       exact PredEq.of_pairs (by simp)
         (zip_tyEq_cons (hz (x, y) (by simp)) (zip_tyEq_cons (TyEq.refl _) zip_tyEq_nil))
     | x :: x' :: xs, y :: y' :: ys, hl, hz =>
       exact ⟨rfl, hl, hz⟩
-  · simp only [not_exists] at hT
-    rw [Pred.toW_of_cls (by simpa using hT), Pred.toW_of_cls (by simpa using hT)]
+  · rw [Pred.toW_of_cls (by simpa using hT), Pred.toW_of_cls (by simpa using hT)]
     exact ⟨rfl, hl, hz⟩
 
 theorem Inst.toW {p : Pred} (h : Inst p) : InstEqW p.toW := by
@@ -226,7 +219,6 @@ theorem Inst.toW {p : Pred} (h : Inst p) : InstEqW p.toW := by
         PredEq.of_pairs (by simp) (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons he zip_tyEq_nil)),
         .injectLitSome⟩
     | injectArm _ hw _ htag hi hR he _ =>
-      simp only [Pred.mk.injEq, Cls.inject.injEq, List.cons.injEq, and_true] at hq
       obtain ⟨rfl, rfl⟩ := hq
       obtain ⟨rfl, rfl⟩ := hcon hx
       obtain ⟨ys, hys, hye⟩ := TyEq.whnf_app he (Ty.whnf_app _ _)
@@ -239,9 +231,7 @@ theorem Inst.toW {p : Pred} (h : Inst p) : InstEqW p.toW := by
         PredEq.of_pairs (by simp) (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons (TyEq.of_whnf hw) zip_tyEq_nil)),
         .injectLitArm hR hys hi⟩
     | injectLit _ _ =>
-      simp only [Pred.mk.injEq, Cls.inject.injEq, List.cons.injEq, and_true] at hq
-      obtain ⟨-, rfl⟩ := hq
-      exact absurd (hcon hx).1 (by simp)
+      grind
     | _ => simp_all
   | _ => exact ⟨_, PredEq.refl _, .narrow (by constructor <;> assumption) (by simp [Pred.toW])⟩
 
@@ -296,15 +286,14 @@ theorem Scheme.Simple.toW {s : Scheme} (h : s.Simple) : s.toW.Simple := by
   rcases PPred.toW_cls_args (p := q) with ⟨T, π, rfl, he⟩ | he
   · rw [he]
     rcases h _ hq with ⟨-, -, i, hi, rest, hr⟩ | ⟨_, _, _, _, _, h', -⟩
-    · simp only at hr
-      obtain ⟨rfl, rfl⟩ := List.cons_eq_cons.mp hr
+    · obtain ⟨rfl, rfl⟩ := List.cons_eq_cons.mp hr
       exact .inl ⟨by simp, by simp [Cls.arity], i, hi, [T.toPTy], rfl⟩
     · cases h'
   · rw [he]; exact h q hq
 
 theorem memberCtx_toW (Γ : Ctx) (ks : List ClassKind) (τs : List Ty) (i : Nat) (k : ClassKind) :
     (memberCtx Γ ks τs i k).map Scheme.toW = memberCtx (Γ.map Scheme.toW) ks τs i k := by
-  cases k <;> simp [memberCtx, List.map_append, List.map_map, Function.comp_def]
+  cases k <;> simp [memberCtx, Function.comp_def]
 
 theorem BinOpTyS.toW {C : List Pred} (h : BinOpTy C op τ₁ τ₂ τ) :
     BinOpTyS Sys.wide (C.map Pred.toW) op τ₁ τ₂ τ := by

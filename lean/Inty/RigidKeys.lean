@@ -80,7 +80,7 @@ theorem RTy.rkeys_subst {σ : Subst} {k : Nat} {r : RTy} (h : k ∈ (r.subst σ)
 theorem Ty.rkeys_subst {σ : Subst} {k : Nat} {τ : Ty} (h : k ∈ (τ.subst σ).rkeys) :
     k ∈ τ.rkeys ∨ ∃ b ∈ τ.ftv, k ∈ ((Ty.var b).subst σ).rkeys := by
   induction τ using Ty.ind with
-  | var a => exact .inr ⟨a, by simp [Ty.ftv], h⟩
+  | var a => exact .inr ⟨a, by simp, h⟩
   | app c args ih =>
     simp only [Ty.subst_app, Ty.rkeys, Ty.rkeysL_eq, List.flatMap_map, List.mem_append,
       List.mem_flatMap] at h
@@ -125,7 +125,6 @@ theorem PTy.rkeys_subst {σ : Subst} {k : Nat} {p : PTy} (h : k ∈ (p.subst σ)
 
 theorem Scheme.rkeys_subst {σ : Subst} {k : Nat} {s : Scheme} (h : k ∈ (s.subst σ).rkeys) :
     k ∈ s.rkeys ∨ ∃ b ∈ s.ftv, k ∈ ((Ty.var b).subst σ).rkeys := by
-  obtain ⟨n, body, ps⟩ := s
   simp only [Scheme.subst, Scheme.rkeys, List.flatMap_map, List.mem_append, List.mem_flatMap] at h
   rcases h with h | ⟨p, hp, h⟩
   · rcases PTy.rkeys_subst h with h | ⟨b, hb, h⟩
@@ -158,9 +157,8 @@ theorem ctxRkeys_subst {σ : Subst} {k : Nat} {Γ : Ctx} (h : k ∈ ctxRkeys (Ct
 theorem Ret.rkeys_subst {σ : Subst} {k : Nat} {R : Option Ty} (h : k ∈ Ret.rkeys (Ret.subst σ R)) :
     k ∈ Ret.rkeys R ∨ ∃ b ∈ Ret.ftv R, k ∈ ((Ty.var b).subst σ).rkeys := by
   cases R with
-  | none => simp [Ret.rkeys, Ret.subst] at h
+  | none => simp [Ret.rkeys] at h
   | some τ =>
-    simp only [Ret.rkeys, Ret.subst, Option.map_some, Option.getD_some] at h
     simpa [Ret.rkeys, Ret.ftv] using Ty.rkeys_subst h
 
 /-! ## Renaming equal schemes -/
@@ -168,7 +166,7 @@ theorem Ret.rkeys_subst {σ : Subst} {k : Nat} {R : Option Ty} (h : k ∈ Ret.rk
 theorem SchemeEq.rsub {ρ : RSubst} (hρ : ρ.Invol) {s s' : Scheme} (h : SchemeEq s s') :
     SchemeEq (s.rsub ρ) (s'.rsub ρ) := by
   obtain ⟨ha, hl, he⟩ := h
-  refine ⟨by simpa [Scheme.rsub] using ha, by simpa [Scheme.rsub] using hl, fun τs hτs => ?_⟩
+  refine ⟨by simpa using ha, by simpa [Scheme.rsub] using hl, fun τs hτs => ?_⟩
   have hinv : (τs.map (·.rsub ρ)).map (·.rsub ρ) = τs := by
     simp only [List.map_map]
     exact (List.map_congr_left fun τ _ => Ty.rsub_invol hρ τ).trans (List.map_id _)

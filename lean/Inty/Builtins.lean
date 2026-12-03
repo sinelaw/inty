@@ -37,7 +37,6 @@ theorem Prim.abs_sound (k : Nat) (W : World) (θ : Ty) (hθ : ¬ TyEq θ .newTar
       obtain ⟨n, rfl⟩ := hargs
       exact ⟨by simp, .inr ⟨by simp, W', List.prefix_refl _,
         fun _ => hh j (by omega), .inl ⟨_, rfl, fun _ => by simp⟩⟩⟩
-    | [], hargs | _ :: _ :: _, hargs => simp at hargs
 
 /-- `Math.floor` and the others of one number: `(number) => number`. -/
 theorem Prim.num1_sound (op : Num1) (k : Nat) (W : World) (θ : Ty) (hθ : ¬ TyEq θ .newTarget) :
@@ -56,7 +55,6 @@ theorem Prim.num1_sound (op : Num1) (k : Nat) (W : World) (θ : Ty) (hθ : ¬ Ty
       obtain ⟨n, rfl⟩ := hargs
       exact ⟨by simp, .inr ⟨by simp, W', List.prefix_refl _,
         fun _ => hh j (by omega), .inl ⟨_, rfl, fun _ => by simp⟩⟩⟩
-    | [], hargs | _ :: _ :: _, hargs => simp at hargs
 
 /-- `Math.max` and `Math.min`: `(number, number) => number`. -/
 theorem Prim.num2_sound (op : Num2) (k : Nat) (W : World) (θ : Ty) (hθ : ¬ TyEq θ .newTarget) :
@@ -75,7 +73,6 @@ theorem Prim.num2_sound (op : Num2) (k : Nat) (W : World) (θ : Ty) (hθ : ¬ Ty
       obtain ⟨⟨a, rfl⟩, ⟨b, rfl⟩⟩ := hargs
       exact ⟨by simp, .inr ⟨by simp, W', List.prefix_refl _,
         fun _ => hh j (by omega), .inl ⟨_, rfl, fun _ => by simp⟩⟩⟩
-    | [], hargs | [_], hargs | _ :: _ :: _ :: _, hargs => simp at hargs
 
 /-- `Boolean : <a>(a) => boolean`: it takes any value. -/
 theorem Prim.truthy_sound (k : Nat) (W : World) (θ τ : Ty) (hθ : ¬ TyEq θ .newTarget) :
@@ -87,12 +84,10 @@ theorem Prim.truthy_sound (k : Nat) (W : World) (θ τ : Ty) (hθ : ¬ TyEq θ .
   | zero => simp only [call]; exact ⟨Nat.le_refl 0, .inl rfl⟩
   | succ j =>
     simp only [call]
-    have hargs := hargs j (by omega)
     match args, hargs with
     | [_], _ =>
       exact ⟨by simp, .inr ⟨by simp, W', List.prefix_refl _,
         fun _ => hh j (by omega), .inl ⟨_, rfl, fun _ => by simp⟩⟩⟩
-    | [], hargs | _ :: _ :: _, hargs => simp at hargs
 
 /-- An iteration's call (`map(xs, f)`, …) with `xs` an array and `f`
 anything else at all: a tick, then what the array's cell holds decides. -/
@@ -183,18 +178,14 @@ theorem iterLoop_sound {k : IterKind} {a b : Ty} {f : Value} :
           refine ⟨hc₁, .inr ⟨W₁, hW₁, hH₁ hlt, .inl ⟨[v], rfl, fun x hx => ?_⟩⟩⟩
           simp at hx; subst hx
           rw [IterKind.elemTy_of_stops hs]; exact hv₁
-        · simp only [Nat.min_eq_left hc₁]
-          obtain ⟨hle, ih⟩ := iterLoop_sound vs ((k.keep v w).reverse ++ acc) c₁ W₁ h₁ (hH₁ hlt)
+        · obtain ⟨hle, ih⟩ := iterLoop_sound vs ((k.keep v w).reverse ++ acc) c₁ W₁ h₁ (hH₁ hlt)
             (hf.mono (Nat.le_of_lt hlt) hW₁)
             (fun x hx => (hvs x (by simp [hx])).mono (Nat.le_of_lt hlt) hW₁)
             (fun x hx => by
               rcases List.mem_append.mp hx with hx | hx
               · exact k.keep_sound hv₁ (hw hlt) x (List.mem_reverse.mp hx)
               · exact (hacc x hx).mono (Nat.le_of_lt hlt) hW₁)
-          refine ⟨Nat.le_trans hle hc₁, ?_⟩
-          rcases ih with h' | ⟨W₂, hW₂, rest⟩
-          · exact .inl h'
-          · exact .inr ⟨W₂, hW₁.trans hW₂, rest⟩
+          grind
       · cases r
         case ok => simp [Result.Abrupt] at hab
         all_goals exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁ hlt, .inr ⟨_, rfl, hab⟩⟩⟩
@@ -270,7 +261,6 @@ theorem Prim.arrIter_sound {k : IterKind} {a b : Ty} {kk : Nat} {W : World} :
               fun _ => by simpa [bindArgs] using hvt⟩⟩⟩
         · exact ⟨by simp [bindArgs]; omega, .inr ⟨by simp [bindArgs]; omega, W'', hW'', fun _ => hH'',
             .inr hab⟩⟩
-    | [], hxs | [_], hxs | _ :: _ :: _ :: _, hxs => simp at hxs
 
 /-- `Boolean : <a>(a) => Boolean` and `Math.abs`, then the array's iteration
 methods as functions of the array and the callback, as inty types them:
@@ -362,7 +352,7 @@ theorem builtins_sound (k : Nat) :
   | 0, hs =>
     simp [builtinCtx] at hs; subst hs
     exact ⟨_, rfl, rfl, fun τs _ _ => by
-      simpa [Scheme.inst, PTy.inst] using Prim.truthy_sound k _ _ _ undefined_ne_newTarget⟩
+      simpa [Scheme.inst] using Prim.truthy_sound k _ _ _ undefined_ne_newTarget⟩
   | 1, hs =>
     simp [builtinCtx] at hs; subst hs
     exact ⟨_, rfl, SchemeV.mono_iff.mpr (Prim.abs_sound k _ _ undefined_ne_newTarget)⟩
@@ -378,7 +368,6 @@ theorem builtins_sound (k : Nat) :
   | 14, hs | 15, hs =>
     simp [builtinCtx, num1s] at hs; subst hs
     exact ⟨_, rfl, SchemeV.mono_iff.mpr (Prim.num2_sound _ k _ _ undefined_ne_newTarget)⟩
-  | _ + 16, hs => simp [builtinCtx, num1s] at hs
 
 /-- A program well typed in the builtins' context never gets stuck in their
 environment, whatever the clock. -/

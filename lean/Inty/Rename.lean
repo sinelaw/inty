@@ -58,9 +58,7 @@ theorem RSubst.swap_dom {k k' s i : Nat} {t : Ty} (h : RSubst.swap k k' s i = so
   unfold RSubst.swap at h
   split at h
   · simp_all
-  · split at h
-    · simp_all
-    · cases h
+  simp_all
 
 /-- The names a swap leaves. -/
 theorem RSubst.swap_off {k k' : Nat} {ks : List Nat} (hk : k ∉ ks) (hk' : k' ∉ ks) :
@@ -166,16 +164,12 @@ theorem Inst.rsub {ρ : RSubst} (hρ : ρ.Renaming) {p : Pred} (h : Inst p) : In
   | writeArray => simpa [Pred.rsub] using Inst.writeArray
   | @notNew c args hn =>
     have hr : c.isRigid = false := by
-      cases hc' : c.isRigid
-      · rfl
-      · exact absurd (.inr hc') hn
+      simp_all
     simpa [Pred.rsub, Ty.rsub_app_nr hr] using
       Inst.notNew (c := c) (args := args.map (·.rsub ρ)) hn
   | @testable c args hn =>
     have hr : c.isRigid = false := by
-      cases hc' : c.isRigid
-      · rfl
-      · exact absurd (.inr (.inr hc')) hn
+      simp_all
     simpa [Pred.rsub, Ty.rsub_app_nr hr] using
       Inst.testable (c := c) (args := args.map (·.rsub ρ)) hn
   | @stringable c args hn =>
@@ -250,11 +244,9 @@ theorem RTy.rsub_invol {ρ : RSubst} (hρ : ρ.Invol) (r : RTy) : (r.rsub ρ).rs
     cases h : c.rimgA ρ args with
     | some t =>
       obtain ⟨hc, rfl⟩ := Con.rimgA_some h
-      dsimp only
       cases c <;> simp only [Con.rimg, reduceCtorEq] at hc
       rw [Ty.toRTy_rsub, hρ _ _ t hc]; simp
     | none =>
-      dsimp only
       rw [RTy.rsub_app_none (by rwa [Con.rimgA_map]), List.map_map]
       congr 1
       exact (List.map_congr_left fun p hp => ih p hp).trans (List.map_id _)
@@ -271,11 +263,9 @@ theorem Ty.rsub_invol {ρ : RSubst} (hρ : ρ.Invol) (τ : Ty) : (τ.rsub ρ).rs
     cases h : c.rimgA ρ args with
     | some t =>
       obtain ⟨hc, rfl⟩ := Con.rimgA_some h
-      dsimp only
       cases c <;> simp only [Con.rimg, reduceCtorEq] at hc
       exact hρ _ _ t hc
     | none =>
-      dsimp only
       rw [Ty.rsub_app_none (by rwa [Con.rimgA_map]), List.map_map]
       congr 1
       exact (List.map_congr_left fun p hp => ih p hp).trans (List.map_id _)
@@ -294,11 +284,9 @@ theorem PTy.rsub_invol {ρ : RSubst} (hρ : ρ.Invol) (p : PTy) : (p.rsub ρ).rs
     cases h : c.rimgA ρ args with
     | some t =>
       obtain ⟨hc, rfl⟩ := Con.rimgA_some h
-      dsimp only
       cases c <;> simp only [Con.rimg, reduceCtorEq] at hc
       rw [Ty.toPTy_rsub, hρ _ _ t hc]; simp
     | none =>
-      dsimp only
       rw [PTy.rsub_app, Con.rimgA_map, h]
       dsimp only
       rw [List.map_map]
@@ -357,13 +345,9 @@ theorem RTy.subst_rsub {ρ : RSubst} (hρ : ρ.Renaming) (ψ : Subst) (r : RTy) 
       obtain ⟨_, _, _, _, _, _, rfl⟩ := Con.rimg_ren hρ hc
       rfl
     | none =>
-      simp only [RTy.subst_app, List.map_map]
-      congr 1
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys ih =>
-    simp only [RTy.subst_mu, RTy.rsub_mu, List.map_map]
-    congr 1
-    exact List.map_congr_left ih
+    simp_all
 
 theorem Ty.subst_rsub {ρ : RSubst} (hρ : ρ.Renaming) (ψ : Subst) (τ : Ty) :
     (τ.subst ψ).rsub ρ = (τ.rsub ρ).subst (Subst.rsub ρ ψ) := by
@@ -380,9 +364,7 @@ theorem Ty.subst_rsub {ρ : RSubst} (hρ : ρ.Renaming) (ψ : Subst) (τ : Ty) :
       obtain ⟨_, _, _, _, _, _, rfl⟩ := Con.rimg_ren hρ hc
       rfl
     | none =>
-      simp only [Ty.subst_app, List.map_map]
-      congr 1
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys =>
     simp only [Ty.subst_mu, Ty.rsub_mu, List.map_map]
     congr 1
@@ -405,13 +387,9 @@ theorem PTy.subst_rsub {ρ : RSubst} (hρ : ρ.Renaming) (ψ : Subst) (p : PTy) 
       obtain ⟨_, _, _, _, _, _, rfl⟩ := Con.rimg_ren hρ hc
       rfl
     | none =>
-      simp only [PTy.subst_app, List.map_map]
-      congr 1
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys ih =>
-    simp only [PTy.subst_mu, PTy.rsub_mu, List.map_map]
-    congr 1
-    exact List.map_congr_left ih
+    simp_all
 
 theorem Pred.subst_rsub {ρ : RSubst} (hρ : ρ.Renaming) (ψ : Subst) (p : Pred) :
     (p.subst ψ).rsub ρ = (p.rsub ρ).subst (Subst.rsub ρ ψ) := by
@@ -431,7 +409,7 @@ theorem Ctx.subst_rsub {ρ : RSubst} (hρ : ρ.Renaming) (ψ : Subst) (Γ : Ctx)
 
 theorem Ret.subst_rsub {ρ : RSubst} (hρ : ρ.Renaming) (ψ : Subst) (R : Option Ty) :
     (Ret.subst ψ R).map (·.rsub ρ) = Ret.subst (Subst.rsub ρ ψ) (R.map (·.rsub ρ)) := by
-  cases R <;> simp [Ret.subst, Ty.subst_rsub hρ]
+  cases R <;> simp [Ty.subst_rsub hρ]
 
 /-! ## Swapping names a tree hasn't -/
 
@@ -457,7 +435,6 @@ theorem Ty.treeRk_swap {k k' : Nat} (hne : k ≠ k') :
           · by_cases hs' : s = k
             · simp [hs', hne] at hc
               subst hc
-              simp only [Ty.approx_succ, Ty.view, List.map_nil] at h
               cases h with
               | here hk _ => simp [Con.rkeys] at hk; exact absurd hk hne
               | under ht _ => cases ht
@@ -466,7 +443,6 @@ theorem Ty.treeRk_swap {k k' : Nat} (hne : k ≠ k') :
       · rename_i hc
         cases h with
         | here hk he =>
-          exfalso
           cases c with
           | rigid s i =>
             simp only [Con.rkeys, List.mem_singleton] at hk
@@ -477,7 +453,7 @@ theorem Ty.treeRk_swap {k k' : Nat} (hne : k ≠ k') :
             split at hc <;> simp at hc
           | _ => simp [Con.rkeys] at hk
         | under ht hh =>
-          simp only [List.map_map, List.mem_map, Function.comp_apply] at ht
+          simp only [List.map_map, List.mem_map] at ht
           obtain ⟨a, ha, rfl⟩ := ht
           exact .under (List.mem_map.mpr ⟨a, ha, rfl⟩) (Ty.treeRk_swap hne hh)
     · cases h

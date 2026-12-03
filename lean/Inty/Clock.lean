@@ -156,7 +156,6 @@ theorem run_clock_le (clock : Nat) (env : Env) (heap : Heap) (e : Expr) :
     have hb := run_clock_le clock env heap body
     generalize hp : run clock env heap body = p at hb ⊢
     obtain ⟨r, c₁, h₁⟩ := p
-    simp only at hb
     have hf := Nat.le_trans (run_clock_le (min c₁ clock) env h₁ fin) lt_min_le
     cases r <;> simp only <;> try omega
     all_goals
@@ -185,7 +184,6 @@ theorem run_clock_le (clock : Nat) (env : Env) (heap : Heap) (e : Expr) :
     refine bindFields_le (Nat.le_trans (own_clock_le _ _ _) lt_min_le) fun fs₁ _ => ?_
     refine bindC_le (Nat.le_trans (run_clock_le _ _ _ e₂) lt_min_le) fun v₂ _ => ?_
     refine bindFields_le (Nat.le_trans (own_clock_le _ _ _) lt_min_le) fun fs₂ _ => ?_
-    simp only
     exact Nat.le_trans (own_clock_le _ _ _) lt_min_le
   | .index e i => by
     rw [run]

@@ -31,7 +31,7 @@ theorem Subst.find_compose (σ₂ σ₁ : Subst) (a : Nat) :
     (Subst.compose σ₂ σ₁).find a = match σ₁.find a with
       | some t => some (t.subst σ₂)
       | none => σ₂.find a := by
-  simp only [Subst.compose, Subst.find_append]
+  simp only [Subst.compose]
   induction σ₁ with
   | nil => rfl
   | cons p σ₁ ih =>
@@ -46,11 +46,9 @@ theorem Subst.find_compose (σ₂ σ₁ : Subst) (a : Nat) :
     cases σ₁.find a <;> rfl
   | self j => rfl
   | app c args ih =>
-    simp only [RTy.subst_app, List.map_map, RTy.app.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
   | mu i sys ih =>
-    simp only [RTy.subst_mu, List.map_map, RTy.mu.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
 
 @[simp] theorem Ty.subst_compose (σ₂ σ₁ : Subst) (τ : Ty) :
     τ.subst (Subst.compose σ₂ σ₁) = (τ.subst σ₁).subst σ₂ := by
@@ -59,11 +57,9 @@ theorem Subst.find_compose (σ₂ σ₁ : Subst) (a : Nat) :
     simp only [Ty.subst, Subst.find_compose]
     cases σ₁.find a <;> rfl
   | app c args ih =>
-    simp only [Ty.subst_app, List.map_map, Ty.app.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
   | mu i sys =>
-    simp only [Ty.subst_mu, List.map_map, Ty.mu.injEq, true_and]
-    exact List.map_congr_left (fun r _ => RTy.subst_compose σ₂ σ₁ r)
+    simp
 
 @[simp] theorem PTy.subst_compose (σ₂ σ₁ : Subst) (p : PTy) :
     p.subst (Subst.compose σ₂ σ₁) = (p.subst σ₁).subst σ₂ := by
@@ -74,11 +70,9 @@ theorem Subst.find_compose (σ₂ σ₁ : Subst) (a : Nat) :
   | bound i => rfl
   | self j => rfl
   | app c args ih =>
-    simp only [PTy.subst_app, List.map_map, PTy.app.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
   | mu i sys ih =>
-    simp only [PTy.subst_mu, List.map_map, PTy.mu.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
 
 @[simp] theorem Pred.subst_compose (σ₂ σ₁ : Subst) (p : Pred) :
     p.subst (Subst.compose σ₂ σ₁) = (p.subst σ₁).subst σ₂ := by
@@ -209,14 +203,12 @@ theorem PTy.subst_congr {σ σ' : Subst} {p : PTy}
 
 theorem Pred.subst_congr {σ σ' : Subst} {p : Pred}
     (h : ∀ a ∈ p.ftv, σ.find a = σ'.find a) : p.subst σ = p.subst σ' := by
-  obtain ⟨c, args⟩ := p
   simp only [Pred.subst, Pred.mk.injEq, true_and]
   exact List.map_congr_left (fun τ hτ =>
     Ty.subst_congr (fun a ha => h a (List.mem_flatMap.mpr ⟨τ, hτ, ha⟩)))
 
 theorem PPred.subst_congr {σ σ' : Subst} {p : PPred}
     (h : ∀ a ∈ p.ftv, σ.find a = σ'.find a) : p.subst σ = p.subst σ' := by
-  obtain ⟨c, args⟩ := p
   simp only [PPred.subst, PPred.mk.injEq, true_and]
   exact List.map_congr_left (fun q hq =>
     PTy.subst_congr (fun a ha => h a (List.mem_flatMap.mpr ⟨q, hq, ha⟩)))
@@ -228,7 +220,6 @@ theorem Ctx.subst_congr {σ σ' : Subst} {Γ : List Scheme}
   | cons s Γ ih =>
     simp only [ctxFtv, List.flatMap_cons, List.mem_append] at h
     have hs : s.subst σ = s.subst σ' := by
-      obtain ⟨k, p, ps⟩ := s
       simp only [Scheme.ftv, List.mem_append, List.mem_flatMap] at h
       simp only [Scheme.subst, Scheme.mk.injEq, true_and]
       exact ⟨PTy.subst_congr (fun a ha => h a (.inl (.inl ha))),
@@ -336,17 +327,13 @@ theorem RTy.gen_instR (ᾱ : List Nat) (m : Nat) (φ : Subst) (r : RTy) :
     cases h : findIdx ᾱ a with
     | some i =>
       have := findIdx_lt h
-      simp [PTy.subst, PTy.instR, varBlock, List.getD_eq_getElem?_getD, this, Ty.toRTy]
+      simp [PTy.subst, PTy.instR, varBlock, this]
     | none => simp [PTy.subst]
   | self j => rfl
   | app c args ih =>
-    simp only [RTy.subst_app, RTy.gen_app, PTy.subst_app, PTy.instR_app, List.map_map,
-      RTy.app.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
   | mu i sys ih =>
-    simp only [RTy.subst_mu, RTy.gen_mu, PTy.subst_mu, PTy.instR_mu, List.map_map,
-      RTy.mu.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
 
 /-- Renaming the generalised variables to the block at `m` and substituting
 `φ` for the rest is generalising, substituting `φ`, then opening at `m`. -/
@@ -358,12 +345,10 @@ theorem Ty.gen_inst (ᾱ : List Nat) (m : Nat) (φ : Subst) (τ : Ty) :
     cases h : findIdx ᾱ a with
     | some i =>
       have := findIdx_lt h
-      simp [PTy.subst, PTy.inst, varBlock, List.getD_eq_getElem?_getD, this]
+      simp [PTy.subst, PTy.inst, varBlock, this]
     | none => simp [PTy.subst]
   | app c args ih =>
-    simp only [Ty.subst_app, Ty.gen_app, PTy.subst_app, PTy.inst_app, List.map_map,
-      Ty.app.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
   | mu i sys =>
     simp only [Ty.subst_mu, Ty.gen_mu, PTy.subst_mu, PTy.inst_mu, List.map_map,
       Ty.mu.injEq, true_and]
@@ -387,7 +372,6 @@ theorem renameBlock_append_find {ᾱ : List Nat} {a : Nat} (m : Nat) (φ : Subst
 @[simp] theorem Scheme.mono_open (τ : Ty) (m : Nat) : (Scheme.mono τ).open m = τ := by
   simp [Scheme.open]
 
-@[simp] theorem Scheme.mono_openPreds (τ : Ty) (m : Nat) : (Scheme.mono τ).openPreds m = [] := by
-  simp [Scheme.openPreds, Scheme.instPreds, Scheme.mono]
+@[simp] theorem Scheme.mono_openPreds (τ : Ty) (m : Nat) : (Scheme.mono τ).openPreds m = [] := by rfl
 
 end Inty

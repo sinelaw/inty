@@ -75,7 +75,7 @@ theorem Ty.field_replace {l : String} {s s' : Ty} : ∀ {ls : List String} {fs :
           induction fs with
           | nil => cases hx
           | cons y ys ih =>
-            simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hx
+            simp only [List.zip_cons_cons, List.mem_cons] at hx
             rcases hx with ⟨rfl, rfl⟩ | hx
             · rfl
             · exact ih hx
@@ -113,7 +113,7 @@ inductive SlotCopy : Ty → Ty → Prop where
   | abs : SlotCopy (.slot .abs k τ) (.slot .abs k τ)
 
 theorem SlotCopy.subst (σ : Subst) (h : SlotCopy s r) : SlotCopy (s.subst σ) (r.subst σ) := by
-  cases h <;> simp only [Ty.subst_app, List.map_cons, List.map_nil] <;> constructor
+  cases h <;> simp only [Ty.subst_app] <;> constructor
 
 /-- The tag of a variant's case `R` over its field `l`: the string or the
 boolean of the literal type of `R`'s field `l`, present and holding a
@@ -177,7 +177,6 @@ theorem Ty.tagOf_subst {l : String} {R : Ty} {t : Tag} (h : R.tagOf l = some t) 
         · rename_i hpk
           obtain ⟨hp, hk⟩ := hpk
           rw [Ty.whnf_subst_of_app hp σ, Ty.whnf_subst_of_app hk σ]
-          simp only [List.map_nil, and_self, ↓reduceIte]
           split at h
           · rename_i t' hτ
             rw [Ty.whnf_subst_of_app hτ σ]
@@ -413,7 +412,6 @@ theorem Inst.subst (σ : Subst) (h : Inst p) : Inst (p.subst σ) := by
     simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
     exact .awaitedProm
   | awaitedSelf h =>
-    simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
     exact .awaitedSelf h
 
 /-- The `Merge` constraints of a spread, label by label: the operand's
@@ -493,12 +491,7 @@ theorem PredEq.of_pairs {c : Cls} : ∀ {xs ys : List Ty}, xs.length = ys.length
   fun hl h => ⟨rfl, hl, h⟩
 
 theorem zip_tyEq_cons {x y : Ty} {xs ys : List Ty} (h : TyEq x y)
-    (hs : ∀ p ∈ xs.zip ys, TyEq p.1 p.2) : ∀ p ∈ (x :: xs).zip (y :: ys), TyEq p.1 p.2 := by
-  intro p hp
-  simp only [List.zip_cons_cons, List.mem_cons] at hp
-  rcases hp with rfl | hp
-  · exact h
-  · exact hs p hp
+    (hs : ∀ p ∈ xs.zip ys, TyEq p.1 p.2) : ∀ p ∈ (x :: xs).zip (y :: ys), TyEq p.1 p.2 := by simp_all
 
 theorem zip_tyEq_nil : ∀ p ∈ ([] : List Ty).zip [], TyEq p.1 p.2 := by simp
 
@@ -617,16 +610,14 @@ theorem Pred.injectInst_sound {T τ : Ty} (h : Pred.injectInst T τ = true) :
   rcases h with rfl | h
   · exact .injectSelf hT
   split at h
-  · rename_i z σ
-    simp only [Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true] at h
+  · simp only [Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true] at h
     rcases h with rfl | ⟨rfl, h⟩
     · exact .injectNothing (TyEq.refl _) hT
     · split at h
-      · rename_i c args
-        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true',
+      · simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true',
           decide_eq_false_iff_not] at h
         refine .injectSome (TyEq.refl _) hT ?_ h.1 h.2
-        simpa [Ty.ftv] using hT
+        simpa using hT
       · cases h
   · cases h
 
@@ -645,8 +636,7 @@ theorem Pred.stripInst_sound {τ σ : Ty} (h : Pred.stripInst τ σ = true) :
   unfold Pred.stripInst at h
   split at h
   · have := of_decide_eq_true h; subst this; exact .stripSome
-  · rename_i c args _
-    split at h
+  · split at h
     · cases h
     · cases h
     · cases h
@@ -748,7 +738,6 @@ theorem Ty.isVar_iff {τ : Ty} : τ.isVar = true ↔ ∃ a, τ = .var a := by
 theorem Ty.slotOnVar_sound {s : Ty} (h : s.slotOnVar = true) : s.SlotOnVar := by
   unfold Ty.slotOnVar at h
   unfold Ty.SlotOnVar
-  generalize s.whnf = w at h ⊢
   split at h
   · trivial
   · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, Ty.isVar_iff] at h
@@ -790,7 +779,6 @@ def Pred.mergeOnVar (p : Pred) : Bool :=
 
 theorem Pred.mergeOnVar_sound {p : Pred} (h : p.mergeOnVar = true) : p.MergeOnVar := by
   unfold Pred.mergeOnVar at h
-  unfold Pred.MergeOnVar
   split at h
   · simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, Ty.isVar_iff] at h
     exact h.imp id (fun ⟨h₁, h₂⟩ => ⟨h₁, Ty.slotOnVar_sound h₂⟩)
@@ -802,18 +790,15 @@ theorem Pred.MergeOnVar.predEq {p p' : Pred} (h : PredEq p p') (hp : p.MergeOnVa
   obtain ⟨c, args⟩ := p
   obtain ⟨c', args'⟩ := p'
   obtain ⟨hc, hl, hz⟩ := h
-  simp only at hc hl hz
   subst hc
   unfold Pred.MergeOnVar at hp ⊢
   split at hp
   · rename_i q k τ s r heq
-    simp only [Pred.mk.injEq] at heq
     obtain ⟨rfl, rfl⟩ := heq
     obtain ⟨q', k', τ', s', r', rfl⟩ := List.eq_five_of_length hl.symm
     · have hq : TyEq q q' := hz (q, q') (by simp)
       have hk : TyEq k k' := hz (k, k') (by simp)
       have hs : TyEq s s' := hz (s, s') (by simp)
-      simp only
       rcases hp with ⟨hpre, a, ha⟩ | ⟨hqk, hsv⟩
       · exact .inl ⟨TyEq.whnf_const hq hpre, a, TyEq.whnf_var hk ha⟩
       · refine .inr ⟨?_, hsv.tyEq hs⟩
@@ -886,9 +871,7 @@ theorem EntailsS.instOrVar {S : Sys} {C : List Pred} (hC : HoldsOrVarS S C) (h :
   rcases h.holdsOrVar hC with h | h | h
   · exact .inl h
   · exact .inr h
-  · obtain ⟨c, args⟩ := p
-    exfalso
-    unfold Pred.MergeOnVar at h
+  · unfold Pred.MergeOnVar at h
     split at h <;> simp_all
 
 /-- A constraint with its arguments unfolded. -/

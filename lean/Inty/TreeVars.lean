@@ -88,7 +88,6 @@ theorem Ty.tv_con {c : Con} {b : Nat} : ¬ (Ty.app c []).TV b := fun ⟨n, hn⟩
   cases n with
   | zero => exact Ty.approx_zero_hasVar hn
   | succ n =>
-    rw [Ty.approx_succ] at hn
     cases hn with
     | node hm _ => simp at hm
 
@@ -99,7 +98,6 @@ theorem Ty.tv_app {c : Con} {xs : List Ty} {a : Nat} :
   cases n with
   | zero => exact absurd hn Ty.approx_zero_hasVar
   | succ n =>
-    rw [Ty.approx_succ] at hn
     cases hn with
     | node hm ht =>
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hm
@@ -118,8 +116,7 @@ theorem Ty.TV.ftv {τ : Ty} {a : Nat} (h : τ.TV a) : a ∈ τ.ftv := by
       rw [hv] at hn
       rcases Ty.view_shape hv with ⟨b, rfl⟩ | ⟨c, args, rfl⟩
       · cases hn; exact Ty.view_ftv hv a (by simp)
-      · dsimp only at hn
-        cases hn with
+      · cases hn with
         | node hm ht =>
           obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hm
           exact Ty.view_ftv hv a (by simp only [Ty.ftv_app, List.mem_flatMap]; exact ⟨x, hx, ih ht⟩)
@@ -146,8 +143,7 @@ theorem Ty.TV.subst_of {σ : Subst} {τ : Ty} {a b : Nat} (ha : τ.TV a)
           rw [Ty.view_subst, hv]; rfl
         rw [Ty.approx_congr_view hview]
         exact Ty.approx_hasVar_mono hk _ (by omega)
-      · dsimp only at hn
-        cases hn with
+      · cases hn with
         | node hm ht =>
           obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hm
           rw [show n + 1 + k = (n + k) + 1 by omega, Ty.approx_succ, Ty.view_subst, hv]
@@ -200,10 +196,10 @@ theorem Ty.subst_tyEq_congr_tv {σ σ' : Subst} {τ : Ty}
     rcases Ty.view_shape hv with ⟨a, rfl⟩ | ⟨c, xs, rfl⟩
     · left
       have hw : TyEq t (.var a) := by
-        have := TyEq.whnf t; simp only [Ty.whnf, hv, Option.getD_some] at this; exact this.symm
+        have := TyEq.whnf t; simp only [Ty.whnf, hv] at this; exact this.symm
       exact (hw.subst σ).trans ((h a (ht a (Ty.TV.of_view_var hv))).trans (hw.subst σ').symm)
     · have hw : TyEq t (.app c xs) := by
-        have := TyEq.whnf t; simp only [Ty.whnf, hv, Option.getD_some] at this; exact this.symm
+        have := TyEq.whnf t; simp only [Ty.whnf, hv] at this; exact this.symm
       right
       refine ⟨(Ty.app c xs).subst σ, (Ty.app c xs).subst σ', hw.subst σ, hw.subst σ',
         .inr (.inr ⟨c, xs.map (·.subst σ), xs.map (·.subst σ'), by simp [Ty.view],
@@ -265,8 +261,7 @@ theorem Ty.reach_of_hasVar {a : Nat} : ∀ (n : Nat) (τ : Ty), (τ.approx n).Ha
       have hr := Ty.reach_view hv
       rcases Ty.view_shape hv with ⟨b, rfl⟩ | ⟨c, args, rfl⟩
       · cases h; exact hr
-      · dsimp only at h
-        cases h with
+      · cases h with
         | node hm ht =>
           obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hm
           exact hr.trans ((Ty.Reach.step .refl (by simpa [Ty.kids] using hx)).trans
@@ -313,9 +308,7 @@ theorem reachLoop_closed {U : List Ty} (hU : KidsClosed U) : ∀ (k : Nat) (S : 
   | k + 1, S, hnd, hsub, hlen, x, hx, y, hy => by
     simp only [reachLoop] at hx ⊢
     split at hx
-    · rename_i hnone
-      have := List.find?_eq_none.mp hnone y (List.mem_flatMap.mpr ⟨x, hx, hy⟩)
-      simpa using this
+    · grind
     · rename_i z hz
       have hzS : z ∉ S := by simpa using List.find?_some hz
       obtain ⟨w, hw, hzw⟩ := List.mem_flatMap.mp (List.mem_of_find?_eq_some hz)
@@ -397,7 +390,7 @@ theorem PTy.ftv_instR {τs : List Ty} {p : PTy} {a : Nat} (h : a ∈ (p.instR τ
     simp only [PTy.instR, List.getD_eq_getElem?_getD, Ty.toRTy_ftv] at h
     cases hi : τs[i]? with
     | none => simp [hi] at h
-    | some τ => simp only [hi, Option.getD_some] at h; exact .inr ⟨τ, List.mem_of_getElem? hi, h⟩
+    | some τ => simp only [hi] at h; exact .inr ⟨τ, List.mem_of_getElem? hi, h⟩
   | self j => simp [PTy.instR, RTy.ftv] at h
   | app c args ih =>
     simp only [PTy.instR_app, RTy.ftv_app, List.mem_flatMap, List.mem_map] at h
@@ -422,7 +415,7 @@ theorem PTy.ftv_inst {τs : List Ty} {p : PTy} {a : Nat} (h : a ∈ (p.inst τs)
     simp only [PTy.inst, List.getD_eq_getElem?_getD] at h
     cases hi : τs[i]? with
     | none => simp [hi] at h
-    | some τ => simp only [hi, Option.getD_some] at h; exact .inr ⟨τ, List.mem_of_getElem? hi, h⟩
+    | some τ => simp only [hi] at h; exact .inr ⟨τ, List.mem_of_getElem? hi, h⟩
   | self j => simp [PTy.inst] at h
   | app c args ih =>
     simp only [PTy.inst_app, Ty.ftv_app, List.mem_flatMap, List.mem_map] at h
@@ -512,8 +505,7 @@ theorem PTy.instR_open_block_append {n : Nat} {τs : List Ty} {ψ : Subst} (p : 
     have ha := hp a (by simp [PTy.ftv])
     simp [PTy.instR, PTy.subst, RTy.subst, Subst.find_append, Subst.block_find_none ha]
   | bound i =>
-    simp only [varBlock, PTy.instR, PTy.subst, Ty.toRTy_subst, List.getD_eq_getElem?_getD,
-      List.getElem?_map]
+    simp only [varBlock, PTy.instR, PTy.subst]
     by_cases hi : i < τs.length
     · simp [hi, Ty.subst, Subst.find_append, Subst.block_find]
     · simp [hi]
@@ -538,7 +530,7 @@ theorem PTy.open_block_append {n : Nat} {τs : List Ty} {ψ : Subst} (p : PTy)
     have ha := hp a (by simp [PTy.ftv])
     simp [PTy.inst, PTy.subst, Ty.subst, Subst.find_append, Subst.block_find_none ha]
   | bound i =>
-    simp only [varBlock, PTy.inst, PTy.subst, List.getD_eq_getElem?_getD, List.getElem?_map]
+    simp only [varBlock, PTy.inst, PTy.subst]
     by_cases hi : i < τs.length
     · simp [hi, Ty.subst, Subst.find_append, Subst.block_find]
     · simp [hi]
@@ -556,7 +548,7 @@ theorem PTy.open_block_append {n : Nat} {τs : List Ty} {ψ : Subst} (p : PTy)
 theorem Scheme.open_block_append {n : Nat} {τs : List Ty} {ψ : Subst} {s : Scheme}
     (hs : ∀ a ∈ s.ftv, a < n) (hlen : τs.length = s.arity) :
     (s.open n).subst (Subst.block n τs ++ ψ) = (s.subst ψ).inst τs := by
-  simp only [Scheme.open, Scheme.inst, Scheme.subst, ← hlen]
+  simp only [Scheme.open, ← hlen]
   exact PTy.open_block_append _ (fun a ha => hs a (List.mem_append_left _ ha))
 
 theorem Scheme.openPreds_block_append {n : Nat} {τs : List Ty} {ψ : Subst} {s : Scheme}
@@ -564,7 +556,6 @@ theorem Scheme.openPreds_block_append {n : Nat} {τs : List Ty} {ψ : Subst} {s 
     (s.openPreds n).map (·.subst (Subst.block n τs ++ ψ)) = (s.subst ψ).instPreds τs := by
   simp only [Scheme.openPreds, Scheme.instPreds, Scheme.subst, List.map_map, ← hlen]
   refine List.map_congr_left (fun q hq => ?_)
-  obtain ⟨c, args⟩ := q
   simp only [Function.comp, PPred.inst, Pred.subst, PPred.subst, List.map_map, Pred.mk.injEq,
     true_and]
   exact List.map_congr_left (fun r hr => PTy.open_block_append r (fun a ha =>
@@ -594,7 +585,7 @@ theorem Pred.tv_sub_ftv {p : Pred} {a : Nat} (h : a ∈ p.tv) : a ∈ p.ftv := b
 
 theorem Scheme.consts_subst (σ : Subst) (s : Scheme) :
     s.consts.map (·.subst σ) = s.consts := by
-  simp [Scheme.consts, List.map_replicate]
+  simp [Scheme.consts]
 
 theorem Scheme.consts_ftv {s : Scheme} {a : Nat} : ¬ ∃ τ ∈ s.consts, a ∈ τ.ftv := by
   simp [Scheme.consts]
@@ -738,7 +729,6 @@ theorem zip_trans_mem {α β γ : Type} : ∀ {l₁ : List α} {l₂ : List β} 
     · obtain ⟨b', h₁, h₂⟩ := zip_trans_mem (by simpa using hl) h
       exact ⟨b', List.mem_cons_of_mem _ h₁, List.mem_cons_of_mem _ h₂⟩
   | [], _, _, _, _, _, h | _ :: _, _, [], _, _, _, h => by simp at h
-  | _ :: _, [], _ :: _, hl, _, _, _ => by simp at hl
 
 theorem SchemeEq.trans {s s' s'' : Scheme} (h₁ : SchemeEq s s') (h₂ : SchemeEq s' s'') :
     SchemeEq s s'' :=
@@ -758,7 +748,6 @@ theorem zip_map_map_mem {α β : Type} {f g : α → β} : ∀ {l : List α} {x 
     · exact ⟨a, List.mem_cons_self, rfl⟩
     · obtain ⟨b, hb, rfl⟩ := zip_map_map_mem h
       exact ⟨b, List.mem_cons_of_mem _ hb, rfl⟩
-  | [], _, h => by simp at h
 
 /-- Substitutions that agree on a scheme's tree variables give equal
 schemes. -/
@@ -790,8 +779,7 @@ theorem Scheme.subst_congr_tv {σ σ' : Subst} {s : Scheme}
             obtain ⟨_, ⟨i, hi, rfl⟩, rfl⟩ := hτ
             simp only [Ty.ftv_var, List.mem_singleton, Nat.one_mul] at hp hB; subst hp
             have := Subst.block_find M τs i
-            rw [hB, eq_comm, List.getElem?_eq_none_iff] at this
-            omega
+            simp_all
         rcases ht with ht | ⟨q, hq, ht⟩
         · simp only [List.mem_singleton] at ht; subst ht
           exact List.mem_append_left _ (hin _ haf)

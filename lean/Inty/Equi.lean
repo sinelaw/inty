@@ -162,8 +162,7 @@ theorem Ty.approx_succ (n : Nat) (τ : Ty) : τ.approx (n + 1) =
     match τ.view with
     | some (.var a) => .var a
     | some (.app c args) => .node c (args.map (Ty.approx n))
-    | _ => .bot := by
-  rw [Ty.approx]
+    | _ => .bot := by rfl
 
 theorem Ty.approx_congr_view {n : Nat} {s t : Ty} (h : s.view = t.view) :
     s.approx n = t.approx n := by
@@ -233,7 +232,7 @@ theorem Ty.whnf_ftv {τ : Ty} {a : Nat} (h : a ∈ τ.whnf.ftv) : a ∈ τ.ftv :
   unfold Ty.whnf at h
   cases hv : τ.view with
   | none => simpa [hv] using h
-  | some t => simp only [hv, Option.getD_some] at h; exact Ty.view_ftv hv a h
+  | some t => simp only [hv] at h; exact Ty.view_ftv hv a h
 
 /-! ## Constructors -/
 
@@ -248,10 +247,8 @@ theorem forall₂_of_map_eq {f g : Nat → Ty → Tree} :
       have := h n; simp only [List.map_cons, List.cons.injEq] at this; exact this.2
     obtain ⟨hl, hz⟩ := forall₂_of_map_eq h'
     refine ⟨by simp [hl], fun p hp n => ?_⟩
-    simp only [List.zip_cons_cons, List.mem_cons] at hp
-    rcases hp with rfl | hp
-    · have := h n; simp only [List.map_cons, List.cons.injEq] at this; exact this.1
-    · exact hz p hp n
+    simp only [List.zip_cons_cons] at hp
+    grind
 
 theorem map_eq_of_forall₂ {f g : Ty → Tree} :
     ∀ {ts ts' : List Ty}, ts.length = ts'.length → (∀ p ∈ ts.zip ts', f p.1 = g p.2) →
@@ -304,7 +301,7 @@ theorem TyEq.view_app {τ : Ty} {c : Con} {ts : List Ty} (h : TyEq τ (.app c ts
       obtain ⟨rfl, -⟩ := h₁
       refine ⟨ts', rfl, ?_⟩
       have := TyEq.whnf τ
-      simp only [Ty.whnf, hv, Option.getD_some] at this
+      simp only [Ty.whnf, hv] at this
       exact this.trans h
 
 /-- A type equal to a variable unfolds to it. -/
@@ -341,8 +338,7 @@ theorem RTy.open_subst (σ : Subst) (env : Nat → Ty) (r : RTy) :
   | free a => simp [RTy.subst, RTy.open, Ty.subst]
   | self j => rfl
   | app c args ih =>
-    simp only [RTy.subst_app, RTy.open_app, List.map_map, Ty.subst_app, Ty.app.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
   | mu i sys _ => simp [RTy.open]
 
 theorem muEnv_subst (σ : Subst) (sys : List RTy) :
@@ -360,13 +356,12 @@ theorem RTy.head_subst (σ : Subst) (r : RTy) (env : Nat → Ty) :
   | app c args _ =>
     simp only [RTy.subst_app]
     rw [RTy.head, RTy.head]
-    simp [Ty.view, List.map_map, Function.comp_def, RTy.open_subst]
+    simp [Ty.view, RTy.open_subst]
   | mu i sys ih =>
     simp only [RTy.subst_mu, RTy.head_mu, List.getElem?_map]
     cases hr : sys[i]? with
     | none => rfl
     | some r =>
-      simp only [Option.map_some, Option.bind_some]
       rw [muEnv_subst]
       exact ih r (List.mem_of_getElem? hr) (muEnv sys)
 
@@ -603,11 +598,11 @@ theorem Ty.subst_tyEq_congr {σ σ' : Subst} {τ : Ty}
     rcases Ty.view_shape hv with ⟨a, rfl⟩ | ⟨c, xs, rfl⟩
     · left
       have hw : TyEq t (.var a) := by
-        have := TyEq.whnf t; simp only [Ty.whnf, hv, Option.getD_some] at this; exact this.symm
+        have := TyEq.whnf t; simp only [Ty.whnf, hv] at this; exact this.symm
       exact (hw.subst σ).trans ((h a (ht a (Ty.view_ftv hv a (by simp)))).trans
         (hw.subst σ').symm)
     · have hw : TyEq t (.app c xs) := by
-        have := TyEq.whnf t; simp only [Ty.whnf, hv, Option.getD_some] at this; exact this.symm
+        have := TyEq.whnf t; simp only [Ty.whnf, hv] at this; exact this.symm
       right
       refine ⟨(Ty.app c xs).subst σ, (Ty.app c xs).subst σ', hw.subst σ, hw.subst σ',
         .inr (.inr ⟨c, xs.map (·.subst σ), xs.map (·.subst σ'), by simp [Ty.view],

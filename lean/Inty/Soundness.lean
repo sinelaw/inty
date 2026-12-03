@@ -378,18 +378,18 @@ abbrev CellV (k : Nat) (W : World) : Cell → Value → Prop := CellP (V k W) W
 def SchemeV (k : Nat) (W : World) (s : Scheme) (v : Value) : Prop :=
   v.isPcell = false ∧ ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) → V k W (s.inst τs) v
 
-theorem CellV_scheme : CellV k W (.scheme s) v ↔ SchemeV k W s v := Iff.rfl
+theorem CellV_scheme : CellV k W (.scheme s) v ↔ SchemeV k W s v := by rfl
 
 theorem CellV_obj : CellV k W (.obj (.record ls slots)) v ↔ ∃ fs, v = .fields fs ∧
       (∀ l s, Ty.field l ls slots = some s → MemberP (V k W) (.record ls slots) fs l s) ∧
-      ∀ l, Ty.field l ls slots = none → fs.lookup l = none := Iff.rfl
+      ∀ l, Ty.field l ls slots = none → fs.lookup l = none := by rfl
 
-theorem CellV_arr : CellV k W (.arr τ) v ↔ ∃ vs, v = .items vs ∧ ∀ w ∈ vs, V k W τ w := Iff.rfl
+theorem CellV_arr : CellV k W (.arr τ) v ↔ ∃ vs, v = .items vs ∧ ∀ w ∈ vs, V k W τ w := by rfl
 
 theorem CellV_prom : CellV k W (.prom ρ) v ↔ ∃ st ws, v = .pcell st ws ∧
       (∀ w, st = some (true, w) → V k W ρ w ∧ w.isProm = false) ∧
       (∀ w, st = some (false, w) → w.isPcell = false) ∧
-      ∀ x ∈ ws, WaiterOK (V k W) W ρ x := Iff.rfl
+      ∀ x ∈ ws, WaiterOK (V k W) W ρ x := by rfl
 
 /-- The heap is described by the world, at index `k`. -/
 def HeapOK (k : Nat) (W : World) (h : Heap) : Prop := HeapInv (CellV k W) W h
@@ -438,17 +438,12 @@ theorem V_tsum_def : V k W (.variant .typeOf ts Rs) v ↔ ∃ i : Nat, ∃ R t,
       Rs[i]? = some R ∧ ts[i]? = some t ∧ .str v.typeString = t ∧ R.whnf.rank = 0 ∧
       V k W R.whnf v := by
   rw [V.eq_def]
-  refine exists_congr fun i => exists_congr fun R => exists_congr fun t => ?_
-  by_cases h : R.whnf.rank = 0 <;> simp [h]
+  simp
 
 theorem V_mu : V k W (.mu i sys) v ↔
     ∃ c args, (Ty.mu i sys).view = some (.app c args) ∧ V k W (.app c args) v := by
   rw [V.eq_def]
-  simp only
-  split
-  · rename_i c args h; exact ⟨fun hv => ⟨c, args, h, hv⟩, fun ⟨c', args', h', hv⟩ => by
-      rw [h] at h'; cases h'; exact hv⟩
-  · rename_i h; exact ⟨False.elim, fun ⟨c', args', h', _⟩ => h c' args' h'⟩
+  grind
 
 /-- A type has the values of its unfolding, which is a constructor
 application if it has any. -/
@@ -457,7 +452,6 @@ theorem V_view : V k W τ v ↔ ∃ c args, τ.view = some (.app c args) ∧ V k
   | var a => simp [Ty.view]
   | app c args =>
     exact ⟨fun hv => ⟨c, args, rfl, hv⟩, fun ⟨_, _, h, hv⟩ => by
-      simp only [Ty.view, Option.some.injEq, Ty.app.injEq] at h
       obtain ⟨rfl, rfl⟩ := h; exact hv⟩
   | mu i sys => exact V_mu
 
@@ -496,8 +490,7 @@ theorem V.mono_app0 {j k : Nat} {W W' : World} (hjk : j ≤ k) (hW : W <+: W') {
     rw [e] at hv ⊢
     rw [V_fn] at hv ⊢
     refine ⟨hv.1, ?_⟩
-    intro i hi W'' hW'' h thisv args hl hh ht ha
-    exact hv.2 i (Nat.le_trans hi hjk) W'' (hW.trans hW'') h thisv args hl hh ht ha
+    grind
   · by_cases hrec : ∃ ls slots, Ty.app c args = .record ls slots
     · obtain ⟨ls, slots, e⟩ := hrec
       rw [e] at hv ⊢
@@ -560,7 +553,6 @@ def StripV (k : Nat) (W : World) (τ : Ty) (n : Nat) (v : Value) : Prop :=
 
 theorem V_maybe_def : V k W (.maybe z τ) v ↔ v = z.value ∨ ∃ n, StripV k W τ n v := by
   rw [V.eq_def]
-  simp only [StripV]
   refine or_congr Iff.rfl (exists_congr fun n => or_congr Iff.rfl ?_)
   cases (Ty.strip n τ).2 <;> simp
 
@@ -614,9 +606,7 @@ theorem Ty.strip_succ_maybe {τ σ : Ty} {z : Nothing} (h : τ.whnf = .maybe z �
 theorem Ty.strip_succ_other {τ : Ty} (h : ∀ z σ, τ.whnf ≠ .maybe z σ) (n : Nat) :
     Ty.strip (n + 1) τ = ([], some τ.whnf) := by
   rw [Ty.strip]
-  split
-  · rename_i z σ e; exact absurd e (h z σ)
-  · rfl
+  simp
 
 /-- A type has the values of its head. -/
 theorem V_whnf : V k W τ v ↔ V k W τ.whnf v := by
@@ -626,8 +616,7 @@ theorem V_whnf : V k W τ v ↔ V k W τ.whnf v := by
     rw [Ty.whnf_of_view hv, V_view (τ := τ)]
     rcases Ty.view_shape hv with ⟨a, rfl⟩ | ⟨c, args, rfl⟩
     · simp [hv]
-    · exact ⟨fun ⟨c', a', h, h'⟩ => by rw [hv] at h; cases h; exact h',
-        fun h => ⟨c, args, hv, h⟩⟩
+    grind
 
 theorem Ty.rank_app_le_one {c : Con} {args : List Ty} (hc : ∀ z, c ≠ .maybe z) :
     (Ty.app c args).rank ≤ 1 := by
@@ -670,8 +659,7 @@ theorem V_maybe : V k W (.maybe z σ) v ↔ v = z.value ∨ V k W σ v := by
         · exact .inr ⟨n, .inr h⟩
       · simp only [StripV, Ty.strip_succ_other (fun z' σ' e => hm ⟨z', σ', e⟩),
           List.map_nil, List.not_mem_nil, false_or, Option.some.injEq] at h
-        obtain ⟨t, rfl, -, ht⟩ := h
-        exact ht
+        simp_all
   · rw [V_whnf] at h
     by_cases hm : ∃ z' σ', σ.whnf = .maybe z' σ'
     · obtain ⟨z', σ', hw⟩ := hm
@@ -680,9 +668,7 @@ theorem V_maybe : V k W (.maybe z σ) v ↔ v = z.value ∨ V k W σ v := by
       · exact ⟨1, .inl (by simp [Ty.strip_succ_maybe hw, h])⟩
       · refine ⟨n + 1, ?_⟩
         simp only [StripV, Ty.strip_succ_maybe hw, List.map_cons, List.mem_cons] at h ⊢
-        rcases h with h | h
-        · exact .inl (.inr h)
-        · exact .inr h
+        grind
     · have hs := Ty.strip_succ_other (fun z' σ' e => hm ⟨z', σ', e⟩) 0
       refine ⟨1, .inr ⟨σ.whnf, by rw [hs], ?_, h⟩⟩
       cases hw : σ.whnf with
@@ -697,8 +683,7 @@ theorem V_maybe : V k W (.maybe z σ) v ↔ v = z.value ∨ V k W σ v := by
             rcases Ty.view_shape h' with ⟨a, rfl⟩ | ⟨c, a, rfl⟩ <;>
               simp [Ty.whnf_of_view h'] at hw
         rw [hw, V_mu] at h
-        obtain ⟨_, _, h', -⟩ := h
-        rw [hv0] at h'; cases h'
+        simp_all
       | app c args =>
         cases c with
         | maybe z' =>
@@ -753,13 +738,6 @@ theorem V.app_congr_base {k : Nat} {W : World} {c : Con} {args args' : List Ty} 
     (harr : c ≠ .array) (hprom : c ≠ .promise) (hmay : ∀ z, c ≠ .maybe z)
     (hvar : ∀ l ts, c ≠ .variant l ts) :
     V k W (.app c args) v ↔ V k W (.app c args') v := by
-  cases c
-  case promise => exact absurd rfl hprom
-  case variant l ts => exact absurd rfl (hvar l ts)
-  case fn => exact absurd rfl hfn
-  case record ls => exact absurd rfl (hrec ls)
-  case array => exact absurd rfl harr
-  case maybe z => exact absurd rfl (hmay z)
   all_goals
     rw [V.eq_def, V.eq_def]
     try (cases args <;> cases args' <;> simp_all)
@@ -806,17 +784,13 @@ theorem Ty.strip_tyEq : ∀ (n : Nat) {τ τ' : Ty}, TyEq τ τ' →
         obtain ⟨h1, h2⟩ := Ty.strip_tyEq n hσ
         rw [Ty.strip_succ_maybe hw, Ty.strip_succ_maybe hw']
         exact ⟨by simp [h1], h2⟩
-      | [], hl, _, _ | _ :: _ :: _, hl, _, _ => simp at hl
     · have hm' : ∀ z σ', τ'.whnf ≠ .maybe z σ' := fun z σ' hw' => by
         obtain ⟨ys, hw, he⟩ := TyEq.whnf_app h.symm hw'
         obtain ⟨-, hl, -⟩ := TyEq.app_iff.mp he
         match ys, hl, hw with
         | [σ], _, hw => exact hm ⟨z, σ, hw⟩
-        | [], hl, _ | _ :: _ :: _, hl, _ => simp at hl
       rw [Ty.strip_succ_other (fun z σ e => hm ⟨z, σ, e⟩), Ty.strip_succ_other hm']
-      refine ⟨rfl, fun t ht => ⟨τ, τ', ?_, rfl, h⟩⟩
-      simp only [Option.some.injEq] at ht
-      exact ht.symm
+      grind
 
 /-- Equal types have the same values: a recursive type and its unfolding
 in particular. -/
@@ -899,9 +873,7 @@ theorem V.tyEq : ∀ (k : Nat) {W : World} {τ τ' : Ty} {v : Value},
         obtain ⟨hc, H | ⟨hlt, W'', hW'', hH, hr⟩⟩ := H
         · exact ⟨hc, .inl H⟩
         · refine ⟨hc, .inr ⟨hlt, W'', hW'', hH, ?_⟩⟩
-          rcases hr with ⟨v', e, hv'⟩ | habr
-          · exact .inl ⟨v', e, fun h' => ihk _ (by omega) hρ (hv' h')⟩
-          · exact .inr habr
+          grind
       | [], _, _, _, hv | [_], _, _, _, hv => rw [V.eq_def] at hv; simp at hv
       | _ :: _ :: _, [], hl, _, _ | _ :: _ :: _, [_], hl, _, _ => simp at hl
     · by_cases hrec : ∃ ls, c = .record ls
@@ -1051,14 +1023,10 @@ theorem VList.pad {k : Nat} {W : World} : ∀ {τs σs : List Ty} {vs : List Val
     simp only [List.nil_append, List.map_cons, List.length_nil, List.length_cons, Nat.zero_add,
       Nat.add_sub_add_right, List.cons_append, VList_cons] at this ⊢
     exact ⟨V_maybe.mpr (.inr h.1), this⟩
-  | [], [], _ :: _, _, hn, _ => by simp at hn
-  | _ :: _, _, [], hr, _, _ => by simp at hr
   | τ :: τs, σs, v :: vs, hr, hn, h => by
     simp only [List.cons_append, List.length_cons, List.take_succ_cons, VList_cons] at h hr hn ⊢
-    refine ⟨h.1, ?_⟩
     have := VList.pad (k := k) (W := W) (τs := τs) (σs := σs) (vs := vs) (by omega) (by omega) h.2
-    rwa [show τs.length + 1 + σs.length - (vs.length + 1) = τs.length + σs.length - vs.length by
-      omega]
+    grind
 
 theorem VList.length : ∀ {τs : List Ty} {vs : List Value}, VList k W τs vs →
     vs.length = τs.length
@@ -1257,8 +1225,7 @@ theorem Safe.catchReturn {W₁ : World} (h : Safe p i W₁ ρ (some ρ)) (hij : 
   · simp only at h; subst h
     exact ⟨by simp only; omega, .inr ⟨by simp only; omega, W', hW.trans hW', fun _ => hH,
       .inl ⟨v, rfl, fun _ => hv⟩⟩⟩
-  · simp only at habr
-    exact ⟨by simp only; omega, .inr ⟨by simp only; omega, W', hW.trans hW', fun _ => hH,
+  · exact ⟨by simp only; omega, .inr ⟨by simp only; omega, W', hW.trans hW', fun _ => hH,
       .inr (by simp only [habr.catchReturn]; exact habr)⟩⟩
   · simp only at h; subst h
     cases hR
@@ -1412,10 +1379,7 @@ theorem lookup_reverse {α : Type} {l : String} :
     cases e : l == a
     · simp [List.lookup_cons, e]
     · have : l = a := by simpa using e
-      subst this
-      have hn : xs.lookup l = none :=
-        lookup_eq_none (fun x hx hx' => h.1 (List.mem_map.mpr ⟨x, hx, hx'⟩))
-      simp [hn]
+      grind
 
 theorem lookup_of_mem {α : Type} {l : String} {a : α} :
     ∀ {xs : List (String × α)}, (xs.map (·.1)).Nodup → (l, a) ∈ xs → xs.lookup l = some a
@@ -1442,7 +1406,6 @@ theorem Ty.field_eq_lookup (l : String) :
 
 theorem zip_reverse {α β : Type} {xs : List α} {ys : List β} (h : xs.length = ys.length) :
     (xs.zip ys).reverse = xs.reverse.zip ys.reverse := by
-  simp only [List.zip_eq_zipWith]
   exact List.reverse_zipWith h
 
 theorem field_map_eq {l : String} {f : String → Ty} {s : Ty} :
@@ -1543,7 +1506,6 @@ theorem zip_slot_eq : ∀ (ks : List FieldKind) (τs ss : List Ty) (vs : List Va
     rw [List.eq_nil_of_length_eq_zero this]; rfl
   | k :: ks, τ :: τs, s :: ss, v :: vs, h₁, h₂, h₃ => by
     simp [← zip_slot_eq ks τs ss vs (by simpa using h₁) (by simpa using h₂) (by simpa using h₃)]
-  | _ :: _, [], _, _, h₁, _, _ | _ :: _, _ :: _, [], _, _, h₂, _
   | _ :: _, _ :: _, _ :: _, [], _, _, h₃ => by simp at *
 
 theorem zip4_mem {α β γ δ : Type} : ∀ {as : List α} {bs : List β} {cs : List γ} {ds : List δ}
@@ -1570,14 +1532,11 @@ theorem TyEq.fn_this {θ θ' : Ty} {τs : List Ty} {ρ : Ty} (h : TyEq θ θ') :
     · exact TyEq.refl _
     · obtain ⟨a, b⟩ := x
       have : a = b := by
-        clear h
         induction τs with
         | nil => cases hx
         | cons t ts ih =>
-          simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hx
-          rcases hx with ⟨rfl, rfl⟩ | hx
-          · rfl
-          · exact ih hx
+          simp only [List.zip_cons_cons, List.mem_cons] at hx
+          grind
       subst this; exact TyEq.refl _)
 
 /-- A property of a zip of four lists, without the second. -/
@@ -1615,9 +1574,7 @@ theorem mergeLabels_lookup {α : Type} (l : String) :
     have ih := mergeLabels_lookup l xs
     simp only [mergeLabels, List.reverse_cons, lookup_append, List.lookup_cons, List.lookup_nil]
     by_cases e : l = l'
-    · subst e
-      simp only [beq_self_eq_true, ih]
-      cases xs.reverse.lookup l <;> rfl
+    · simp_all
     · have hne : (l == l') = false := by simpa using e
       simp only [hne, Option.or_none, lookup_filter_ne e, ih]
 
@@ -1662,7 +1619,6 @@ theorem objFields_sound {k : Nat} {W : World} {L ls : List String} {ks : List Fi
   have hvl := hvs.length
   -- One list of each field's kind, type, slot and value.
   let ws := ks.zip (τs.zip (ss.zip vs))
-  have hws : ws.length = ls.length := by simp [ws, hks, hτs, hss, hvl]
   have hw1 : (ks.map FieldKind.member).zip vs = ws.map (fun w => (w.1.member, w.2.2.2)) :=
     zip_member_eq ks τs ss vs (by omega) (by omega) (by omega)
   have hw2 : ss = ws.map (fun w => w.2.2.1) :=
@@ -1673,7 +1629,6 @@ theorem objFields_sound {k : Nat} {W : World} {L ls : List String} {ks : List Fi
   have hslots : ls.zip ss = (ls.zip ws).map (Prod.map id (fun w => w.2.2.1)) := by
     conv => lhs; rw [hw2]
     rw [List.zip_map_right]
-  rw [CellV_obj]
   refine ⟨_, rfl, fun l s hl => ?_, fun l hl => ?_⟩
   rotate_left
   · have hlL := Ty.field_map_none hl
@@ -1689,7 +1644,7 @@ theorem objFields_sound {k : Nat} {W : World} {L ls : List String} {ks : List Fi
       lookup_map_snd (fun w : FieldKind × Ty × Ty × Value => (w.1.member, w.2.2.2))]
   cases hw : ((ls.zip ws).reverse).lookup l with
   | none =>
-    rw [hw] at hs hrt; simp only [Option.map_none, Option.getD_none] at hs
+    rw [hw] at hs hrt; simp only [Option.map_none] at hs
     subst hs
     exact .inr (.inr (.inr ⟨_, _, TyEq.refl _, hrt⟩))
   | some w =>
@@ -1734,14 +1689,11 @@ theorem TyEq.fn_ret {θ : Ty} {τs : List Ty} {ρ ρ' : Ty} (h : TyEq ρ ρ') :
     · exact h
     · obtain ⟨a, b⟩ := x
       have : a = b := by
-        clear h
         induction τs with
         | nil => cases hx
         | cons t ts ih =>
-          simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hx
-          rcases hx with ⟨rfl, rfl⟩ | hx
-          · rfl
-          · exact ih hx
+          simp only [List.zip_cons_cons, List.mem_cons] at hx
+          grind
       subst this; exact TyEq.refl _)
 
 /-- An object, as a value of its cell's type. -/
@@ -1904,7 +1856,7 @@ theorem Prim.arrSlice_sound {n : Nat} {τ : Ty} (hn : n ≤ 2) {k : Nat} {W : Wo
     obtain ⟨ns, hns, hnl⟩ := numberArgs_of_VList (hargs j (by omega))
     have hb : h.length = W'.length := hH.1
     have hW₂ := List.prefix_append W' [Cell.arr τc]
-    simp only [call, Prim.apply, hcv, hns, hnl, hn, and_self, ite_true]
+    simp only [call, Prim.apply, hcv, hns, hnl, hn]
     refine ⟨by simp, .inr ⟨by simp, W' ++ [Cell.arr τc], hW₂, fun _ => ?_,
       .inl ⟨_, rfl, fun _ => ?_⟩⟩⟩
     · exact hH.alloc (by simp) (fun i s' v' hs hv' => by
@@ -1968,7 +1920,6 @@ theorem Prim.arrConcat_sound {τ : Ty} {k : Nat} {W : World} :
           | _ + 1, hs, _ => simp at hs)
       · rw [V_array, hb]
         exact ⟨_, _, rfl, by simp, hτc⟩
-    | [], ha | _ :: _ :: _, ha => simp at ha
 
 /-- An array's methods: each name `arrayMethod` types is a native of that
 type (`Prim.ofArray`). -/
@@ -2234,14 +2185,7 @@ theorem lookup_replaceField_ne {l l' : String} (e : l' ≠ l) (v : Value) :
   | (a, w) :: fs => by
     have ih := lookup_replaceField_ne e v fs
     simp only [replaceField] at ih ⊢
-    by_cases ha : a = l
-    · subst ha
-      have h₁ : (l' == a) = false := by simpa using e
-      simp only [List.map_cons, beq_self_eq_true, ↓reduceIte, List.lookup_cons, h₁]
-      exact ih
-    · have h₁ : (a == l) = false := by simpa using ha
-      simp only [List.map_cons, h₁, Bool.false_eq_true, ↓reduceIte, List.lookup_cons]
-      split <;> simp_all
+    grind
 
 theorem lookup_replaceField_self {l : String} {v : Value} :
     ∀ {fs : List (String × MemberKind × Value)}, (fs.lookup l).isSome →
@@ -2292,7 +2236,6 @@ theorem setProp_sound {C : List Pred} {l : String} {τ σ : Ty} {vo vv : Value} 
     · exact absurd (TyEq.slot (hss'.trans h₁)).1 TyEq.pre_abs
   simp only [Value.setProp, hcv, h₂]
   refine Safe.ok (Nat.le_refl c) (List.prefix_refl W) (hH.set hℓ ?_) hvv
-  rw [CellV_obj]
   refine ⟨_, rfl, fun l'' s'' hl'' => ?_, fun l'' hl'' => ?_⟩
   rotate_left
   · have e : l'' ≠ l := fun e => by rw [e, hs'] at hl''; cases hl''
@@ -2393,15 +2336,11 @@ theorem setIndex_sound {C : List Pred} {τ ι σ : Ty} {vo vi vv : Value} {c : N
         split
         · refine Safe.ok (Nat.le_refl c) (List.prefix_refl W)
             (hH.set hℓ (CellV_arr.mpr ⟨_, rfl, fun w hw => ?_⟩)) hvv
-          rcases List.mem_or_eq_of_mem_set hw with hw | rfl
-          · exact hvs w hw
-          · exact hvv'
+          grind
         · split
           · refine Safe.ok (Nat.le_refl c) (List.prefix_refl W)
               (hH.set hℓ (CellV_arr.mpr ⟨_, rfl, fun w hw => ?_⟩)) hvv
-            rcases List.mem_append.mp hw with hw | hw
-            · exact hvs w hw
-            · simp only [List.mem_singleton] at hw; subst hw; exact hvv'
+            grind
           · exact Safe.fault hH
       · exact Safe.fault hH
     all_goals (obtain ⟨hcls, -, -⟩ := hq; cases hcls)
@@ -2416,7 +2355,7 @@ theorem lookup_dedup {α : Type} {l : String} :
     simp only [dedupLabels]
     cases e : l == a
     · have hne : l ≠ a := by simpa using e
-      simp only [List.lookup_cons, e]
+      simp only [List.lookup_cons]
       rw [lookup_filter_ne hne, lookup_dedup xs]
     · simp [List.lookup_cons, e]
 
@@ -2426,8 +2365,7 @@ theorem dedup_nodup {α : Type} : ∀ xs : List (String × α), ((dedupLabels xs
     simp only [dedupLabels, List.map_cons, List.nodup_cons]
     refine ⟨fun hm => ?_, List.Nodup.sublist ((List.filter_sublist ..).map _) (dedup_nodup xs)⟩
     obtain ⟨x, hx, e⟩ := List.mem_map.mp hm
-    have := (List.mem_filter.mp hx).2
-    simp [e] at this
+    simp_all
 
 /-- What a spread copies of an object's property `l`, of the slot `s` in
 its type: a field that holds a value, or a getter, gives a field holding a
@@ -2479,9 +2417,7 @@ theorem SafeFields.weaken {p : RanFields} {c k : Nat} {W W' : World}
   cases r with
   | ok cs => obtain ⟨W'', hW', hH, hq⟩ := h; exact ⟨W'', hW.trans hW', hH, hq⟩
   | error r =>
-    rcases h with h | ⟨W'', hW', hH, ha⟩
-    · exact .inl h
-    · exact .inr ⟨W'', hW.trans hW', hH, ha⟩
+    grind
 
 theorem SafeFields.of_error {r : Result} {c k : Nat} {h : Heap} {W : World}
     {Q Q' : Nat → World → List (String × MemberKind × Value) → Prop}
@@ -2501,7 +2437,6 @@ theorem Safe.bindFields {p : RanFields} {k : Nat} {W : World} {τ : Ty} {R : Opt
     obtain ⟨W', hW, hH, hq⟩ := h
     exact (hK cs W' rfl hW hH hq).weaken hc hW
   | error r =>
-    simp only [Inty.bindFields]
     rcases h with rfl | ⟨W', hW, hH, habr⟩
     · exact ⟨hc, .inl rfl⟩
     · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inl habr)⟩⟩
@@ -2567,14 +2502,7 @@ theorem copyOwn_sound {ℓ : Nat} {ls : List String} {ss : List Ty} :
             · subst e
               refine .inr ⟨⟨_, List.mem_cons_self, rfl, hm⟩, s, σ, v, hf, hs, by simp, ?_⟩
               exact hv.mono hc' hW'
-            · have hne : (l' == l) = false := by simpa using e
-              rcases hcs l' with ⟨hn, hown⟩ | ⟨⟨x, hx, hxl, hxo⟩, hrest⟩
-              · refine .inl ⟨by simp only [List.lookup_cons, hne]; exact hn, fun x hx hxl => ?_⟩
-                rcases List.mem_cons.mp hx with rfl | hx
-                · exact absurd hxl.symm e
-                · exact hown x hx hxl
-              · refine .inr ⟨⟨x, List.mem_cons_of_mem _ hx, hxl, hxo⟩, ?_⟩
-                simp only [List.lookup_cons, hne]; exact hrest
+            grind
         | error r' =>
           exact SafeFields.of_error (ih.weaken hc₁ hW₁)
       · cases r <;> simp only [Result.Abrupt] at habr <;>
@@ -2657,9 +2585,7 @@ theorem own_sound {L : List String} {ss : List Ty} {v : Value} {c : Nat} {W : Wo
         · exact .inr (hss'.trans h₁)
     · have hn' := Ty.field_none_length hl hn
       rw [lookup_reverse hcnd]
-      rcases hcs l with ⟨hn, -⟩ | ⟨-, s'', -, -, hs'', -⟩
-      · exact hn
-      · rw [hn'] at hs''; cases hs''
+      grind
 
 /-- A slot of a spread's result, with the operand's slot and the slot it is
 written over for the same label, and the `Merge` relating them. -/
@@ -2679,9 +2605,6 @@ theorem field_merge {l : String} {r : Ty} : ∀ {L : List String} {ps ks τs ss 
     · simp only [e, ite_false] at h ⊢
       obtain ⟨p', k', τ', s', hp, hs, hm⟩ := field_merge h₁ h₂ h₃ h₄ h₅ h
       exact ⟨p', k', τ', s', hp, hs, List.mem_cons_of_mem _ hm⟩
-  | _ :: _, [], _, _, _, _, h₁, _, _, _, _, _ | _ :: _, _ :: _, [], _, _, _, _, h₂, _, _, _, _
-  | _ :: _, _ :: _, _ :: _, [], _, _, _, _, h₃, _, _, _
-  | _ :: _, _ :: _, _ :: _, _ :: _, [], _, _, _, _, h₄, _, _
   | _ :: _, _ :: _, _ :: _, _ :: _, _ :: _, [], _, _, _, _, h₅, _ => by simp at *
 
 theorem Pred.MergeOnVar.cases {p k τ s r : Ty} (h : Pred.MergeOnVar ⟨.merge, [p, k, τ, s, r]⟩) :
@@ -2691,7 +2614,7 @@ theorem Pred.MergeOnVar.cases {p k τ s r : Ty} (h : Pred.MergeOnVar ⟨.merge, 
 theorem Ty.not_tyEq_app_of_whnf_var {t : Ty} {a : Nat} {c : Con} {xs : List Ty}
     (h : t.whnf = .var a) : ¬ TyEq t (.app c xs) := fun he => by
   have := TyEq.whnf_var he h
-  simp [Ty.whnf, Ty.view] at this
+  simp at this
 
 /-- A copied slot is never one whose presence or kind is a type
 variable. -/
@@ -2823,10 +2746,7 @@ theorem SafeArgs.of_none {p : RanArgs} (h : SafeArgs p k W τs none) : SafeArgs 
   cases r with
   | ok vs => exact h
   | error r =>
-    rcases h with h | ⟨W', hW, hH, habr | ⟨v, -, τr, hτr, -⟩⟩
-    · exact .inl h
-    · exact .inr ⟨W', hW, hH, .inl habr⟩
-    · cases hτr
+    grind
 
 /-- Continuing safe arguments with a safe continuation is safe. -/
 theorem Safe.bindArgs {p : RanArgs} {K : List Value → Nat → Heap → Ran}
@@ -2841,7 +2761,6 @@ theorem Safe.bindArgs {p : RanArgs} {K : List Value → Nat → Heap → Ran}
     obtain ⟨W', hW, hH, hvs⟩ := h
     exact (hK vs W' rfl hW hH hvs).weaken hc hW
   | error r =>
-    simp only [Inty.bindArgs]
     rcases h with rfl | ⟨W', hW, hH, habr | ⟨v, rfl, hv⟩⟩
     · exact ⟨hc, .inl rfl⟩
     · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inl habr)⟩⟩
@@ -2894,8 +2813,7 @@ theorem runArgs_sound {L : List String} {C : List Pred} {Γ : Ctx} {R : Option T
         rcases hq with hq | ⟨W₂, hW₂, hH₂, hq⟩
         · exact ⟨by simp only; omega, .inl hq⟩
         · exact ⟨by simp only; omega, .inr ⟨W₂, hW₁.trans hW₂, hH₂, hq⟩⟩
-    · simp only at habr
-      cases r <;> simp only [Result.Abrupt] at habr <;> simp only [runArgs, hp] <;>
+    · cases r <;> simp only [Result.Abrupt] at habr <;> simp only [runArgs, hp] <;>
         exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inl (by first | trivial | exact habr)⟩⟩
     · simp only at hr; subst hr
       simp only [runArgs, hp]
@@ -2918,7 +2836,7 @@ theorem G.call {W : World} {Γ : Ctx} {env : Env} {h : Heap} {θ ρ : Ty} {τs :
     simp [callEnv]
   have e₃ : W ++ τs.map Cell.mono ++ [Cell.mono (.fn θ τs ρ), Cell.mono θ] =
       W ++ (τs.map Scheme.mono ++ [Scheme.mono (.fn θ τs ρ), Scheme.mono θ]).map Cell.scheme := by
-    simp [Cell.mono, Function.comp_def]
+    simp
   rw [e₁, e₂, e₃]
   refine G.block _ _ (fun i hi => ?_) (G.mono (List.prefix_append _ _) hG)
   rw [hlen, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_map,
@@ -2942,7 +2860,7 @@ theorem closure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ : Ty} 
     refine ⟨⟨rfl, fun _ => rfl⟩, ?_⟩
     intro i hi W' _ h' thisv args hl _ _ _
     obtain rfl : i = 0 := by omega
-    simp only [call, callClosure, hl, Nat.le_refl, ↓reduceIte]
+    simp only [call, callClosure, hl, Nat.le_refl]
     exact ⟨Nat.le_refl 0, .inl rfl⟩
   | succ j ihj =>
     intro W hGW
@@ -2972,7 +2890,6 @@ theorem closure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ : Ty} 
         | 1, hs, hv =>
           simp at hs hv; subst hs hv
           exact SchemeV.mono_iff.mpr ((hthis i (by omega)).mono (Nat.le_refl i) hW₂)
-        | _ + 2, hs, _ => simp at hs
       have hGb := G.call (θ := θ) (ρ := ρ) (τs := τs) (G.mono hW' hGW) hH'.1
       exact (ih hb hC hGb hcells).catchReturn (j := i + 1) (by omega) hW₂
 
@@ -3033,8 +2950,7 @@ theorem ofLoop_sound {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty
     rcases hs with hs | ⟨W₂, hW₂, hH₂, ⟨v', hv', _⟩ | habr | ⟨v', hv', hret⟩⟩
     · simp only at hs; subst hs; exact ⟨hc₂, .inl rfl⟩
     · simp only at hv'; subst hv'; exact again W₂ hW₂ hH₂
-    · simp only at habr
-      cases r
+    · cases r
       case broke => exact Safe.ok hc₂ (hW₁.trans hW₂) hH₂ (by simp)
       case continued => exact again W₂ hW₂ hH₂
       all_goals
@@ -3103,7 +3019,7 @@ theorem letrec_member_inst {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
     have hmem : ss[i] ∈ ss := List.getElem_mem hi
     obtain ⟨ha', hP'⟩ := hs _ hmem
     refine ⟨fun τs₀ hl₀ => ⟨τs, hτ.trans ha'.symm, ?_, fun c hc => ?_⟩, ?_⟩
-    · simp [Scheme.mono, Scheme.inst]; exact TyEq.refl _
+    · simp; exact TyEq.refl _
     · refine EntailsS.of_mem (List.mem_append_left _ (List.mem_append_right _ ?_))
       simpa [Scheme.instPreds, hP'] using hc
     · rcases hw with ⟨rfl, rfl⟩ | hw
@@ -3215,8 +3131,7 @@ theorem EntailsS.inject {C : List Pred} {T τ : Ty} (hC : HoldsOrVarW C)
         have hs : V k W .string v := V_string.mpr ⟨_, hv'⟩
         exact V.tyEq k hT.symm (V_tsum_def.mpr ⟨_, _, _, hR, hi, V_typeString hs rfl,
           by rw [hw]; exact Con.rank_of_typeTag (c := .string) rfl _, by rw [hw]; exact hs⟩)
-  · simp only [List.cons.injEq] at ht
-    obtain ⟨rfl, -⟩ := ht
+  · obtain ⟨rfl, -⟩ := ht
     exact (V_whnf_var hw hv).elim
 
 /-- What a derivation's last rule makes safe at its type is safe at the
@@ -3260,8 +3175,7 @@ theorem EntailsS.strip {C : List Pred} {τ σ : Ty} (hC : HoldsOrVarW C)
           · exact V.tyEq k hσ.symm h
         | stripSelf _ _ _ => exact V.tyEq k hσ.symm hv'
       | stripSelf => exact V.tyEq k hσ.symm hv'
-  · simp only [List.cons.injEq] at ht
-    obtain ⟨rfl, -⟩ := ht
+  · obtain ⟨rfl, -⟩ := ht
     exact (V_whnf_var hw hv).elim
 
 /-- An entailed `NotNew θ`, under constraints each an instance or on a type
@@ -3273,8 +3187,7 @@ theorem EntailsS.notNew {C : List Pred} {θ : Ty} (hC : HoldsOrVarW C)
   · cases hi with
     | notNew hc => exact hc (.inl (TyEq.app_iff.mp ((PredEq.one hq).2.symm.trans hθ)).1)
     | _ => cases hq.1
-  · simp only [List.cons.injEq] at ht
-    obtain ⟨rfl, rfl⟩ := ht
+  · obtain ⟨rfl, rfl⟩ := ht
     simpa using TyEq.whnf_var hθ hv
 
 /-- The types of a class's fields that hold values, in order. -/
@@ -3286,8 +3199,7 @@ def dataTys : List ClassKind → List Ty → List Ty
   | _, _ => []
 
 theorem memberCtx_zero (Γ : Ctx) (ks : List ClassKind) (τs : List Ty) :
-    memberCtx Γ ks τs 0 .data = Γ := by
-  simp [memberCtx]
+    memberCtx Γ ks τs 0 .data = Γ := by rfl
 
 theorem memberCtx_data (Γ : Ctx) (ks : List ClassKind) (τ : Ty) (τs : List Ty) (i : Nat) :
     memberCtx Γ (.data :: ks) (τ :: τs) (i + 1) .data = memberCtx (.mono τ :: Γ) ks τs i .data := by
@@ -3361,8 +3273,7 @@ theorem runInits_sound {L : List String} {C : List Pred} {R : Option Ty} {rm md 
           rcases hq with hq | ⟨W₃, hW₃, hH₃, hq⟩
           · exact ⟨by simp only; omega, .inl hq⟩
           · exact ⟨by simp only; omega, .inr ⟨W₃, hW₁.trans (hW₂.trans hW₃), hH₃, hq⟩⟩
-      · simp only at habr
-        cases r <;> simp only [Result.Abrupt] at habr <;>
+      · cases r <;> simp only [Result.Abrupt] at habr <;>
           exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inl (by first | trivial | exact habr)⟩⟩
       · simp only at hr; subst hr
         exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inr ⟨v, rfl, hv⟩⟩⟩
@@ -3424,7 +3335,6 @@ theorem clsMembers_sound {c : Nat} {W : World} {env : Env} {self : Value} {T : T
         · exact .inl ⟨τ, TyEq.refl _, v, by simp, hvs.1⟩
         · exact hp p hp'
     | @arrow θ θ' n b τs' ρ hθ hn =>
-      simp only [dataTys] at hvs
       obtain ⟨fs, hfs, hl, hp⟩ := clsMembers_sound hself hC ls es ks τs ss vs h₁ h₂ h₃ h₄ hm' hf' hvs
       refine ⟨(l, .data, .bound (.closure env n b) self) :: fs, by simp [clsMembers, hfs],
         by simp [hl], fun p hp' => ?_⟩
@@ -3435,7 +3345,6 @@ theorem clsMembers_sound {c : Nat} {W : World} {env : Env} {self : Value} {T : T
         exact V.tyEq _ hθ.symm ((hself i hi).mono (Nat.le_refl i) (List.prefix_refl W))
       · exact hp p hp'
     | @method θ n b τs' ρ hθ =>
-      simp only [dataTys] at hvs
       obtain ⟨fs, hfs, hl, hp⟩ := clsMembers_sound hself hC ls es ks τs ss vs h₁ h₂ h₃ h₄ hm' hf' hvs
       refine ⟨(l, .method, .closure env n b) :: fs, by simp [clsMembers, hfs], by simp [hl],
         fun p hp' => ?_⟩
@@ -3444,7 +3353,6 @@ theorem clsMembers_sound {c : Nat} {W : World} {env : Env} {self : Value} {T : T
         exact .inr (.inr (.inl ⟨_, TyEq.refl _, .inl ⟨_, by simp, hclo⟩⟩))
       · exact hp p hp'
     | @getter θ b σ hθ =>
-      simp only [dataTys] at hvs
       obtain ⟨fs, hfs, hl, hp⟩ := clsMembers_sound hself hC ls es ks τs ss vs h₁ h₂ h₃ h₄ hm' hf' hvs
       refine ⟨(l, .protoGetter, .closure env 0 b) :: fs, by simp [clsMembers, hfs],
         by simp [hl], fun p hp' => ?_⟩
@@ -3475,7 +3383,6 @@ theorem cls_cell {c : Nat} {W : World} {L ls : List String} {ss : List Ty}
     (hp : ∀ p ∈ fs.zip ss, MemberP (V c W) (.record L (objSlots L ls ss)) [p.1] p.1.1 p.2) :
     CellV c W (.obj (.record L (objSlots L ls ss))) (.fields fs.reverse) := by
   have hnd' : (fs.map (·.1)).Nodup := by rw [hl]; exact hnd
-  rw [CellV_obj]
   refine ⟨_, rfl, fun l s hs => ?_, fun l hn => ?_⟩
   · have hs' := objSlots_field hs (by rw [hss])
     cases hlk : ((ls.zip ss).reverse).lookup l with
@@ -3498,13 +3405,10 @@ theorem cls_cell {c : Nat} {W : World} {L ls : List String} {ss : List Ty}
       obtain ⟨p, rfl, hpm⟩ := zip_fst_mem hl hmem
       refine (hp _ hpm).congr ?_
       rw [lookup_reverse hnd', lookup_of_mem hnd' (List.of_mem_zip hpm).1]
-      obtain ⟨a, b⟩ := p
-      simp
-  · rw [lookup_reverse hnd']
-    have hlL : l ∉ L := by
+      grind
+  · have hlL : l ∉ L := by
       unfold objSlots at hn; exact Ty.field_map_none hn
-    refine lookup_eq_none (fun x hx e => hlL (hL _ ?_))
-    rw [← hl, ← e]; exact List.mem_map.mpr ⟨x, hx, rfl⟩
+    grind
 
 /-! ## Lifts, frames, and `async` bodies' outcomes -/
 
@@ -3648,8 +3552,6 @@ isn't a promise. -/
 theorem V_promFree {k : Nat} {W : World} {c : Con} {args : List Ty} {v : Value}
     (hc : c.promFreeHead = true) (hv : V k W (.app c args) v) : v.isProm = false := by
   cases v <;> simp only [Value.isProm]
-  rename_i ℓ
-  exfalso
   cases c <;> simp [Con.promFreeHead] at hc
   all_goals (rw [V.eq_def] at hv; split at hv <;> simp_all [Value.typeString])
 
@@ -3670,9 +3572,7 @@ theorem EntailsS.awaited {C : List Pred} {τb ρ : Ty} (hC : HoldsOrVarW C)
       cases hi with
       | awaitedProm => exact .inl ⟨ρ', hv', hρ.symm⟩
       | awaitedSelf hpf => exact .inr ⟨V_promFree hpf hv', V.tyEq _ hρ.symm hv'⟩
-      | _ => cases hq.1
-  · simp only [List.cons.injEq] at ht
-    obtain ⟨rfl, -⟩ := ht
+  · obtain ⟨rfl, -⟩ := ht
     exact (V_whnf_var hw hv).elim
 
 theorem resolveP_of_not_prom {h : Heap} {q : Nat} {v : Value} (hv : v.isProm = false) :
@@ -3691,12 +3591,8 @@ theorem HeapOK.setState {k : Nat} {W : World} {h : Heap} {q : Nat} {ρ : Ty} {ok
   | none =>
     refine ⟨_, by simp [Inty.setState, hc], hH.set hq (CellV_prom.mpr
       ⟨some (ok, v), ws, rfl, fun w hw => ?_, fun w hw => ?_, hws⟩)⟩
-    · simp only [Option.some.injEq, Prod.mk.injEq] at hw
-      obtain ⟨rfl, rfl⟩ := hw
-      exact hv rfl
-    · simp only [Option.some.injEq, Prod.mk.injEq] at hw
-      obtain ⟨-, rfl⟩ := hw
-      exact hpc
+    · simp_all
+    simp_all
   | some st => exact ⟨h, by simp [Inty.setState, hc], hH⟩
 
 /-- A waiter added to a promise, well typed for its cell. -/
@@ -3709,9 +3605,7 @@ theorem HeapOK.addWaiter {k : Nat} {W : World} {h : Heap} {σ : Ty} {pv : Value}
   obtain ⟨st, ws, rfl, hst, hrj, hws⟩ := CellV_prom.mp hcell
   refine ⟨_, by simp [Inty.addWaiter, hc],
     hH.set hℓ (CellV_prom.mpr ⟨st, ws ++ [w], rfl, hst, hrj, fun x hx => ?_⟩)⟩
-  rcases List.mem_append.mp hx with hx | hx
-  · exact hws x hx
-  · simp only [List.mem_singleton] at hx; subst hx; exact hw σc hσ
+  grind
 
 /-- What an `async` body (or a job resuming one) can end with, for the
 promise it settles: a value of the type `τb` its function returns,
@@ -3832,7 +3726,7 @@ theorem asyncClosure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ �
     refine ⟨⟨rfl, hctor⟩, ?_⟩
     intro i hi W' _ h' thisv args hl _ _ _
     obtain rfl : i = 0 := by omega
-    simp only [call, callAsync, hl, Nat.le_refl, ↓reduceIte]
+    simp only [call, callAsync, hl, Nat.le_refl]
     exact ⟨Nat.le_refl 0, .inl rfl⟩
   | succ j ihj =>
     intro W hGW
@@ -3864,7 +3758,6 @@ theorem asyncClosure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ �
         | 1, hs, hv =>
           simp at hs hv; subst hs hv
           exact SchemeV.mono_iff.mpr ((hthis i (by omega)).mono (Nat.le_refl i) hW₂)
-        | _ + 2, hs, _ => simp at hs
       have hGb := G.call (θ := θ) (ρ := .promise ρ) (τs := τs) (G.mono hW' hGW) hH'.1
       exact settleCall_sound (ih hb hC hGb hcells) (by omega) hW₂ hC ha
 
@@ -3990,7 +3883,6 @@ theorem ofLoopA_sound {L : List String} {C : List Pred} {Γ : Ctx} {τr : Ty} {r
   cases hx : vs[i]? with
   | none => exact .inl (Safe.ok (Nat.le_refl _) (List.prefix_refl _) hH (by simp))
   | some x =>
-    simp only
     have hxσ : V c W σ x := V.tyEq _ hσ.symm (hvs x (List.mem_of_getElem? hx))
     have hW₁ : W <+: W ++ [Cell.mono σ] := List.prefix_append _ _
     have hcell' : HeapOK c (W ++ [Cell.mono σ]) (h ++ [x]) :=
@@ -4001,7 +3893,7 @@ theorem ofLoopA_sound {L : List String} {C : List Pred} {Γ : Ctx} {τr : Ty} {r
           exact SchemeV.mono_iff.mpr (hxσ.mono (Nat.le_refl _) hW₁)
         | _ + 1, hs, _ => simp at hs)
     have hG₁ : G (W ++ [Cell.mono σ]) (.mono σ :: Γ) (h.length :: env) :=
-      ⟨by rw [hH.1]; simp [Cell.mono], G.mono hW₁ hG⟩
+      ⟨by rw [hH.1]; simp, G.mono hW₁ hG⟩
     have hsb := (ihb hb hC hG₁ hcell').weaken (Nat.le_refl _) hW₁
     have hc₂ := runA_clock_le c (h.length :: env) (h ++ [x]) body
     refine loopNextA_sound (Nat.le_refl c) hsb (fun c' W' hc' hW' hH' => ?_) (fun W' hW' => ?_)
@@ -5366,10 +5258,8 @@ theorem run_sound_aux (L : List String) (e : Expr) :
       · simp only at hv hlt hH₄ hV hc₃; subst hv
         have hv' := V.tyEq _ hρ (hV hlt)
         obtain ⟨ℓ, τc, rfl, -⟩ := V_record.mp hv'
-        simp only [Value.isObject]
         exact Safe.ok hc₃ (hW₃.trans hW₄) (hH₄ hlt) (hV hlt)
-      · simp only at habr hlt hH₄ hc₃
-        cases rc <;> simp only [Result.Abrupt] at habr <;>
+      · cases rc <;> simp only [Result.Abrupt] at habr <;>
           exact ⟨hc₃, .inr ⟨W₄, hW₃.trans hW₄, hH₄ hlt, .inr (.inl (by first | trivial | exact habr))⟩⟩
 
 theorem run_sound (L : List String) (e : Expr) (hA : e.awaits false = true) : RunSound L e :=
@@ -5603,12 +5493,11 @@ theorem HeapOK.pcell {k : Nat} {W : World} {h : Heap} {ℓ : Nat} {st : Option (
   | arr τ => obtain ⟨_, e, _⟩ := hcv; cases e
   | obj τ =>
     cases τ with
-    | var => simp [CellV, CellP] at hcv
-    | mu => simp [CellV, CellP] at hcv
+    | var => simp [CellP] at hcv
+    | mu => simp [CellP] at hcv
     | app c args =>
       cases c
-      case record ls => obtain ⟨_, e, _⟩ := hcv; cases e
-      all_goals simp [CellV, CellP] at hcv
+      all_goals simp [CellP] at hcv
 
 /-- A job on a well-typed heap: its body resumed with the promise's value
 (or with what rejected it, thrown), then the promise it settles settled,

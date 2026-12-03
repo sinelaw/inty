@@ -129,8 +129,7 @@ theorem PlainEnv.group {env : Env} {h : Heap} (he : PlainEnv env h) (fs : List E
   rcases List.mem_append.mp hℓ with hℓ | hℓ
   · obtain ⟨i, hi, rfl⟩ := List.mem_range'.mp hℓ
     refine ⟨recClosure cenv fs[i], ?_, recClosure_plain _ _⟩
-    rw [List.getElem?_append_right (by omega)]
-    simp [hi]
+    simp_all
   · exact (he.mono (HeapExt.appendList h _)) ℓ hℓ
 
 theorem NoGetterHeap.group {h : Heap} (hh : NoGetterHeap h) (fs : List Expr) (cenv : Env) :
@@ -384,7 +383,6 @@ theorem own_good {h : Heap} (hh : NoGetterHeap h) (clock : Nat) (v : Value) : (o
       rw [hcp] at this
       cases r with
       | ok cs =>
-        simp only
         exact ⟨fun x hx => this.1 x (List.mem_reverse.mp hx), this.2.1, this.2.2⟩
       | error r => simp only; exact this
     next => exact ⟨trivial, hh, HeapExt.refl h⟩
@@ -415,8 +413,7 @@ theorem objFields_ok {ls : List String} {ks : List FieldKind} {vs : List Value}
   have hne : fk ≠ .getter := fun e => by subst e; simp_all
   have hdata : x.2.1 = .data := by
     rw [← hfe]; cases fk <;> first | rfl | exact absurd rfl hne
-  rw [he, hdata]
-  exact ⟨nofun, nofun, hv _ hv'⟩
+  simp_all
 
 theorem clsMembers_ok {env : Env} {self : Value} :
     ∀ {ls : List String} {es : List Expr} {ks : List ClassKind} {vs : List Value}
@@ -452,15 +449,7 @@ theorem clsMembers_ok {env : Env} {self : Value} :
   | case6 t x x₁ x₂ h₁ h₂ h₃ h₄ h₅ =>
     intro fs _ _ _ h
     rw [clsMembers.eq_def] at h
-    split at h <;> first
-      | exact absurd (h₅ rfl rfl rfl rfl) id
-      | (cases h; done)
-      | (exfalso; first
-          | exact h₁ _ _ _ _ _ _ _ rfl rfl rfl rfl
-          | exact h₂ _ _ _ _ _ _ rfl rfl rfl
-          | exact h₃ _ _ _ _ _ _ rfl rfl rfl
-          | exact h₄ _ _ _ _ _ _ rfl rfl rfl
-          | exact h₅ rfl rfl rfl rfl)
+    simp_all
 
 theorem Lit.eval_plain (l : Lit) : l.eval.plain = true := by cases l <;> rfl
 

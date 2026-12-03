@@ -38,9 +38,7 @@ theorem Ty.whnf_subst_app {t : Ty} {φ : Subst} {c : Con} {ys : List Ty}
   rcases Ty.whnf_cases t with ⟨a, ha⟩ | ⟨c', xs, hw, hv⟩ | hv
   · exact .inl ⟨a, ha⟩
   · rw [Ty.whnf_of_view (Ty.view_subst_app hv φ)] at h
-    simp only [Ty.app.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact .inr ⟨xs, hw, rfl⟩
+    simp_all
   · rw [Ty.whnf_headless (Ty.view_subst_none hv φ)] at h
     have := Ty.view_subst_none hv φ
     rw [h] at this; cases this
@@ -60,12 +58,10 @@ theorem Ty.whnf_subst_of_app {T : Ty} {c : Con} {xs : List Ty} (h : T.whnf = .ap
   rcases Ty.whnf_cases T with ⟨a, ha⟩ | ⟨c', xs', hw, hv⟩ | hv
   · rw [ha] at h; cases h
   · rw [hw] at h
-    simp only [Ty.app.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact Ty.whnf_of_view (Ty.view_subst_app hv σ)
   · rw [Ty.whnf_headless hv] at h
-    subst h
-    simp [Ty.view] at hv
+    simp_all
 
 
 end Inty

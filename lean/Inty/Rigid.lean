@@ -35,9 +35,7 @@ def Con.rimgA {α : Type} (ρ : RSubst) (c : Con) (args : List α) : Option Ty :
 theorem Con.rimgA_some {α : Type} {ρ : RSubst} {c : Con} {args : List α} {τ : Ty}
     (h : c.rimgA ρ args = some τ) : c.rimg ρ = some τ ∧ args = [] := by
   unfold Con.rimgA at h
-  split at h
-  · rename_i he; exact ⟨h, List.isEmpty_iff.mp he⟩
-  · cases h
+  simp_all
 
 theorem Con.rimgA_map {α β : Type} (ρ : RSubst) (c : Con) (args : List α) (f : α → β) :
     c.rimgA ρ (args.map f) = c.rimgA ρ args := by
@@ -123,8 +121,7 @@ theorem Ty.toRTy_rsub (ρ : RSubst) (τ : Ty) : τ.toRTy.rsub ρ = (τ.rsub ρ).
     cases c.rimgA ρ args with
     | some τ => rfl
     | none =>
-      simp only [Ty.toRTy_app, List.map_map, RTy.app.injEq, true_and]
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys => simp [Ty.toRTy]
 
 /-! ## Unfolding -/
@@ -139,8 +136,7 @@ theorem RTy.open_rsub (ρ : RSubst) (env : Nat → Ty) (r : RTy) :
     cases c.rimgA ρ args with
     | some τ => simp
     | none =>
-      simp only [RTy.open_app, List.map_map, Ty.app.injEq, true_and]
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys _ => simp [RTy.open]
 
 theorem muEnv_rsub (ρ : RSubst) (sys : List RTy) :
@@ -162,13 +158,12 @@ theorem RTy.head_rsub (ρ : RSubst) (r : RTy) (env : Nat → Ty) :
     | none =>
       rw [RTy.head, RTy.head]
       have hc' : c.rimgA ρ (args.map (RTy.open env)) = none := by rw [Con.rimgA_map]; exact hc
-      simp [Ty.view, List.map_map, Function.comp_def, RTy.open_rsub, Ty.rsub_app_none hc']
+      simp [Ty.view, RTy.open_rsub, Ty.rsub_app_none hc']
   | mu i sys ih =>
     simp only [RTy.rsub_mu, RTy.head_mu, List.getElem?_map]
     cases hr : sys[i]? with
     | none => rfl
     | some r =>
-      simp only [Option.map_some, Option.bind_some]
       rw [muEnv_rsub]
       exact ih r (List.mem_of_getElem? hr) (muEnv sys)
 
@@ -222,14 +217,12 @@ theorem Ty.whnf_rsub_of_app {ρ : RSubst} {T : Ty} {c : Con} {xs : List Ty} (h :
   rcases Ty.whnf_cases T with ⟨a, ha⟩ | ⟨c', xs', hw, hv⟩ | hv
   · rw [ha] at h; cases h
   · rw [hw] at h
-    simp only [Ty.app.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     apply Ty.whnf_of_view
     rw [Ty.view_rsub, hv]
     simp [Ty.rsub_app_none hc, Ty.view]
   · rw [Ty.whnf_headless hv] at h
-    subst h
-    simp [Ty.view] at hv
+    simp_all
 
 theorem Ty.view_of_whnf_var {t : Ty} {a : Nat} (h : t.whnf = .var a) : t.view = some (.var a) := by
   cases hv : t.view with
@@ -289,11 +282,9 @@ theorem PTy.instR_rsub (ρ : RSubst) (τs : List Ty) (p : PTy) :
     cases c.rimgA ρ args with
     | some τ => simp
     | none =>
-      simp only [PTy.instR_app, List.map_map, RTy.app.injEq, true_and]
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys ih =>
-    simp only [PTy.rsub_mu, PTy.instR_mu, RTy.rsub_mu, List.map_map, RTy.mu.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
 
 theorem PTy.inst_rsub (ρ : RSubst) (τs : List Ty) (p : PTy) :
     (p.rsub ρ).inst (τs.map (·.rsub ρ)) = (p.inst τs).rsub ρ := by
@@ -306,8 +297,7 @@ theorem PTy.inst_rsub (ρ : RSubst) (τs : List Ty) (p : PTy) :
     cases c.rimgA ρ args with
     | some τ => simp
     | none =>
-      simp only [PTy.inst_app, List.map_map, Ty.app.injEq, true_and]
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys _ =>
     simp only [PTy.rsub_mu, PTy.inst_mu, Ty.rsub_mu, List.map_map, Ty.mu.injEq, true_and]
     exact List.map_congr_left (fun p _ => PTy.instR_rsub ρ τs p)
@@ -363,11 +353,9 @@ theorem RTy.toPTy_rsub (ρ : RSubst) (r : RTy) : (r.rsub ρ).toPTy = r.toPTy.rsu
     cases c.rimgA ρ args with
     | some τ => simp
     | none =>
-      simp only [RTy.toPTy_app, List.map_map, PTy.app.injEq, true_and]
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys ih =>
-    simp only [RTy.rsub_mu, RTy.toPTy_mu, PTy.rsub_mu, List.map_map, PTy.mu.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
 
 theorem Scheme.mono_rsub (ρ : RSubst) (τ : Ty) : (Scheme.mono τ).rsub ρ = .mono (τ.rsub ρ) := by
   simp only [Scheme.mono, Scheme.rsub, List.map_nil, Scheme.mk.injEq, true_and, and_true]
@@ -378,8 +366,7 @@ theorem Scheme.mono_rsub (ρ : RSubst) (τ : Ty) : (Scheme.mono τ).rsub ρ = .m
     cases c.rimgA ρ args with
     | some τ => rfl
     | none =>
-      simp only [Ty.toPTy_app, List.map_map, PTy.app.injEq, true_and]
-      exact List.map_congr_left ih
+      simp_all
   | mu i sys =>
     simp only [Ty.toPTy_mu, PTy.rsub_mu, Ty.rsub_mu, List.map_map, PTy.mu.injEq, true_and]
     exact List.map_congr_left fun r _ => (RTy.toPTy_rsub ρ r).symm
@@ -439,15 +426,15 @@ attribute [simp] Con.isRigid
     (Ty.slot p k τ).rsub ρ = .slot (p.rsub ρ) (k.rsub ρ) (τ.rsub ρ) := rfl
 @[simp] theorem Ty.rsub_fn (ρ : RSubst) (θ : Ty) (τs : List Ty) (r : Ty) :
     (Ty.fn θ τs r).rsub ρ = .fn (θ.rsub ρ) (τs.map (·.rsub ρ)) (r.rsub ρ) := by
-  simp [Ty.fn, Ty.rsub, Con.rimgA]
+  simp [Ty.rsub, Con.rimgA]
 @[simp] theorem Ty.rsub_record (ρ : RSubst) (ls : List String) (ss : List Ty) :
     (Ty.record ls ss).rsub ρ = .record ls (ss.map (·.rsub ρ)) := by
-  simp [Ty.record, Ty.rsub, Con.rimgA, Con.rimg]
+  simp [Ty.rsub, Con.rimgA]
 @[simp] theorem Ty.rsub_array (ρ : RSubst) (τ : Ty) : (Ty.array τ).rsub ρ = .array (τ.rsub ρ) := rfl
 @[simp] theorem Ty.rsub_promise (ρ : RSubst) (τ : Ty) : (Ty.promise τ).rsub ρ = .promise (τ.rsub ρ) := rfl
 @[simp] theorem Ty.rsub_tuple (ρ : RSubst) (τs : List Ty) :
     (Ty.tuple τs).rsub ρ = .tuple (τs.map (·.rsub ρ)) := by
-  simp [Ty.tuple, Ty.rsub, Con.rimgA, Con.rimg]
+  simp [Ty.rsub, Con.rimgA, Con.rimg]
 @[simp] theorem Ty.rsub_maybe (ρ : RSubst) (z : Nothing) (τ : Ty) :
     (Ty.maybe z τ).rsub ρ = .maybe z (τ.rsub ρ) := rfl
 @[simp] theorem Nothing.ty_rsub (ρ : RSubst) (z : Nothing) : z.ty.rsub ρ = z.ty := by
@@ -478,10 +465,9 @@ theorem Scheme.Simple.rsub {s : Scheme} (hs : s.Simple) (ρ : RSubst) : (s.rsub 
     · simp [PPred.rsub, h, PTy.rsub]
   · subst h
     obtain ⟨i, hi, x, hx, hb⟩ := hb
-    refine .inr ⟨q'.rsub ρ, k.rsub ρ, τ.rsub ρ, t.rsub ρ, r.rsub ρ, by simp [PPred.rsub, Cls.rsub],
-      i, by simpa [Scheme.rsub] using hi, x.rsub ρ, ?_, by simpa using hb.rsub hi ρ⟩
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
-    rcases hx with rfl | rfl | rfl | rfl <;> simp
+    refine .inr ⟨q'.rsub ρ, k.rsub ρ, τ.rsub ρ, t.rsub ρ, r.rsub ρ, by simp [PPred.rsub],
+      i, by simpa using hi, x.rsub ρ, ?_, by simpa using hb.rsub hi ρ⟩
+    grind
 
 theorem Ty.field_rsub (ρ : RSubst) (l : String) :
     ∀ (ls : List String) (fs : List Ty),
@@ -568,7 +554,6 @@ theorem Ty.tagOf_rsub (ρ : RSubst) {l : String} {R : Ty} {t : Tag} (h : R.tagOf
         · rename_i hpk
           obtain ⟨hp, hk⟩ := hpk
           rw [Ty.whnf_rsub_nr hp rfl, Ty.whnf_rsub_nr hk rfl]
-          simp only [List.map_nil, and_self, ↓reduceIte]
           split at h
           · rename_i t' hτ
             rw [Ty.whnf_rsub_nr hτ rfl]
@@ -609,9 +594,7 @@ theorem Ty.dataField_rsub (ρ : RSubst) {T : Ty} {l : String} {τ : Ty} (h : T.d
         · rename_i hpk
           obtain ⟨hp, hk⟩ := hpk
           rw [Ty.whnf_rsub_nr hp rfl, Ty.whnf_rsub_nr hk rfl]
-          simp only [List.map_nil, and_self, ↓reduceIte]
-          simp only [Option.some.injEq] at h ⊢
-          rw [h]
+          simp_all
         · cases h
       · cases h
     · cases h
@@ -686,16 +669,12 @@ theorem InstW.rsub (ρ : RSubst) {p : Pred} (h : InstW p) : InstW (p.rsub ρ) :=
     | writeArray => simpa [Pred.rsub] using InstW.narrow Inst.writeArray (by simp)
     | @notNew c args hn =>
       have hr : c.isRigid = false := by
-        cases hc' : c.isRigid
-        · rfl
-        · exact absurd (.inr hc') hn
+        simp_all
       simpa [Pred.rsub, Ty.rsub_app_nr hr] using
         InstW.narrow (Inst.notNew (c := c) (args := args.map (·.rsub ρ)) hn) (by simp)
     | @testable c args hn =>
       have hr : c.isRigid = false := by
-        cases hc' : c.isRigid
-        · rfl
-        · exact absurd (.inr (.inr hc')) hn
+        simp_all
       simpa [Pred.rsub, Ty.rsub_app_nr hr] using
         InstW.narrow (Inst.testable (c := c) (args := args.map (·.rsub ρ)) hn) (by simp)
     | @stringable c args hn =>
@@ -755,7 +734,7 @@ structure Sys.RSubstable (S : Sys) (ρ : RSubst) : Prop where
 theorem Sys.wide_rsubstable (ρ : RSubst) : Sys.wide.RSubstable ρ where
   inst := InstEqW.rsub ρ
   closed := fun _ => trivial
-  injPred _ _ := by simp [Sys.wide, Pred.rsub, Cls.rsub]
+  injPred _ _ := by simp [Sys.wide]
 
 theorem EntailsS.rsubS {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) {C : List Pred} {p : Pred}
     (h : EntailsS S C p) : EntailsS S (C.map (Pred.rsub ρ)) (p.rsub ρ) :=
@@ -773,7 +752,6 @@ theorem Ty.SlotOnVar.rsub (ρ : RSubst) {s : Ty} (h : s.SlotOnVar) : (s.rsub ρ)
   | .var a, _ => rw [Ty.whnf_rsub_var hw]; trivial
   | .slot p k τ, h =>
     rw [Ty.whnf_rsub_of_app hw (Con.rimgA_none rfl _)]
-    simp only [List.map_cons, List.map_nil]
     rcases h with ⟨a, ha⟩ | ⟨hpre, a, ha⟩
     · exact .inl ⟨a, Ty.whnf_rsub_var ha⟩
     · exact .inr ⟨Ty.whnf_rsub_con hpre rfl, a, Ty.whnf_rsub_var ha⟩
@@ -786,10 +764,7 @@ theorem Pred.OnVar.rsub (ρ : RSubst) {p : Pred} (h : p.OnVar) : (p.rsub ρ).OnV
     unfold Pred.MergeOnVar at hm
     split at hm
     · rename_i q k τ s r heq
-      simp only [Pred.mk.injEq] at heq
       obtain ⟨rfl, rfl⟩ := heq
-      simp only [Pred.rsub_mk_nr ρ (c := .merge) (by simp), List.map_cons, List.map_nil]
-      unfold Pred.MergeOnVar
       rcases hm with ⟨hpre, a, ha⟩ | ⟨hqk, hsv⟩
       · exact .inl ⟨Ty.whnf_rsub_con hpre rfl, a, Ty.whnf_rsub_var ha⟩
       · refine .inr ⟨?_, hsv.rsub ρ⟩
@@ -816,7 +791,6 @@ theorem MemberSlotS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (h : Mem
   cases h with
   | data =>
     simpa using MemberSlotS.data (S := S) (C := C.map (Pred.rsub ρ)) (T := T.rsub ρ) (e := e)
-      (τ := τ.rsub ρ)
   | arrow he hn =>
     simpa using MemberSlotS.arrow (τs := _) (ρ := _) (he.rsub ρ)
       (by simpa using hn.rsubS hS)
@@ -829,8 +803,7 @@ theorem memberCtx_rsub (ρ : RSubst) (Γ : Ctx) (ks : List ClassKind) (τs : Lis
       memberCtx (Γ.map (Scheme.rsub ρ)) ks (τs.map (·.rsub ρ)) i k := by
   cases k with
   | data =>
-    simp only [memberCtx, List.map_append]
-    congr 1
+    simp only [memberCtx]
     rw [List.zip_map_right, ← List.map_take]
     generalize (ks.zip τs).take i = xs
     induction xs with
@@ -961,7 +934,7 @@ theorem ret_rsub_off {ρ : RSubst} {R : Option Ty} (h : ρ.Off (Ret.rkeys R)) :
 /-- Rigid type variables without an image stay. -/
 theorem rigids_rsub {ρ : RSubst} {k : Nat} (h : ∀ i, ρ k i = none) (n : Nat) :
     (rigids k n).map (·.rsub ρ) = rigids k n := by
-  simp [rigids, Con.rimgA, Con.rimg, h]
+  simp [rigids, Con.rimg, h]
 
 /-- The instantiation of the rigid type variables named `k` at `τs`. -/
 def RSubst.at (k : Nat) (τs : List Ty) : RSubst := fun s i => if s = k then τs[i]? else none
@@ -1004,16 +977,14 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
   | app _ hlen _ ihf iha =>
     refine .app (by simpa using ihf) (by simpa using hlen) (fun p hp => ?_)
     rw [List.zip_map_right] at hp
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-    exact iha q hq
+    grind
   | @appOpt _ _ _ _ _ τs _ _ _ _ σs _ hr hn h₁ h₂ _ ihf iha =>
     refine .appOpt (τs := τs.map (·.rsub ρ)) (σs := σs.map (·.rsub ρ)) ?_
       (by simpa using hr) (by simpa using hn) (by simpa using h₁) (by simpa using h₂)
       (fun p hp => ?_)
     · simpa [List.map_append, List.map_map, Function.comp_def] using ihf
     · rw [← List.map_append, List.zip_map_right] at hp
-      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-      exact iha q hq
+      grind
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     refine .let_ (s.rsub ρ) F (fun m hm => ?_) ?_ (hs.imp id (·.rsub ρ)) ?_ (by simpa using ih₂)
     · rw [Scheme.open_rsub, Scheme.openPreds_rsub, ← List.map_append]

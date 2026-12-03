@@ -74,7 +74,7 @@ theorem RTy.ftv_subst {σ : Subst} {r : RTy} {a : Nat} (h : a ∈ (r.subst σ).f
     ∃ b ∈ r.ftv, a ∈ ((Ty.var b).subst σ).ftv := by
   induction r using RTy.ind with
   | free b =>
-    simp only [RTy.subst, Ty.toRTy_ftv] at h
+    simp only [RTy.subst] at h
     exact ⟨b, by simp [RTy.ftv], by simpa [Ty.subst] using h⟩
   | self j => simp [RTy.subst, RTy.ftv] at h
   | app c args ih =>
@@ -122,7 +122,7 @@ theorem Subst.Within.single {n x : Nat} {τ : Ty} (hx : x < n) (hτ : τ.Below n
   refine ⟨fun ha => ?_, fun ha => ?_⟩
   · by_cases hax : a = x
     · subst hax; simpa [Ty.subst, Subst.find] using hτ
-    · simp only [Ty.subst, Subst.find, hax, ite_false]; intro b hb; simp at hb; omega
+    · simp only [Ty.subst, Subst.find, hax]; intro b hb; simp at hb; omega
   · have : a ≠ x := by omega
     simp [Ty.subst, Subst.find, this]
 
@@ -154,18 +154,16 @@ theorem unify_within {n : Nat} {τ₁ τ₂ : Ty} {σ : Subst} (h₁ : τ₁.Bel
   constructor
   · intro ha
     cases hf : σ.find a with
-    | none => simp only [Ty.subst, hf, Option.getD_none]; intro b hb; simp at hb; omega
+    | none => simp only [Ty.subst, hf]; intro b hb; simp at hb; omega
     | some t =>
-      simp only [Ty.subst, hf, Option.getD_some]
+      simp only [Ty.subst, hf]
       intro b hb
       rcases (unify_ftv h hf).2 b hb with hb | hb
       · exact h₁ b hb
       · exact h₂ b hb
-  · intro ha
-    cases hf : σ.find a with
+  · cases hf : σ.find a with
     | none => simp [Ty.subst, hf]
     | some t =>
-      exfalso
       rcases (unify_ftv h hf).1 with hb | hb
       · have := h₁ a hb; omega
       · have := h₂ a hb; omega
@@ -199,7 +197,6 @@ theorem Subst.Within.ret_below {n : Nat} {σ : Subst} (hσ : σ.Within n) {R : O
   | some τ =>
     have : τ.Below n := fun a ha => h a (by simpa [Ret.ftv] using ha)
     intro a ha
-    simp only [Ret.subst_some, Ret.ftv, Option.map_some, Option.getD_some] at ha
     exact hσ.subst_below this a ha
 
 theorem Ctx.Below.mono {n n' : Nat} {Γ : Ctx} (h : Ctx.Below n Γ) (hn : n ≤ n') : Ctx.Below n' Γ :=
@@ -238,16 +235,14 @@ theorem varBlock_subst_block_mid (m : Nat) (xs ys zs : List Ty) (φ : Subst) :
   intro i h₁ h₂
   have := Subst.block_find m (xs ++ ys ++ zs) (xs.length + i)
   have hi : xs.length + i < (xs ++ ys ++ zs).length := by simp; omega
-  simp only [varBlock, List.getElem_map, List.getElem_range', Nat.one_mul, Ty.subst,
-    Subst.find_append, Nat.add_assoc, this, List.getElem?_eq_getElem hi, Option.getD_some]
-  simp [List.getElem_append_left, List.getElem_append_right, h₂]
+  simp only [varBlock, List.getElem_map, List.getElem_range', Nat.one_mul, Ty.subst, Subst.find_append, Nat.add_assoc, this, List.getElem?_eq_getElem hi]
+  simp [h₂]
 
 theorem varBlock_below {m k : Nat} : ∀ τ ∈ varBlock m k, τ.Below (m + k) := by
   intro τ hτ
   obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hτ
   intro a ha
-  simp [Ty.ftv] at ha; subst ha
-  obtain ⟨i, hi, rfl⟩ := List.mem_range'.mp hj; omega
+  simp_all
 
 theorem Scheme.open_below {n : Nat} {s : Scheme} (hs : ∀ a ∈ s.ftv, a < n) :
     (s.open n).Below (n + s.arity) := fun a ha => by
@@ -280,7 +275,6 @@ theorem Pred.normHead_ftv {p : Pred} {a : Nat} (h : a ∈ p.normHead.ftv) : a �
   obtain ⟨c, args⟩ := p
   unfold Pred.normHead at h
   match args with
-  | [] => exact h
   | t :: rest =>
     simp only at h
     split at h
@@ -619,7 +613,6 @@ theorem improveOne_sub {top : Bool} : ∀ {ps : List Pred} {a b : Ty} {rest : Li
       · cases h
       · cases h
       · rename_i e r hr
-        simp only [Option.some.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         obtain ⟨⟨p', hp'm, hp'⟩, hsub⟩ := improveOne_sub hr
         refine ⟨⟨p', List.mem_cons_of_mem _ hp'm, hp'⟩, fun q hq => ?_⟩
@@ -639,8 +632,7 @@ theorem improveAll_inv {n : Nat} {top : Bool} :
     simp only [improveAll] at h
     split at h
     · cases h
-    · simp only [Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl⟩ := h
+    · obtain ⟨rfl, rfl⟩ := h
       exact ⟨.nil n, hps⟩
     · rename_i a b rest hone
       split at h
@@ -649,7 +641,6 @@ theorem improveAll_inv {n : Nat} {top : Bool} :
       split at h
       · cases h
       rename_i σ' ps'' hrec
-      simp only [Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       obtain ⟨⟨p, hpm, hp⟩, hsub⟩ := improveOne_sub hone
       obtain ⟨ha, hb⟩ := Pred.improve_below (hps p hpm) hp
@@ -881,14 +872,8 @@ theorem fieldSlots_below {m : Nat} {ks : List FieldKind} {es : List Expr} {τs �
             Ty.Below.app.mp hf _ (by simp)⟩
         · exact h₂ s hs
   | case5 x y z h1 h2 h3 h4 =>
-    exfalso
     rw [fieldSlots.eq_def] at h
-    split at h
-    · exact h1 rfl rfl rfl
-    · exact h2 _ _ _ _ _ rfl rfl rfl
-    · exact h3 _ _ _ _ _ _ _ _ rfl rfl rfl
-    · exact h4 _ _ _ _ _ _ rfl rfl rfl
-    · cases h
+    simp_all
 
 theorem memberSlots_below {ks : List ClassKind} {es : List Expr} {τs : List Ty} {n : Nat}
     {θs ss : List Ty} {n' : Nat} (h : memberSlots ks es τs n = some (θs, ss, n'))

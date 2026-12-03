@@ -41,9 +41,7 @@ theorem Con.padL_map {α β : Type} (L L' : List String) (c : Con) (x : α) (f :
 theorem Con.mem_padL {α : Type} {L L' : List String} {c : Con} {x y : α}
     (h : y ∈ c.padL L L' x) : y = x := by
   unfold Con.padL at h; split at h
-  · split at h
-    · simp only [List.mem_map] at h; obtain ⟨_, _, rfl⟩ := h; rfl
-    · cases h
+  · simp_all
   · cases h
 
 /-- A constructor is kept and gains nothing, or it is the record over `L`. -/
@@ -144,48 +142,37 @@ end
 
 /-- A constructor other than a record is kept. -/
 theorem Ty.ext_app_nr {L L' : List String} {c : Con} (h : ∀ ls, c ≠ .record ls) (args : List Ty) :
-    (Ty.app c args).ext L L' = .app c (args.map (·.ext L L')) := by
-  simp [Con.extL_of_ne h, Con.padL_of_ne h]
+    (Ty.app c args).ext L L' = .app c (args.map (·.ext L L')) := by simp_all
 
 @[simp] theorem Ty.ext_record_self (L L' : List String) (ss : List Ty) :
     (Ty.record L ss).ext L L' =
-      .record (L ++ L') (ss.map (·.ext L L') ++ L'.map (fun _ => Ty.absSlot)) := by
-  simp [Ty.record]
+      .record (L ++ L') (ss.map (·.ext L L') ++ L'.map (fun _ => Ty.absSlot)) := by simp
 
 @[simp] theorem Ty.ext_fn (L L' : List String) (θ : Ty) (τs : List Ty) (ρ : Ty) :
-    (Ty.fn θ τs ρ).ext L L' = .fn (θ.ext L L') (τs.map (·.ext L L')) (ρ.ext L L') := by
-  simp [Ty.fn]
+    (Ty.fn θ τs ρ).ext L L' = .fn (θ.ext L L') (τs.map (·.ext L L')) (ρ.ext L L') := by simp
 
 @[simp] theorem Ty.ext_slot (L L' : List String) (p k τ : Ty) :
-    (Ty.slot p k τ).ext L L' = .slot (p.ext L L') (k.ext L L') (τ.ext L L') := by
-  simp [Ty.slot]
+    (Ty.slot p k τ).ext L L' = .slot (p.ext L L') (k.ext L L') (τ.ext L L') := by rfl
 
 @[simp] theorem Ty.ext_array (L L' : List String) (τ : Ty) :
-    (Ty.array τ).ext L L' = .array (τ.ext L L') := by
-  simp [Ty.array]
+    (Ty.array τ).ext L L' = .array (τ.ext L L') := by rfl
 
 @[simp] theorem Ty.ext_promise (L L' : List String) (τ : Ty) :
-    (Ty.promise τ).ext L L' = .promise (τ.ext L L') := by
-  simp [Ty.promise]
+    (Ty.promise τ).ext L L' = .promise (τ.ext L L') := by rfl
 
 @[simp] theorem Ty.ext_maybe (L L' : List String) (z : Nothing) (τ : Ty) :
-    (Ty.maybe z τ).ext L L' = .maybe z (τ.ext L L') := by
-  simp [Ty.maybe]
+    (Ty.maybe z τ).ext L L' = .maybe z (τ.ext L L') := by rfl
 
-@[simp] theorem Ty.ext_absSlot (L L' : List String) : Ty.absSlot.ext L L' = .absSlot := by
-  simp [Ty.absSlot, Ty.slot, Ty.abs, Ty.data, Ty.undefined, Con.extL, Con.padL]
+@[simp] theorem Ty.ext_absSlot (L L' : List String) : Ty.absSlot.ext L L' = .absSlot := by rfl
 
-@[simp] theorem Ty.ext_undefined (L L' : List String) : Ty.undefined.ext L L' = .undefined := by
-  simp [Ty.undefined, Con.extL, Con.padL]
+@[simp] theorem Ty.ext_undefined (L L' : List String) : Ty.undefined.ext L L' = .undefined := by rfl
 
 theorem Ty.toRTy_ext (L L' : List String) (τ : Ty) : (τ.toRTy).ext L L' = (τ.ext L L').toRTy := by
   induction τ using Ty.ind with
   | var a => rfl
   | app c args ih =>
-    simp only [Ty.toRTy_app, RTy.ext_app, Ty.ext_app, List.map_append, List.map_map,
-      Con.padL_map, RTy.app.injEq, true_and]
-    congr 1
-    exact List.map_congr_left ih
+    simp only [Ty.toRTy_app, Ty.ext_app, List.map_append, Con.padL_map]
+    simp_all
   | mu i sys => simp [Ty.toRTy]
 
 /-! ## Unfolding -/
@@ -196,10 +183,8 @@ theorem RTy.open_ext (L L' : List String) (env : Nat → Ty) (r : RTy) :
   | free a => rfl
   | self j => rfl
   | app c args ih =>
-    simp only [RTy.ext_app, RTy.open_app, Ty.ext_app, List.map_append, List.map_map,
-      Con.padL_map, Function.comp_def, RTy.open_toRTy, Ty.app.injEq, true_and]
-    congr 1
-    exact List.map_congr_left ih
+    simp only [RTy.ext_app, RTy.open_app, List.map_append, Con.padL_map]
+    simp_all
   | mu i sys _ => simp [RTy.open]
 
 theorem muEnv_ext (L L' : List String) (sys : List RTy) :
@@ -220,7 +205,6 @@ theorem RTy.head_ext (L L' : List String) (r : RTy) (env : Nat → Ty) :
     cases hr : sys[i]? with
     | none => rfl
     | some r =>
-      simp only [Option.map_some, Option.bind_some]
       rw [muEnv_ext]
       exact ih r (List.mem_of_getElem? hr) (muEnv sys)
 
@@ -342,13 +326,10 @@ theorem PTy.instR_ext (L L' : List String) (τs : List Ty) (p : PTy) :
   | bound i => simp only [PTy.ext_bound, PTy.instR, List.getD_map_ext, Ty.toRTy_ext]
   | self j => rfl
   | app c args ih =>
-    simp only [PTy.ext_app, PTy.instR_app, RTy.ext_app, List.map_append, List.map_map,
-      Con.padL_map, Ty.toPTy_instR, RTy.app.injEq, true_and]
-    congr 1
-    exact List.map_congr_left ih
+    simp only [PTy.ext_app, PTy.instR_app, List.map_append, Con.padL_map]
+    simp_all
   | mu i sys ih =>
-    simp only [PTy.ext_mu, PTy.instR_mu, RTy.ext_mu, List.map_map, RTy.mu.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
 
 theorem PTy.inst_ext (L L' : List String) (τs : List Ty) (p : PTy) :
     (p.ext L L').inst (τs.map (·.ext L L')) = (p.inst τs).ext L L' := by
@@ -357,10 +338,8 @@ theorem PTy.inst_ext (L L' : List String) (τs : List Ty) (p : PTy) :
   | bound i => simp only [PTy.ext_bound, PTy.inst, List.getD_map_ext]
   | self j => simp [PTy.inst]
   | app c args ih =>
-    simp only [PTy.ext_app, PTy.inst_app, Ty.ext_app, List.map_append, List.map_map,
-      Con.padL_map, Ty.toPTy_inst, Ty.app.injEq, true_and]
-    congr 1
-    exact List.map_congr_left ih
+    simp only [PTy.ext_app, PTy.inst_app, List.map_append, Con.padL_map]
+    simp_all
   | mu i sys _ =>
     simp only [PTy.ext_mu, PTy.inst_mu, Ty.ext_mu, List.map_map, Ty.mu.injEq, true_and]
     exact List.map_congr_left (fun p _ => PTy.instR_ext L L' τs p)
@@ -370,22 +349,17 @@ theorem RTy.toPTy_ext (L L' : List String) (r : RTy) : (r.ext L L').toPTy = r.to
   | free a => rfl
   | self j => rfl
   | app c args ih =>
-    simp only [RTy.ext_app, RTy.toPTy_app, PTy.ext_app, List.map_append, List.map_map,
-      Con.padL_map, Ty.toRTy_toPTy, PTy.app.injEq, true_and]
-    congr 1
-    exact List.map_congr_left ih
+    simp only [RTy.ext_app, RTy.toPTy_app, List.map_append, Con.padL_map]
+    simp_all
   | mu i sys ih =>
-    simp only [RTy.ext_mu, RTy.toPTy_mu, PTy.ext_mu, List.map_map, PTy.mu.injEq, true_and]
-    exact List.map_congr_left ih
+    simp_all
 
 theorem Ty.toPTy_ext (L L' : List String) (τ : Ty) : (τ.ext L L').toPTy = τ.toPTy.ext L L' := by
   induction τ using Ty.ind with
   | var a => rfl
   | app c args ih =>
-    simp only [Ty.ext_app, Ty.toPTy_app, PTy.ext_app, List.map_append, List.map_map,
-      Con.padL_map, PTy.app.injEq, true_and]
-    congr 1
-    exact List.map_congr_left ih
+    simp only [Ty.ext_app, Ty.toPTy_app, List.map_append, Con.padL_map]
+    simp_all
   | mu i sys =>
     simp only [Ty.ext_mu, Ty.toPTy_mu, PTy.ext_mu, List.map_map, PTy.mu.injEq, true_and]
     exact List.map_congr_left fun r _ => RTy.toPTy_ext L L' r
@@ -472,7 +446,7 @@ theorem Scheme.mono_ext (L L' : List String) (τ : Ty) :
 
 @[simp] theorem rigids_ext (L L' : List String) (k n : Nat) :
     (rigids k n).map (·.ext L L') = rigids k n := by
-  simp [rigids, Function.comp_def, Con.extL, Con.padL]
+  simp [rigids]
 
 theorem Scheme.ftv_ext (L L' : List String) (s : Scheme) : (s.ext L L').ftv = s.ftv := by
   simp only [Scheme.ftv, Scheme.ext, PTy.ftv_ext, List.flatMap_map]
@@ -482,7 +456,7 @@ theorem Scheme.ftv_ext (L L' : List String) (s : Scheme) : (s.ext L L').ftv = s.
 
 theorem Scheme.rkeys_nil_ext (L L' : List String) {s : Scheme} (hp : s.preds = [])
     (h : s.rkeys = []) : (s.ext L L').rkeys = [] := by
-  simp only [Scheme.rkeys, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h ⊢
+  simp only [Scheme.rkeys, List.append_eq_nil_iff] at h ⊢
   simp [Scheme.ext, hp, PTy.rkeys_ext, h.1]
 
 /-- An annotation stays one. -/
@@ -549,10 +523,9 @@ theorem Scheme.Simple.ext {s : Scheme} (hs : s.Simple) (L L' : List String) :
   · subst h
     obtain ⟨i, hi, x, hx, hb⟩ := hb
     refine .inr ⟨q'.ext L L', k.ext L L', τ.ext L L', t.ext L L', r.ext L L',
-      by simp [PPred.ext, Cls.ext], i, by simpa [Scheme.ext] using hi, x.ext L L', ?_,
+      by simp [PPred.ext], i, by simpa using hi, x.ext L L', ?_,
       by simpa using hb.ext hi L L'⟩
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
-    rcases hx with rfl | rfl | rfl | rfl <;> simp
+    grind
 
 /-! ## Expressions: annotations -/
 
@@ -684,7 +657,7 @@ theorem Ty.field_none_of_not_mem {l : String} :
   | l' :: ls, _ :: fs, h => by
     simp only [List.mem_cons, not_or] at h
     have hne : l' ≠ l := Ne.symm h.1
-    simp only [Ty.field, hne, ↓reduceIte]
+    simp only [Ty.field, hne]
     exact Ty.field_none_of_not_mem fs h.2
 
 /-- A record's field, through the translation. -/
@@ -727,7 +700,7 @@ theorem objSlotsF_ext {L L' : List String} (hL : ∀ l ∈ L', l ∉ L) {ls : Li
   congr 1
   · apply List.map_congr_left
     intro l hl
-    simp only [Function.comp_apply, hl, ite_true]
+    simp only [Function.comp_apply, hl]
     generalize Ty.field l ls.reverse ss.reverse = o
     cases o <;> simp
   · apply List.map_congr_left
@@ -839,7 +812,6 @@ theorem Ty.tagOf_ext (L L' : List String) {l : String} {R : Ty} {t : Tag}
         · rename_i hpk
           obtain ⟨hp, hk⟩ := hpk
           rw [Ty.whnf_ext_nr hp (by simp), Ty.whnf_ext_nr hk (by simp)]
-          simp only [List.map_nil, and_self, ↓reduceIte]
           split at h
           · rename_i t' hτ
             rw [Ty.whnf_ext_nr hτ (by simp)]
@@ -872,9 +844,7 @@ theorem Ty.dataField_ext (L L' : List String) {T : Ty} {l : String} {τ : Ty}
         · rename_i hpk
           obtain ⟨hp, hk⟩ := hpk
           rw [Ty.whnf_ext_nr hp (by simp), Ty.whnf_ext_nr hk (by simp)]
-          simp only [List.map_nil, and_self, ↓reduceIte]
-          simp only [Option.some.injEq] at h ⊢
-          rw [h]
+          simp_all
         · cases h
       · cases h
     · cases h
@@ -1021,22 +991,20 @@ theorem InstW.ext (L L' : List String) {p : Pred} (h : InstW p) : InstW (p.ext L
   | narrow h hc =>
     refine .narrow (h.ext L L') fun T e => ?_
     obtain ⟨c, args⟩ := p
-    simp only at hc
-    simp only [Pred.ext, Cls.ext_of_ne hc] at e
-    exact hc T e
-  | injectSelf => simpa [Pred.ext, Cls.ext] using InstW.injectSelf
-  | injectNothing => simpa [Pred.ext, Cls.ext] using InstW.injectNothing
-  | injectSome => simpa [Pred.ext, Cls.ext] using InstW.injectSome
+    simp_all
+  | injectSelf => simpa using InstW.injectSelf
+  | injectNothing => simpa using InstW.injectNothing
+  | injectSome => simpa using InstW.injectSome
   | @injectArm Rs i R c xs t ts hR hw hc hi =>
     have := InstW.injectArm (Rs := Rs.map (·.ext L L')) (by simp [hR])
       (Ty.whnf_ext_of_app (L := L) (L' := L') hw) (by simpa using hc) hi
-    simpa [Pred.ext, Cls.ext] using this
-  | injectLitSelf => simpa [Pred.ext, Cls.ext] using InstW.injectLitSelf
-  | injectLitSome => simpa [Pred.ext, Cls.ext] using InstW.injectLitSome
+    simpa using this
+  | injectLitSelf => simpa using InstW.injectLitSelf
+  | injectLitSome => simpa using InstW.injectLitSome
   | @injectLitArm Rs i R ts s hR hw hi =>
     have := InstW.injectLitArm (s := s) (Rs := Rs.map (·.ext L L')) (by simp [hR])
       (Ty.whnf_ext_of_app (L := L) (L' := L') hw) hi
-    simpa [Pred.ext, Cls.ext] using this
+    simpa using this
   | stripSelf => simpa [Pred.ext, Cls.ext] using InstW.stripSelf
 
 theorem InstEqW.ext (L L' : List String) {p : Pred} (h : InstEqW p) : InstEqW (p.ext L L') := by
@@ -1086,7 +1054,6 @@ theorem Ty.SlotOnVar.ext (L L' : List String) {s : Ty} (h : s.SlotOnVar) : (s.ex
   | .var a, _ => rw [Ty.whnf_ext_var hw]; trivial
   | .slot p k τ, h =>
     rw [Ty.whnf_ext_nr hw (by simp)]
-    simp only [List.map_cons, List.map_nil]
     rcases h with ⟨a, ha⟩ | ⟨hpre, a, ha⟩
     · exact .inl ⟨a, Ty.whnf_ext_var ha⟩
     · exact .inr ⟨Ty.whnf_ext_con hpre (by simp), a, Ty.whnf_ext_var ha⟩
@@ -1099,10 +1066,7 @@ theorem Pred.OnVar.ext (L L' : List String) {p : Pred} (h : p.OnVar) : (p.ext L 
     unfold Pred.MergeOnVar at hm
     split at hm
     · rename_i q k τ s r heq
-      simp only [Pred.mk.injEq] at heq
       obtain ⟨rfl, rfl⟩ := heq
-      simp only [Pred.ext_mk_nr L L' (c := .merge) (by simp), List.map_cons, List.map_nil]
-      unfold Pred.MergeOnVar
       rcases hm with ⟨hpre, a, ha⟩ | ⟨hqk, hsv⟩
       · exact .inl ⟨Ty.whnf_ext_con hpre (by simp), a, Ty.whnf_ext_var ha⟩
       · refine .inr ⟨?_, hsv.ext L L'⟩
@@ -1124,8 +1088,8 @@ theorem FieldSlot.ext (L L' : List String) (h : FieldSlot T k e τ s) :
     FieldSlot (T.ext L L') k (e.extAnn L L') (τ.ext L L') (s.ext L L') := by
   cases h with
   | data => simpa using FieldSlot.data (T := T.ext L L') (e := e.extAnn L L') (τ := τ.ext L L')
-  | method he => simpa [Ty.fn] using FieldSlot.method (τs := _) (ρ := _) (he.ext L L')
-  | getter he => simpa [Ty.fn] using FieldSlot.getter (σ := _) (he.ext L L')
+  | method he => simpa using FieldSlot.method (τs := _) (ρ := _) (he.ext L L')
+  | getter he => simpa using FieldSlot.getter (σ := _) (he.ext L L')
 
 theorem MemberSlotS.ext {S : Sys} {L L' : List String} (hS : S.LExtable L L')
     (h : MemberSlotS S C T k e τ s) :
@@ -1134,12 +1098,11 @@ theorem MemberSlotS.ext {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   cases h with
   | data =>
     simpa using MemberSlotS.data (S := S) (C := C.map (Pred.ext L L')) (T := T.ext L L')
-      (e := e.extAnn L L') (τ := τ.ext L L')
   | arrow he hn =>
-    simpa [Ty.fn] using MemberSlotS.arrow (τs := _) (ρ := _) (he.ext L L')
+    simpa using MemberSlotS.arrow (τs := _) (ρ := _) (he.ext L L')
       (by simpa using hn.extS hS)
-  | method he => simpa [Ty.fn] using MemberSlotS.method (τs := _) (ρ := _) (he.ext L L')
-  | getter he => simpa [Ty.fn] using MemberSlotS.getter (σ := _) (he.ext L L')
+  | method he => simpa using MemberSlotS.method (τs := _) (ρ := _) (he.ext L L')
+  | getter he => simpa using MemberSlotS.getter (σ := _) (he.ext L L')
 
 theorem memberCtx_ext (L L' : List String) (Γ : Ctx) (ks : List ClassKind) (τs : List Ty)
     (i : Nat) (k : ClassKind) :
@@ -1147,8 +1110,7 @@ theorem memberCtx_ext (L L' : List String) (Γ : Ctx) (ks : List ClassKind) (τs
       memberCtx (Γ.map (Scheme.ext L L')) ks (τs.map (·.ext L L')) i k := by
   cases k with
   | data =>
-    simp only [memberCtx, List.map_append]
-    congr 1
+    simp only [memberCtx]
     rw [List.zip_map_right, ← List.map_take]
     generalize (ks.zip τs).take i = xs
     induction xs with
@@ -1199,9 +1161,7 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   | app _ hlen _ ihf iha =>
     simp only [Expr.extAnn, Expr.extAnns_eq]
     refine .app (by simpa using ihf) (by simpa using hlen) (fun p hp => ?_)
-    rw [List.zip_map] at hp
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-    exact iha q hq
+    grind
   | @appOpt _ _ _ _ _ τs _ _ _ _ σs _ hr hn h₁ h₂ _ ihf iha =>
     simp only [Expr.extAnn, Expr.extAnns_eq]
     refine .appOpt (τs := τs.map (·.ext L L')) (σs := σs.map (·.ext L L')) ?_
@@ -1209,8 +1169,7 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
       (fun p hp => ?_)
     · simpa [List.map_append, List.map_map, Function.comp_def] using ihf
     · rw [← List.map_append, List.zip_map] at hp
-      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-      exact iha q hq
+      grind
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     simp only [Expr.extAnn]
     refine .let_ (s.ext L L') F (fun m hm => ?_) ?_ (hs.imp id (·.ext L L')) (ha.ext L L')

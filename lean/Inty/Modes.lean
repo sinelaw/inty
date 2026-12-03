@@ -36,20 +36,16 @@ theorem not_entails_inject {T τ : Ty} (hm : ∀ z σ, ¬ TyEq T (.maybe z σ))
   · cases hi with
     | injectSelf _ =>
       obtain ⟨hcls, hτ⟩ := PredEq.one hq
-      cases hcls
-      exact hne hτ
+      simp_all
     | injectNothing he _ =>
       obtain ⟨hcls, -⟩ := PredEq.one hq
-      cases hcls
-      exact hm _ _ he
+      simp_all
     | injectSome he _ _ _ _ =>
       obtain ⟨hcls, -⟩ := PredEq.one hq
-      cases hcls
-      exact hm _ _ he
+      simp_all
     | injectArm _ hw _ _ _ _ _ _ =>
       obtain ⟨hcls, -⟩ := PredEq.one hq
-      cases hcls
-      exact hv _ _ hw
+      simp_all
     | injectLit _ _ =>
       obtain ⟨hcls, hτ⟩ := PredEq.one hq
       exact hl _ hτ
