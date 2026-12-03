@@ -102,6 +102,7 @@ theorem TyEq.refl (τ : Ty) : TyEq τ τ := fun _ => rfl
 theorem TyEq.symm {s t : Ty} (h : TyEq s t) : TyEq t s := fun n => (h n).symm
 theorem TyEq.trans {s t u : Ty} (h₁ : TyEq s t) (h₂ : TyEq t u) : TyEq s u :=
   fun n => (h₁ n).trans (h₂ n)
+-- Kept although nothing in the project uses it yet: the basic bridge from `=` to `TyEq`.
 theorem TyEq.of_eq {s t : Ty} (h : s = t) : TyEq s t := h ▸ TyEq.refl s
 
 /-! ## Heads -/
@@ -233,7 +234,7 @@ theorem Ty.whnf_ftv {τ : Ty} {a : Nat} (h : a ∈ τ.whnf.ftv) : a ∈ τ.ftv :
   unfold Ty.whnf at h
   cases hv : τ.view with
   | none => simpa [hv] using h
-  | some t => simp only [hv, Option.getD_some] at h; exact Ty.view_ftv hv a h
+  | some t => simp only [hv] at h; exact Ty.view_ftv hv a h
 
 /-! ## Constructors -/
 
@@ -304,7 +305,7 @@ theorem TyEq.view_app {τ : Ty} {c : Con} {ts : List Ty} (h : TyEq τ (.app c ts
       obtain ⟨rfl, -⟩ := h₁
       refine ⟨ts', rfl, ?_⟩
       have := TyEq.whnf τ
-      simp only [Ty.whnf, hv, Option.getD_some] at this
+      simp only [Ty.whnf, hv] at this
       exact this.trans h
 
 /-- A type equal to a variable unfolds to it. -/
@@ -360,13 +361,12 @@ theorem RTy.head_subst (σ : Subst) (r : RTy) (env : Nat → Ty) :
   | app c args _ =>
     simp only [RTy.subst_app]
     rw [RTy.head, RTy.head]
-    simp [Ty.view, List.map_map, Function.comp_def, RTy.open_subst]
+    simp [Ty.view, RTy.open_subst]
   | mu i sys ih =>
     simp only [RTy.subst_mu, RTy.head_mu, List.getElem?_map]
     cases hr : sys[i]? with
     | none => rfl
     | some r =>
-      simp only [Option.map_some, Option.bind_some]
       rw [muEnv_subst]
       exact ih r (List.mem_of_getElem? hr) (muEnv sys)
 
@@ -449,6 +449,8 @@ theorem PredEq.three {c c' : Cls} {a b d a' b' d' : Ty}
     c = c' ∧ TyEq a a' ∧ TyEq b b' ∧ TyEq d d' :=
   ⟨h.1, h.2.2 (a, a') (by simp), h.2.2 (b, b') (by simp), h.2.2 (d, d') (by simp)⟩
 
+-- Kept although nothing in the project uses it yet: the four-argument member of `PredEq.two` ...
+-- `PredEq.five`, so the family has no gap.
 theorem PredEq.four {c c' : Cls} {a b d e a' b' d' e' : Ty}
     (h : PredEq ⟨c, [a, b, d, e]⟩ ⟨c', [a', b', d', e']⟩) :
     c = c' ∧ TyEq a a' ∧ TyEq b b' ∧ TyEq d d' ∧ TyEq e e' :=
@@ -461,6 +463,7 @@ theorem PredEq.five {c c' : Cls} {a b d e f a' b' d' e' f' : Ty}
   ⟨h.1, h.2.2 (a, a') (by simp), h.2.2 (b, b') (by simp), h.2.2 (d, d') (by simp),
     h.2.2 (e, e') (by simp), h.2.2 (f, f') (by simp)⟩
 
+-- Kept although nothing in the project uses it yet: the arity part of `PredEq`, stated on its own.
 /-- A constraint equal to one with the shape of an instance has that shape
 up to its arguments. -/
 theorem PredEq.args_length {c c' : Cls} {xs ys : List Ty} (h : PredEq ⟨c, xs⟩ ⟨c', ys⟩) :
@@ -603,11 +606,11 @@ theorem Ty.subst_tyEq_congr {σ σ' : Subst} {τ : Ty}
     rcases Ty.view_shape hv with ⟨a, rfl⟩ | ⟨c, xs, rfl⟩
     · left
       have hw : TyEq t (.var a) := by
-        have := TyEq.whnf t; simp only [Ty.whnf, hv, Option.getD_some] at this; exact this.symm
+        have := TyEq.whnf t; simp only [Ty.whnf, hv] at this; exact this.symm
       exact (hw.subst σ).trans ((h a (ht a (Ty.view_ftv hv a (by simp)))).trans
         (hw.subst σ').symm)
     · have hw : TyEq t (.app c xs) := by
-        have := TyEq.whnf t; simp only [Ty.whnf, hv, Option.getD_some] at this; exact this.symm
+        have := TyEq.whnf t; simp only [Ty.whnf, hv] at this; exact this.symm
       right
       refine ⟨(Ty.app c xs).subst σ, (Ty.app c xs).subst σ', hw.subst σ, hw.subst σ',
         .inr (.inr ⟨c, xs.map (·.subst σ), xs.map (·.subst σ'), by simp [Ty.view],

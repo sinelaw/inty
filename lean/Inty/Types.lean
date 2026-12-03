@@ -1113,8 +1113,7 @@ theorem PTy.instR_open_block (p : PTy) {m : Nat} {τs : List Ty}
       Subst.find_none (fun p hp e => by have := Subst.block_keys p hp; omega)
     simp [PTy.instR, RTy.subst, this, Ty.toRTy]
   | bound i =>
-    simp only [varBlock, PTy.instR, Ty.toRTy_subst, List.getD_eq_getElem?_getD,
-      List.getElem?_map]
+    simp only [varBlock, PTy.instR]
     by_cases hi : i < τs.length
     · simp [hi, Ty.subst, Subst.block_find]
     · simp [hi]
@@ -1139,7 +1138,7 @@ theorem PTy.open_block (p : PTy) {m : Nat} {τs : List Ty}
       Subst.find_none (fun p hp e => by have := Subst.block_keys p hp; omega)
     simp [PTy.inst, Ty.subst, this]
   | bound i =>
-    simp only [varBlock, PTy.inst, List.getD_eq_getElem?_getD, List.getElem?_map]
+    simp only [varBlock, PTy.inst]
     by_cases hi : i < τs.length
     · simp [hi, Ty.subst, Subst.block_find]
     · simp [hi]
@@ -1156,7 +1155,7 @@ theorem PTy.open_block (p : PTy) {m : Nat} {τs : List Ty}
 theorem Scheme.open_block (s : Scheme) {m : Nat} {τs : List Ty}
     (hm : ∀ a ∈ s.ftv, a < m) (hlen : τs.length = s.arity) :
     (s.open m).subst (Subst.block m τs) = s.inst τs := by
-  simp only [Scheme.open, Scheme.inst, ← hlen]
+  simp only [Scheme.open, ← hlen]
   exact PTy.open_block _ (fun a ha => hm a (List.mem_append_left _ ha))
 
 theorem PPred.open_block (p : PPred) {m : Nat} {τs : List Ty}

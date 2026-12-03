@@ -220,7 +220,6 @@ theorem RTy.head_ext (L L' : List String) (r : RTy) (env : Nat → Ty) :
     cases hr : sys[i]? with
     | none => rfl
     | some r =>
-      simp only [Option.map_some, Option.bind_some]
       rw [muEnv_ext]
       exact ih r (List.mem_of_getElem? hr) (muEnv sys)
 
@@ -472,7 +471,7 @@ theorem Scheme.mono_ext (L L' : List String) (τ : Ty) :
 
 @[simp] theorem rigids_ext (L L' : List String) (k n : Nat) :
     (rigids k n).map (·.ext L L') = rigids k n := by
-  simp [rigids, Function.comp_def, Con.extL, Con.padL]
+  simp [rigids]
 
 theorem Scheme.ftv_ext (L L' : List String) (s : Scheme) : (s.ext L L').ftv = s.ftv := by
   simp only [Scheme.ftv, Scheme.ext, PTy.ftv_ext, List.flatMap_map]
@@ -482,7 +481,7 @@ theorem Scheme.ftv_ext (L L' : List String) (s : Scheme) : (s.ext L L').ftv = s.
 
 theorem Scheme.rkeys_nil_ext (L L' : List String) {s : Scheme} (hp : s.preds = [])
     (h : s.rkeys = []) : (s.ext L L').rkeys = [] := by
-  simp only [Scheme.rkeys, List.append_eq_nil_iff, List.flatMap_eq_nil_iff] at h ⊢
+  simp only [Scheme.rkeys, List.append_eq_nil_iff] at h ⊢
   simp [Scheme.ext, hp, PTy.rkeys_ext, h.1]
 
 /-- An annotation stays one. -/
@@ -684,7 +683,7 @@ theorem Ty.field_none_of_not_mem {l : String} :
   | l' :: ls, _ :: fs, h => by
     simp only [List.mem_cons, not_or] at h
     have hne : l' ≠ l := Ne.symm h.1
-    simp only [Ty.field, hne, ↓reduceIte]
+    simp only [Ty.field, hne]
     exact Ty.field_none_of_not_mem fs h.2
 
 /-- A record's field, through the translation. -/
@@ -727,7 +726,7 @@ theorem objSlotsF_ext {L L' : List String} (hL : ∀ l ∈ L', l ∉ L) {ls : Li
   congr 1
   · apply List.map_congr_left
     intro l hl
-    simp only [Function.comp_apply, hl, ite_true]
+    simp only [Function.comp_apply, hl]
     generalize Ty.field l ls.reverse ss.reverse = o
     cases o <;> simp
   · apply List.map_congr_left
@@ -839,7 +838,6 @@ theorem Ty.tagOf_ext (L L' : List String) {l : String} {R : Ty} {t : Tag}
         · rename_i hpk
           obtain ⟨hp, hk⟩ := hpk
           rw [Ty.whnf_ext_nr hp (by simp), Ty.whnf_ext_nr hk (by simp)]
-          simp only [List.map_nil, and_self, ↓reduceIte]
           split at h
           · rename_i t' hτ
             rw [Ty.whnf_ext_nr hτ (by simp)]
@@ -1086,7 +1084,6 @@ theorem Ty.SlotOnVar.ext (L L' : List String) {s : Ty} (h : s.SlotOnVar) : (s.ex
   | .var a, _ => rw [Ty.whnf_ext_var hw]; trivial
   | .slot p k τ, h =>
     rw [Ty.whnf_ext_nr hw (by simp)]
-    simp only [List.map_cons, List.map_nil]
     rcases h with ⟨a, ha⟩ | ⟨hpre, a, ha⟩
     · exact .inl ⟨a, Ty.whnf_ext_var ha⟩
     · exact .inr ⟨Ty.whnf_ext_con hpre (by simp), a, Ty.whnf_ext_var ha⟩
@@ -1099,10 +1096,7 @@ theorem Pred.OnVar.ext (L L' : List String) {p : Pred} (h : p.OnVar) : (p.ext L 
     unfold Pred.MergeOnVar at hm
     split at hm
     · rename_i q k τ s r heq
-      simp only [Pred.mk.injEq] at heq
       obtain ⟨rfl, rfl⟩ := heq
-      simp only [Pred.ext_mk_nr L L' (c := .merge) (by simp), List.map_cons, List.map_nil]
-      unfold Pred.MergeOnVar
       rcases hm with ⟨hpre, a, ha⟩ | ⟨hqk, hsv⟩
       · exact .inl ⟨Ty.whnf_ext_con hpre (by simp), a, Ty.whnf_ext_var ha⟩
       · refine .inr ⟨?_, hsv.ext L L'⟩
@@ -1124,8 +1118,8 @@ theorem FieldSlot.ext (L L' : List String) (h : FieldSlot T k e τ s) :
     FieldSlot (T.ext L L') k (e.extAnn L L') (τ.ext L L') (s.ext L L') := by
   cases h with
   | data => simpa using FieldSlot.data (T := T.ext L L') (e := e.extAnn L L') (τ := τ.ext L L')
-  | method he => simpa [Ty.fn] using FieldSlot.method (τs := _) (ρ := _) (he.ext L L')
-  | getter he => simpa [Ty.fn] using FieldSlot.getter (σ := _) (he.ext L L')
+  | method he => simpa using FieldSlot.method (τs := _) (ρ := _) (he.ext L L')
+  | getter he => simpa using FieldSlot.getter (σ := _) (he.ext L L')
 
 theorem MemberSlotS.ext {S : Sys} {L L' : List String} (hS : S.LExtable L L')
     (h : MemberSlotS S C T k e τ s) :
@@ -1134,12 +1128,11 @@ theorem MemberSlotS.ext {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   cases h with
   | data =>
     simpa using MemberSlotS.data (S := S) (C := C.map (Pred.ext L L')) (T := T.ext L L')
-      (e := e.extAnn L L') (τ := τ.ext L L')
   | arrow he hn =>
-    simpa [Ty.fn] using MemberSlotS.arrow (τs := _) (ρ := _) (he.ext L L')
+    simpa using MemberSlotS.arrow (τs := _) (ρ := _) (he.ext L L')
       (by simpa using hn.extS hS)
-  | method he => simpa [Ty.fn] using MemberSlotS.method (τs := _) (ρ := _) (he.ext L L')
-  | getter he => simpa [Ty.fn] using MemberSlotS.getter (σ := _) (he.ext L L')
+  | method he => simpa using MemberSlotS.method (τs := _) (ρ := _) (he.ext L L')
+  | getter he => simpa using MemberSlotS.getter (σ := _) (he.ext L L')
 
 theorem memberCtx_ext (L L' : List String) (Γ : Ctx) (ks : List ClassKind) (τs : List Ty)
     (i : Nat) (k : ClassKind) :
@@ -1147,8 +1140,7 @@ theorem memberCtx_ext (L L' : List String) (Γ : Ctx) (ks : List ClassKind) (τs
       memberCtx (Γ.map (Scheme.ext L L')) ks (τs.map (·.ext L L')) i k := by
   cases k with
   | data =>
-    simp only [memberCtx, List.map_append]
-    congr 1
+    simp only [memberCtx]
     rw [List.zip_map_right, ← List.map_take]
     generalize (ks.zip τs).take i = xs
     induction xs with

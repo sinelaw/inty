@@ -81,7 +81,11 @@ theorem CtxGenS.prepend {S : Sys} {C : List Pred} {e e' : Expr} {Δ Γ Γ' : Ctx
     have := hw _ hwr
     rwa [Nat.sub_add_cancel (by omega)] at this
 
+-- Kept although nothing in the project uses it yet: with `Scheme.mono_preds`, it says a monotype's
+-- scheme binds nothing; part of the `Scheme.mono_*` family.
 theorem Scheme.mono_arity (τ : Ty) : (Scheme.mono τ).arity = 0 := rfl
+-- Kept although nothing in the project uses it yet: with `Scheme.mono_arity`, it says a monotype's
+-- scheme constrains nothing; part of the `Scheme.mono_*` family.
 theorem Scheme.mono_preds (τ : Ty) : (Scheme.mono τ).preds = [] := rfl
 
 /-- Monotypes bind nothing assignment needs. -/

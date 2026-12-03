@@ -253,8 +253,7 @@ theorem RTy.head_mem_subsIn {r : RTy} : ∀ {sys : List RTy} {v : Ty},
     rw [RTy.head_mu, Option.bind_eq_some_iff] at h
     obtain ⟨r, hr, h⟩ := h
     have hm := List.mem_of_getElem? hr
-    simp only [RTy.subsIn, RTy.subsInL_eq, List.mem_cons, List.mem_append, List.mem_map,
-      List.mem_flatMap]
+    simp only [RTy.subsIn, RTy.subsInL_eq, List.mem_cons, List.mem_append, List.mem_flatMap]
     exact .inr (.inr ⟨r, hm, ih r hm h⟩)
 
 /-- A recursive type's unfolding is among its system's subterms. -/
@@ -383,7 +382,7 @@ theorem Ty.subs_ftv {τ : Ty} : ∀ {x : Ty}, x ∈ τ.subs → ∀ a ∈ x.ftv,
 /-! ## Labels -/
 
 theorem labOf_lt_len {lab : List Nat} {i : Nat} (h : i < lab.length) : labOf lab i = lab[i] := by
-  simp [labOf, List.getD, List.getElem?_eq_getElem h]
+  simp [labOf, List.getElem?_eq_getElem h]
 
 theorem labOf_merge {lab : List Nat} {p q i : Nat} (h : i < lab.length) :
     labOf (merge lab p q) i =
@@ -402,7 +401,7 @@ def Canon (n : Nat) (lab : List Nat) : Prop :=
 
 theorem Canon.range (n : Nat) : Canon n (List.range n) := by
   refine ⟨by simp, fun i hi => ?_⟩
-  have : labOf (List.range n) i = i := by simp [labOf, List.getD, hi]
+  have : labOf (List.range n) i = i := by simp [labOf, hi]
   rw [this, this]; exact ⟨hi, rfl⟩
 
 theorem Canon.merge {n : Nat} {lab : List Nat} {p q : Nat} (h : Canon n lab) (hp : p < n)
@@ -415,8 +414,7 @@ theorem Canon.merge {n : Nat} {lab : List Nat} {p q : Nat} (h : Canon n lab) (hp
   obtain ⟨hql, hqc⟩ := hc q hq
   obtain ⟨hil, hic⟩ := hc i hi
   split
-  · rename_i hiq
-    refine ⟨hpl, ?_⟩
+  · refine ⟨hpl, ?_⟩
     rw [labOf_merge (hl ▸ hpl), hpc]
     split <;> rfl
   · rename_i hiq
@@ -464,14 +462,14 @@ theorem roots_merge {n : Nat} {lab : List Nat} {p q : Nat} (h : Canon n lab) (hp
 /-! ## Nodes -/
 
 theorem node_mem {ns : List Ty} {i : Nat} (h : i < ns.length) : node ns i ∈ ns := by
-  simp [node, List.getD, List.getElem?_eq_getElem h]
+  simp [node, List.getElem?_eq_getElem h]
 
 theorem nodeIdx_lt {ns : List Ty} {x : Ty} (h : x ∈ ns) : nodeIdx ns x < ns.length :=
   List.idxOf_lt_length_iff.mpr h
 
 theorem node_nodeIdx {ns : List Ty} {x : Ty} (h : x ∈ ns) : node ns (nodeIdx ns x) = x := by
   have hl := nodeIdx_lt h
-  simp only [node, List.getD, List.getElem?_eq_getElem hl, Option.getD_some]
+  simp only [node, List.getD, List.getElem?_eq_getElem hl]
   exact List.getElem_idxOf hl
 
 theorem firstApp_some {ns : List Ty} {lab : List Nat} {ℓ f : Nat} (h : firstApp ns lab ℓ = some f) :
@@ -611,8 +609,7 @@ def Resp (ψ : Subst) (ns : List Ty) (lab : List Nat) : Prop :=
 
 theorem Resp.range (ψ : Subst) (ns : List Ty) : Resp ψ ns (List.range ns.length) := by
   intro i j hi hj h
-  simp only [labOf, List.getD, List.getElem?_range hi, List.getElem?_range hj,
-    Option.getD_some] at h
+  simp only [labOf, List.getD, List.getElem?_range hi, List.getElem?_range hj] at h
   subst h; exact TyEq.refl _
 
 theorem Resp.merge {ψ : Subst} {ns : List Ty} {lab : List Nat} {p q : Nat} (h : Resp ψ ns lab)
@@ -714,7 +711,7 @@ theorem consistent_of_resp {ψ : Subst} {ns : List Ty} {lab : List Nat} (hr : Re
         simp [Ty.headCon, hc, hl]
       | var a => simp [Ty.headless, Ty.view]
       | mu j sys =>
-        simp only [Ty.headless, Bool.not_eq_true', Option.isNone_eq_false_iff]
+        simp only [Ty.headless]
         cases hv : (Ty.mu j sys).view with
         | some _ => rfl
         | none =>
@@ -735,18 +732,17 @@ theorem unroll_tyEq : ∀ (k : Nat) (seen : List Nat) (τ : Ty), TyEq (unroll k 
     · have hw := TyEq.whnf (Ty.mu ℓ sys)
       split
       · rename_i c xs hv
-        simp only [Ty.whnf, hv, Option.getD_some] at hw
+        simp only [Ty.whnf, hv] at hw
         refine TyEq.trans (TyEq.app (by simp) (fun p hp => ?_)) hw
         rw [List.zip_map_left] at hp
         obtain ⟨⟨x, y⟩, hxy, rfl⟩ := List.mem_map.mp hp
         obtain ⟨rfl, -⟩ := mem_zip_self hxy
         exact unroll_tyEq k _ x
       · rename_i a hv
-        simp only [Ty.whnf, hv, Option.getD_some] at hw
+        simp only [Ty.whnf, hv] at hw
         exact hw
       · exact TyEq.refl _
   | k + 1, seen, .app c xs => by
-    unfold unroll
     refine TyEq.app (by simp) (fun p hp => ?_)
     rw [List.zip_map_left] at hp
     obtain ⟨⟨x, y⟩, hxy, rfl⟩ := List.mem_map.mp hp
@@ -763,7 +759,7 @@ theorem find_filterMap_var (V : Ty → Ty) (a : Nat) : ∀ l : List Ty,
     have ih := find_filterMap_var V a l
     cases x with
     | var b =>
-      simp only [List.filterMap_cons, Subst.find, List.mem_cons, Ty.var.injEq]
+      simp only [List.filterMap_cons, Subst.find]
       by_cases h : a = b
       · subst h; simp
       · simp [h, ih]
@@ -772,7 +768,6 @@ theorem find_filterMap_var (V : Ty → Ty) (a : Nat) : ∀ l : List Ty,
 
 theorem unifySubst_find (ns : List Ty) (lab : List Nat) (a : Nat) :
     (unifySubst ns lab).find a = if Ty.var a ∈ ns then some (nodeVal ns lab (.var a)) else none := by
-  unfold unifySubst
   exact find_filterMap_var (nodeVal ns lab) a ns
 
 theorem classRef_open (ns : List Ty) (lab : List Nat) (x : Ty) :
@@ -783,7 +778,7 @@ theorem classRef_open (ns : List Ty) (lab : List Nat) (x : Ty) :
 
 theorem classSys_get {ns : List Ty} {lab : List Nat} {ℓ : Nat} (h : ℓ < ns.length) :
     (classSys ns lab)[ℓ]? = some (classEq ns lab ℓ) := by
-  simp [classSys, List.getElem?_map, List.getElem?_range h]
+  simp [classSys, List.getElem?_range h]
 
 /-- A constructor class's type unfolds to its first constructor node's
 constructor, applied to its arguments' classes' types. -/
@@ -836,7 +831,7 @@ theorem Stable.cong {ns : List Ty} {gens : List (Nat × Nat)} {lab : List Nat}
   refine hs (nodeIdx ns p.1, nodeIdx ns p.2) (List.mem_append_right _ ?_)
   simp only [congPairs, List.mem_flatMap, List.mem_range]
   refine ⟨i, hi, ?_⟩
-  simp only [hf, hnf, hni, Ty.headCon, hl, ite_true, Ty.kids]
+  simp only [hf, hnf, hni, Ty.headCon, hl]
   rw [List.zip_map]
   exact List.mem_map_of_mem hp
 
@@ -1162,18 +1157,18 @@ theorem classTy_ftv {ns : List Ty} {i₁ i₂ : Nat} {lab : List Nat} (hk : Kids
     intro y hy b hb
     simp only [classRef] at hb
     by_cases hvo : varOnly ns lab (labOf lab (nodeIdx ns y)) = true
-    · simp only [hvo, ↓reduceIte] at hb
+    · simp only [hvo] at hb
       obtain ⟨j, hj, -, hnj⟩ := varOnly_var hk hs hy hvo
       refine ⟨node ns j, node_mem hj, ?_⟩
       rw [hnj]; simpa [RTy.ftv] using hb
-    · simp only [hvo, Bool.false_eq_true, ↓reduceIte] at hb; simp [RTy.ftv] at hb
+    · simp only [hvo] at hb; simp [RTy.ftv] at hb
   intro b hb
   unfold classTy at hb
   split at hb
   · rename_i hvo
     obtain ⟨j, hj, -, hnj⟩ := varOnly_var hk hs hx hvo
     exact ⟨node ns j, node_mem hj, by rw [hnj]; exact hb⟩
-  · simp only [Ty.ftv_mu, classSys, List.mem_flatMap, List.mem_map, List.mem_range] at hb
+  · simp only [Ty.ftv_mu, classSys, List.mem_flatMap, List.mem_map] at hb
     obtain ⟨_, ⟨j, -, rfl⟩, hb⟩ := hb
     unfold classEq at hb
     split at hb

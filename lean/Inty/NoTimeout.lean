@@ -384,7 +384,6 @@ theorem own_good {h : Heap} (hh : NoGetterHeap h) (clock : Nat) (v : Value) : (o
       rw [hcp] at this
       cases r with
       | ok cs =>
-        simp only
         exact ⟨fun x hx => this.1 x (List.mem_reverse.mp hx), this.2.1, this.2.2⟩
       | error r => simp only; exact this
     next => exact ⟨trivial, hh, HeapExt.refl h⟩

@@ -1,0 +1,12 @@
+name = "leanmin"
+defaultTargets = ["leanmin-server", "leanmin-deps"]
+
+[[lean_exe]]
+name = "leanmin-server"
+root = "LeanMin.Server"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "leanmin-deps"
+root = "LeanMin.Deps"
+supportInterpreter = true

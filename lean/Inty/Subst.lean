@@ -31,7 +31,7 @@ theorem Subst.find_compose (σ₂ σ₁ : Subst) (a : Nat) :
     (Subst.compose σ₂ σ₁).find a = match σ₁.find a with
       | some t => some (t.subst σ₂)
       | none => σ₂.find a := by
-  simp only [Subst.compose, Subst.find_append]
+  simp only [Subst.compose]
   induction σ₁ with
   | nil => rfl
   | cons p σ₁ ih =>
@@ -209,14 +209,12 @@ theorem PTy.subst_congr {σ σ' : Subst} {p : PTy}
 
 theorem Pred.subst_congr {σ σ' : Subst} {p : Pred}
     (h : ∀ a ∈ p.ftv, σ.find a = σ'.find a) : p.subst σ = p.subst σ' := by
-  obtain ⟨c, args⟩ := p
   simp only [Pred.subst, Pred.mk.injEq, true_and]
   exact List.map_congr_left (fun τ hτ =>
     Ty.subst_congr (fun a ha => h a (List.mem_flatMap.mpr ⟨τ, hτ, ha⟩)))
 
 theorem PPred.subst_congr {σ σ' : Subst} {p : PPred}
     (h : ∀ a ∈ p.ftv, σ.find a = σ'.find a) : p.subst σ = p.subst σ' := by
-  obtain ⟨c, args⟩ := p
   simp only [PPred.subst, PPred.mk.injEq, true_and]
   exact List.map_congr_left (fun q hq =>
     PTy.subst_congr (fun a ha => h a (List.mem_flatMap.mpr ⟨q, hq, ha⟩)))
@@ -228,7 +226,6 @@ theorem Ctx.subst_congr {σ σ' : Subst} {Γ : List Scheme}
   | cons s Γ ih =>
     simp only [ctxFtv, List.flatMap_cons, List.mem_append] at h
     have hs : s.subst σ = s.subst σ' := by
-      obtain ⟨k, p, ps⟩ := s
       simp only [Scheme.ftv, List.mem_append, List.mem_flatMap] at h
       simp only [Scheme.subst, Scheme.mk.injEq, true_and]
       exact ⟨PTy.subst_congr (fun a ha => h a (.inl (.inl ha))),

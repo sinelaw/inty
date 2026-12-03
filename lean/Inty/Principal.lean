@@ -176,7 +176,7 @@ theorem inferInC_sound {L : List String} {Γ : Ctx} {e : Expr} {τ : Ty} {P : Li
     have hsat : Sat preds o.preds σi := by
       have := improveAll_sound _ himp (C := preds) (φ := []) (fun c hc => EntailsS.of_mem (by simpa using hc))
       intro c hc
-      simpa [Pred.subst_compose] using this c hc
+      simpa using this c hc
     have hclosed : ∀ σ : Subst, Ctx.subst σ Γ = Γ := fun σ =>
       ctx_subst_id (fun a ha => by simp [hΓ] at ha)
     exact ⟨HoldsOrVar.of_settled hall, by simpa [hclosed] using infer_sound ho RetOk.synth .none σi preds hsat⟩

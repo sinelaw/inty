@@ -51,7 +51,7 @@ theorem RTy.rkeys_head : ∀ (r : RTy) {env : Nat → Ty} {K : List Nat} {t : Ty
     intro env K t henv hr h
     simp only [RTy.head, Option.some.injEq] at h; subst h
     have := RTy.rkeys_open henv (.app c args) hr
-    simpa [RTy.open] using this
+    simpa using this
   | mu i sys ih =>
     intro env K t _ hr h
     rw [RTy.head] at h
@@ -65,7 +65,7 @@ theorem RTy.rkeys_head : ∀ (r : RTy) {env : Nat → Ty} {K : List Nat} {t : Ty
 
 theorem Ty.rkeys_view {τ t : Ty} (h : τ.view = some t) : ∀ x ∈ t.rkeys, x ∈ τ.rkeys := by
   cases τ with
-  | var a => simp [Ty.view] at h; subst h; simp [Ty.rkeys]
+  | var a => simp [Ty.view] at h; subst h; simp
   | app c args => simp [Ty.view] at h; subst h; exact fun _ hx => hx
   | mu i sys =>
     simp only [Ty.view, Option.bind_eq_some_iff] at h
@@ -138,7 +138,6 @@ theorem Ty.TreeRk.of_kid {x y : Ty} (hy : y ∈ x.kids) {k : Nat} (h : y.TreeRk 
   | var b => simp [Ty.kids] at hy
   | app c args =>
     refine ⟨n + 1, ?_⟩
-    simp only [Ty.approx_succ, Ty.view]
     exact .under (List.mem_map_of_mem (by simpa [Ty.kids] using hy)) hn
   | mu i sys =>
     simp only [Ty.kids] at hy
@@ -168,8 +167,7 @@ theorem Ty.reach_of_hasRk {k : Nat} : ∀ (n : Nat) (τ : Ty), (τ.approx n).Has
       have hr := Ty.reach_view hv
       rcases Ty.view_shape hv with ⟨b, rfl⟩ | ⟨c, args, rfl⟩
       · cases h
-      · dsimp only at h
-        cases h with
+      · cases h with
         | here hk he =>
           have : args = [] := by simpa using he
           subst this; exact ⟨c, hk, hr⟩
@@ -188,7 +186,6 @@ theorem Ty.mem_trk {τ : Ty} {k : Nat} : k ∈ τ.trk ↔ τ.TreeRk k := by
       cases args with
       | nil =>
         refine ⟨0 + 1, ?_⟩
-        simp only [Ty.approx_succ, Ty.view, List.map_nil]
         exact .here (by simpa [Ty.leafRk] using hk) rfl
       | cons => simp [Ty.leafRk] at hk
     | _ => simp [Ty.leafRk] at hk

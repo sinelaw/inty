@@ -52,7 +52,7 @@ theorem Scheme.Simple.subst {s : Scheme} (hs : s.Simple) (σ : Subst) : (s.subst
   · subst h
     obtain ⟨i, hi, x, hx, hb⟩ := hb
     refine .inr ⟨q'.subst σ, k.subst σ, τ.subst σ, t.subst σ, r.subst σ, by simp [PPred.subst],
-      i, by simpa [Scheme.subst] using hi, x.subst σ, ?_, by simpa using hb.subst hi σ⟩
+      i, by simpa using hi, x.subst σ, ?_, by simpa using hb.subst hi σ⟩
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
     rcases hx with rfl | rfl | rfl | rfl <;> simp
 
@@ -63,7 +63,7 @@ theorem objSlots_subst (σ : Subst) (L ls : List String) (ss : List Ty) :
   intro l _
   simp only [Function.comp_apply]
   generalize Ty.field l ls.reverse ss.reverse = o
-  cases o <;> simp [Ty.subst]
+  cases o <;> simp
 
 theorem objSlotsF_subst (σ : Subst) (L ls : List String) (ss : List Ty) (a : String → Ty) :
     (objSlotsF L ls ss a).map (·.subst σ) =
@@ -73,7 +73,7 @@ theorem objSlotsF_subst (σ : Subst) (L ls : List String) (ss : List Ty) (a : St
   intro l _
   simp only [Function.comp_apply]
   generalize Ty.field l ls.reverse ss.reverse = o
-  cases o <;> simp [Ty.subst]
+  cases o <;> simp
 
 theorem FieldSlot.subst (σ : Subst) (h : FieldSlot T k e τ s) :
     FieldSlot (T.subst σ) k e (τ.subst σ) (s.subst σ) := by
@@ -98,15 +98,14 @@ theorem memberCtx_subst (σ : Subst) (Γ : Ctx) (ks : List ClassKind) (τs : Lis
       memberCtx (Γ.map (Scheme.subst σ)) ks (τs.map (·.subst σ)) i k := by
   cases k with
   | data =>
-    simp only [memberCtx, List.map_append]
-    congr 1
+    simp only [memberCtx]
     rw [List.zip_map_right, ← List.map_take]
     generalize (ks.zip τs).take i = xs
     induction xs with
     | nil => rfl
     | cons p ps ih =>
       obtain ⟨k, τ⟩ := p
-      cases k <;> simp_all [Scheme.mono, Scheme.subst]
+      cases k <;> simp_all
   | arrow => rfl
   | method => rfl
   | getter => rfl
@@ -128,8 +127,10 @@ theorem zip3_map {α β γ : Type} (f : β → β) (g : γ → γ) : ∀ (ks : L
   | k :: ks, t :: ts, s :: ss => by simp [zip3_map f g ks ts ss]
 
 @[simp] theorem rigids_subst (σ : Subst) (k n : Nat) : (rigids k n).map (·.subst σ) = rigids k n := by
-  simp [rigids, Function.comp_def]
+  simp [rigids]
 
+-- Kept although nothing in the project uses it yet: part of the `varBlock_subst_*` family: a
+-- substitution of variables below `m` leaves the block from `m` alone.
 theorem varBlock_subst_fresh {σ : Subst} {m : Nat} (h : ∀ p ∈ σ, p.1 < m) (j : Nat) :
     (varBlock m j).map (·.subst σ) = varBlock m j := by
   simp only [varBlock, List.map_map]
@@ -138,6 +139,8 @@ theorem varBlock_subst_fresh {σ : Subst} {m : Nat} (h : ∀ p ∈ σ, p.1 < m) 
     have := h p hp; have := (List.mem_range'.mp hi); omega
   simp [Ty.subst, this]
 
+-- Kept although nothing in the project uses it yet: the return type's case of `ctxTv_subst_nil`;
+-- `Ty.tv_subst_nil` exists for it.
 theorem Ret.tv_subst_nil {σ : Subst} {R : Option Ty} (h : (R.map Ty.tv).getD [] = []) :
     ((R.map (·.subst σ)).map Ty.tv).getD [] = [] := by
   cases R with
