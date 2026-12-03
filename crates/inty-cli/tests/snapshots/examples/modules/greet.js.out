@@ -10,6 +10,6 @@ All checks passed: examples/modules/greet.js (2 symbols) in <time>
 $ inty declarations examples/modules/greet.js
 exit: 0
 --- stdout
-/** const default: <t12>(t12) => String */
+/** const default: <t12> where Stringable t12 => (t12) => String */
 const default;
 --- stderr

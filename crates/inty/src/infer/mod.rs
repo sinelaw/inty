@@ -223,6 +223,20 @@ impl InferState {
         self.class_brand_names
             .extend(program.class_brands.iter().cloned());
         self.class_decls.extend(program.class_decls.iter().copied());
+        // Use before initialisation is invisible to inference, which lets
+        // every binding of a scope be referenced from anywhere in it (so
+        // hoisted functions can use later declarations): execution order is
+        // checked separately, first, so that a read that may be of
+        // `undefined` (a `let x;` before it is assigned) is typed so.
+        // JavaScript only: Python and Lua scope names differently. (A
+        // module imported mid-inference has its own, so the enclosing
+        // one's are put back afterwards.)
+        let tdz = if program.language == crate::ast::SourceLanguage::JavaScript {
+            crate::ast::tdz::analyse(&program.statements)
+        } else {
+            Default::default()
+        };
+        let outer_unassigned = std::mem::replace(&mut self.maybe_unassigned, tdz.maybe_unassigned);
         // (A module imported mid-inference resolves its own program, so
         // the enclosing one's resolution is put back afterwards.)
         let outer_resolution = std::mem::replace(
@@ -296,21 +310,16 @@ impl InferState {
             self.escaped_locals,
             self.local_decl_spans,
         ) = outer_locals;
-        // Use before initialisation is invisible to inference, which lets
-        // every binding of a scope be referenced from anywhere in it (so
-        // hoisted functions can use later declarations). Check execution
-        // order separately. JavaScript only: Python and Lua scope names
-        // differently.
-        if program.language == crate::ast::SourceLanguage::JavaScript {
-            for v in crate::ast::tdz::check_program(&program.statements) {
-                self.push_error(
-                    TypeError::Module {
-                        message: v.message(),
-                        span: v.span,
-                    }
-                    .into(),
-                );
-            }
+        // The reads before initialisation that throw.
+        self.maybe_unassigned = outer_unassigned;
+        for v in tdz.violations {
+            self.push_error(
+                TypeError::Module {
+                    message: v.message(),
+                    span: v.span,
+                }
+                .into(),
+            );
         }
 
         // If `Type::apply_subst` hit its recursion-depth cap during
@@ -1756,7 +1765,12 @@ impl InferState {
             if let Some(element) = element {
                 let element = self.zonk_head(&element);
                 if !matches!(element, Type::Var(_)) {
+                    // The argument is that array, so the parameter is: its
+                    // other constraints (a method read, `xs.find(…)`) are
+                    // decided on it. (Left a variable, they never were, and
+                    // the call's result went unchecked.)
                     expected = Type::array(element);
+                    self.unify(expr.span(), &var, &expected)?;
                 }
             }
         }
@@ -2194,6 +2208,11 @@ impl InferState {
                             },
                         );
                     }
+                    // A read that may run before the binding is assigned (a
+                    // `let x;`): its value or `undefined`.
+                    if self.maybe_unassigned.contains(&(span.start, span.end)) {
+                        return Ok(Type::maybe(crate::types::Nothing::Undefined, ty));
+                    }
                     Ok(ty)
                 } else {
                     Err(TypeError::UndefinedVariable {
@@ -2547,7 +2566,10 @@ impl InferState {
             }
 
             Stmt::Throw { argument, .. } => {
-                let _throw_type = self.infer_expr(env, argument)?;
+                let thrown = self.infer_expr(env, argument)?;
+                // What is caught is converted to a string freely (`${e}`,
+                // `String(e)`): see `ClassName::Stringable`.
+                self.require_stringable(&thrown, argument.span())?;
                 // throw doesn't really have a type, but we use Undefined
                 Ok((Type::Undefined, env.clone()))
             }

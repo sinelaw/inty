@@ -38,6 +38,107 @@
   name of an external class some other module declared was taken as
   external (by `/** class C extends B … */` declarations too).
 
+### Fixes from the Lean model's audit
+
+- A `let` declared without an initialiser and read before it is assigned
+  is an error: `let s; const n = s.length; s = "abc";` passed, with `n:
+  Number`, and threw a `TypeError` when run. Such a `let` holds
+  `undefined` until something assigns it, as a `var` does, so a read
+  where it runs ("'s' is read before it is assigned"), or in a function
+  called before the assignment, is reported. A read in a function only
+  referenced, which runs later, is taken to follow an assignment, as
+  before (`let h; function attach(v) { h = v; } function use() { return
+  h.k; }`).
+- `c ? a : null` with `a`'s type not yet known no longer fails where it
+  meets `Null`: `function f(a) { const x = c ? a : null; /** const y:
+  Null */ const y = x; }` gave "expected 'Null', found 'Null | a'", and
+  `true ? [null] : [c ? xs[0] : null]` "Branches have different types". A
+  sum whose value is still unknown, or is its own nothing, is that nothing
+  where it meets it (`Null | Null` is `Null`).
+- A read of a `let x;` (or of a `var`) that may run before it is assigned
+  has the binding's type or `undefined` (soundness): it holds `undefined`
+  until then, so a use that needs a value is an error, and one that tests
+  it first (`const v = x; if (v !== undefined) …`) passes. Where every
+  path assigns it first, a read has the binding's type: an assignment
+  stores one, so it never holds `undefined` again, whatever runs in
+  between. A function that runs after the program (an export, called by
+  an importer) sees what the program assigned, not what another such
+  function assigns, as an importer calls them in any order: `let s;
+  export function init() { s = "a"; } export function get() { return
+  s.length; }` passed and threw when `get` ran first. Such a read was an
+  error, or, in a function run later, taken to be assigned.
+- A function that escapes is checked where it escapes for what it reads
+  before that is set (soundness). A callback passed to a call, a function
+  stored in an object or array, an alias: from there on, the code it went
+  to may call it at once. They were taken to run after the whole program,
+  so `let s; const g = () => s.length; [1].map(g); s = "abc";`, `const o
+  = { run: f }; o.run();` and `const h = g; h();` passed and threw, and
+  so did a `const` read too early the same way (a `ReferenceError`). A
+  function stored in a declaration's object or array literal escapes
+  where that binding is used (`function helper() { return lib.foo; }
+  const lib = { run: helper };` still passes). A callback given to
+  `setTimeout`, `setInterval`, `requestAnimationFrame`,
+  `requestIdleCallback` or `queueMicrotask` runs after the script, as the
+  host never calls it at once; one given to `addEventListener` doesn't
+  (`dispatchEvent` runs it at once). Code that hands a function on before
+  what it reads is set, and relies on its not being called until later,
+  is now an error: declare and set what it reads first.
+- A template literal's substitution may hold braces of its own: `` `${ {
+  a: 1 }.a }` `` and `` `${xs.map((x) => { return x; })}` `` didn't parse,
+  the substitution ending at the first `}`.
+- A value converted to a string or a number must convert without throwing
+  (`Stringable`): `` `${o}` ``, `String(o)`, `Number(o)` and `[o].join()`
+  passed with `o = { toString: 1 }`, or a `toString` returning an object,
+  and threw a `TypeError`. An object converts only through a `toString()`
+  or `valueOf()` its type declares, returning a primitive (a class's
+  `toString()` method, an `Error`'s): one whose type doesn't declare it
+  may still have one of its own, as a record holds more than its type
+  says. A function or a promise doesn't convert either (a forgotten call
+  or `await`). What is thrown or rejected must convert, so a caught
+  exception does (`String(e)`). A generic function that converts its
+  parameter says so: `<a> where Stringable a => (a) => String`, and an
+  annotation's type parameter writes it the same way (`/** function
+  show<T> where Stringable T => (x: T) => String */`). A constraint left
+  pending on an annotation's type parameter is now decided, with its
+  reason, rather than reported as an escaped skolem.
+- An array literal passed where an iterable is expected now fixes the
+  parameter to that array: with `function f(o) { for (const x of o) { x +
+  1; } return o.find((y) => y > 5); }`, `const r = f([1, 2]);
+  r.toFixed(1)` passed and threw a `TypeError`, as `r`'s type was a
+  variable nothing checked; it is `Number | Undefined`, and the read is
+  an error.
+- A function's truthiness is tested through a recursive type too: `function
+  g(a, b) { b = g; return b ? 1 : 0; }` passed, though a function is
+  always truthy; it is now rejected, as a test of `g` is.
+- `dynamics` writes a number as JavaScript does where it makes a string of
+  it (a template literal, `n.toString()`): `1e21` is `1e+21`, `-0` is `0`,
+  `1 / 0` is `Infinity`, and a tie between two shortest digit strings
+  takes the even one (it wrote Rust's forms: `1000000000000000000000`,
+  `-0`, `inf`). Checked against Node on 20,000 random numbers.
+- `dynamics`, the reference interpreter, iterates an array in `for … of`
+  as JavaScript does, reading it at each step: elements the body appends
+  are iterated too (it iterated a copy).
+- `dynamics` knows `Math` (`PI` and its functions of numbers, `round`,
+  `sign`, `max` and `min` as ECMAScript defines them on NaN and ±0) and
+  `Boolean(x)`, which it lacked.
+- `dynamics` converts a value in a template literal as JavaScript does: an
+  object through its own `toString` (then `valueOf`), else as `[object
+  Object]`; an array as its elements joined. It wrote `<object @1>`.
+- A debug build of inty no longer panics ("linking two types that aren't
+  equal: Null and Null") where two function types whose results are
+  `Null | a` and `Null` meet (`[function (x) { return true ? null : x; },
+  function (a) { return null; }]`): its check of a link now takes
+  `Null | Null` as `Null`, as the types are made. Found by the Lean model's
+  differential test.
+- `dynamics` applies a parameter's default as JavaScript does: a call may
+  leave out a parameter with a default, which then gets the default (or
+  keeps an argument other than `undefined`). It stopped with an arity
+  error on `f(1)` for `function f(a, b = 10)`, and never ran the default,
+  so `f(1, undefined)` was `NaN`.
+- `dynamics` reads a field that may be left out (`x?: T`, which inty types
+  `T | Undefined`) as `undefined` where the object hasn't it, as
+  JavaScript does; it got stuck.
+
 ### Fixes from checking all of Rosadore's `web/`
 
 - Reading an optional field (`f?: T`) gives `T | Undefined` and no longer

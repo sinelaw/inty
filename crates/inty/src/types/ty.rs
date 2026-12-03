@@ -334,6 +334,19 @@ pub enum ClassName {
     /// its parameter carries it (`<a> where Testable a => (a) => Number`),
     /// as the model does (lean `Cls.testable`).
     Testable,
+    /// `Stringable a`: a value of `a` converts to a primitive without
+    /// throwing (JavaScript's ToPrimitive, which a template literal's
+    /// `${x}`, `String(x)`, `Number(x)` and an array's `join` run): a
+    /// primitive; an array, tuple or optional of such; a typed array; an
+    /// object whose type declares a `toString()` or `valueOf()` that
+    /// takes no argument and returns a primitive. Not any other object:
+    /// one whose type doesn't declare them may still have a `toString`
+    /// of its own that isn't a function (a record holds more than its
+    /// type says), and `{ toString: 1 }` throws a `TypeError`. Nor a
+    /// function or a promise (written as its source or `[object
+    /// Promise]`: a forgotten call or `await`). It waits while `a` is a
+    /// variable.
+    Stringable,
 }
 
 impl ClassName {
@@ -355,7 +368,8 @@ impl ClassName {
             | ClassName::Strip
             | ClassName::Inject
             | ClassName::Plus
-            | ClassName::Testable => &[0],
+            | ClassName::Testable
+            | ClassName::Stringable => &[0],
             ClassName::Spread => &[0, 1, 2][..arity.min(3)],
         }
     }
@@ -431,6 +445,15 @@ impl TypePred {
     pub fn testable(ty: Type) -> Self {
         TypePred {
             class: ClassName::Testable,
+            types: vec![ty],
+            origin: None,
+        }
+    }
+
+    /// `Stringable t`: a value of `t` is converted to a primitive.
+    pub fn stringable(ty: Type) -> Self {
+        TypePred {
+            class: ClassName::Stringable,
             types: vec![ty],
             origin: None,
         }
@@ -1308,6 +1331,17 @@ impl ModuleType {
 }
 
 impl Type {
+    /// The sum of the nothing `z` and `value`, `value | z`: `z` itself
+    /// when `value` is `z` (`Null | Null` is `Null`), as it becomes when
+    /// `unify` meets a sum whose value isn't known yet with its nothing.
+    pub fn maybe(z: Nothing, value: Type) -> Type {
+        if value == z.ty() {
+            value
+        } else {
+            Type::Maybe(z, Box::new(value))
+        }
+    }
+
     /// Call `f` with the id of each flexible type variable `self`
     /// mentions, a row's tail included (with repeats).
     pub fn for_each_var(&self, f: &mut dyn FnMut(TVarId)) {

@@ -151,6 +151,11 @@ enum Core {
     /// A getter `get l() { body }`, only as an object literal's field: a
     /// method of no parameters (`this` is variable 1) run when `l` is read.
     Getter(Box<Core>),
+    /// `async function f(x₀, …) { body }`, its variables as `Func`'s.
+    AsyncFunc(usize, Box<Core>),
+    /// `const v = await e₁; e₂`, with `v` bound in `e₂`; only in statement
+    /// position in an `async` function's body.
+    Await(Box<Core>, Box<Core>),
     /// A call outside any receiver, so `this` is `undefined`.
     App(Box<Core>, Vec<Core>),
     /// `const v = e₁; e₂` (`false`) or `let v = e₁; e₂` (`true`); only in
@@ -162,6 +167,9 @@ enum Core {
     Cond(Box<Core>, Box<Core>, Box<Core>),
     Not(Box<Core>),
     Typeof(Box<Core>),
+    /// `` `a${e}b` ``: a template literal of one substitution, the model's
+    /// `(strcat (strcat (str a) e) (str b))`.
+    Template(String, Box<Core>, String),
     Neg(Box<Core>),
     Plus(Box<Core>, Box<Core>),
     Minus(Box<Core>, Box<Core>),
@@ -187,12 +195,27 @@ enum Core {
     Obj(Vec<(String, Core)>),
     /// `e.l`.
     Get(Box<Core>, String),
+    /// `function f(x₀, …, xₙ₋₁ = d) { body }`: its last parameter has the
+    /// default `d`, a literal; in `body`, 0 is that parameter as the default
+    /// leaves it, `i + 1` is `xᵢ` (the last one not referred to), `n + 1`
+    /// is `f` and `n + 2` is `this`. The model's function takes the
+    /// parameter as a `T?` and takes it apart with `d` for nothing.
+    FuncOpt(usize, Box<Core>, Box<Core>),
+    /// `f(a₀, …)` of a function with optional parameters, `r` required of
+    /// `n`: the model's `appopt`.
+    AppOpt(usize, usize, Box<Core>, Vec<Core>),
+    /// `e.l` reading a field that may be left out (`l?: T`), which inty
+    /// types `T | Undefined`: the model's `getopt`.
+    GetOpt(Box<Core>, String),
     /// `e.l = v`.
     Set(Box<Core>, String, Box<Core>),
     /// `{...e₁, ...e₂}`.
     Spread(Box<Core>, Box<Core>),
     /// An array literal `[e₀, …]`.
     Arr(Vec<Core>),
+    /// `[...a, ...b]`, of two arrays of one element type: the model's
+    /// `[].concat(a).concat(b)`.
+    ArrSpread(Box<Core>, Box<Core>),
     /// `e[i]`.
     Index(Box<Core>, Box<Core>),
     /// `e[i] = v`.
@@ -228,6 +251,15 @@ enum Core {
     /// as the case of the tag `t`, in `e₂` as the rest; only in statement
     /// position.
     TypeTest(Box<Core>, String, Box<Core>, Box<Core>),
+    /// A recursive group, `function f₀(…) {…} … function fₖ₋₁(…) {…} rest`:
+    /// functions of these numbers of parameters, each seeing all of them
+    /// (the first innermost, after its own parameters, itself and `this`),
+    /// then the rest, which sees them too; only in statement position.
+    LetRec(Vec<(usize, Core)>, Box<Core>),
+    /// `for (const x of e) body` (`for (let x …` if mutable): `e` an array,
+    /// `body` once per element, with it as variable 0; completes with
+    /// `undefined`. Only in statement position.
+    ForOf(bool, Box<Core>, Box<Core>),
 }
 
 /// How a class holds a member.
@@ -251,7 +283,7 @@ fn annotatable(t: &T) -> bool {
     match t {
         T::Num | T::Str | T::Bool | T::Undef | T::Null | T::StrLit(_) => true,
         T::Arrow(ps, r) => ps.iter().all(annotatable) && annotatable(r),
-        T::Arr(t) | T::Maybe(_, t) => annotatable(t),
+        T::Arr(t) | T::Maybe(_, t) | T::Promise(t) => annotatable(t),
         T::Variant(_, cases) => cases
             .iter()
             .all(|(_, fs)| fs.iter().all(|(_, t)| annotatable(t))),
@@ -275,6 +307,7 @@ fn wire_ty(t: &T) -> String {
             format!("({})", parts.join(" "))
         }
         T::Arr(t) => format!("(arr {})", wire_ty(t)),
+        T::Promise(t) => format!("(promise {})", wire_ty(t)),
         T::Maybe(true, t) => format!("(nullable {})", wire_ty(t)),
         T::Maybe(false, t) => format!("(optional {})", wire_ty(t)),
         T::TVar(i) => format!("(tv {})", i),
@@ -303,7 +336,10 @@ fn wire_ty(t: &T) -> String {
         T::Obj(fs) => {
             let fields: Vec<String> = fs
                 .iter()
-                .map(|(f, t)| format!(" (s:{f} {})", wire_ty(t)))
+                .map(|(f, t)| match f.strip_suffix('?') {
+                    Some(f) => format!(" (? s:{f} (tv 0) {})", wire_ty(t)),
+                    None => format!(" (s:{f} {})", wire_ty(t)),
+                })
                 .collect();
             format!("(rec{})", fields.concat())
         }
@@ -324,6 +360,7 @@ fn js_ty(t: &T) -> String {
             js_ty(r)
         ),
         T::Arr(t) => format!("{}[]", js_ty(t)),
+        T::Promise(t) => format!("Promise<{}>", js_ty(t)),
         T::Maybe(true, t) => format!("({} | Null)", js_ty(t)),
         T::Maybe(false, t) => format!("({} | Undefined)", js_ty(t)),
         T::TVar(i) => tvar_name(*i),
@@ -368,7 +405,7 @@ fn tvar_count(t: &T) -> usize {
             .chain([tvar_count(r)])
             .max()
             .unwrap_or(0),
-        T::Arr(t) | T::Maybe(_, t) => tvar_count(t),
+        T::Arr(t) | T::Maybe(_, t) | T::Promise(t) => tvar_count(t),
         T::Obj(fs) => fs.iter().map(|(_, t)| tvar_count(t)).max().unwrap_or(0),
         T::Variant(_, cases) => cases
             .iter()
@@ -377,6 +414,24 @@ fn tvar_count(t: &T) -> usize {
             .unwrap_or(0),
         T::Sum(arms) => arms.iter().map(tvar_count).max().unwrap_or(0),
         T::Num | T::Str | T::Bool | T::Undef | T::Null | T::StrLit(_) => 0,
+    }
+}
+
+/// The optional fields (`l?: T`) of an annotation's function's parameters:
+/// each one's presence is the annotation's quantified variable too, after
+/// its type variables (the generator writes one only in an annotation
+/// without type variables, as `(tv 0)`), which inty's annotation doesn't
+/// name.
+fn presences(t: &T) -> usize {
+    match t {
+        T::Arrow(ps, _) => ps
+            .iter()
+            .map(|p| match p {
+                T::Obj(fs) => fs.iter().filter(|(l, _)| l.ends_with('?')).count(),
+                _ => 0,
+            })
+            .sum(),
+        _ => 0,
     }
 }
 
@@ -399,6 +454,11 @@ fn js_scheme(t: &T) -> String {
     }
 }
 
+thread_local! {
+    /// The classes written so far, for each a label of its own.
+    static CLASS_BRAND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The model's wire format.
 fn wire(e: &Core) -> String {
     match e {
@@ -409,7 +469,19 @@ fn wire(e: &Core) -> String {
         Null => "(null)".into(),
         Var(i) => format!("(var {})", i),
         Func(n, body) | Method(n, body) => format!("(func {} {})", n, wire(body)),
+        FuncOpt(n, d, body) => format!(
+            "(func {n} (letmut (unwrap (var {}) {} (var 0)) {}))",
+            n - 1,
+            wire(d),
+            wire(body)
+        ),
+        AppOpt(r, n, f, args) => {
+            let args: Vec<String> = args.iter().map(|a| format!(" {}", wire(a))).collect();
+            format!("(appopt {r} {n} {}{})", wire(f), args.concat())
+        }
         Getter(body) => format!("(func 0 {})", wire(body)),
+        AsyncFunc(n, body) => format!("(async {} {})", n, wire(body)),
+        Await(e, body) => format!("(await {} {})", wire(e), wire(body)),
         App(f, args) => {
             let args: Vec<String> = args.iter().map(wire).collect();
             format!(
@@ -425,9 +497,9 @@ fn wire(e: &Core) -> String {
             wire(e1),
             wire(e2)
         ),
-        Let(false, Some(t), e1, e2) if tvar_count(t) > 0 => format!(
+        Let(false, Some(t), e1, e2) if tvar_count(t) + presences(t) > 0 => format!(
             "(letpoly {} {} {} {})",
-            tvar_count(t),
+            tvar_count(t) + presences(t),
             wire_ty(t),
             wire(e1),
             wire(e2)
@@ -443,6 +515,16 @@ fn wire(e: &Core) -> String {
         Cond(c, t, e) => format!("(cond {} {} {})", wire(c), wire(t), wire(e)),
         Not(e) => format!("(not {})", wire(e)),
         Typeof(e) => format!("(typeof {})", wire(e)),
+        Template(a, e, z) => {
+            // (A space as the wire writes it.)
+            let (a, z) = (a.replace(' ', "%20"), z.replace(' ', "%20"));
+            let joined = format!("(strcat (str s:{a}) {})", wire(e));
+            if z.is_empty() {
+                joined
+            } else {
+                format!("(strcat {joined} (str s:{z}))")
+            }
+        }
         Neg(e) => format!("(neg {})", wire(e)),
         Plus(x, y) => format!("(plus {} {})", wire(x), wire(y)),
         Minus(x, y) => format!("(minus {} {})", wire(x), wire(y)),
@@ -470,8 +552,14 @@ fn wire(e: &Core) -> String {
             format!("(obj{})", fields.concat())
         }
         Get(e, l) => format!("(get {} s:{})", wire(e), l),
+        GetOpt(e, l) => format!("(getopt {} s:{})", wire(e), l),
         Set(e, l, v) => format!("(set {} s:{} {})", wire(e), l, wire(v)),
         Spread(x, y) => format!("(spread {} {})", wire(x), wire(y)),
+        ArrSpread(a, c) => format!(
+            "(mcall (mcall (arr) s:concat/1 {}) s:concat/1 {})",
+            wire(a),
+            wire(c)
+        ),
         Arr(es) => {
             let es: Vec<String> = es.iter().map(|e| format!(" {}", wire(e))).collect();
             format!("(arr{})", es.concat())
@@ -495,7 +583,18 @@ fn wire(e: &Core) -> String {
                     format!(" ({} s:{} {})", kind, l, wire(e))
                 })
                 .collect();
-            format!("(ctor {} (class{}))", n, members.concat())
+            // A method only this class has, as model_wire writes inty's
+            // nominal classes (a label of its own each time it is
+            // written, so two classes' are different).
+            let brand = CLASS_BRAND.with(|c| {
+                c.set(c.get() + 1);
+                c.get()
+            });
+            format!(
+                "(ctor {} (class{} (method s:$class${brand} (func 0 (undef)))))",
+                n,
+                members.concat()
+            )
         }
         New(f, args) => {
             let args: Vec<String> = args.iter().map(|a| format!(" {}", wire(a))).collect();
@@ -513,6 +612,19 @@ fn wire(e: &Core) -> String {
             wire(z)
         ),
         TypeTest(x, t, y, z) => format!("(typetest {} s:{} {} {})", wire(x), t, wire(y), wire(z)),
+        ForOf(m, x, body) => format!(
+            "({} {} {})",
+            if *m { "forofmut" } else { "forof" },
+            wire(x),
+            wire(body)
+        ),
+        LetRec(fs, rest) => {
+            let fs: Vec<String> = fs
+                .iter()
+                .map(|(n, body)| format!("(func {} {})", n, wire(body)))
+                .collect();
+            format!("(letrec {} {})", fs.join(" "), wire(rest))
+        }
     }
 }
 
@@ -520,8 +632,9 @@ fn wire(e: &Core) -> String {
 /// then types the program `Undefined`, whatever the statement.
 fn ends_in_statement(e: &Core) -> bool {
     match e {
-        Let(_, _, _, rest) | Seq(_, rest) => ends_in_statement(rest),
-        Throw(_) | Ret(_) | While(..) | Break | Continue | TryCatch(..) | TryFinally(..) => true,
+        Let(_, _, _, rest) | Seq(_, rest) | LetRec(_, rest) => ends_in_statement(rest),
+        Throw(_) | Ret(_) | While(..) | ForOf(..) | Break | Continue | TryCatch(..)
+        | TryFinally(..) => true,
         Cond(_, t, f) | Unwrap(_, t, f) | CaseTag(_, _, _, t, f, _) | TypeTest(_, _, t, f) => {
             is_stmt(t) || is_stmt(f)
         }
@@ -534,7 +647,8 @@ fn ends_in_statement(e: &Core) -> bool {
 fn is_stmt(e: &Core) -> bool {
     match e {
         Ret(_) | Throw(_) | Seq(..) | Let(..) | While(..) | Break | Continue | TryCatch(..)
-        | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) => true,
+        | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) | ForOf(..)
+        | Await(..) => true,
         Cond(_, t, f) => is_stmt(t) || is_stmt(f),
         _ => false,
     }
@@ -549,6 +663,10 @@ struct Js {
     /// block): a `switch` is printed only there, its value being no
     /// program's or function's.
     discard: bool,
+    /// How many monomorphic annotations are printed: every second one
+    /// names its type by an alias, `/** type A1 = T */ /** const v: A1 */`,
+    /// which inty and `model_wire` inline.
+    annotations: usize,
 }
 
 impl Js {
@@ -590,6 +708,33 @@ impl Js {
                 let (f, rest) = self.function(*n, body);
                 format!("(function {}{})", f, rest)
             }
+            AsyncFunc(n, body) => {
+                let (f, rest) = self.function(*n, body);
+                format!("(async function {}{})", f, rest)
+            }
+            FuncOpt(n, d, body) => {
+                let f = self.fresh("f");
+                let xs: Vec<String> = (0..*n).map(|_| self.fresh("x")).collect();
+                self.names.push("this".into());
+                self.names.push(f.clone());
+                for x in xs.iter().rev() {
+                    self.names.push(x.clone());
+                }
+                // The parameter as the default leaves it, under its name.
+                self.names.push(xs[n - 1].clone());
+                let d = self.expr(d);
+                let discard = std::mem::replace(&mut self.discard, false);
+                let body = self.stmts(body, "return ");
+                self.discard = discard;
+                self.names.truncate(self.names.len() - n - 3);
+                let mut ps = xs.clone();
+                ps[n - 1] = format!("{} = {d}", xs[n - 1]);
+                format!("(function {f}({}) {{ {body} }})", ps.join(", "))
+            }
+            AppOpt(_, _, f, args) => {
+                let args: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
+                format!("({})({})", self.expr(f), args.join(", "))
+            }
             Method(..) | Getter(_) => {
                 unreachable!("a method only as an object literal's field: {e:?}")
             }
@@ -608,13 +753,15 @@ impl Js {
                 format!("{}({})", callee, args.join(", "))
             }
             Let(..) | Ret(_) | Throw(_) | Seq(..) | While(..) | Break | Continue | TryCatch(..)
-            | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) => {
+            | TryFinally(..) | Unwrap(..) | CaseTag(..) | TypeTest(..) | LetRec(..) | ForOf(..)
+            | Await(..) => {
                 unreachable!("statements only in statement position: {e:?}")
             }
             Assign(i, e) => format!("({} = {})", self.name(*i), self.expr(e)),
             Cond(c, t, e) => format!("({} ? {} : {})", self.expr(c), self.expr(t), self.expr(e)),
             Not(e) => format!("!({})", self.expr(e)),
             Typeof(e) => format!("typeof ({})", self.expr(e)),
+            Template(a, e, z) => format!("`{a}${{{}}}{z}`", self.expr(e)),
             Neg(e) => format!("-({})", self.expr(e)),
             Plus(x, y) => format!("({} + {})", self.expr(x), self.expr(y)),
             Minus(x, y) => format!("({} - {})", self.expr(x), self.expr(y)),
@@ -631,9 +778,10 @@ impl Js {
                     .collect();
                 format!("({{{}}})", fields.join(", "))
             }
-            Get(e, l) => format!("({}).{}", self.expr(e), l),
+            Get(e, l) | GetOpt(e, l) => format!("({}).{}", self.expr(e), l),
             Set(e, l, v) => format!("(({}).{} = {})", self.expr(e), l, self.expr(v)),
             Spread(x, y) => format!("({{...({}), ...({})}})", self.expr(x), self.expr(y)),
+            ArrSpread(a, c) => format!("[...{}, ...{}]", self.expr(a), self.expr(c)),
             Arr(es) => {
                 let es: Vec<String> = es.iter().map(|e| self.expr(e)).collect();
                 format!("[{}]", es.join(", "))
@@ -726,6 +874,13 @@ impl Js {
     /// A function's name, then its parameters and body, `(x₀, …) { … }`.
     fn function(&mut self, n: usize, body: &Core) -> (String, String) {
         let f = self.fresh("f");
+        let rest = self.function_named(&f, n, body);
+        (f, rest)
+    }
+
+    /// A function named `f`, its parameters and body, `(x₀, …) { … }`.
+    fn function_named(&mut self, f: &str, n: usize, body: &Core) -> String {
+        let f = f.to_string();
         let xs: Vec<String> = (0..n).map(|_| self.fresh("x")).collect();
         // `this` is printed as `this` where it is the innermost function's;
         // a function inside it that refers to it needs an alias.
@@ -743,7 +898,7 @@ impl Js {
         let prelude = alias
             .map(|t| format!("const {t} = this; "))
             .unwrap_or_default();
-        (f, format!("({}) {{ {}{} }}", xs.join(", "), prelude, body))
+        format!("({}) {{ {}{} }}", xs.join(", "), prelude, body)
     }
 
     /// A program or function body: statements, then `last` and the value
@@ -768,17 +923,54 @@ impl Js {
                 let rest = self.stmts(e2, last);
                 self.names.pop();
                 let keyword = if *m { "let" } else { "const" };
-                let ann = a
-                    .as_ref()
-                    .map(|t| format!("/** {} {}: {} */ ", keyword, v, js_scheme(t)))
-                    .unwrap_or_default();
+                let ann = match a {
+                    Some(t) if tvar_count(t) == 0 => {
+                        self.annotations += 1;
+                        if self.annotations.is_multiple_of(2) {
+                            let alias = self.fresh("A");
+                            format!(
+                                "/** type {alias} = {} */ /** {keyword} {v}: {alias} */ ",
+                                js_ty(t)
+                            )
+                        } else {
+                            format!("/** {keyword} {v}: {} */ ", js_ty(t))
+                        }
+                    }
+                    Some(t) => format!("/** {} {}: {} */ ", keyword, v, js_scheme(t)),
+                    None => String::new(),
+                };
                 format!("{}{} {} = {}; {}", ann, keyword, v, init, rest)
+            }
+            // Function declarations, which JavaScript hoists: each sees all.
+            LetRec(fs, rest) => {
+                let names: Vec<String> = fs.iter().map(|_| self.fresh("f")).collect();
+                for f in names.iter().rev() {
+                    self.names.push(f.clone());
+                }
+                let decls: Vec<String> = fs
+                    .iter()
+                    .zip(&names)
+                    .map(|((n, body), f)| {
+                        format!("function {f}{}", self.function_named(f, *n, body))
+                    })
+                    .collect();
+                let rest = self.stmts(rest, last);
+                self.names.truncate(self.names.len() - fs.len());
+                format!("{} {}", decls.join(" "), rest)
             }
             Seq(e1, e2) => {
                 let discard = std::mem::replace(&mut self.discard, true);
                 let first = self.stmts(e1, "");
                 self.discard = discard;
                 format!("{} {}", first, self.stmts(e2, last))
+            }
+            Await(e1, e2) => {
+                let v = self.fresh("v");
+                let init = self.expr(e1);
+                self.names.push(v.clone());
+                let rest = self.stmts(e2, last);
+                self.names.pop();
+                format!("const {v} = await {init}; {rest}")
             }
             Ret(e) => format!("return {};", self.expr(e)),
             Throw(e) => format!("throw {};", self.expr(e)),
@@ -791,6 +983,17 @@ impl Js {
                 let body = self.stmts(body, "");
                 self.discard = discard;
                 format!("while ({c}) {{ {body} }} {last}(void 0);")
+            }
+            ForOf(m, x, body) => {
+                let x = self.expr(x);
+                let v = self.fresh("v");
+                self.names.push(v.clone());
+                let discard = std::mem::replace(&mut self.discard, true);
+                let body = self.stmts(body, "");
+                self.discard = discard;
+                self.names.pop();
+                let keyword = if *m { "let" } else { "const" };
+                format!("for ({keyword} {v} of {x}) {{ {body} }} {last}(void 0);")
             }
             Break => "break;".into(),
             Continue => "continue;".into(),
@@ -970,6 +1173,10 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
         Var(j) => Var(v(*j)),
         Assign(j, x) => Assign(v(*j), s(x, 0)),
         Func(n, body) => Func(*n, s(body, n + 2)),
+        AsyncFunc(n, body) => AsyncFunc(*n, s(body, n + 2)),
+        Await(x, y) => Await(s(x, 0), s(y, 1)),
+        FuncOpt(n, d, body) => FuncOpt(*n, d.clone(), s(body, n + 3)),
+        AppOpt(r, n, f, args) => AppOpt(*r, *n, s(f, 0), args.iter().map(|a| *s(a, 0)).collect()),
         Method(n, body) => Method(*n, s(body, n + 2)),
         Getter(body) => Getter(s(body, 2)),
         App(f, args) => App(s(f, 0), args.iter().map(|a| shift(a, c, d)).collect()),
@@ -987,9 +1194,20 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
             CaseTag(s(x, 0), l.clone(), t.clone(), s(y, 1), s(z, 1), r.clone())
         }
         TypeTest(x, t, y, z) => TypeTest(s(x, 0), t.clone(), s(y, 1), s(z, 1)),
+        ForOf(m, x, y) => ForOf(*m, s(x, 0), s(y, 1)),
+        LetRec(fs, rest) => {
+            let k = fs.len();
+            LetRec(
+                fs.iter()
+                    .map(|(n, body)| (*n, shift(body, c + k + n + 2, d)))
+                    .collect(),
+                s(rest, k),
+            )
+        }
         Cond(x, y, z) => Cond(s(x, 0), s(y, 0), s(z, 0)),
         Not(x) => Not(s(x, 0)),
         Typeof(x) => Typeof(s(x, 0)),
+        Template(a, x, z) => Template(a.clone(), s(x, 0), z.clone()),
         Neg(x) => Neg(s(x, 0)),
         Ret(x) => Ret(s(x, 0)),
         Throw(x) => Throw(s(x, 0)),
@@ -1002,6 +1220,7 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
         Spread(x, y) => Spread(s(x, 0), s(y, 0)),
         Index(x, y) => Index(s(x, 0), s(y, 0)),
         Get(x, l) => Get(s(x, 0), l.clone()),
+        GetOpt(x, l) => GetOpt(s(x, 0), l.clone()),
         Set(x, l, y) => Set(s(x, 0), l.clone(), s(y, 0)),
         SetIndex(x, y, z) => SetIndex(s(x, 0), s(y, 0), s(z, 0)),
         Obj(fields) => Obj(fields
@@ -1009,6 +1228,7 @@ fn shift(e: &Core, c: usize, d: usize) -> Core {
             .map(|(l, x)| (l.clone(), shift(x, c, d)))
             .collect()),
         Arr(es) => Arr(es.iter().map(|x| shift(x, c, d)).collect()),
+        ArrSpread(x, y) => ArrSpread(s(x, 0), s(y, 0)),
         Class(n, members) => {
             let mut fields = 0;
             Class(
@@ -1047,7 +1267,13 @@ fn truthy_test<'a>(y: &'a Core, z: &'a Core) -> Option<(&'a Core, &'a Core)> {
 fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
     match e {
         Var(j) => inner && *j == i,
-        Func(n, body) | Method(n, body) => refers_from_inner(body, i + n + 2, true),
+        Func(n, body) | Method(n, body) | AsyncFunc(n, body) => {
+            refers_from_inner(body, i + n + 2, true)
+        }
+        FuncOpt(n, _, body) => refers_from_inner(body, i + n + 3, true),
+        AppOpt(_, _, f, args) => {
+            refers_from_inner(f, i, inner) || args.iter().any(|a| refers_from_inner(a, i, inner))
+        }
         Getter(body) => refers_from_inner(body, i + 2, true),
         Let(_, _, x, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i + 1, inner),
         Assign(j, x) => (inner && *j == i) || refers_from_inner(x, i, inner),
@@ -1059,7 +1285,9 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
                 || refers_from_inner(t, i, inner)
                 || refers_from_inner(e, i, inner)
         }
-        Not(x) | Typeof(x) | Neg(x) | Ret(x) | Throw(x) => refers_from_inner(x, i, inner),
+        Not(x) | Typeof(x) | Neg(x) | Ret(x) | Throw(x) | Template(_, x, _) => {
+            refers_from_inner(x, i, inner)
+        }
         Plus(x, y)
         | Minus(x, y)
         | Bin(_, x, y)
@@ -1068,7 +1296,7 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
         | TryFinally(x, y)
         | Spread(x, y)
         | Index(x, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i, inner),
-        TryCatch(x, y) | Logical(_, x, y) => {
+        TryCatch(x, y) | Logical(_, x, y) | Await(x, y) => {
             refers_from_inner(x, i, inner) || refers_from_inner(y, i + 1, inner)
         }
         Unwrap(x, y, z) => {
@@ -1081,12 +1309,20 @@ fn refers_from_inner(e: &Core, i: usize, inner: bool) -> bool {
                 || refers_from_inner(y, i + 1, inner)
                 || refers_from_inner(z, i + 1, inner)
         }
+        LetRec(fs, rest) => {
+            let k = fs.len();
+            fs.iter()
+                .any(|(n, body)| refers_from_inner(body, i + k + n + 2, true))
+                || refers_from_inner(rest, i + k, inner)
+        }
+        ForOf(_, x, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i + 1, inner),
         Break | Continue => false,
         Num(..) | Str(_) | Bool(_) | Undef | Null => false,
         Obj(fields) => fields.iter().any(|(_, e)| refers_from_inner(e, i, inner)),
-        Get(x, _) => refers_from_inner(x, i, inner),
+        Get(x, _) | GetOpt(x, _) => refers_from_inner(x, i, inner),
         Set(x, _, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i, inner),
         Arr(es) => es.iter().any(|e| refers_from_inner(e, i, inner)),
+        ArrSpread(x, y) => refers_from_inner(x, i, inner) || refers_from_inner(y, i, inner),
         SetIndex(x, j, y) => {
             refers_from_inner(x, i, inner)
                 || refers_from_inner(j, i, inner)
@@ -1132,7 +1368,7 @@ fn breaks(e: &Core) -> bool {
 fn exits(e: &Core) -> bool {
     match e {
         Ret(_) | Throw(_) => true,
-        Seq(_, e) | Let(_, _, _, e) => exits(e),
+        Seq(_, e) | Let(_, _, _, e) | LetRec(_, e) => exits(e),
         _ => false,
     }
 }
@@ -1142,6 +1378,7 @@ fn javascript(e: &Core) -> String {
         names: Vec::new(),
         next: 0,
         discard: false,
+        annotations: 0,
     }
     .stmts(e, "")
 }
@@ -1180,6 +1417,8 @@ enum T {
     Obj(Vec<(String, T)>),
     /// An array of these elements.
     Arr(Box<T>),
+    /// `Promise<T>`, of a primitive: what an `async` function gives.
+    Promise(Box<T>),
     /// A sum: `Nullable<t>` (`true`) or `Optional<t>`, only as an
     /// annotation's (`ty` never makes one).
     Maybe(bool, Box<T>),
@@ -1237,9 +1476,37 @@ struct Gen {
     /// before any typing: the instance isn't complete yet), and holds no
     /// class.
     no_this: usize,
+    /// How many functions enclose an `async` function's body being
+    /// generated, where it may `await`: `funcs`' length there.
+    async_at: Option<usize>,
 }
 
 impl Gen {
+    /// Whether the point being generated is an `async` function's body
+    /// (not a function inside it).
+    fn in_async(&self) -> bool {
+        self.async_at == Some(self.funcs.len())
+    }
+
+    /// An `async` function of these parameters whose body returns `r`.
+    fn async_func(&mut self, ps: &[T], r: &T, d: usize, scope: &mut Vec<Binding>) -> Core {
+        let f = T::Arrow(ps.to_vec(), b2(T::Promise(b2(r.clone()))));
+        scope.push(self.this_binding(Binding::Mono(T::Undef)));
+        scope.push(Binding::Mono(f));
+        for p in ps.iter().rev() {
+            scope.push(Binding::Mut(p.clone()));
+        }
+        self.funcs.push(Some(r.clone()));
+        self.loops.push(0);
+        let outer = self.async_at.replace(self.funcs.len());
+        let body = self.typed(r, d, scope, true);
+        self.async_at = outer;
+        self.loops.pop();
+        self.funcs.pop();
+        scope.truncate(scope.len() - ps.len() - 2);
+        AsyncFunc(ps.len(), b(body))
+    }
+
     /// A function's `this`, as `b` but where it mustn't be referred to.
     fn this_binding(&self, b: Binding) -> Binding {
         if self.no_this > 0 {
@@ -1278,6 +1545,9 @@ impl Gen {
     fn ty(&mut self, depth: usize) -> T {
         if depth > 0 && self.rng.chance(8) {
             return T::Arr(b2(self.ty(depth - 1)));
+        }
+        if depth > 0 && self.rng.chance(5) {
+            return T::Promise(b2(self.base()));
         }
         if depth > 0 && self.rng.chance(15) {
             let l = self.label();
@@ -1319,6 +1589,14 @@ impl Gen {
         Str(WORDS[self.rng.below(WORDS.len())].to_string())
     }
 
+    /// `` `a${e}b` ``, with words around `e` (a space too).
+    fn template(&mut self, e: Core) -> Core {
+        const WORDS: [&str; 4] = ["", "a", "x=", "ab "];
+        let a = WORDS[self.rng.below(WORDS.len())].to_string();
+        let z = WORDS[self.rng.below(WORDS.len())].to_string();
+        Template(a, Box::new(e), z)
+    }
+
     fn literal(&mut self, t: &T) -> Option<Core> {
         Some(match t {
             T::Num => self.num(),
@@ -1330,6 +1608,7 @@ impl Gen {
             T::Arrow(..)
             | T::Obj(_)
             | T::Arr(_)
+            | T::Promise(_)
             | T::Maybe(..)
             | T::TVar(_)
             | T::Variant(..)
@@ -1751,6 +2030,108 @@ impl Gen {
             }
             return Unwrap(b(e1), b(e2), b(e3));
         }
+        // A function whose last parameter has a default, `const f =
+        // function (x₀, …, b = d) { … }`, called with and without it, and
+        // now and then with too few arguments or the default's parameter at
+        // another type, which inty rejects.
+        if stmt && depth > 0 && self.rng.chance(3) {
+            let n = 1 + self.rng.below(2);
+            let field = match self.rng.below(3) {
+                0 => T::Num,
+                1 => T::Str,
+                _ => T::Bool,
+            };
+            let lit = |g: &mut Self, t: &T| match t {
+                T::Num => g.num(),
+                T::Str => g.string(),
+                _ => Bool(g.rng.chance(50)),
+            };
+            let required: Vec<T> = (0..n - 1).map(|_| self.base()).collect();
+            let dflt = lit(self, &field);
+            // In the body: `this`, the function, the parameters (the last
+            // only as the default leaves it), then that.
+            scope.push(Binding::Hidden);
+            scope.push(Binding::Hidden);
+            scope.push(Binding::Hidden);
+            for p in required.iter().rev() {
+                scope.push(Binding::Mono(p.clone()));
+            }
+            scope.push(Binding::Mono(field.clone()));
+            self.funcs.push(Some(field.clone()));
+            self.loops.push(0);
+            let body = self.typed(&field, d, scope, true);
+            self.loops.pop();
+            self.funcs.pop();
+            scope.truncate(scope.len() - n - 3);
+            // Its calls, outside it: `f` is variable 0.
+            let mut calls = Vec::new();
+            for _ in 0..1 + self.rng.below(2) {
+                let mut args: Vec<Core> = required
+                    .iter()
+                    .map(|p| self.typed(p, d, scope, false))
+                    .collect();
+                match self.rng.below(10) {
+                    0 if n > 1 => {
+                        args.pop();
+                    }
+                    1 => args.push(if field == T::Num {
+                        self.string()
+                    } else {
+                        self.num()
+                    }),
+                    2..=5 => args.push(self.typed(&field, d, scope, false)),
+                    _ => {}
+                }
+                let args = args.iter().map(|a| shift(a, 0, 1)).collect();
+                calls.push(AppOpt(n - 1, n, b(Var(0)), args));
+            }
+            scope.push(Binding::Hidden);
+            let rest = self.typed(t, d, scope, true);
+            scope.pop();
+            let mut seq = rest;
+            for c in calls.into_iter().rev() {
+                seq = Seq(b(c), b(seq));
+            }
+            return Let(false, None, b(FuncOpt(n, b(dflt), b(body))), b(seq));
+        }
+        // A function whose parameter has a field that may be left out,
+        // `/** const f: ({l?: S}) => S | Undefined */ const f = function (o)
+        // { return o.l; };`, called with the field, without it, or now and
+        // then with it at another type, which inty rejects.
+        if stmt && depth > 0 && self.rng.chance(3) {
+            let field = match self.rng.below(3) {
+                0 => T::Num,
+                1 => T::Str,
+                _ => T::Bool,
+            };
+            let l = self.label();
+            let ann = T::Arrow(
+                vec![T::Obj(vec![(format!("{l}?"), field.clone())])],
+                b2(T::Maybe(false, b2(field.clone()))),
+            );
+            let init = Func(1, b(Ret(b(GetOpt(b(Var(0)), l.clone())))));
+            let arg = match self.rng.below(10) {
+                0..=3 => Obj(vec![]),
+                4..=8 => Obj(vec![(l.clone(), self.typed(&field, d, scope, false))]),
+                _ => Obj(vec![(
+                    l.clone(),
+                    if field == T::Num {
+                        self.string()
+                    } else {
+                        self.num()
+                    },
+                )]),
+            };
+            scope.push(Binding::Hidden);
+            let rest = self.typed(t, d, scope, true);
+            scope.pop();
+            let call = App(b(Var(0)), vec![shift(&arg, 0, 1)]);
+            return Let(false, Some(ann), b(init), b(Seq(b(call), b(rest))));
+        }
+        // A recursive group of functions, then the rest.
+        if stmt && depth > 0 && self.rng.chance(5) {
+            return self.group(t, d, scope);
+        }
         if stmt && depth > 0 && self.rng.chance(25) {
             // `const`: sometimes the polymorphic identity, used at
             // several types below; sometimes annotated with its type,
@@ -1857,12 +2238,22 @@ impl Gen {
                     ),
                     _ => self.num(),
                 },
-                T::Str => match self.rng.below(3) {
+                T::Str => match self.rng.below(4) {
                     0 => Plus(
                         b(self.typed(&T::Str, d, scope, false)),
                         b(self.typed(&T::Str, d, scope, false)),
                     ),
                     1 => Typeof(b(self.any(d, scope, false))),
+                    // Of a primitive, which the model's `Stringable` takes.
+                    2 => {
+                        let t = match self.rng.below(3) {
+                            0 => T::Num,
+                            1 => T::Str,
+                            _ => T::Bool,
+                        };
+                        let e = self.typed(&t, d, scope, false);
+                        self.template(e)
+                    }
                     _ => self.string(),
                 },
                 T::Bool => match self.rng.below(4) {
@@ -1889,7 +2280,7 @@ impl Gen {
                     // model's functions have no identity).
                     2 => {
                         let mut u = self.ty(1);
-                        if matches!(u, T::Arrow(..)) {
+                        if matches!(u, T::Arrow(..) | T::Promise(_)) {
                             u = T::Num;
                         }
                         let o = if self.rng.chance(50) {
@@ -1905,6 +2296,18 @@ impl Gen {
                     }
                     _ => Bool(self.rng.chance(50)),
                 },
+                T::Arrow(ps, r) if matches!(**r, T::Promise(_)) && self.rng.chance(70) => {
+                    let T::Promise(u) = &**r else { unreachable!() };
+                    self.async_func(ps, u, d, scope)
+                }
+                // A call of an `async` function.
+                T::Promise(u) => {
+                    let n = self.rng.below(2);
+                    let ss: Vec<T> = (0..n).map(|_| self.ty(1)).collect();
+                    let f = self.async_func(&ss, u, d, scope);
+                    let args = ss.iter().map(|s| self.typed(s, d, scope, false)).collect();
+                    App(b(f), args)
+                }
                 T::Arrow(ps, r) => {
                     // `this`, the function itself, then the parameters,
                     // the first innermost.
@@ -1940,6 +2343,11 @@ impl Gen {
                     let e2 = self.typed(&T::Obj(later), d, scope, false);
                     Spread(b(e1), b(e2))
                 }
+                // Now and then two arrays spread into one.
+                T::Arr(_) if depth > 0 && self.rng.chance(10) => ArrSpread(
+                    b(self.typed(t, d, scope, false)),
+                    b(self.typed(t, d, scope, false)),
+                ),
                 T::Arr(u) => {
                     let n = self.rng.below(4);
                     Arr((0..n).map(|_| self.typed(u, d, scope, false)).collect())
@@ -1958,6 +2366,59 @@ impl Gen {
                 _ => self.literal(t).unwrap(),
             },
         }
+    }
+
+    /// A recursive group of one to three functions declared together, each
+    /// one type inside the group (and after it), now and then calling one
+    /// of the group's functions that returns what it does; then the rest, of
+    /// type `t`, which sees them.
+    fn group(&mut self, t: &T, d: usize, scope: &mut Vec<Binding>) -> Core {
+        let k = 1 + self.rng.below(3);
+        let tys: Vec<(Vec<T>, T)> = (0..k)
+            .map(|_| {
+                let n = self.rng.below(3);
+                ((0..n).map(|_| self.ty(1)).collect(), self.ty(1))
+            })
+            .collect();
+        // The group's functions, the first innermost.
+        for (ps, r) in tys.iter().rev() {
+            scope.push(Binding::Mono(T::Arrow(ps.clone(), b2(r.clone()))));
+        }
+        let mut fns = Vec::new();
+        for (ps, r) in &tys {
+            // `this`, the function itself, then the parameters, the first
+            // innermost.
+            scope.push(self.this_binding(Binding::Mono(T::Undef)));
+            scope.push(Binding::Mono(T::Arrow(ps.clone(), b2(r.clone()))));
+            for p in ps.iter().rev() {
+                scope.push(Binding::Mut(p.clone()));
+            }
+            self.funcs.push(Some(r.clone()));
+            self.loops.push(0);
+            let callees: Vec<usize> = (0..k).filter(|&j| tys[j].1 == *r).collect();
+            let body = if !callees.is_empty() && self.rng.chance(50) {
+                // A test, then the value or a call of one of the group's
+                // functions (variable `ps.len() + 2 + j`).
+                let j = callees[self.rng.below(callees.len())];
+                let args = tys[j]
+                    .0
+                    .iter()
+                    .map(|p| self.typed(p, d, scope, false))
+                    .collect();
+                let c = self.any(d, scope, false);
+                let v = self.typed(r, d, scope, false);
+                Cond(b(c), b(v), b(App(b(Var(ps.len() + 2 + j)), args)))
+            } else {
+                self.typed(r, d, scope, true)
+            };
+            self.loops.pop();
+            self.funcs.pop();
+            scope.truncate(scope.len() - ps.len() - 2);
+            fns.push((ps.len(), body));
+        }
+        let rest = self.typed(t, d, scope, true);
+        scope.truncate(scope.len() - k);
+        LetRec(fns, b(rest))
     }
 
     /// A method call of type `t` on an object literal `{a: …, m: function
@@ -2329,6 +2790,15 @@ impl Gen {
     fn statement(&mut self, t: &T, d: usize, scope: &mut Vec<Binding>) -> Option<Core> {
         let in_func = !self.funcs.is_empty();
         let in_loop = self.loops.last().is_some_and(|&n| n > 0);
+        // `const v = await p; rest`, of a promise of a primitive.
+        if self.in_async() && self.rng.chance(40) {
+            let u = self.base();
+            let p = self.typed(&T::Promise(b2(u.clone())), d, scope, false);
+            scope.push(Binding::Mono(u));
+            let rest = self.typed(t, d, scope, true);
+            scope.pop();
+            return Some(Await(b(p), b(rest)));
+        }
         match self.rng.below(9) {
             0 if in_func => {
                 let e = match self.funcs.last().cloned().flatten() {
@@ -2359,10 +2829,16 @@ impl Gen {
                     b(self.typed(t, d, scope, true)),
                 ))
             }
-            // A counted loop, then the rest.
+            // A counted loop, or a loop over an array's elements, then the
+            // rest.
             4 => {
                 let rest = self.typed(t, d, scope, true);
-                Some(Seq(b(self.counted_loop(d, scope, false)), b(rest)))
+                let l = if self.rng.chance(50) {
+                    self.for_of(d, scope, false)
+                } else {
+                    self.counted_loop(d, scope, false)
+                };
+                Some(Seq(b(l), b(rest)))
             }
             5 | 6 if in_loop => Some(if self.rng.chance(50) { Break } else { Continue }),
             // Both branches have the type: inty doesn't type a statement's
@@ -2432,6 +2908,44 @@ impl Gen {
         )
     }
 
+    /// `for (const x of xs) body`, over an array of some type, whose body
+    /// may `break` and `continue`, and, for a `let`, assign the element.
+    /// Typed (`any` false) or not.
+    fn for_of(&mut self, d: usize, scope: &mut Vec<Binding>, any: bool) -> Core {
+        let mutable = self.rng.chance(30);
+        let (xs, elem) = if any {
+            (self.any(d, scope, false), Binding::Unknown)
+        } else {
+            let s = self.ty(1);
+            let xs = self.typed(&T::Arr(b2(s.clone())), d, scope, false);
+            (
+                xs,
+                if mutable {
+                    Binding::Mut(s)
+                } else {
+                    Binding::Mono(s)
+                },
+            )
+        };
+        scope.push(if any && mutable {
+            Binding::UnknownMut
+        } else {
+            elem
+        });
+        *self.loops.last_mut().unwrap() += 1;
+        let body = if any {
+            self.any(d, scope, true)
+        } else if self.rng.chance(25) {
+            self.dropped(d, scope)
+        } else {
+            let s = self.ty(1);
+            self.typed(&s, d, scope, true)
+        };
+        *self.loops.last_mut().unwrap() -= 1;
+        scope.pop();
+        ForOf(mutable, b(xs), b(body))
+    }
+
     /// Any program: types aren't tracked, so many are ill typed.
     fn any(&mut self, depth: usize, scope: &mut Vec<Binding>, stmt: bool) -> Core {
         if depth == 0 || self.rng.chance(20) {
@@ -2466,13 +2980,45 @@ impl Gen {
                 }
                 4 => {
                     let rest = self.any(d, scope, true);
-                    return Seq(b(self.counted_loop(d, scope, true)), b(rest));
+                    let l = if self.rng.chance(50) {
+                        self.for_of(d, scope, true)
+                    } else {
+                        self.counted_loop(d, scope, true)
+                    };
+                    return Seq(b(l), b(rest));
                 }
                 5 if in_loop => return if self.rng.chance(50) { Break } else { Continue },
                 // `try`/`catch` only where typed: inty doesn't type a
                 // statement's value, and two branches of any types would
                 // tell the model and inty apart.
                 6 => return TryFinally(b(self.any(d, scope, true)), b(self.any(d, scope, true))),
+                // A recursive group of functions of any bodies.
+                7 => {
+                    let k = 1 + self.rng.below(2);
+                    for _ in 0..k {
+                        scope.push(Binding::Unknown);
+                    }
+                    let fns = (0..k)
+                        .map(|_| {
+                            let n = self.rng.below(3);
+                            scope.push(self.this_binding(Binding::Unknown));
+                            scope.push(Binding::Unknown);
+                            for _ in 0..n {
+                                scope.push(Binding::UnknownMut);
+                            }
+                            self.funcs.push(None);
+                            self.loops.push(0);
+                            let body = self.any(d, scope, true);
+                            self.loops.pop();
+                            self.funcs.pop();
+                            scope.truncate(scope.len() - n - 2);
+                            (n, body)
+                        })
+                        .collect();
+                    let rest = self.any(d, scope, true);
+                    scope.truncate(scope.len() - k);
+                    return LetRec(fns, b(rest));
+                }
                 _ => {}
             }
         }
@@ -2604,6 +3150,10 @@ impl Gen {
                 let n = self.rng.below(3);
                 Arr((0..n).map(|_| self.any(d, scope, false)).collect())
             }
+            5 if self.rng.chance(30) => {
+                let e = self.any(d, scope, false);
+                self.template(e)
+            }
             5 => Typeof(b(self.any(d, scope, false))),
             6 => Neg(b(self.any(d, scope, false))),
             7 | 8 => Plus(b(self.any(d, scope, false)), b(self.any(d, scope, false))),
@@ -2683,12 +3233,25 @@ fn literal_arity(text: &str) -> Option<usize> {
     })
 }
 
-fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features) {
-    let mut state = InferState::new();
+/// inty's typing of a program, what the evidence shows of it, and the
+/// reads it typed `T | Undefined`, of a field that may be left out, which
+/// its dynamics reads as JavaScript does.
+fn inty_typing(
+    program: &inty::ast::Program,
+    source: &str,
+    with_stdlib: bool,
+) -> (Typing, Features, inty::fxhash::HashSet<(usize, usize)>) {
+    // With the standard library where the program needs it: the
+    // `Promise.resolve` the parser makes of an `async` function's body.
+    let (env, mut state) = if with_stdlib {
+        inty::stdlib::initial_env_with_stdlib().expect("the standard library loads")
+    } else {
+        (initial_env(), InferState::new())
+    };
     state.expr_types = Some(inty::fxhash::HashMap::default());
     // As the CLI checks: infer, then resolve the class constraints.
     let mut errors = Vec::new();
-    let typing = match state.infer_program(&initial_env(), program) {
+    let typing = match state.infer_program(&env, program) {
         Ok(ty) => {
             errors.extend(state.take_errors().iter().map(|e| e.to_string()));
             if let Err(e) = state.resolve_constraints() {
@@ -2740,8 +3303,16 @@ fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features)
         if text.contains("a function that uses no `this`") {
             features.insert("this in a plain function type");
         }
+        // (`TypeError::ConstraintNotSatisfied`, as `to_string` writes it.)
+        if text.contains("constraint not satisfied: Testable") {
+            features.insert("testable");
+        }
+        if text.contains("constraint not satisfied: Stringable") {
+            features.insert("stringable");
+        }
     }
-    (typing, features)
+    let optional_reads = std::mem::take(&mut state.optional_reads);
+    (typing, features, optional_reads)
 }
 
 /// Whether the program's last statement is a `try`: inty types the last
@@ -2749,7 +3320,7 @@ fn inty_typing(program: &inty::ast::Program, source: &str) -> (Typing, Features)
 /// where the model types it as the program's value.
 fn ends_in_try(e: &Core) -> bool {
     match e {
-        Let(_, _, _, body) | Seq(_, body) => ends_in_try(body),
+        Let(_, _, _, body) | Seq(_, body) | LetRec(_, body) => ends_in_try(body),
         TryCatch(..) | TryFinally(..) => true,
         _ => false,
     }
@@ -2767,11 +3338,31 @@ fn run_model(model: &PathBuf, programs: &[Core]) -> Vec<(Typing, Run)> {
         .collect()
 }
 
+/// The number in the environment variable `name`, decimal or `0x` hex
+/// (with `_` separators), or `default` when it isn't set. A value that
+/// isn't a number fails the test rather than quietly running the default.
 fn env_or(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+    let Ok(v) = std::env::var(name) else {
+        return default;
+    };
+    parse_number(&v).unwrap_or_else(|| panic!("{name}={v:?} isn't a decimal or 0x hex number"))
+}
+
+fn parse_number(v: &str) -> Option<u64> {
+    let v = v.trim().replace('_', "");
+    match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16).ok(),
+        None => v.parse().ok(),
+    }
+}
+
+#[test]
+fn numbers_in_the_environment() {
+    assert_eq!(parse_number("424242"), Some(424242));
+    assert_eq!(parse_number("0x1d1f_f00d"), Some(0x1d1f_f00d));
+    assert_eq!(parse_number("0X5EED"), Some(0x5eed));
+    assert_eq!(parse_number("0x"), None);
+    assert_eq!(parse_number("seed"), None);
 }
 
 // ---- Comparing -----------------------------------------------------------
@@ -2781,9 +3372,9 @@ fn env_or(name: &str, default: u64) -> u64 {
 /// feature inty's types show it used.
 fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Option<&'static str> {
     match (inty, model) {
-        // Roadmap phase 7 (optional parameters): a function literal with
-        // fewer parameters than the function type expected of it, which
-        // ignores the extra arguments, as JavaScript does.
+        // A function literal with fewer parameters than the function type
+        // expected of it, which ignores the extra arguments, as JavaScript
+        // does (the model's optional parameters are a call's, `appOpt`).
         (Typing::Type(_), Typing::Reject) if features.contains("fewer parameters") => {
             Some("fewer parameters than the expected function type")
         }
@@ -2798,12 +3389,46 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
         (Typing::Type(t), Typing::Type(_)) if t == "never" => {
             Some("never (a member that only throws)")
         }
+        // A function's `this` read where it is called detached: inty's type
+        // for it is `ArrowThis` (which an annotation takes as `Undefined`),
+        // the model's `undefined`, the value JavaScript gives.
+        (Typing::Type(t), Typing::Type(m)) if t == "other(ArrowThis)" && m == "undefined" => {
+            Some("a detached call's `this`, which inty names `ArrowThis`")
+        }
         // A function type in an annotation without a `this: T` parameter
         // is of a function that uses no `this` in inty (so it can be
         // called on an object or detached); the model's is called
         // detached, and the function may read `this` as `undefined`.
         (Typing::Reject, Typing::Type(_)) if features.contains("this in a plain function type") => {
             Some("a function annotated with a plain function type that reads `this`")
+        }
+        // A weakness of the model: `[][0]` has a type variable nothing
+        // fixes, and the model leaves constraints on it that no type meets
+        // together (`Testable a`, and `a` injected into a function type),
+        // which it accepts as it does any constraint on a variable. The
+        // read is a fault in the model; JavaScript reads `undefined` and
+        // goes on, perhaps to a `TypeError`.
+        (Typing::Reject, Typing::Type(_))
+            if features.contains("testable") && features.contains("empty array read") =>
+        {
+            Some("an empty array's element left with constraints no type meets (the model accepts)")
+        }
+        // inty iterates a string in `for … of`; the model's rule takes an
+        // array only (an `Iterable` constraint, GAPS.md).
+        (Typing::Type(_), Typing::Reject) if features.contains("string iterated") => {
+            Some("a `for … of` over a string, which only inty types")
+        }
+        // inty requires what is thrown to convert to a string (a caught
+        // value is converted freely: `ClassName::Stringable`); the model's
+        // `throw` takes any value, as it converts nothing to a string.
+        (Typing::Reject, Typing::Type(_)) if features.contains("stringable") => {
+            Some("a thrown value that doesn't convert to a string (the model accepts)")
+        }
+        // The model can't take a truthiness test of a nullable or optional
+        // function: the generator writes it as an `unwrap`, then a test of
+        // the function, which `Testable` rejects.
+        (Typing::Type(_), Typing::Reject) if features.contains("maybe function tested") => {
+            Some("a truthiness test of a nullable or optional function")
         }
         // The model types a program that can't complete normally (it only
         // throws, or a function in it falls off its end only after a
@@ -2860,9 +3485,12 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
         (Typing::Type(_), Typing::Reject) if features.contains("logical") => {
             Some("`&&` or `||` of two types inty joins (left out on purpose)")
         }
-        (Typing::Reject | Typing::Type(_), Typing::Type(_))
-            if features.contains("typeof object") =>
-        {
+        // inty keeps a record case after `typeof x !== "object"` (a declared
+        // record type may describe a function with fields), where the model,
+        // whose records are objects, takes it out: inty may then reject
+        // what the model types, or type as a union what the model types as
+        // its other cases (testing a function's truthiness, say).
+        (_, _) if features.contains("typeof object") => {
             Some("a record case kept after `typeof x !== \"object\"`")
         }
         _ => None,
@@ -2874,7 +3502,7 @@ fn known_divergence(inty: &Typing, features: &Features, model: &Typing) -> Optio
 /// took apart, if two cases or more are left).
 fn reads_variant_field(e: &Core) -> bool {
     scan_held(e, &mut Vec::new(), true, &|e, held, _| match e {
-        Get(x, _) | Set(x, _, _) | MCall(x, _, _) => {
+        Get(x, _) | GetOpt(x, _) | Set(x, _, _) | MCall(x, _, _) => {
             matches!(held_by(held, x), Some(T::Variant(..)))
         }
         _ => false,
@@ -2915,6 +3543,98 @@ fn joins_nothing(e: &Core, js: &str) -> bool {
             true,
             &|e, _, _| matches!(e, Cond(_, y, z) if matches!(**y, Null) != matches!(**z, Null)),
         )
+}
+
+/// Whether `e` reads an element of an empty array literal (`[][0]`): its
+/// type is a variable nothing fixes.
+fn reads_empty_array(e: &Core) -> bool {
+    scan_held(
+        e,
+        &mut Vec::new(),
+        true,
+        &|e, _, _| matches!(e, Index(a, _) if matches!(&**a, Arr(es) if es.is_empty())),
+    )
+}
+
+/// Whether `e` has a `for … of` over a string literal: inty iterates a
+/// string (by code points), the model's rule only an array.
+fn iterates_a_string(e: &Core) -> bool {
+    scan_held(
+        e,
+        &mut Vec::new(),
+        true,
+        &|e, _, _| matches!(e, ForOf(_, x, _) if matches!(&**x, Str(_))),
+    )
+}
+
+/// Whether `e` tests the truthiness of a nullable or optional function
+/// (`f ? a : b` with `f: (() => T) | Undefined`). The generator writes the
+/// test as the model's `unwrap` of the nothing, then a test of what's left,
+/// which is a function: the model's `Testable` has no instance for one (a
+/// function is always truthy), where inty takes the whole test, which
+/// does tell the function from nothing.
+fn tests_maybe_function(e: &Core) -> bool {
+    scan_held(e, &mut Vec::new(), true, &|e, held, _| match e {
+        Unwrap(x, _, z) => {
+            matches!(held_by(held, x), Some(T::Maybe(_, t)) if matches!(*t, T::Arrow(..)))
+                && matches!(&**z, Cond(c, ..) if matches!(**c, Var(0)))
+        }
+        _ => false,
+    })
+}
+
+/// Whether a function (not a method or getter) reads its own `this`, in a
+/// program with an annotation that has a function type. inty won't let a
+/// function that reads `this` be a plain function type's (it's a method);
+/// the model types a plain call's `this` as `undefined`. inty's error says
+/// so only where the function meets the annotation directly; read off an
+/// object first, it is a bare mismatch (`expected '() => Undefined',
+/// found '() => a'`), so this looks at the program instead.
+fn reads_this_with_function_annotation(e: &Core) -> bool {
+    fn has_arrow(t: &T) -> bool {
+        match t {
+            T::Arrow(..) => true,
+            T::Obj(fs) => fs.iter().any(|(_, t)| has_arrow(t)),
+            T::Arr(t) | T::Maybe(_, t) => has_arrow(t),
+            T::Variant(_, cases) => cases
+                .iter()
+                .any(|(_, fs)| fs.iter().any(|(_, t)| has_arrow(t))),
+            T::Sum(ts) => ts.iter().any(has_arrow),
+            _ => false,
+        }
+    }
+    let reads_this = |e: &Core, _: &[Option<T>], _: bool| match e {
+        Func(n, body) => refers_from_inner(body, n + 1, true),
+        _ => false,
+    };
+    let annotated = |e: &Core, _: &[Option<T>], _: bool| match e {
+        Let(_, Some(t), ..) => has_arrow(t),
+        _ => false,
+    };
+    scan_held(e, &mut Vec::new(), true, &reads_this)
+        && scan_held(e, &mut Vec::new(), true, &annotated)
+}
+
+/// Whether a function literal with fewer parameters than an annotation's
+/// function type reaches it, as an element of an array read by an index or
+/// a branch of a conditional: inty lets such a function stand for the type
+/// (JavaScript ignores the extra arguments); the model's function types take
+/// one argument per parameter. (One checked against the annotation directly
+/// is spotted by its own type, in `inty_typing`.)
+fn annotates_fewer_params(e: &Core) -> bool {
+    fn reaches_fewer(e: &Core, arity: usize) -> bool {
+        match e {
+            Func(n, _) => *n < arity,
+            Index(a, _) => matches!(&**a, Arr(es) if es.iter().any(|e| reaches_fewer(e, arity))),
+            Cond(_, a, b) => reaches_fewer(a, arity) || reaches_fewer(b, arity),
+            Let(_, _, _, body) | Seq(_, body) | LetRec(_, body) => reaches_fewer(body, arity),
+            _ => false,
+        }
+    }
+    scan_held(e, &mut Vec::new(), true, &|e, _, _| match e {
+        Let(_, Some(T::Arrow(ps, _)), init, _) => reaches_fewer(init, ps.len()),
+        _ => false,
+    })
 }
 
 /// Whether `e` tests a value's `typeof` against `"object"`.
@@ -2980,19 +3700,51 @@ fn scan_held(
             };
             go(held, x) || under(held, &[rest], y, used) || under(held, &[None], z, used)
         }
-        Func(n, body) | Method(n, body) => under(held, &vec![None; n + 2], body, true),
+        Func(n, body) | Method(n, body) | AsyncFunc(n, body) => {
+            under(held, &vec![None; n + 2], body, true)
+        }
+        Await(x, y) => go(held, x) || under(held, &[None], y, used),
+        FuncOpt(n, _, body) => under(held, &vec![None; n + 3], body, true),
+        AppOpt(_, _, f, args) => go(held, f) || args.iter().any(|a| go(held, a)),
         Getter(body) => under(held, &[None, None], body, true),
+        LetRec(fs, rest) => {
+            let k = fs.len();
+            fs.iter()
+                .any(|(n, body)| under(held, &vec![None; k + n + 2], body, true))
+                || under(held, &vec![None; k], rest, used)
+        }
+        // The body's value is dropped.
+        ForOf(_, x, y) => go(held, x) || under(held, &[None], y, false),
         TryCatch(x, y) => scan_held(x, held, used, hit) || under(held, &[None], y, used),
         Logical(_, x, y) => go(held, x) || under(held, &[None], y, used),
         Unwrap(x, y, z) => {
             go(held, x) || scan_held(y, held, used, hit) || under(held, &[None], z, used)
         }
-        // A class's members see binders of its own; not followed.
-        Class(..) => false,
+        // A class's members: the constructor's parameters, itself and its
+        // `this`, then, for a field, the fields before it (none of which
+        // holds a sum the scan knows of).
+        Class(n, members) => {
+            let mut fields = 0;
+            members.iter().any(|(_, m, x)| match m {
+                Member::Field => {
+                    fields += 1;
+                    under(held, &vec![None; n + 2 + fields - 1], x, true)
+                }
+                _ => under(held, &vec![None; n + 2], x, true),
+            })
+        }
         App(f, args) | New(f, args) | MCall(f, _, args) => {
             go(held, f) || args.iter().any(|a| go(held, a))
         }
-        Assign(_, x) | Not(x) | Typeof(x) | Neg(x) | Ret(x) | Throw(x) | Get(x, _) => go(held, x),
+        Assign(_, x)
+        | Not(x)
+        | Typeof(x)
+        | Neg(x)
+        | Ret(x)
+        | Throw(x)
+        | Get(x, _)
+        | GetOpt(x, _) => go(held, x),
+        Template(_, x, _) => go(held, x),
         // A statement's value is dropped.
         Seq(x, y) => scan_held(x, held, false, hit) || scan_held(y, held, used, hit),
         While(x, y) => go(held, x) || scan_held(y, held, false, hit),
@@ -3006,6 +3758,7 @@ fn scan_held(
         SetIndex(x, y, z) => go(held, x) || go(held, y) || go(held, z),
         Obj(fields) => fields.iter().any(|(_, e)| go(held, e)),
         Arr(es) => es.iter().any(|e| go(held, e)),
+        ArrSpread(x, y) => go(held, x) || go(held, y),
         Num(..) | Str(_) | Bool(_) | Undef | Null | Var(_) | Break | Continue => false,
     }
 }
@@ -3031,6 +3784,7 @@ fn inty_agrees_with_the_lean_model() {
         funcs: Vec::new(),
         loops: vec![0],
         no_this: 0,
+        async_at: None,
     };
     let programs: Vec<Core> = (0..cases).map(|_| gen.program()).collect();
     let answers = run_model(&model, &programs);
@@ -3055,6 +3809,7 @@ fn inty_agrees_with_the_lean_model() {
         let source = js.clone();
         let reads_variant = reads_variant_field(core);
         let sum_join = joins_sum(core);
+        let is_async = wire(core).contains("(async ");
         let (typing, mut features, run) =
             inty::worker::run_with_inference_stack("inty-differential", move || {
                 let parse = |src: &str| {
@@ -3063,8 +3818,15 @@ fn inty_agrees_with_the_lean_model() {
                     })
                 };
                 let program = parse(&source);
-                let (typing, features) = inty_typing(&program, &source);
-                (typing, features, inty_run(&program))
+                let (typing, features, optional_reads) = inty_typing(&program, &source, is_async);
+                // `dynamics` runs an `async` function's body at once and
+                // has no promises: the model and the engine run its jobs.
+                let run = if is_async {
+                    Run::Unsupported
+                } else {
+                    inty_run(&program, optional_reads)
+                };
+                (typing, features, run)
             });
         if reads_variant {
             features.insert("variant field");
@@ -3078,6 +3840,9 @@ fn inty_agrees_with_the_lean_model() {
         if tests_typeof_object(core) {
             features.insert("typeof object");
         }
+        if annotates_fewer_params(core) {
+            features.insert("fewer parameters");
+        }
         if js.contains(" && ") || js.contains(" || ") {
             features.insert("logical");
         }
@@ -3086,6 +3851,18 @@ fn inty_agrees_with_the_lean_model() {
         }
         if wire(core).contains("(letann (strlit") {
             features.insert("literal type");
+        }
+        if reads_this_with_function_annotation(core) {
+            features.insert("this in a plain function type");
+        }
+        if tests_maybe_function(core) {
+            features.insert("maybe function tested");
+        }
+        if iterates_a_string(core) {
+            features.insert("string iterated");
+        }
+        if reads_empty_array(core) {
+            features.insert("empty array read");
         }
         let report = |what: &str| {
             format!(
@@ -3179,6 +3956,14 @@ fn inty_agrees_with_the_lean_model() {
             ("(lt ", "with `<`"),
             ("(ge ", "with `>=`"),
             ("(eq ", "with `===`"),
+            ("(letrec ", "with a recursive group of functions"),
+            ("(forof", "with a `for … of` loop"),
+            ("(strcat ", "with a template literal"),
+            ("(getopt ", "with a field that may be left out"),
+            ("s:concat/1", "with an array spread"),
+            ("(appopt ", "with a default parameter"),
+            ("(async ", "with an async function"),
+            ("(await ", "with an await"),
         ] {
             if wire(&programs[i]).contains(form) {
                 *counts
@@ -3246,7 +4031,27 @@ fn inty_agrees_with_the_lean_model() {
                 Run::Value(_) | Run::Stuck(_) | Run::Thrown(_) | Run::Fault(_)
             )
         };
-        if finished(&run) && finished(&model_run) && run != model_run {
+        // (Where the model's template literal converts only a primitive: it
+        // is stuck on an object or a function, which JavaScript writes as
+        // `[object Object]`, its elements or its source text, and
+        // `dynamics` does, going on, perhaps to be stuck later. A program
+        // that converts one is rejected by both.)
+        let converts_an_object = model_run == Run::Stuck("typeMismatch".to_string())
+            && wire(&programs[i]).contains("(strcat ");
+        // (Where inty rejects a program before reaching its read of a field
+        // that may be left out, that read isn't among those it typed
+        // `T | Undefined`, which `dynamics` reads as `undefined`, so it is
+        // stuck on the field the object hasn't, where the model and
+        // JavaScript read `undefined`.)
+        let unreached_optional_read = !accepted
+            && run == Run::Stuck("propertyNotFound".to_string())
+            && wire(&programs[i]).contains("(getopt ");
+        if finished(&run)
+            && finished(&model_run)
+            && run != model_run
+            && !converts_an_object
+            && !unreached_optional_read
+        {
             failures.push(report("the interpreters disagree"));
         }
         // The engine. Where an interpreter finishes, the engine agrees; a
@@ -3331,7 +4136,8 @@ fn inty_agrees_with_the_lean_model() {
     let shown: Vec<&String> = failures.iter().take(10).collect();
     assert!(
         failures.is_empty(),
-        "{} disagreements; the first {}:\n\n{}",
+        "{} disagreements (INTY_DIFF_SEED={seed} INTY_DIFF_CASES={cases} reproduces them); \
+         the first {}:\n\n{}",
         failures.len(),
         shown.len(),
         shown

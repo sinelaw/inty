@@ -30,6 +30,7 @@ pins the version.
 | A typed program's result is good for its type, at every clock | `eval_sound` | `Soundness.lean` |
 | A closed typed program never gets stuck | `never_stuck` | `Soundness.lean` |
 | ... with native builtins in scope | `never_stuck_with_builtins` | `Builtins.lean` |
+| ... nor do its promises' jobs, run after it in any order | `never_stuck_jobs` | `Soundness.lean` |
 | A program making no call and running no loop never runs out of clock | `eval_noClock` | `NoTimeout.lean` |
 | More clock doesn't change a finished result | `run_mono` | `Clock.lean` |
 | Typing is closed under type substitution | `HasTypeS.subst` | `TypeSubst.lean` |
@@ -38,7 +39,7 @@ pins the version.
 | Unification is most general up to equal types | `unify_mgu` | `Unify.lean` |
 | What inference finds is a typing | `inferProgram_sound`, `inferIn_sound` | `InferSound.lean` |
 | A program inference accepts never gets stuck | `inferProgram_never_stuck` | `InferSound.lean` |
-| Inference finds a most general type whenever there is one | `inferIn_complete`, `inferProgram_complete` | `InferComplete.lean` |
+| Inference finds a most general type whenever there is one (async functions and `await` included) | `inferIn_complete`, `inferProgram_complete` | `InferComplete.lean` |
 | ... with polymorphic annotations, where no constraint left mentions a rigid variable | `infer_complete_polyOK`, `inferProgram_complete_polyOK` | `InferComplete.lean` |
 | Inference's type with its constraints is principal | `inferInC_principal`, `inferProgramC_principal`, `inferProgramC_principal_polyOK` | `Principal.lean` |
 | Where one does, inference is incomplete (implication constraints, planned) | `polyGap_separates` | `PolyAnn.lean` |
@@ -60,8 +61,8 @@ enclosing function's return type `R`, and every clock, writing
 after,
 
 ```
-HasType L C Γ R rm md e τ → HoldsOrVar C → G W (Γ.map Scheme.toW) env →
-  HeapOK clock W h →
+HasType L C Γ R rm md e τ → HoldsOrVar C → e.awaits false = true →
+  G W (Γ.map Scheme.toW) env → HeapOK clock W h →
   c ≤ clock ∧
   (r = timeout ∨ ∃ W', W <+: W' ∧ HeapOK c W' h' ∧
     ((∃ v, r = ok v ∧ V c W' τ v) ∨ r.Abrupt ∨
@@ -77,7 +78,10 @@ goes on, perhaps to a `TypeError` further on, so for a program that indexes,
 Soundness is relative to the model's interpreter: that `eval` is
 JavaScript on this fragment is the differential test's evidence (below),
 not a theorem. `rm` and `md` are the modes of the enclosing function's
-`return` and of the expression (`synth` or `check`); `Scheme.toW` reads a
+`return` and of the expression (`synth` or `check`); `e.awaits false` says
+each `await` is a statement of an `async` function's body, never inside an
+expression or a `finally` block (inference checks it, with the scope
+checks); `Scheme.toW` reads a
 context's schemes in the wide system, `Sys.wide`, which soundness is proved
 for and which every typing of `HasType` is one of (`HasTypeS.toWideOf`).
 
@@ -106,6 +110,21 @@ Its corollary `Inty.never_stuck` says a closed well-typed program never
 evaluates to `stuck`. That is the property `src/meta/soundness.rs` samples
 with proptest ("Whenever inty accepts a program, the operational semantics
 must not get stuck on it"), here proved for all programs of the calculus.
+`Inty.never_stuck_jobs` goes on past the program: its promises' jobs, run
+after it in any order, never get stuck either. An `async` function's body
+runs (`runA`) until it ends or awaits; at an `await` it suspends with its
+frames, one for each statement it is inside of (`Frame`), kept as a waiter
+in the awaited promise's cell. When that promise settles, each waiter is a
+job: its frames resumed (`resume`) with the promise's value, or with what
+rejected it thrown at the `await`, so a `try`/`catch`/`finally` around it
+runs as JavaScript's does; and the promise the body's call gave settled as
+the body ends, fulfilled with what it returned, rejected with what it
+threw, or waiting on a promise it returned. The world types each promise's
+cell (`Cell.prom`): a fulfilled promise's value has the promise's type, and
+each waiter's frames take that type to the body's (`WaiterOK`, `FramesOK`).
+`V` relates no value to a promise's cell (`V_pcell`), so a job, whichever
+cell it names, runs only on a promise's.
+
 The key lemma for polymorphism is `Inty.HasTypeS.subst` (in
 `Inty/TypeSubst.lean`): typing is preserved by substituting types for type
 variables. The soundness proof uses it to type a generalised `const` at each
@@ -131,7 +150,8 @@ has no `return` of its own (`HasTypeS.ret_value`).
 finds is a valid typing,
 
 ```
-inferProgram e = some τ → ∃ C, HoldsOrVar C ∧ HasType e.labels.eraseDups C [] none e τ
+inferProgram e = some τ →
+  ∃ C, HoldsOrVar C ∧ HasType e.labels.eraseDups C [] none .synth .synth e τ
 ```
 
 The constraints `C` are what inference leaves on type variables (`Plus a`,
@@ -156,7 +176,7 @@ and getters, method calls, classes and `new`:
 
 ```
 ctxFtv Γ = [] → (∀ p ∈ C, p.OnVarShaped) → e.scoped (Γ.map fun _ => false) →
-  e.monoAnn → HasType L C Γ none e τ' →
+  e.monoAnn → HasType L C Γ none .synth .synth e τ' →
   ∃ τ, inferIn L Γ e = some τ ∧ ∃ φ, TyEq (τ.subst φ) τ'
 ```
 
@@ -456,8 +476,9 @@ These choices are meant to hold up as the calculus grows.
   spread's slot; `Indexable` and `IndexWrite`, indexing; `NotNew`, an
   arrow field's `this`, which `new` doesn't give; and `Testable`, a value
   tested for truthiness (`cond`, `while_`, `!`, and so `&&` / `||`, which
-  lower to `cond`): any type but a function's, which is always truthy, so
-  that a test always comes out the same (a forgotten call). A function
+  lower to `cond`): any type but a function's or a promise's, which are
+  always truthy, so that a test always comes out the same (a forgotten
+  call or `await`). A function
   that tests its parameter carries it in its scheme. A `const` types its
   initialiser assuming its scheme's constraints, and each use of the
   variable must establish them. Inference records a pending constraint at
@@ -549,7 +570,10 @@ These choices are meant to hold up as the calculus grows.
   function called from a loop ends that loop, which the scope check rules
   out; and a function has no identity, so `f === f` is false (typing
   allows it: `===` takes any two values; the differential generator
-compares only values of one type, never functions). The differential
+compares only values of one type, never functions); and a promise
+  resolved with itself stays pending, where JavaScript rejects it with a
+  `TypeError` (typing allows it: an `async` function can return its own
+  promise, but it can't name it before the call gives it). The differential
 test keeps to
   programs where none of these arises.
 
@@ -671,6 +695,13 @@ interpreter's result. The test fails on:
   or the model accepts. `never_stuck` is about the model's `eval`; agreement with
   the engine is the (sampled, not proved) evidence that `eval` is
   JavaScript on this fragment.
+
+A program with `async` functions runs on: the model then runs its
+promises' jobs (`Wire.drain`, one of the orders `never_stuck_jobs` covers:
+`never_stuck_drain`), and the engine its microtasks, and a promise the
+program ends with is compared as each finds it settled (fulfilled or
+rejected, and with what) or pending. inty's `dynamics` runs an `async`
+body at once and has no promises, so it isn't compared on these.
 
 ```sh
 cd lean && lake build && cd ..
@@ -824,21 +855,25 @@ iteration), `x += e` as `x = x + e` and `x++` whose value is dropped as
 are a member that never completes used at two types (the divergence
 table's second row).
 
-Mutual recursion and modules need nothing new in the model either: the
-front end writes them with what it has.
+Mutual recursion has a rule of its own; modules need nothing new in the
+model: the front end writes them with what it has.
 
 - A group of mutually recursive function declarations (a strongly
   connected component of the calls between a block's functions, as inty
-  groups them: `docs/scc-inference.md`) is one function returning an
-  object of them, `const G = function () { return {f: …, g: …}; }`,
-  through which they reach each other (`g(…)` in `f` is `G().g(…)`),
-  then each name bound to `function (x₀, …) { return G().f(x₀, …); }`.
-  Inside the group each member has one type, as `G`'s own name has in
-  its body; `G` is generalised, and so is each name, a function: the
-  typing of a strongly connected component, monomorphic inside and
-  generalised after. A member using `this` is left out (through
-  `G().f` its `this` would be the object). A `const` whose function
-  calls itself is the model's function, which binds its own name.
+  groups them: `docs/scc-inference.md`) is the model's recursive group,
+  `Expr.letrec fs e`: the functions' closures are made together, each over
+  all of their cells, before `e` runs, so no cell is ever uninitialised.
+  `HasTypeS.letrec` is Hindley–Milner's `letrec`: the functions are typed
+  where the group is monomorphic, and `e` where it is generalised, every
+  scheme over the same variables and constraints; a group that
+  generalises anything is never assigned to. Soundness
+  (`letrec_closure_sound`), inference (each function at a fresh variable,
+  the group generalised as its tuple would be by a `let`,
+  `groupSchemes`), its soundness and completeness
+  (`infer_complete_letrec`) are proved. (Earlier, the front end wrote a
+  group as a function returning an object of its members; that unverified
+  rewrite is gone.) A `const` whose function calls itself is the model's
+  function, which binds its own name.
 - A program of several modules (`model_wire::lower_entry`) runs each
   module once, in the order JavaScript runs them (an importer's imports
   first, in order). Each module's declarations bind the modules after
@@ -857,7 +892,8 @@ front end writes them with what it has.
   `let` taken apart by a test that its module assigns, a cycle of
   imports, and a builtin or declared module.
 
-The corpus (`tests/model_corpus/programs.txt`) then held 3,181 programs
+The corpus (then checked in; CI now makes it each run, from the unit
+tests at a fixed seed: `tests/model_corpus.rs`) then held 3,181 programs
 in the fragment, and inty and the model agreed on all but the eleven
 `known.txt` lists, each a gap or a divergence of the table above. The
 corpus keeps every program it has recorded, and some unit tests generate

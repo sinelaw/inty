@@ -1094,8 +1094,8 @@ impl InferState {
             let ready: Vec<usize> = (0..self.pending_constraints.len())
                 .filter(|&i| {
                     let c = &self.pending_constraints[i];
-                    // (A `Plus` on a known type too: it is decided there,
-                    // not carried in a scheme.)
+                    // (A `Plus` or a `Stringable` on a known type too: it
+                    // is decided there, not carried in a scheme.)
                     matches!(
                         c.pred.class,
                         ClassName::HasProp
@@ -1105,6 +1105,7 @@ impl InferState {
                             | ClassName::Strip
                             | ClassName::Spread
                             | ClassName::Plus
+                            | ClassName::Stringable
                     ) && !waits(c)
                 })
                 .collect();
@@ -1240,6 +1241,7 @@ impl InferState {
                 | ClassName::FieldWrite
                 | ClassName::IndexWrite
                 | ClassName::Testable
+                | ClassName::Stringable
         );
         if !deferred {
             return None;
@@ -1505,6 +1507,7 @@ impl InferState {
             }
             ClassName::IndexWrite => self.resolve_index_write(&pred.types[0], span),
             ClassName::Testable => self.resolve_testable(&pred.types[0], span),
+            ClassName::Stringable => self.resolve_stringable(&pred.types[0], span),
             ClassName::FieldWrite => {
                 let (recv, name) = pred
                     .as_field_write()
@@ -1828,7 +1831,17 @@ impl InferState {
         // Only its head decides (and a row's call signature): resolving
         // it whole would write out a large type (an element's) as a tree.
         let original = ty;
-        let ty = self.zonk_head(ty);
+        let mut ty = self.zonk_head(ty);
+        // A recursive type (`Type::Named`, as a function that takes itself
+        // has: `function g(a, b) { b = g; … }`) by its unfolding: it is a
+        // function as much as its body is.
+        for _ in 0..8 {
+            let Type::Named(id, args) = &ty else { break };
+            match self.unroll_named(*id, args) {
+                Some(unrolled) => ty = self.zonk_head(&unrolled),
+                None => break,
+            }
+        }
         // A row may carry a call signature whose presence isn't decided
         // yet (a spread of an operand not known yet): it waits, as on a
         // variable.
@@ -1873,6 +1886,147 @@ impl InferState {
                 Ok(())
             }
             _ => self.resolve_testable(ty, span),
+        }
+    }
+
+    /// Resolve `Stringable τ` (see `ClassName::Stringable`): a value of
+    /// `τ` converts to a primitive without throwing. What it says of a
+    /// variable inside `τ` (an array's element) is posed on that variable.
+    pub(crate) fn resolve_stringable(&mut self, ty: &Type, span: Span) -> Result<(), IntyError> {
+        let mut seen = Vec::new();
+        match self.stringable_why_not(ty, span, &mut seen) {
+            None => Ok(()),
+            Some(why) => Err(TypeError::ConstraintNotSatisfied {
+                class: format!("Stringable ({why})"),
+                ty: self.show(ty),
+                span,
+            }
+            .into()),
+        }
+    }
+
+    /// Why a value of `ty` doesn't convert to a primitive, or `None` if
+    /// it does (posing `Stringable` on the variables it waits for).
+    /// `seen` holds the recursive types being gone through: one met
+    /// again converts if the rest does (an array of arrays of itself is
+    /// written out, a cycle as empty).
+    fn stringable_why_not(
+        &mut self,
+        ty: &Type,
+        span: Span,
+        seen: &mut Vec<Type>,
+    ) -> Option<&'static str> {
+        const OBJECT: &str = "an object converts to a string only through a `toString()` or \
+                              `valueOf()` its type declares, returning a primitive; any other may \
+                              have a `toString` of its own that isn't a function, which throws";
+        let ty = self.zonk_head(ty);
+        match &ty {
+            Type::Number
+            | Type::String
+            | Type::Boolean
+            | Type::Undefined
+            | Type::Null
+            | Type::Regex
+            | Type::Literal(_)
+            | Type::TypedArray(_)
+            | Type::Error => None,
+            Type::Var(TVarName::Flex(_)) => {
+                self.add_constraint(TypePred::stringable(ty.clone()), span);
+                None
+            }
+            // A caught exception converts: what a program throws or
+            // rejects with must (`throw`, `reject`), and what the host
+            // throws is an `Error`.
+            Type::Var(TVarName::Skolem(id)) if self.caught_exceptions.contains(id) => None,
+            Type::Var(TVarName::Skolem(_)) => {
+                Some("a type parameter may stand for an object that doesn't convert")
+            }
+            Type::Named(id, args) => {
+                if seen.contains(&ty) {
+                    return None;
+                }
+                let unrolled = self.unroll_named(*id, args)?;
+                seen.push(ty.clone());
+                let why = self.stringable_why_not(&unrolled, span, seen);
+                seen.pop();
+                why
+            }
+            Type::Array(elem) | Type::Maybe(_, elem) => {
+                let elem = (**elem).clone();
+                self.stringable_why_not(&elem, span, seen)
+            }
+            Type::Tuple(items) | Type::Union(items) => {
+                let items = items.clone();
+                items
+                    .iter()
+                    .find_map(|item| self.stringable_why_not(item, span, seen))
+            }
+            Type::Func { .. } => Some("a function is written as its source text: call it"),
+            Type::Promise(_) => Some("a promise is written as `[object Promise]`: `await` it"),
+            Type::Row(_) if ty.is_func() => {
+                Some("a function is written as its source text: call it")
+            }
+            Type::Row(row) => {
+                let row = row.clone();
+                for name in ["toString", "valueOf"] {
+                    let Some(entry) = row.props.get(&PropName(name.to_string())) else {
+                        continue;
+                    };
+                    if self.main_subst.resolve_presence(&entry.presence) != Presence::Pre {
+                        continue;
+                    }
+                    let method = self.zonk_head(&entry.ty);
+                    let Some((_, params, ret)) = method.as_callable() else {
+                        continue;
+                    };
+                    let (params, ret) = (params.to_vec(), ret.clone());
+                    if params
+                        .iter()
+                        .any(|p| self.main_subst.resolve_presence(&p.presence) == Presence::Pre)
+                    {
+                        continue;
+                    }
+                    if self.converts_to_primitive(&ret, span) {
+                        return None;
+                    }
+                }
+                Some(OBJECT)
+            }
+            Type::Map(_) => {
+                Some("a dictionary may hold a `toString` that isn't a function, which throws")
+            }
+            Type::Module(_) => Some("a module's namespace has no `toString`, which throws"),
+            Type::NewTarget | Type::ArrowThis => Some(OBJECT),
+        }
+    }
+
+    /// A declared `toString()`'s or `valueOf()`'s result is a primitive
+    /// (one still a variable is taken to be a `String`).
+    fn converts_to_primitive(&mut self, ret: &Type, span: Span) -> bool {
+        match self.zonk_head(ret) {
+            Type::Number
+            | Type::String
+            | Type::Boolean
+            | Type::Undefined
+            | Type::Null
+            | Type::Literal(_)
+            | Type::Error => true,
+            Type::Var(TVarName::Flex(_)) => self.unify(span, ret, &Type::String).is_ok(),
+            Type::Maybe(_, inner) => self.converts_to_primitive(&inner, span),
+            Type::Union(items) => items.iter().all(|t| self.converts_to_primitive(t, span)),
+            _ => false,
+        }
+    }
+
+    /// A value is converted to a primitive (`Stringable`): decided now
+    /// for a known type, posed for a variable.
+    pub(crate) fn require_stringable(&mut self, ty: &Type, span: Span) -> Result<(), IntyError> {
+        match self.zonk_head(ty) {
+            Type::Var(TVarName::Flex(_)) => {
+                self.add_constraint(TypePred::stringable(ty.clone()), span);
+                Ok(())
+            }
+            _ => self.resolve_stringable(ty, span),
         }
     }
 

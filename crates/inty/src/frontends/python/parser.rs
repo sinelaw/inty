@@ -423,6 +423,7 @@ impl Parser {
             type_aliases: std::mem::take(&mut self.type_aliases),
             class_brands: std::mem::take(&mut self.class_names),
             class_decls: Vec::new(),
+            typescript_syntax: false,
             language: if self.starlark {
                 crate::ast::SourceLanguage::Starlark
             } else {

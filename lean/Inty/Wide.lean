@@ -313,6 +313,7 @@ theorem BinOpTyS.toW {C : List Pred} (h : BinOpTy C op τ₁ τ₂ τ) :
   | num h => exact .num h
   | cmp h hc => exact .cmp h (by simpa [Pred.toW] using hc.toW)
   | strictEq => exact .strictEq
+  | strcat hc => exact .strcat (by simpa [Pred.toW] using hc.toW)
 
 theorem MemberSlotS.toW {C : List Pred} (h : MemberSlot C T k e τ s) :
     MemberSlotS Sys.wide (C.map Pred.toW) T k e τ s := by
@@ -353,6 +354,7 @@ theorem BinOpTyS.narrowOf {S : Sys} (hS : S.NarrowLike) {C : List Pred} {op : Bi
   | num h => exact .num h
   | cmp h hp => exact .cmp h (hp.narrowOf hS)
   | strictEq => exact .strictEq
+  | strcat hp => exact .strcat (hp.narrowOf hS)
 
 theorem MemberSlotS.narrowOf {S : Sys} (hS : S.NarrowLike) {C : List Pred} {T : Ty} {k : ClassKind}
     {e : Expr} {τ s : Ty} (h : MemberSlotS S C T k e τ s) : MemberSlot C T k e τ s := by
@@ -380,6 +382,7 @@ theorem HasTypeS.toWideOf {S : Sys} (hS : S.NarrowLike) {L : List String} {C : L
   | funcCheck hT _ hlen _ ih =>
     exact .funcCheck hT trivial hlen (by simpa [List.map_append, Function.comp_def] using ih)
   | app _ hlen _ ihf iha => exact .app ihf hlen iha
+  | appOpt _ hr hn h₁ h₂ _ ihf iha => exact .appOpt ihf hr hn h₁ h₂ iha
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     refine .let_ s.toW F (fun m hm => ?_) (by simpa [Scheme.toW] using hv) (.inl rfl) ?_
       (by simpa using ih₂)
@@ -411,6 +414,16 @@ theorem HasTypeS.toWideOf {S : Sys} (hS : S.NarrowLike) {L : List String} {C : L
     exact .while_ ihc (by simpa [Pred.toW] using (hx.narrowOf hS).toW) ihb
   | break_ => exact .break_
   | continue_ => exact .continue_
+  | forOf _ _ ihe ihb => exact .forOf ihe (by simpa using ihb)
+  | funcAsync hlen _ ha hn ih =>
+    exact .funcAsync hlen (by simpa [List.map_append, Function.comp_def] using ih)
+      (by simpa [Pred.toW] using (ha.narrowOf hS).toW) (by simpa [Pred.toW] using (hn.narrowOf hS).toW)
+  | await_ _ _ ihe ihb => exact .await_ ihe (by simpa using ihb)
+  | letOpt _ ihb => exact .letOpt (by simpa using ihb)
+  | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
+    exact .assignOpt (s := s.toW) (by simp [List.getElem?_map, hi]) (by simpa using ha)
+      (by simp [Scheme.toW, hp]) (by simpa using hT) ih
+  | getOpt _ hp ih => exact .getOpt ih (by simpa [Pred.toW] using (hp.narrowOf hS).toW)
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa using ihh)
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ => exact .unwrap ih₁ (by simpa [Pred.toW] using (hs.narrowOf hS).toW) ih₂ (by simpa using ih₃)
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf
@@ -442,6 +455,18 @@ theorem HasTypeS.toWideOf {S : Sys} (hS : S.NarrowLike) {L : List String} {C : L
   | objCheck hc hn hk hl hL hd he _ ih => exact .objCheck hc hn hk hl hL hd he ih
   | caseTag _ hc _ _ ih₁ ih₂ ih₃ =>
     exact .caseTag ih₁ (by simpa [Pred.toW] using (hc.narrowOf hS).toW) (by simpa using ih₂) (by simpa using ih₃)
+  | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    refine .letrec (ss.map Scheme.toW) a (P.map PPred.toW) F (by simpa using hl) (fun s hs' => ?_) hf
+      (fun m hm p hp => ?_) (hw.imp_left fun h => ⟨h.1, by simp [h.2]⟩) (.inl rfl) (by simpa using ih₂)
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      obtain ⟨h₁, h₂⟩ := hs s₀ hs₀
+      exact ⟨h₁, by simp [Scheme.toW, h₂]⟩
+    · rw [List.zip_map_right] at hp
+      obtain ⟨⟨f, s₀⟩, hq, rfl⟩ := List.mem_map.mp hp
+      have := ih₁ m hm (f, s₀) hq
+      simp only [List.map_append, List.map_map, Function.comp_def, Scheme.toW_mono] at this
+      simp only [List.map_map, Function.comp_def, Scheme.toW_open, PPred.toW_inst]
+      exact this
 
 /-- A narrow derivation is a wide one, its constraints translated. -/
 theorem HasTypeS.toWide {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm md : Mode}

@@ -48,6 +48,9 @@ inductive BinOpTyS (S : Sys) (C : List Pred) : BinOp → Ty → Ty → Ty → Pr
   /-- `===` and `!==`: of any two values, as inty's (JavaScript's is total,
   comparing values of disjoint types gives `false`). -/
   | strictEq : BinOpTyS S C (.strictEq neg) τ₁ τ₂ .boolean
+  /-- A template literal's joining: a string, then a value that converts
+  to one (`Stringable`). -/
+  | strcat : EntailsS S C ⟨.stringable, [τ]⟩ → BinOpTyS S C .strcat .string τ .string
 
 /-- The operator rules of the narrow system. -/
 abbrev BinOpTy := BinOpTyS Sys.narrow
@@ -207,11 +210,17 @@ def litTag (l : String) : List String → List Expr → Option Tag
 
 /-- What an object literal with the labels `ls` and the expressions `es`,
 checked against `T`, is checked against: `T` itself, or, `T` a variant
-tagged by `l`, the case of the tag the literal writes in its field `l`. -/
+tagged by `l`, the case of the tag the literal writes in its field `l`; or,
+`T` a sum with nothing (`σ | Null`, `σ | Undefined`), either of those of
+`σ`, as inty checks a literal against such an annotation's value type. -/
 inductive ObjCase (ls : List String) (es : List Expr) : Ty → Ty → Prop where
   | self : ObjCase ls es T T
   | variant : T.whnf = .variant (.field l) ts Ps → litTag l ls es = some t →
       firstIdx t ts = some i →
+      Ps[i]? = some P → P.tagOf l = some t → ObjCase ls es T P
+  | maybeSelf : T.whnf = .maybe z P → ObjCase ls es T P
+  | maybeVariant : T.whnf = .maybe z σ → σ.whnf = .variant (.field l) ts Ps →
+      litTag l ls es = some t → firstIdx t ts = some i →
       Ps[i]? = some P → P.tagOf l = some t → ObjCase ls es T P
 
 /-- The context a class's member `i`, written as `k`, is checked in: a
@@ -277,6 +286,14 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | app : HasTypeS S L C Γ R rm .synth f (.fn .undefined τs ρ) → args.length = τs.length →
       (∀ p ∈ args.zip τs, HasTypeS S L C Γ R rm .synth p.1 p.2) →
       HasTypeS S L C Γ R rm .synth (.app f args) ρ
+  /-- `f(a₀, …)` of a function whose last parameters are optional, each
+  of a `σ?`: an argument for each required parameter (`τs`) and some of
+  the optional ones, each a `σ` (`σs`); one left out is `undefined`. -/
+  | appOpt : HasTypeS S L C Γ R rm .synth f
+        (.fn .undefined (τs ++ σs.map (.maybe .undefined)) ρ) →
+      τs.length = r → τs.length + σs.length = n → r ≤ args.length → args.length ≤ n →
+      (∀ p ∈ args.zip (τs ++ σs), HasTypeS S L C Γ R rm .synth p.1 p.2) →
+      HasTypeS S L C Γ R rm .synth (.appOpt r n f args) ρ
   /-- `const x = e₁; e₂` or `let x = e₁; e₂` gives `x` a scheme `s`. The
   first premise says `e₁` has every opening of `s` at fresh type variables,
   assuming the opened constraints: `m` ranges over all starting points
@@ -348,6 +365,43 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | while_ : HasTypeS S L C Γ R rm .synth c τc → EntailsS S C ⟨.testable, [τc]⟩ →
       HasTypeS S L C Γ R rm .check body .unknown →
       HasTypeS S L C Γ R rm .synth (.while_ c body) .undefined
+  /-- `async function f(…) { body }`: as `func`, the body returns `τb` (by
+  `return`, or as its value), and a call gives a promise of what `τb`
+  resolves to (`Awaited τb ρ`: the promise's value type if `τb` is a
+  promise's, `τb` itself if none of its values is one). It is no
+  constructor (`NotNew θ`): `new` on it throws. -/
+  | funcAsync : τs.length = n →
+      HasTypeS S L C (τs.map .mono ++ .mono (.fn θ τs (.promise ρ)) :: .mono θ :: Γ) (some τb)
+        .synth .synth body τb →
+      EntailsS S C ⟨.awaited, [τb, ρ]⟩ → EntailsS S C ⟨.notNew, [θ]⟩ →
+      HasTypeS S L C Γ R rm .synth (.funcAsync n body) (.fn θ τs (.promise ρ))
+  /-- `const x = await e; body`: `e` is a promise of `σ`, and `x` a `σ` in
+  `body`. (That it is a statement of an `async` function's body is checked
+  apart, by `Expr.awaits`.) -/
+  | await_ : HasTypeS S L C Γ R rm .synth e (.promise σ) →
+      HasTypeS S L C (.mono σ :: Γ) R rm md body τ →
+      HasTypeS S L C Γ R rm md (.await_ e body) τ
+  /-- `for (const x of e) body`: `e` is an array, whose elements the body
+  sees in turn, its value dropped; the loop completes with `undefined`. -/
+  | forOf : HasTypeS S L C Γ R rm .synth e (.array σ) →
+      HasTypeS S L C (.mono σ :: Γ) R rm .check body .unknown →
+      HasTypeS S L C Γ R rm .synth (.forOf m e body) .undefined
+  /-- `let x; body`: `x`, a mutable variable holding `undefined` until it
+  is assigned, has an optional type `τ?`, `τ` any (its assignments
+  decide it: `assignOpt`). A read of it is of `τ?`, which a test takes
+  apart. -/
+  | letOpt : HasTypeS S L C (.mono (.maybe .undefined τ) :: Γ) R rm .synth body τ' →
+      HasTypeS S L C Γ R rm .synth (.letOpt body) τ'
+  /-- `x = e` to a `let x;`: `e`, of `τ`, where `x` holds a `τ?`; a `τ` is
+  a `τ?`. Its value is `e`'s. -/
+  | assignOpt : Γ[i]? = some s → s.arity = 0 → s.preds = [] →
+      TyEq (s.inst []) (.maybe .undefined τ) → HasTypeS S L C Γ R rm .synth e τ →
+      HasTypeS S L C Γ R rm .synth (.assignOpt i e) τ
+  /-- `e.l` reading a field that may be left out, `OptProp l τ p σ`: a
+  record's field holding a `σ`, at any presence `p`, so of `σ?`. A
+  presence-polymorphic function's body reads its optional fields so. -/
+  | getOpt : HasTypeS S L C Γ R rm .synth e τ → EntailsS S C ⟨.optProp l, [τ, p, σ]⟩ →
+      HasTypeS S L C Γ R rm .synth (.getOpt e l) (.maybe .undefined σ)
   /-- `break;` and `continue;` don't complete, so they stand for any type.
   (That they are in a loop is checked apart, by `Expr.jumpsInLoop`.) -/
   | break_ : HasTypeS S L C Γ R rm md .break_ τ
@@ -361,14 +415,14 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | tryFinally : HasTypeS S L C Γ R rm md body τ → HasTypeS S L C Γ R rm .check fin .unknown →
       HasTypeS S L C Γ R rm md (.tryFinally body fin) τ
   /-- An object literal has a record type over the program's labels, with
-  its fields present (`objSlots`), each slot as its kind says
-  (`FieldSlot`). -/
+  its fields present (`objSlotsF`), each slot as its kind says
+  (`FieldSlot`), and the other labels absent, at any types (`a`). -/
   | obj : es.length = ls.length → ks.length = ls.length → τs.length = ls.length →
       ss.length = ls.length → (∀ l ∈ ls, l ∈ L) →
       (∀ p ∈ es.zip τs, HasTypeS S L C Γ R rm .synth p.1 p.2) →
       (∀ x ∈ ks.zip (es.zip (τs.zip ss)),
-        FieldSlot (.record L (objSlots L ls ss)) x.1 x.2.1 x.2.2.1 x.2.2.2) →
-      HasTypeS S L C Γ R rm .synth (.obj ls es ks) (.record L (objSlots L ls ss))
+        FieldSlot (.record L (objSlotsF L ls ss a)) x.1 x.2.1 x.2.2.1 x.2.2.2) →
+      HasTypeS S L C Γ R rm .synth (.obj ls es ks) (.record L (objSlotsF L ls ss a))
   /-- A class's instance has a record type over the program's labels, its
   members present (`objSlots`), each checked in its context (`memberCtx`)
   and slotted as its kind says (`MemberSlot`). Its labels are distinct. -/
@@ -454,7 +508,7 @@ inductive HasTypeS (S : Sys) (L : List String) :
   against its type in the record. -/
   | objCheck : ObjCase ls es T P → ls.Nodup → ks = ls.map (fun _ => .data) →
       es.length = ls.length → (∀ l ∈ ls, l ∈ L) → P.dataFields ls = some τs →
-      TyEq P (.record L (objSlots L ls (τs.map fun τ => .slot .pre .data τ))) →
+      TyEq P (.record L (objSlotsF L ls (τs.map fun τ => .slot .pre .data τ) a)) →
       (∀ p ∈ es.zip τs, HasTypeS S L C Γ R rm .check p.1 p.2) →
       HasTypeS S L C Γ R rm .check (.obj ls es ks) T
   /-- Taking a variant apart by its tag `t`: `e₃` sees `e₁`'s value as the
@@ -463,6 +517,24 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | caseTag : HasTypeS S L C Γ R rm .synth e₁ τ₁ → EntailsS S C ⟨.caseTag d t, [τ₁, σ, ρ]⟩ →
       HasTypeS S L C (.mono ρ :: Γ) R rm md e₂ τ → HasTypeS S L C (.mono σ :: Γ) R rm md e₃ τ →
       HasTypeS S L C Γ R rm md (.caseTag e₁ d t e₂ e₃) τ
+  /-- A recursive group of functions `fs`, then `e`, as Hindley–Milner's
+  `letrec`: the functions are typed together, each seeing all of them
+  monomorphically (`ss` opened at fresh type variables, cofinitely, as
+  `let_` does), and `e` sees them generalised, at the schemes `ss`. The
+  group is generalised as one: its schemes quantify the same `a` variables
+  under the same constraints `P`, which each function's typing assumes.
+  A group that generalises anything is never assigned to, in its functions
+  or in `e`. -/
+  | letrec (ss : List Scheme) (a : Nat) (P : List PPred) (F : List Nat) :
+      ss.length = fs.length → (∀ s ∈ ss, s.arity = a ∧ s.preds = P) →
+      (∀ f ∈ fs, ∃ n b, f = .func n b) →
+      (∀ m, (∀ x ∈ F, x < m) → ∀ p ∈ fs.zip ss,
+        HasTypeS S L (C ++ P.map (·.inst (varBlock m a))) (ss.map (fun s => .mono (s.open m)) ++ Γ)
+          R rm .synth p.1 (p.2.open m)) →
+      (a = 0 ∧ P = []) ∨ (∀ j, j < fs.length → Expr.writesList j fs = false ∧ e.writes j = false) →
+      S.anyScheme = true ∨ (∀ s ∈ ss, s.Simple) →
+      HasTypeS S L C (ss ++ Γ) R rm md e τ →
+      HasTypeS S L C Γ R rm md (.letrec fs e) τ
   /-- A type may be replaced by an equal one (`TyEq`): a recursive type by
   its unfolding, or the other way round. -/
   | conv : HasTypeS S L C Γ R rm .synth e τ → TyEq τ τ' → HasTypeS S L C Γ R rm .synth e τ'
@@ -499,6 +571,11 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | app : HasTypeS S L C Γ R rm .synth f (.fn .undefined τs ρ) → args.length = τs.length →
       (∀ p ∈ args.zip τs, HasTypeS S L C Γ R rm .synth p.1 p.2) →
       HasTypeTopS S L C Γ R rm .synth (.app f args) ρ
+  | appOpt : HasTypeS S L C Γ R rm .synth f
+        (.fn .undefined (τs ++ σs.map (.maybe .undefined)) ρ) →
+      τs.length = r → τs.length + σs.length = n → r ≤ args.length → args.length ≤ n →
+      (∀ p ∈ args.zip (τs ++ σs), HasTypeS S L C Γ R rm .synth p.1 p.2) →
+      HasTypeTopS S L C Γ R rm .synth (.appOpt r n f args) ρ
   | let_ (s : Scheme) (F : List Nat) :
       (∀ m, (∀ a ∈ F, a < m) →
         HasTypeS S L (C ++ s.openPreds m) Γ R rm (annMode ann) e₁ (s.open m)) →
@@ -532,6 +609,32 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | while_ : HasTypeS S L C Γ R rm .synth c τc → EntailsS S C ⟨.testable, [τc]⟩ →
       HasTypeS S L C Γ R rm .check body .unknown →
       HasTypeTopS S L C Γ R rm .synth (.while_ c body) .undefined
+  /-- `async function f(…) { body }`: as `func`, the body returns `τb` (by
+  `return`, or as its value), and a call gives a promise of what `τb`
+  resolves to (`Awaited τb ρ`: the promise's value type if `τb` is a
+  promise's, `τb` itself if none of its values is one). It is no
+  constructor (`NotNew θ`): `new` on it throws. -/
+  | funcAsync : τs.length = n →
+      HasTypeS S L C (τs.map .mono ++ .mono (.fn θ τs (.promise ρ)) :: .mono θ :: Γ) (some τb)
+        .synth .synth body τb →
+      EntailsS S C ⟨.awaited, [τb, ρ]⟩ → EntailsS S C ⟨.notNew, [θ]⟩ →
+      HasTypeTopS S L C Γ R rm .synth (.funcAsync n body) (.fn θ τs (.promise ρ))
+  /-- `const x = await e; body`: `e` is a promise of `σ`, and `x` a `σ` in
+  `body`. (That it is a statement of an `async` function's body is checked
+  apart, by `Expr.awaits`.) -/
+  | await_ : HasTypeS S L C Γ R rm .synth e (.promise σ) →
+      HasTypeS S L C (.mono σ :: Γ) R rm md body τ →
+      HasTypeTopS S L C Γ R rm md (.await_ e body) τ
+  | forOf : HasTypeS S L C Γ R rm .synth e (.array σ) →
+      HasTypeS S L C (.mono σ :: Γ) R rm .check body .unknown →
+      HasTypeTopS S L C Γ R rm .synth (.forOf m e body) .undefined
+  | letOpt : HasTypeS S L C (.mono (.maybe .undefined τ) :: Γ) R rm .synth body τ' →
+      HasTypeTopS S L C Γ R rm .synth (.letOpt body) τ'
+  | assignOpt : Γ[i]? = some s → s.arity = 0 → s.preds = [] →
+      TyEq (s.inst []) (.maybe .undefined τ) → HasTypeS S L C Γ R rm .synth e τ →
+      HasTypeTopS S L C Γ R rm .synth (.assignOpt i e) τ
+  | getOpt : HasTypeS S L C Γ R rm .synth e τ → EntailsS S C ⟨.optProp l, [τ, p, σ]⟩ →
+      HasTypeTopS S L C Γ R rm .synth (.getOpt e l) (.maybe .undefined σ)
   | break_ : HasTypeTopS S L C Γ R rm md .break_ τ
   | continue_ : HasTypeTopS S L C Γ R rm md .continue_ τ
   | tryCatch : HasTypeS S L C Γ R rm md body τ →
@@ -543,8 +646,8 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
       ss.length = ls.length → (∀ l ∈ ls, l ∈ L) →
       (∀ p ∈ es.zip τs, HasTypeS S L C Γ R rm .synth p.1 p.2) →
       (∀ x ∈ ks.zip (es.zip (τs.zip ss)),
-        FieldSlot (.record L (objSlots L ls ss)) x.1 x.2.1 x.2.2.1 x.2.2.2) →
-      HasTypeTopS S L C Γ R rm .synth (.obj ls es ks) (.record L (objSlots L ls ss))
+        FieldSlot (.record L (objSlotsF L ls ss a)) x.1 x.2.1 x.2.2.1 x.2.2.2) →
+      HasTypeTopS S L C Γ R rm .synth (.obj ls es ks) (.record L (objSlotsF L ls ss a))
   | cls : es.length = ls.length → ks.length = ls.length → τs.length = ls.length →
       ss.length = ls.length → ls.Nodup → (∀ l ∈ ls, l ∈ L) →
       (∀ i e k τ, es[i]? = some e → ks[i]? = some k → τs[i]? = some τ →
@@ -589,12 +692,22 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | litBool : T.whnf = .boolLit b → HasTypeTopS S L C Γ R rm .check (.lit (.boolean b)) T
   | objCheck : ObjCase ls es T P → ls.Nodup → ks = ls.map (fun _ => .data) →
       es.length = ls.length → (∀ l ∈ ls, l ∈ L) → P.dataFields ls = some τs →
-      TyEq P (.record L (objSlots L ls (τs.map fun τ => .slot .pre .data τ))) →
+      TyEq P (.record L (objSlotsF L ls (τs.map fun τ => .slot .pre .data τ) a)) →
       (∀ p ∈ es.zip τs, HasTypeS S L C Γ R rm .check p.1 p.2) →
       HasTypeTopS S L C Γ R rm .check (.obj ls es ks) T
   | caseTag : HasTypeS S L C Γ R rm .synth e₁ τ₁ → EntailsS S C ⟨.caseTag d t, [τ₁, σ, ρ]⟩ →
       HasTypeS S L C (.mono ρ :: Γ) R rm md e₂ τ → HasTypeS S L C (.mono σ :: Γ) R rm md e₃ τ →
       HasTypeTopS S L C Γ R rm md (.caseTag e₁ d t e₂ e₃) τ
+  | letrec (ss : List Scheme) (a : Nat) (P : List PPred) (F : List Nat) :
+      ss.length = fs.length → (∀ s ∈ ss, s.arity = a ∧ s.preds = P) →
+      (∀ f ∈ fs, ∃ n b, f = .func n b) →
+      (∀ m, (∀ x ∈ F, x < m) → ∀ p ∈ fs.zip ss,
+        HasTypeS S L (C ++ P.map (·.inst (varBlock m a))) (ss.map (fun s => .mono (s.open m)) ++ Γ)
+          R rm .synth p.1 (p.2.open m)) →
+      (a = 0 ∧ P = []) ∨ (∀ j, j < fs.length → Expr.writesList j fs = false ∧ e.writes j = false) →
+      S.anyScheme = true ∨ (∀ s ∈ ss, s.Simple) →
+      HasTypeS S L C (ss ++ Γ) R rm md e τ →
+      HasTypeTopS S L C Γ R rm md (.letrec fs e) τ
 
 /-- The narrow system's typing judgement, the one inference implements. -/
 abbrev HasType := HasTypeS Sys.narrow
@@ -647,6 +760,7 @@ theorem HasTypeS.top {S : Sys} (h : HasTypeS S L C Γ R rm md e τ) :
   | func hl hb => exact ⟨_, _, .func hl hb, .refl⟩
   | funcCheck hw hT hl hb => exact ⟨_, _, .funcCheck hw hT hl hb, .refl⟩
   | app hf hl ha => exact ⟨_, _, .app hf hl ha, .refl⟩
+  | appOpt hf hr hn h₁ h₂ ha => exact ⟨_, _, .appOpt hf hr hn h₁ h₂ ha, .refl⟩
   | let_ s F h₁ hv hs ha h₂ => exact ⟨_, _, .let_ s F h₁ hv hs ha h₂, .refl⟩
   | letPoly a K h0 h1 h2 h3 h₁ hv hw h₂ =>
     exact ⟨_, _, .letPoly a K h0 h1 h2 h3 h₁ hv hw h₂, .refl⟩
@@ -659,6 +773,12 @@ theorem HasTypeS.top {S : Sys} (h : HasTypeS S L C Γ R rm md e τ) :
   | throw_ he => exact ⟨_, _, .throw_ he, .refl⟩
   | seq h₁ h₂ => exact ⟨_, _, .seq h₁ h₂, .refl⟩
   | while_ hc hx hb => exact ⟨_, _, .while_ hc hx hb, .refl⟩
+  | forOf he hb => exact ⟨_, _, .forOf he hb, .refl⟩
+  | funcAsync hl hb ha hn => exact ⟨_, _, .funcAsync hl hb ha hn, .refl⟩
+  | await_ he hb => exact ⟨_, _, .await_ he hb, .refl⟩
+  | letOpt hb => exact ⟨_, _, .letOpt hb, .refl⟩
+  | assignOpt hi ha hp hT he => exact ⟨_, _, .assignOpt hi ha hp hT he, .refl⟩
+  | getOpt he hp => exact ⟨_, _, .getOpt he hp, .refl⟩
   | break_ => exact ⟨_, _, .break_, .refl⟩
   | continue_ => exact ⟨_, _, .continue_, .refl⟩
   | unwrap h₁ hs h₂ h₃ => exact ⟨_, _, .unwrap h₁ hs h₂ h₃, .refl⟩
@@ -666,6 +786,7 @@ theorem HasTypeS.top {S : Sys} (h : HasTypeS S L C Γ R rm md e τ) :
   | litBool hw => exact ⟨_, _, .litBool hw, .refl⟩
   | objCheck hc hn hk hl hL hd he hf => exact ⟨_, _, .objCheck hc hn hk hl hL hd he hf, .refl⟩
   | caseTag h₁ hc h₂ h₃ => exact ⟨_, _, .caseTag h₁ hc h₂ h₃, .refl⟩
+  | letrec ss a P F hl hs hf h₁ hw hsimp h₂ => exact ⟨_, _, .letrec ss a P F hl hs hf h₁ hw hsimp h₂, .refl⟩
   | tryCatch hb hh => exact ⟨_, _, .tryCatch hb hh, .refl⟩
   | tryFinally hb hf => exact ⟨_, _, .tryFinally hb hf, .refl⟩
   | obj hes hks hτs hss hL hargs hm => exact ⟨_, _, .obj hes hks hτs hss hL hargs hm, .refl⟩

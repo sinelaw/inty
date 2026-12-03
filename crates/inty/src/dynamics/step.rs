@@ -101,6 +101,11 @@ impl std::fmt::Display for Stuck {
 pub struct State {
     pub heap: Heap,
     pub fuel: usize,
+    /// The spans of the reads inty types `T | Undefined`, of a field that
+    /// may be left out (`InferState::optional_reads`): on an object without
+    /// the property they give `undefined`, as JavaScript does, where any
+    /// other read of a missing property is stuck, a type error.
+    pub optional_reads: crate::fxhash::HashSet<(usize, usize)>,
 }
 
 impl State {
@@ -108,6 +113,7 @@ impl State {
         State {
             heap: Heap::new(),
             fuel,
+            optional_reads: Default::default(),
         }
     }
 
@@ -153,6 +159,10 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
             Some(loc) => deref_var(&state.heap, loc),
             // The global `undefined`, unless a binding shadows it.
             None if name == "undefined" => Ok(Value::Undefined),
+            // The globals `Boolean` and `Math` (whose functions the
+            // semantics models are read off it).
+            None if name == "Boolean" => Ok(Value::Builtin("Boolean")),
+            None if name == "Math" => Ok(Value::Builtin("Math")),
             None => Err(Stuck::UndefinedVariable(name.clone())),
         },
 
@@ -227,6 +237,7 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
                         let closure = Value::Closure(Closure {
                             name: None,
                             params: params.iter().map(|p| p.name.clone()).collect(),
+                            optional: optional_params(params),
                             body: body.clone(),
                             env: env.clone(),
                             arrow: false,
@@ -239,6 +250,7 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
                         let getter = Value::Getter(Closure {
                             name: None,
                             params: Vec::new(),
+                            optional: Vec::new(),
                             body: body.clone(),
                             env: env.clone(),
                             arrow: false,
@@ -309,6 +321,7 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
         } => Ok(Value::Closure(Closure {
             name: name.clone(),
             params: params.iter().map(|p| p.name.clone()).collect(),
+            optional: optional_params(params),
             body: body.clone(),
             env: env.clone(),
             arrow: *arrow,
@@ -316,10 +329,21 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
         })),
 
         Expr::Member {
-            object, property, ..
+            object,
+            property,
+            span,
         } => {
             let obj = eval_expr(state, env, object)?;
-            get_member(state, &obj, property)
+            match get_member(state, &obj, property) {
+                // A read of a field that may be left out, which an object
+                // hasn't: `undefined`.
+                Err(Stuck::PropertyNotFound { kind: "object", .. })
+                    if state.optional_reads.contains(&(span.start, span.end)) =>
+                {
+                    Ok(Value::Undefined)
+                }
+                r => r,
+            }
         }
 
         Expr::ComputedMember {
@@ -592,7 +616,7 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
                 out.push_str(q);
                 if let Some(e) = expressions.get(i) {
                     let v = eval_expr(state, env, e)?;
-                    out.push_str(&value_to_string(&v));
+                    out.push_str(&to_js_string(state, &v, &mut Vec::new())?);
                 }
             }
             Ok(Value::String(out))
@@ -685,6 +709,14 @@ fn read_member(heap: &Heap, obj: &Value, property: &str) -> Result<Value, Stuck>
                 })
             }
         }
+        Value::Builtin("Math") => match property {
+            "PI" => Ok(Value::Number(std::f64::consts::PI)),
+            _ => MATH_FUNCTIONS
+                .iter()
+                .find(|(m, _)| *m == property)
+                .map(|(_, b)| Value::Builtin(b))
+                .ok_or(Stuck::NotImplemented("a `Math` member the semantics lacks")),
+        },
         // Any other member of a number is stuck as before numbers had
         // methods, as in the Lean model (`notIndexable`).
         Value::Number(_) => builtin_method("number", property)
@@ -706,6 +738,55 @@ fn read_member(heap: &Heap, obj: &Value, property: &str) -> Result<Value, Stuck>
     }
 }
 
+/// `Math`'s functions the semantics models (those whose results JavaScript
+/// fixes; not `sin` and the others whose precision it leaves to the
+/// engine, nor `pow`).
+const MATH_FUNCTIONS: &[(&str, &str)] = &[
+    ("abs", "Math.abs"),
+    ("floor", "Math.floor"),
+    ("ceil", "Math.ceil"),
+    ("round", "Math.round"),
+    ("trunc", "Math.trunc"),
+    ("sign", "Math.sign"),
+    ("sqrt", "Math.sqrt"),
+    ("max", "Math.max"),
+    ("min", "Math.min"),
+];
+
+/// `Math.round`: the integer closest to `x`, a tie towards +∞, keeping the
+/// sign of a zero reached from below (`-0.4` is `-0`).
+fn js_round(x: f64) -> f64 {
+    let r = x.floor();
+    let y = if x - r >= 0.5 { r + 1.0 } else { r };
+    if y == 0.0 && x < 0.0 {
+        -0.0
+    } else {
+        y
+    }
+}
+
+/// `Math.max` (`max`) or `Math.min` of two: a `NaN` gives `NaN`, and `+0`
+/// is above `-0`.
+fn js_max_min(max: bool, a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        return f64::NAN;
+    }
+    if a == b {
+        // Equal, so both zero or the same number: of `+0` and `-0`, the
+        // max is `+0`, the min `-0`.
+        return if (a.is_sign_negative() && max) || (!a.is_sign_negative() && !max) {
+            b
+        } else {
+            a
+        };
+    }
+    if (a > b) == max {
+        a
+    } else {
+        b
+    }
+}
+
 /// The built-in methods the semantics models, by receiver kind.
 const BUILTIN_METHODS: &[(&str, &str)] = &[
     ("string", "slice"),
@@ -714,6 +795,12 @@ const BUILTIN_METHODS: &[(&str, &str)] = &[
     ("string", "indexOf"),
     ("array", "slice"),
     ("array", "indexOf"),
+    ("array", "map"),
+    ("array", "filter"),
+    ("array", "find"),
+    ("array", "some"),
+    ("array", "every"),
+    ("array", "forEach"),
     ("number", "toFixed"),
     ("number", "toString"),
 ];
@@ -761,7 +848,53 @@ fn apply_builtin(
         }
         Ok(())
     };
+    // `Math`'s functions take numbers (the semantics doesn't model the
+    // coercion of anything else).
+    let numbers = || -> Result<Vec<f64>, Stuck> {
+        args.iter()
+            .map(|a| match a {
+                Value::Number(n) => Ok(*n),
+                other => Err(Stuck::TypeMismatch {
+                    op: "Math",
+                    expected: "number",
+                    got: other.type_string(),
+                }),
+            })
+            .collect()
+    };
     match (this, method) {
+        (_, "Boolean") => Ok(Value::Boolean(args.first().is_some_and(|v| v.truthy()))),
+        (_, "Math.max") => Ok(Value::Number(
+            numbers()?
+                .into_iter()
+                .fold(f64::NEG_INFINITY, |a, b| js_max_min(true, a, b)),
+        )),
+        (_, "Math.min") => Ok(Value::Number(
+            numbers()?
+                .into_iter()
+                .fold(f64::INFINITY, |a, b| js_max_min(false, a, b)),
+        )),
+        (_, m) if m.starts_with("Math.") => {
+            let x = numbers()?.first().copied().unwrap_or(f64::NAN);
+            Ok(Value::Number(match m {
+                "Math.abs" => x.abs(),
+                "Math.floor" => x.floor(),
+                "Math.ceil" => x.ceil(),
+                "Math.round" => js_round(x),
+                "Math.trunc" => x.trunc(),
+                "Math.sign" => {
+                    if x > 0.0 {
+                        1.0
+                    } else if x < 0.0 {
+                        -1.0
+                    } else {
+                        x
+                    }
+                }
+                "Math.sqrt" => x.sqrt(),
+                _ => unreachable!("one of `MATH_FUNCTIONS`"),
+            }))
+        }
         (Some(Value::String(s)), "slice") => {
             arity(0, 2)?;
             let chars: Vec<char> = s.chars().collect();
@@ -807,6 +940,47 @@ fn apply_builtin(
             let (a, b) = slice_bounds(&args, items.len())?;
             let loc = state.heap.alloc(Cell::Array(items[a..b].to_vec()));
             Ok(Value::Array(loc))
+        }
+        // An iteration: the callback on each element in order, outside any
+        // receiver, with the index and the array, as JavaScript passes them.
+        // `map` gives a new array of its results and `filter` one of the
+        // elements it holds truthy; `find` the first such element, or
+        // `undefined`; `some` whether there is one and `every` whether
+        // every result is truthy, each stopping at the first that decides;
+        // `forEach` `undefined`. A throw in the callback leaves the method.
+        (
+            Some(Value::Array(loc)),
+            m @ ("map" | "filter" | "find" | "some" | "every" | "forEach"),
+        ) => {
+            arity(1, 1)?;
+            let items = match state.heap.get(loc) {
+                Some(Cell::Array(v)) => v.clone(),
+                _ => return Err(Stuck::NotImplemented("array loc not Array cell")),
+            };
+            let f = args[0].clone();
+            let mut out = Vec::new();
+            for (i, item) in items.into_iter().enumerate() {
+                let w = apply(
+                    state,
+                    f.clone(),
+                    None,
+                    vec![item.clone(), Value::Number(i as f64), Value::Array(loc)],
+                )?;
+                match m {
+                    "map" => out.push(w),
+                    "filter" if w.truthy() => out.push(item),
+                    "find" if w.truthy() => return Ok(item),
+                    "some" if w.truthy() => return Ok(Value::Boolean(true)),
+                    "every" if !w.truthy() => return Ok(Value::Boolean(false)),
+                    _ => {}
+                }
+            }
+            Ok(match m {
+                "map" | "filter" => Value::Array(state.heap.alloc(Cell::Array(out))),
+                "some" => Value::Boolean(false),
+                "every" => Value::Boolean(true),
+                _ => Value::Undefined,
+            })
         }
         (Some(Value::Array(loc)), "indexOf") => {
             arity(1, 1)?;
@@ -943,8 +1117,10 @@ fn apply(
     };
     // Extra arguments are ignored, as in JavaScript: inty's typing lets a
     // function literal with fewer parameters stand for a function type
-    // with more (`check_function_literal`). Missing ones are an error.
-    if args.len() < closure.params.len() {
+    // with more (`check_function_literal`). Missing ones are an error, but
+    // to a function with optional parameters (defaults), whose missing
+    // ones get `undefined`, as in JavaScript and the Lean model's `appOpt`.
+    if closure.optional.is_empty() && args.len() < closure.params.len() {
         return Err(Stuck::ArityMismatch {
             expected: closure.params.len(),
             got: args.len(),
@@ -962,15 +1138,81 @@ fn apply(
         let self_loc = state.alloc_var(Value::Closure(closure.clone()));
         call_env = call_env.extend(name.clone(), self_loc);
     }
-    for (param, arg) in closure.params.iter().zip(args) {
-        let loc = state.alloc_var(arg);
+    let mut args = args.into_iter();
+    for param in &closure.params {
+        let loc = state.alloc_var(args.next().unwrap_or(Value::Undefined));
         call_env = call_env.extend(param.clone(), loc);
     }
+    apply_defaults(state, &call_env, &closure)?;
     match eval_stmt(state, &call_env, &closure.body)? {
         (StmtOutcome::Return(v), _) => Ok(v),
         (StmtOutcome::Throw(v), _) => Err(Stuck::UncaughtThrow(v)),
         (_, _) => Ok(Value::Undefined),
     }
+}
+
+/// A function's optional parameters: those with a default (JavaScript's
+/// `b = d`), not a rest parameter's slots.
+fn optional_params(params: &[crate::ast::Param]) -> Vec<String> {
+    params
+        .iter()
+        .filter(|p| p.optional && crate::types::rest_param_of(&p.name).is_none())
+        .map(|p| p.name.clone())
+        .collect()
+}
+
+/// Each optional parameter's default, where the call left it `undefined`,
+/// as JavaScript does: the parser writes `b = d` as a dead `if (false) { b =
+/// d; }` at the start of the body (which only types `b`), so the default
+/// assignment it holds runs here, in order, each seeing the parameters
+/// before it.
+fn apply_defaults(state: &mut State, env: &RuntimeEnv, closure: &Closure) -> Result<(), Stuck> {
+    if closure.optional.is_empty() {
+        return Ok(());
+    }
+    let Stmt::Block { body, .. } = &*closure.body else {
+        return Ok(());
+    };
+    for s in body {
+        let Stmt::If {
+            test:
+                Expr::Lit {
+                    value: crate::ast::Literal::Boolean(false),
+                    ..
+                },
+            consequent,
+            alternate: None,
+            ..
+        } = s
+        else {
+            break;
+        };
+        let Stmt::Block { body: inner, .. } = &**consequent else {
+            break;
+        };
+        let [Stmt::Expr {
+            expression:
+                assign @ Expr::Assign {
+                    op: AssignOp::Assign,
+                    left,
+                    ..
+                },
+            ..
+        }] = inner.as_slice()
+        else {
+            break;
+        };
+        let Expr::Ident { name, .. } = &**left else {
+            break;
+        };
+        if !closure.optional.contains(name) {
+            break;
+        }
+        if matches!(eval_expr(state, env, left)?, Value::Undefined) {
+            eval_expr(state, env, assign)?;
+        }
+    }
+    Ok(())
 }
 
 /// The operator a compound assignment applies.
@@ -1301,9 +1543,129 @@ fn loose_equal(l: &Value, r: &Value) -> bool {
     strict_equal(l, r) || (nothing(l) && nothing(r))
 }
 
+/// A number as JavaScript writes it (`Number::toString`): the shortest
+/// digits that read back as the number, written out in full from 1e-6 up
+/// to 1e21 and in exponent form outside, `-0` as `0`, and `NaN`,
+/// `Infinity`, `-Infinity` by name.
+pub fn js_number_to_string(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".into();
+    }
+    if n == 0.0 {
+        return "0".into();
+    }
+    if n.is_infinite() {
+        return if n > 0.0 { "Infinity" } else { "-Infinity" }.into();
+    }
+    if n < 0.0 {
+        return format!("-{}", js_number_to_string(-n));
+    }
+    // Rust's `{:e}` writes the shortest digits that read back as `n`,
+    // `d.ddde±x`; of two as short and as close, JavaScript takes the even
+    // one, as formatting with that many digits does (it rounds exactly, a
+    // tie to even).
+    let shortest = format!("{n:e}");
+    let k = shortest
+        .split_once('e')
+        .expect("an exponent")
+        .0
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .count();
+    let s = format!("{:.*e}", k - 1, n);
+    let (mantissa, exp) = s.split_once('e').expect("an exponent");
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = digits.len() as i64;
+    let e: i64 = exp.parse().expect("an integer exponent");
+    // The value is 0.digits × 10^p.
+    let p = e + 1;
+    if k <= p && p <= 21 {
+        format!("{digits}{}", "0".repeat((p - k) as usize))
+    } else if 0 < p && p <= 21 {
+        format!("{}.{}", &digits[..p as usize], &digits[p as usize..])
+    } else if -6 < p && p <= 0 {
+        format!("0.{}{digits}", "0".repeat((-p) as usize))
+    } else {
+        let sign = if p >= 1 { "+" } else { "-" };
+        let x = (p - 1).abs();
+        if k == 1 {
+            format!("{digits}e{sign}{x}")
+        } else {
+            format!("{}.{}e{sign}{x}", &digits[..1], &digits[1..])
+        }
+    }
+}
+
+/// JavaScript's ToString of `v`, as a template literal's `${v}` runs it:
+/// a primitive as it is written; an array its elements', joined by `,`
+/// (`null` and `undefined` as nothing, an array met again inside itself as
+/// nothing); an object through its own `toString`, if it has one that is a
+/// function giving a primitive, and then its own `valueOf`, a `TypeError`
+/// (stuck) if neither gives one, and `[object Object]` if it has no
+/// `toString` (`Object.prototype`'s). A function's source text isn't kept.
+fn to_js_string(state: &mut State, v: &Value, seen: &mut Vec<Loc>) -> Result<String, Stuck> {
+    match v {
+        Value::Array(loc) => {
+            if seen.contains(loc) {
+                return Ok(String::new());
+            }
+            let items = match state.heap.get(*loc) {
+                Some(Cell::Array(items)) => items.clone(),
+                _ => return Err(Stuck::NotImplemented("array loc not Array cell")),
+            };
+            seen.push(*loc);
+            let mut parts = Vec::with_capacity(items.len());
+            for x in &items {
+                parts.push(match x {
+                    Value::Null | Value::Undefined => String::new(),
+                    x => to_js_string(state, x, seen)?,
+                });
+            }
+            seen.pop();
+            Ok(parts.join(","))
+        }
+        Value::Object(_) => {
+            for (i, name) in ["toString", "valueOf"].into_iter().enumerate() {
+                let Ok(m) = read_member(&state.heap, v, name) else {
+                    if i == 0 {
+                        return Ok("[object Object]".to_string());
+                    }
+                    break;
+                };
+                let m = run_getter(state, v, m)?;
+                if !matches!(m, Value::Closure(_) | Value::Builtin(_)) {
+                    continue;
+                }
+                let r = apply(state, m, Some(v.clone()), Vec::new())?;
+                if !matches!(
+                    r,
+                    Value::Array(_)
+                        | Value::Object(_)
+                        | Value::Closure(_)
+                        | Value::Builtin(_)
+                        | Value::Promise(_)
+                        | Value::Getter(_)
+                ) {
+                    return Ok(value_to_string(&r));
+                }
+            }
+            Err(Stuck::TypeMismatch {
+                op: "a conversion to a string",
+                expected: "an object that converts to a primitive",
+                got: "object",
+            })
+        }
+        Value::Closure(_) | Value::Builtin(_) | Value::Getter(_) => {
+            Err(Stuck::NotImplemented("a function's source text"))
+        }
+        Value::Promise(_) => Ok("[object Promise]".to_string()),
+        _ => Ok(value_to_string(v)),
+    }
+}
+
 fn value_to_string(v: &Value) -> String {
     match v {
-        Value::Number(n) => n.to_string(),
+        Value::Number(n) => js_number_to_string(*n),
         Value::String(s) => s.clone(),
         Value::Boolean(b) => b.to_string(),
         Value::Null => "null".to_string(),
@@ -1358,6 +1720,7 @@ pub fn eval_stmt(
             let closure = Value::Closure(Closure {
                 name: Some(name.clone()),
                 params: params.iter().map(|p| p.name.clone()).collect(),
+                optional: optional_params(params),
                 body: body.clone(),
                 env: env.clone(),
                 arrow: false,
@@ -1517,12 +1880,12 @@ pub fn eval_stmt(
             left, right, body, ..
         } => {
             let r = eval_expr(state, env, right)?;
-            let elems: Vec<Value> = match r {
-                Value::Array(loc) => match state.heap.get(loc) {
-                    Some(Cell::Array(v)) => v.clone(),
-                    _ => return Err(Stuck::NotImplemented("for-of array cell")),
-                },
-                Value::String(s) => s.chars().map(|c| Value::String(c.to_string())).collect(),
+            // An array is read afresh at each step, as JavaScript's array
+            // iterator reads it: what the body adds is iterated too. A
+            // string, which nothing changes, is iterated by code points.
+            let chars: Option<Vec<Value>> = match &r {
+                Value::Array(_) => None,
+                Value::String(s) => Some(s.chars().map(|c| Value::String(c.to_string())).collect()),
                 other => {
                     return Err(Stuck::TypeMismatch {
                         op: "for-of",
@@ -1531,7 +1894,23 @@ pub fn eval_stmt(
                     })
                 }
             };
-            for v in elems {
+            let mut i = 0;
+            loop {
+                let v = match (&r, &chars) {
+                    (_, Some(cs)) => match cs.get(i) {
+                        Some(c) => c.clone(),
+                        None => break,
+                    },
+                    (Value::Array(loc), None) => match state.heap.get(*loc) {
+                        Some(Cell::Array(v)) => match v.get(i) {
+                            Some(x) => x.clone(),
+                            None => break,
+                        },
+                        _ => return Err(Stuck::NotImplemented("for-of array cell")),
+                    },
+                    _ => unreachable!("an array or a string"),
+                };
+                i += 1;
                 let loop_env = bind_for_lhs(state, env, left, v)?;
                 match eval_stmt(state, &loop_env, body)?.0 {
                     StmtOutcome::Normal(_) | StmtOutcome::Continue(None) => continue,
@@ -1732,6 +2111,7 @@ fn eval_block(
             let closure = Value::Closure(Closure {
                 name: Some(name.clone()),
                 params: params.iter().map(|p| p.name.clone()).collect(),
+                optional: optional_params(params),
                 body: body.clone(),
                 env: block_env.clone(),
                 arrow: false,

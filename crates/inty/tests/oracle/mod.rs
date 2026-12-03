@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use inty::dynamics::{run_to_end_with_fuel, Stuck, Value};
+use inty::dynamics::{run_to_end_with_optional, Stuck, Value};
 use inty::types::{LitValue, Nothing, Type};
 
 /// inty's verdict on a program, in the model's terms.
@@ -47,6 +47,7 @@ pub fn core_type(t: &Type) -> String {
         Type::Row(_) if t.as_callable().is_some() => "fun".into(),
         Type::Row(_) => "obj".into(),
         Type::Array(_) => "array".into(),
+        Type::Promise(_) => "promise".into(),
         Type::Maybe(Nothing::Null, _) => "nullable".into(),
         Type::Maybe(Nothing::Undefined, _) => "optional".into(),
         Type::Var(_) => "var".into(),
@@ -86,8 +87,14 @@ pub fn value_wire(v: Value) -> String {
     }
 }
 
-pub fn inty_run(program: &inty::ast::Program) -> Run {
-    match run_to_end_with_fuel(program, 1_500) {
+/// What `dynamics` makes of a program, with the reads inty typed
+/// `T | Undefined`, of a field that may be left out
+/// (`InferState::optional_reads`).
+pub fn inty_run(
+    program: &inty::ast::Program,
+    optional_reads: inty::fxhash::HashSet<(usize, usize)>,
+) -> Run {
+    match run_to_end_with_optional(program, 1_500, optional_reads) {
         Ok(v) => Run::Value(value_wire(v)),
         Err(Stuck::UncaughtThrow(v)) => Run::Thrown(value_wire(v)),
         Err(Stuck::FuelExhausted) => Run::Timeout,
@@ -123,6 +130,10 @@ pub fn parse_run(run: &str) -> Run {
         Run::Timeout
     } else if run == "limit" {
         Run::Limit
+    } else if run == "unrun" {
+        // A program with declared globals: the model has no definition of
+        // them, and checks it without running it.
+        Run::Unsupported
     } else if let Some(v) = run.strip_prefix("value ") {
         Run::Value(value(v))
     } else if let Some(v) = run.strip_prefix("thrown ") {

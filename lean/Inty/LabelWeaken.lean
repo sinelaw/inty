@@ -164,6 +164,10 @@ theorem Ty.ext_app_nr {L L' : List String} {c : Con} (h : ∀ ls, c ≠ .record 
     (Ty.array τ).ext L L' = .array (τ.ext L L') := by
   simp [Ty.array]
 
+@[simp] theorem Ty.ext_promise (L L' : List String) (τ : Ty) :
+    (Ty.promise τ).ext L L' = .promise (τ.ext L L') := by
+  simp [Ty.promise]
+
 @[simp] theorem Ty.ext_maybe (L L' : List String) (z : Nothing) (τ : Ty) :
     (Ty.maybe z τ).ext L L' = .maybe z (τ.ext L L') := by
   simp [Ty.maybe]
@@ -560,8 +564,12 @@ def Expr.extAnn (L L' : List String) : Expr → Expr
   | .var i => .var i
   | .func n body => .func n (body.extAnn L L')
   | .app f args => .app (f.extAnn L L') (Expr.extAnns L L' args)
+  | .appOpt r n f args => .appOpt r n (f.extAnn L L') (Expr.extAnns L L' args)
   | .let_ m a e₁ e₂ => .let_ m (a.map (Scheme.ext L L')) (e₁.extAnn L L') (e₂.extAnn L L')
   | .assign i e => .assign i (e.extAnn L L')
+  | .letOpt body => .letOpt (body.extAnn L L')
+  | .assignOpt i e => .assignOpt i (e.extAnn L L')
+  | .getOpt e l => .getOpt (e.extAnn L L') l
   | .cond c t e => .cond (c.extAnn L L') (t.extAnn L L') (e.extAnn L L')
   | .unop op e => .unop op (e.extAnn L L')
   | .binop op e₁ e₂ => .binop op (e₁.extAnn L L') (e₂.extAnn L L')
@@ -586,6 +594,10 @@ def Expr.extAnn (L L' : List String) : Expr → Expr
   | .new_ f args => .new_ (f.extAnn L L') (Expr.extAnns L L' args)
   | .unwrap e₁ e₂ e₃ => .unwrap (e₁.extAnn L L') (e₂.extAnn L L') (e₃.extAnn L L')
   | .caseTag e₁ d t e₂ e₃ => .caseTag (e₁.extAnn L L') d t (e₂.extAnn L L') (e₃.extAnn L L')
+  | .letrec fs e => .letrec (Expr.extAnns L L' fs) (e.extAnn L L')
+  | .forOf m e body => .forOf m (e.extAnn L L') (body.extAnn L L')
+  | .funcAsync n body => .funcAsync n (body.extAnn L L')
+  | .await_ e body => .await_ (e.extAnn L L') (body.extAnn L L')
 def Expr.extAnns (L L' : List String) : List Expr → List Expr
   | [] => []
   | e :: es => e.extAnn L L' :: Expr.extAnns L L' es
@@ -703,6 +715,25 @@ theorem objSlots_ext {L L' : List String} (hL : ∀ l ∈ L', l ∉ L) {ls : Lis
     intro l hl
     have : l ∉ ls.reverse := fun h => hL l hl (hls l (List.mem_reverse.mp h))
     simp [Ty.field_none_of_not_mem _ this]
+
+/-- The same for an object literal's slots, its absent labels at any types:
+the new labels' are absent at `undefined`. -/
+theorem objSlotsF_ext {L L' : List String} (hL : ∀ l ∈ L', l ∉ L) {ls : List String}
+    (hls : ∀ l ∈ ls, l ∈ L) (ss : List Ty) (a : String → Ty) :
+    (objSlotsF L ls ss a).map (·.ext L L') ++ L'.map (fun _ => Ty.absSlot) =
+      objSlotsF (L ++ L') ls (ss.map (·.ext L L'))
+        (fun l => if l ∈ L then (a l).ext L L' else .undefined) := by
+  simp only [objSlotsF, List.map_append, List.map_map, ← List.map_reverse, Ty.field_ext]
+  congr 1
+  · apply List.map_congr_left
+    intro l hl
+    simp only [Function.comp_apply, hl, ite_true]
+    generalize Ty.field l ls.reverse ss.reverse = o
+    cases o <;> simp
+  · apply List.map_congr_left
+    intro l hl
+    have : l ∉ ls.reverse := fun h => hL l hl (hls l (List.mem_reverse.mp h))
+    simp [Ty.field_none_of_not_mem _ this, hL l hl]
 
 theorem mergePreds_ext (L L' : List String) : ∀ (ps ks τs ss rs : List Ty),
     (mergePreds ps ks τs ss rs).map (Pred.ext L L') =
@@ -878,6 +909,10 @@ theorem ObjCase.ext (L L' : List String) {ls : List String} {es : List Expr} {T 
   | variant hw hl hi hP ht =>
     exact .variant (Ty.whnf_ext_nr hw (by simp)) (by rw [litTag_extAnn]; exact hl) hi
       (by simp [hP]) (Ty.tagOf_ext L L' ht)
+  | maybeSelf hw => exact .maybeSelf (Ty.whnf_ext_nr hw (by simp))
+  | maybeVariant hw hσ hl hi hP ht =>
+    exact .maybeVariant (Ty.whnf_ext_nr hw (by simp)) (Ty.whnf_ext_nr hσ (by simp))
+      (by rw [litTag_extAnn]; exact hl) hi (by simp [hP]) (Ty.tagOf_ext L L' ht)
 
 /-! ## Instances and entailment -/
 
@@ -886,10 +921,20 @@ theorem ObjCase.ext (L L' : List String) {ls : List String} {es : List Expr} {T 
 
 theorem Inst.ext (L L' : List String) {p : Pred} (h : Inst p) : Inst (p.ext L L') := by
   induction h with
+  | awaitedProm =>
+    simpa [Pred.ext, Cls.ext, Ty.ext_app_nr (c := .promise) (by simp)] using Inst.awaitedProm
+  | @awaitedSelf c args h =>
+    have hn' : (c.extL L L').promFreeHead = true := by
+      cases c <;> simp_all [Con.extL, Con.promFreeHead]
+    simpa [Pred.ext, Cls.ext] using Inst.awaitedSelf (args := args.map (·.ext L L') ++
+      c.padL L L' Ty.absSlot) hn'
   | plusNumber => simpa [Pred.ext, Cls.ext] using Inst.plusNumber
   | plusString => simpa [Pred.ext, Cls.ext] using Inst.plusString
   | @hasProp l ls fs k σ hf =>
     have := Inst.hasProp (k := k.ext L L') (Ty.field_ext_rec L L' hf)
+    simpa [Pred.ext, Cls.ext, Con.extL] using this
+  | @optProp l ls fs p σ hf =>
+    have := Inst.optProp (p := p.ext L L') (Ty.field_ext_rec L L' hf)
     simpa [Pred.ext, Cls.ext, Con.extL] using this
   | mergeData => simpa [Pred.ext, Cls.ext] using Inst.mergeData
   | mergeGetter => simpa [Pred.ext, Cls.ext] using Inst.mergeGetter
@@ -917,9 +962,14 @@ theorem Inst.ext (L L' : List String) {p : Pred} (h : Inst p) : Inst (p.ext L L'
     simpa [Pred.ext, Cls.ext] using Inst.notNew (args := args.map (·.ext L L') ++
       c.padL L L' Ty.absSlot) hn'
   | @testable c args hn =>
-    have hn' : ¬ (c.extL L L' = .fn ∨ (c.extL L L').isRigid) := by
-      rw [Con.extL_eq_iff (by simp), Con.extL_isRigid]; exact hn
+    have hn' : ¬ (c.extL L L' = .fn ∨ c.extL L L' = .promise ∨ (c.extL L L').isRigid) := by
+      rw [Con.extL_eq_iff (by simp), Con.extL_eq_iff (by simp), Con.extL_isRigid]; exact hn
     simpa [Pred.ext, Cls.ext] using Inst.testable (args := args.map (·.ext L L') ++
+      c.padL L L' Ty.absSlot) hn'
+  | @stringable c args hn =>
+    have hn' : (c.extL L L').isPrim = true := by
+      cases c <;> simp_all [Con.extL, Con.isPrim]
+    simpa [Pred.ext, Cls.ext] using Inst.stringable (args := args.map (·.ext L L') ++
       c.padL L L' Ty.absSlot) hn'
   | @injectSelf T hT =>
     simpa [Pred.ext, Cls.ext] using Inst.injectSelf (T := T.ext L L') (by rw [Ty.ftv_ext, hT])
@@ -1152,6 +1202,15 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
     rw [List.zip_map] at hp
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
     exact iha q hq
+  | @appOpt _ _ _ _ _ τs _ _ _ _ σs _ hr hn h₁ h₂ _ ihf iha =>
+    simp only [Expr.extAnn, Expr.extAnns_eq]
+    refine .appOpt (τs := τs.map (·.ext L L')) (σs := σs.map (·.ext L L')) ?_
+      (by simpa using hr) (by simpa using hn) (by simpa using h₁) (by simpa using h₂)
+      (fun p hp => ?_)
+    · simpa [List.map_append, List.map_map, Function.comp_def] using ihf
+    · rw [← List.map_append, List.zip_map] at hp
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      exact iha q hq
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     simp only [Expr.extAnn]
     refine .let_ (s.ext L L') F (fun m hm => ?_) ?_ (hs.imp id (·.ext L L')) (ha.ext L L')
@@ -1191,6 +1250,7 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
     | num h => exact .binop (.num h) ih₁ ih₂
     | cmp h hc => exact .binop (.cmp h (by simpa using hc.extS hS)) ih₁ ih₂
     | strictEq => exact .binop .strictEq ih₁ ih₂
+    | strcat hc => exact .binop (.strcat (by simpa using hc.extS hS)) ih₁ ih₂
   | ret _ ih => exact .ret ih
   | throw_ _ ih => exact .throw_ ih
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
@@ -1198,11 +1258,35 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   | break_ => exact .break_
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa [Scheme.mono_ext] using ihh)
+  | forOf _ _ ihe ihb =>
+    simp only [Expr.extAnn]
+    exact .forOf (by simpa using ihe) (by simpa [Scheme.mono_ext] using ihb)
+  | funcAsync hlen _ ha hn ih =>
+    simp only [Expr.extAnn]
+    rw [Ty.ext_fn]
+    refine .funcAsync (by simpa using hlen) ?_ (by simpa using ha.extS hS) (by simpa using hn.extS hS)
+    simpa [List.map_append, Function.comp_def, Scheme.mono_ext] using ih
+  | await_ _ _ ihe ihb =>
+    simp only [Expr.extAnn]
+    exact .await_ (by simpa using ihe) (by simpa [Scheme.mono_ext] using ihb)
+  | letOpt _ ihb =>
+    simp only [Expr.extAnn]
+    exact .letOpt (by simpa [Scheme.mono_ext] using ihb)
+  | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
+    simp only [Expr.extAnn]
+    refine .assignOpt (s := s.ext L L') (by simp [List.getElem?_map, hi]) (by simpa using ha)
+      (by simp [Scheme.ext, hp]) ?_ ih
+    have := TyEq.ext L L' hT
+    rw [← Scheme.inst_ext, List.map_nil] at this
+    simpa using this
+  | getOpt _ hp ih =>
+    simp only [Expr.extAnn]
+    simpa using HasTypeS.getOpt ih (by simpa using hp.extS hS)
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ =>
     exact .unwrap ih₁ (by simpa using hs.extS hS) ih₂ (by simpa [Scheme.mono_ext] using ih₃)
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf
-  | @obj ls C Γ R rm ss es ks τs hes hks hτs hss hls _ hm ih =>
-    simp only [Expr.extAnn, Expr.extAnns_eq, Ty.ext_record_self, objSlots_ext hL hls]
+  | @obj ls C Γ R rm ss a es ks τs hes hks hτs hss hls _ hm ih =>
+    simp only [Expr.extAnn, Expr.extAnns_eq, Ty.ext_record_self, objSlotsF_ext hL hls]
     refine .obj (τs := τs.map (·.ext L L')) (by simpa using hes) hks (by simpa using hτs)
       (by simpa using hss) (fun l hl => List.mem_append_left _ (hls l hl)) (fun p hp => ?_)
       (fun x hx => ?_)
@@ -1212,7 +1296,7 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
     · rw [zip4_map'] at hx
       obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
       have := (hm y hy).ext L L'
-      rwa [Ty.ext_record_self, objSlots_ext hL hls] at this
+      rwa [Ty.ext_record_self, objSlotsF_ext hL hls] at this
   | @cls ls es ks τs C Γ ss R rm hes hks hτs hss hnd hls _ hm ih =>
     simp only [Expr.extAnn, Expr.extAnns_eq, Ty.ext_record_self, objSlots_ext hL hls]
     refine .cls (τs := τs.map (·.ext L L')) (by simpa using hes) hks (by simpa using hτs)
@@ -1282,12 +1366,12 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   | drop _ ih => exact .drop ih
   | litStr hw => exact .litStr (by rw [Ty.whnf_ext, hw]; rfl)
   | litBool hw => exact .litBool (by rw [Ty.whnf_ext, hw]; rfl)
-  | objCheck hc hn hk hl hls hd he _ ih =>
+  | @objCheck _ _ _ _ _ _ a _ _ _ _ hc hn hk hl hls hd he _ ih =>
     simp only [Expr.extAnn, Expr.extAnns_eq]
-    refine .objCheck (hc.ext L L') hn hk (by simpa using hl)
+    refine .objCheck (a := fun l => if l ∈ L then (a l).ext L L' else .undefined) (hc.ext L L') hn hk (by simpa using hl)
       (fun l h => List.mem_append_left _ (hls l h)) (Ty.dataFields_ext L L' hd) ?_ (fun p hp => ?_)
     · have := he.ext L L'
-      rw [Ty.ext_record_self, objSlots_ext hL hls] at this
+      rw [Ty.ext_record_self, objSlotsF_ext hL hls] at this
       simpa [List.map_map, Function.comp_def] using this
     · rw [List.zip_map] at hp
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
@@ -1295,6 +1379,32 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   | caseTag _ hc _ _ ih₁ ih₂ ih₃ =>
     exact .caseTag ih₁ (by simpa [Pred.ext, Cls.ext] using hc.extS hS)
       (by simpa [Scheme.mono_ext] using ih₂) (by simpa [Scheme.mono_ext] using ih₃)
+  | @letrec fs _ _ _ _ e _ _ ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    simp only [Expr.extAnn, Expr.extAnns_eq]
+    have hwl : ∀ j, Expr.writesList j (fs.map (Expr.extAnn L L')) = Expr.writesList j fs :=
+      fun j => Expr.writesList_extAnn L L' j (fun e _ i => Expr.writes_extAnn L L' e i)
+    refine .letrec (ss.map (Scheme.ext L L')) a (P.map (PPred.ext L L')) F (by simpa using hl)
+      (fun s hs' => ?_) (fun f hf' => ?_) (fun m hm p hp => ?_)
+      ((hw.imp (fun h => ⟨h.1, by simp [h.2]⟩) (fun h j hj => ?_))) (hsimp.imp id fun h s hs' => ?_)
+      (by simpa using ih₂)
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      obtain ⟨h₁, h₂⟩ := hs s₀ hs₀
+      exact ⟨h₁, by simp [Scheme.ext, h₂]⟩
+    · obtain ⟨f₀, hf₀, rfl⟩ := List.mem_map.mp hf'
+      obtain ⟨n, b, rfl⟩ := hf f₀ hf₀
+      exact ⟨n, _, rfl⟩
+    · rw [List.zip_map] at hp
+      obtain ⟨⟨f, s₀⟩, hq, rfl⟩ := List.mem_map.mp hp
+      have := ih₁ m hm (f, s₀) hq
+      simp only [List.map_append, List.map_map, Function.comp_def, Scheme.mono_ext] at this
+      have hP : ∀ p : PPred, (p.ext L L').inst (varBlock m a) = (p.inst (varBlock m a)).ext L L' :=
+        fun p => by have := PPred.inst_ext L L' (varBlock m a) p; rwa [varBlock_ext] at this
+      simp only [List.map_map, Function.comp_def, Scheme.open_ext, hP, Prod.map_fst, Prod.map_snd]
+      exact this
+    · rw [List.length_map] at hj
+      exact ⟨by rw [hwl]; exact (h j hj).1, by rw [Expr.writes_extAnn]; exact (h j hj).2⟩
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      exact (h s₀ hs₀).ext L L'
 
 /-- In the narrow system, the one inference implements: a derivation over
 the labels `L` is one over `L ++ L'`, for labels `L'` apart from `L`. -/

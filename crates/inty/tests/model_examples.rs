@@ -6,7 +6,9 @@
 //! prints how many do, and, for the others, the first construct the model
 //! lacks, counted over the files: a measure of what the model covers, and a
 //! list of what to model next. A file in the fragment is checked by both
-//! inty and the model, which must agree on accepting it.
+//! inty and the model, which must agree on accepting it, but for the
+//! disagreements `tests/model_corpus/known.txt` and `known_examples.txt` list,
+//! with their reasons.
 
 use inty::builtins::initial_env;
 use inty::infer::InferState;
@@ -19,11 +21,17 @@ use oracle::*;
 
 /// Whether inty accepts the program whose entry module is `path`, as the
 /// CLI checks it (with the modules it imports).
-fn inty_accepts(path: &Path) -> bool {
+fn inty_accepts(path: &Path, builtins: bool) -> bool {
     let path = path.to_path_buf();
     inty::worker::run_with_inference_stack("inty-examples", move || {
-        let mut state = InferState::new();
-        inty::modules::check_module(&mut state, initial_env(), &path).is_ok()
+        // (A program using the model's builtins or declared globals, with
+        // the standard library, as the CLI checks it.)
+        let (env, mut state) = if builtins {
+            inty::stdlib::initial_env_with_stdlib().expect("the standard library loads")
+        } else {
+            (initial_env(), InferState::new())
+        };
+        inty::modules::check_module(&mut state, env, &path).is_ok()
             && state.take_errors().is_empty()
             && state.resolve_constraints().is_ok()
     })
@@ -124,14 +132,26 @@ fn the_model_on_inty_examples() {
     // The model and inty agree on accepting each file in the fragment.
     let input: String = lowered.iter().map(|(_, w)| format!("{w}\n")).collect();
     let verdicts = run_lines(Command::new(model), "inty-model", input, lowered.len());
+    // A disagreement the corpus test lists as known (an example can be one
+    // of inty's unit-test programs too) is excused, with its reason there.
+    // (`known_examples.txt` lists those of examples that aren't corpus
+    // programs, which known.txt can't: the corpus test checks each of its
+    // entries is one.)
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/model_corpus");
+    let known_text = std::fs::read_to_string(dir.join("known.txt")).unwrap_or_default()
+        + &std::fs::read_to_string(dir.join("known_examples.txt")).unwrap_or_default();
+    let known: Vec<&str> = known_text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .collect();
     let disagreements: Vec<String> = lowered
         .iter()
         .zip(&verdicts)
         .filter_map(|((f, w), line)| {
             let (typing, _) = parse_model_line(line);
             let model = typing != Typing::Reject;
-            let inty = inty_accepts(f);
-            (model != inty).then(|| {
+            let inty = inty_accepts(f, w.starts_with("(builtins "));
+            (model != inty && !known.contains(&w.as_str())).then(|| {
                 format!(
                     "{}: inty {}, the model {}\n  wire: {w}",
                     f.display(),

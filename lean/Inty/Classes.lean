@@ -94,6 +94,15 @@ it doesn't is absent (`Ty.absSlot`). -/
 def objSlots (L ls : List String) (ss : List Ty) : List Ty :=
   L.map fun l => (Ty.field l ls.reverse ss.reverse).getD .absSlot
 
+/-- An object literal's slots over the labels `L`: as `objSlots`, but a
+label it hasn't is absent at any type, `a l` (inty ignores an absent
+field's type, so `{}` is a `{x?: T}` for any `T`). -/
+def objSlotsF (L ls : List String) (ss : List Ty) (a : String → Ty) : List Ty :=
+  L.map fun l => (Ty.field l ls.reverse ss.reverse).getD (.slot .abs .data (a l))
+
+theorem objSlots_eq_F (L ls : List String) (ss : List Ty) :
+    objSlots L ls ss = objSlotsF L ls ss (fun _ => .undefined) := rfl
+
 /-- What a spread copies of a slot its operand doesn't write over: a field
 that holds a value, as it is; a getter, as what it gives; a prototype
 member, nothing; an absent field stays absent. -/
@@ -214,6 +223,7 @@ def arrayMethod (τ : Ty) : String → Option Ty
   | "slice/1" => some (.fn (.array τ) [.number] (.array τ))
   | "slice/2" => some (.fn (.array τ) [.number, .number] (.array τ))
   | "indexOf/1" => some (.fn (.array τ) [τ] .number)
+  | "concat/1" => some (.fn (.array τ) [.array τ] (.array τ))
   | _ => none
 
 /-- A map of types that keeps the constructors of the methods' types
@@ -244,6 +254,20 @@ theorem arrayMethod_ftv {τ : Ty} {l : String} {σ : Ty} (h : arrayMethod τ l =
   unfold arrayMethod at h
   split at h <;> cases h <;> simp
 
+/-- Whether the values of a type's head are never a promise: a primitive's,
+a string or boolean literal's, an object's (a record, an array, a variant
+told apart by a field) or a function's. -/
+def Con.promFreeHead : Con → Bool
+  | .number | .string | .boolean | .undefined | .null | .strLit _ | .boolLit _ | .record _
+  | .array | .fn | .variant (.field _) _ => true
+  | _ => false
+
+theorem Con.promFreeHead_ne_promise {c : Con} (h : c.promFreeHead = true) : c ≠ .promise := by
+  rintro rfl; simp [Con.promFreeHead] at h
+
+theorem Con.isRigid_of_promFreeHead {c : Con} (h : c.promFreeHead = true) : c.isRigid = false := by
+  cases c <;> simp_all [Con.promFreeHead, Con.isRigid]
+
 /-- The instances, as `classes::instances` (and, for `HasProp`, inty's
 `resolve_has_prop`). -/
 inductive Inst : Pred → Prop where
@@ -255,6 +279,11 @@ inductive Inst : Pred → Prop where
   present, of their kind (a getter's type is what it gives). -/
   | hasProp : Ty.field l ls fs = some (.slot .pre k σ) →
       Inst ⟨.hasProp l, [.record ls fs, k, σ]⟩
+  /-- `OptProp l {…, l: p σ, …} p σ`: a record's field holding a value,
+  at any presence (an optional field's presence is a variable), which a
+  read gives or, if the field isn't there, `undefined`. -/
+  | optProp : Ty.field l ls fs = some (.slot p .data σ) →
+      Inst ⟨.optProp l, [.record ls fs, p, σ]⟩
   /-- `Merge pre data τ s (pre data τ)`: the operand's field wins. -/
   | mergeData : Inst ⟨.merge, [.pre, .data, τ, s, .slot .pre .data τ]⟩
   /-- `Merge pre getter τ s (pre data τ)`: the operand's getter runs, and
@@ -283,9 +312,12 @@ inductive Inst : Pred → Prop where
   /-- `NotNew τ`, for every type but `newTarget`, and but a rigid type
   variable, which may stand for it. -/
   | notNew : ¬ (c = .newTarget ∨ c.isRigid) → Inst ⟨.notNew, [.app c args]⟩
-  /-- `Testable τ`, for every type but a function's, and but a rigid type
-  variable, which may stand for one. -/
-  | testable : ¬ (c = .fn ∨ c.isRigid) → Inst ⟨.testable, [.app c args]⟩
+  /-- `Testable τ`, for every type but a function's and a promise's (always
+  truthy, where inty takes the test for a missing call or `await`), and but
+  a rigid type variable, which may stand for one. -/
+  | testable : ¬ (c = .fn ∨ c = .promise ∨ c.isRigid) → Inst ⟨.testable, [.app c args]⟩
+  /-- `Stringable τ`, for a primitive's type (`Con.isPrim`). -/
+  | stringable : c.isPrim = true → Inst ⟨.stringable, [.app c args]⟩
   /-- `Inject T T`, for a `T` without type variables. -/
   | injectSelf : T.ftv = [] → Inst ⟨.inject T, [T]⟩
   /-- `Inject (Nullable σ) Null` and `Inject (Optional σ) Undefined`. -/
@@ -309,6 +341,11 @@ inductive Inst : Pred → Prop where
   `Null` or `Undefined` (whose values are all nothing). -/
   | stripSelf : (∀ z, c ≠ .maybe z) → c ≠ .null → c ≠ .undefined →
       Inst ⟨.strip, [.app c args, .app c args]⟩
+  /-- `Awaited (Promise ρ) ρ`: a promise returned is adopted. -/
+  | awaitedProm : Inst ⟨.awaited, [.promise τ, τ]⟩
+  /-- `Awaited τ τ`, for a `τ` whose head says no value of it is a promise
+  (`Con.promFreeHead`): it fulfils the promise as it is. -/
+  | awaitedSelf : c.promFreeHead = true → Inst ⟨.awaited, [.app c args, .app c args]⟩
   /-- `Case_{d,t} (variant d ts Rs) R ρ`: the variant's tags differ, `R` is
   the case of the tag `t` and `ρ` the rest. -/
   | caseHit : ts.Nodup → ts[i]? = some t → Rs[i]? = some R →
@@ -322,6 +359,9 @@ theorem Inst.subst (σ : Subst) (h : Inst p) : Inst (p.subst σ) := by
   | hasProp hf =>
     simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
     exact .hasProp (by rw [Ty.field_subst, hf]; rfl)
+  | optProp hf =>
+    simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+    exact .optProp (by rw [Ty.field_subst, hf]; rfl)
   | mergeData => exact .mergeData
   | mergeGetter => exact .mergeGetter
   | mergeAbs hc => exact .mergeAbs (hc.subst σ)
@@ -340,6 +380,7 @@ theorem Inst.subst (σ : Subst) (h : Inst p) : Inst (p.subst σ) := by
   | writeArray => exact .writeArray
   | notNew hc => exact .notNew hc
   | testable hc => exact .testable hc
+  | stringable hc => exact .stringable hc
   | injectSelf hT =>
     simp only [Pred.subst, List.map_cons, List.map_nil]
     rw [Ty.subst_id (by simp [hT])]
@@ -368,6 +409,12 @@ theorem Inst.subst (σ : Subst) (h : Inst p) : Inst (p.subst σ) := by
     simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app, variantRest_subst,
       ← eraseIdx_map]
     exact .caseHit hn hi (by simp [hR])
+  | awaitedProm =>
+    simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+    exact .awaitedProm
+  | awaitedSelf h =>
+    simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+    exact .awaitedSelf h
 
 /-- The `Merge` constraints of a spread, label by label: the operand's
 presences `ps`, kinds `ks` and types `τs`, the slots `ss` it is written
@@ -523,16 +570,16 @@ theorem EntailsS.of_inst (h : Inst p) : Entails C p := .inl h.instEq
 
 
 /-- Entailment from more assumptions, each entailed. -/
-theorem EntailsS.cut {C D : List Pred} {p : Pred} (h : Entails (C ++ D) p)
-    (hD : ∀ d ∈ D, Entails C d) : Entails C p := by
+theorem EntailsS.cut {S : Sys} {C D : List Pred} {p : Pred} (h : EntailsS S (C ++ D) p)
+    (hD : ∀ d ∈ D, EntailsS S C d) : EntailsS S C p := by
   rcases h with hi | ⟨q, hq, hpq⟩
   · exact .inl hi
   · rcases List.mem_append.mp hq with hq | hq
     · exact .inr ⟨q, hq, hpq⟩
     · exact (hD q hq).of_predEq hpq.symm
 
-theorem EntailsS.weaken {C D : List Pred} {p : Pred} (h : Entails C p) (hCD : ∀ c ∈ C, c ∈ D) :
-    Entails D p :=
+theorem EntailsS.weaken {S : Sys} {C D : List Pred} {p : Pred} (h : EntailsS S C p)
+    (hCD : ∀ c ∈ C, c ∈ D) : EntailsS S D p :=
   h.elim .inl (fun ⟨q, hq, hpq⟩ => .inr ⟨q, hCD q hq, hpq⟩)
 
 /-- Decides `SlotCopy s r`. -/
@@ -608,10 +655,27 @@ theorem Pred.stripInst_sound {τ σ : Ty} (h : Pred.stripInst τ σ = true) :
       exact .stripSelf (fun z h => hm z h) hn hu
   · cases h
 
+/-- Decides `Inst` for an `Awaited`, on its first argument's head. -/
+def Pred.awaitedInst (τ ρ : Ty) : Bool :=
+  match τ with
+  | .app .promise [σ] => decide (σ = ρ)
+  | .app c args => c.promFreeHead && decide (ρ = .app c args)
+  | _ => false
+
+theorem Pred.awaitedInst_sound {τ ρ : Ty} (h : Pred.awaitedInst τ ρ = true) :
+    Inst ⟨.awaited, [τ, ρ]⟩ := by
+  unfold Pred.awaitedInst at h
+  split at h
+  · have := of_decide_eq_true h; subst this; exact .awaitedProm
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hc, rfl⟩ := h; exact .awaitedSelf hc
+  · cases h
+
 /-- Decides `Inst`. -/
 def Pred.isInst : Pred → Bool
   | ⟨.plus, [.number]⟩ | ⟨.plus, [.string]⟩ => true
   | ⟨.hasProp l, [.record ls fs, k, σ]⟩ => decide (Ty.field l ls fs = some (.slot .pre k σ))
+  | ⟨.optProp l, [.record ls fs, p, σ]⟩ => decide (Ty.field l ls fs = some (.slot p .data σ))
   | ⟨.merge, [.pre, .data, τ, _, r]⟩ => decide (r = .slot .pre .data τ)
   | ⟨.merge, [.pre, .getter, τ, _, r]⟩ => decide (r = .slot .pre .data τ)
   | ⟨.merge, [.pre, .proto, _, s, r]⟩ => slotCopy? s r
@@ -624,9 +688,11 @@ def Pred.isInst : Pred → Bool
   | ⟨.indexable, [.string, .number, .string]⟩ => true
   | ⟨.indexWrite, [.array _]⟩ => true
   | ⟨.notNew, [.app c _]⟩ => decide ¬ (c = .newTarget ∨ c.isRigid)
-  | ⟨.testable, [.app c _]⟩ => decide ¬ (c = .fn ∨ c.isRigid)
+  | ⟨.testable, [.app c _]⟩ => decide ¬ (c = .fn ∨ c = .promise ∨ c.isRigid)
+  | ⟨.stringable, [.app c _]⟩ => c.isPrim
   | ⟨.inject T, [τ]⟩ => Pred.injectInst T τ
   | ⟨.strip, [τ, σ]⟩ => Pred.stripInst τ σ
+  | ⟨.awaited, [τ, ρ]⟩ => Pred.awaitedInst τ ρ
   | _ => false
 
 theorem Pred.isInst_sound {p : Pred} (h : p.isInst = true) : Inst p := by
@@ -635,6 +701,7 @@ theorem Pred.isInst_sound {p : Pred} (h : p.isInst = true) : Inst p := by
   · exact .plusNumber
   · exact .plusString
   · exact .hasProp (of_decide_eq_true h)
+  · exact .optProp (of_decide_eq_true h)
   · rw [of_decide_eq_true h]; exact .mergeData
   · rw [of_decide_eq_true h]; exact .mergeGetter
   · exact .mergeProto (slotCopy?_sound h)
@@ -648,8 +715,10 @@ theorem Pred.isInst_sound {p : Pred} (h : p.isInst = true) : Inst p := by
   · exact .writeArray
   · exact .notNew (by simpa using h)
   · exact .testable (by simpa using h)
+  · exact .stringable h
   · exact Pred.injectInst_sound h
   · exact Pred.stripInst_sound h
+  · exact Pred.awaitedInst_sound h
   · cases h
 
 theorem List.eq_five_of_length {α : Type} : ∀ {l : List α}, l.length = 5 →

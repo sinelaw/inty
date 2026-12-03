@@ -116,6 +116,10 @@ inductive Con where
   its tag whatever is known of the cases. Only a test of the tag
   (`caseTag`) takes one apart. -/
   | variant (d : Disc) (ts : List Tag)
+  /-- `Promise τ` (`Type::Promise`): a promise, settled at most once,
+  fulfilled with a `τ` or rejected with anything. An `async` function's
+  call gives one, and `await` waits for it. -/
+  | promise
   deriving DecidableEq, Repr
 
 /-- The `typeof` of the values of a type of this head, if one string: what
@@ -129,10 +133,19 @@ def Con.typeTag : Con → Option Tag
   | .fn => some (.str "function")
   | _ => none
 
+/-- Whether a type of this head is a primitive's: its values convert to a
+string (`Stringable`). -/
+def Con.isPrim : Con → Bool
+  | .number | .string | .boolean | .undefined | .null | .strLit _ | .boolLit _ => true
+  | _ => false
+
 /-- Whether a constructor is a rigid type variable. -/
 def Con.isRigid : Con → Bool
   | .rigid _ _ => true
   | _ => false
+
+theorem Con.isRigid_of_isPrim {c : Con} (h : c.isPrim = true) : c.isRigid = false := by
+  cases c <;> simp_all [Con.isPrim, Con.isRigid]
 
 theorem Con.isRigid_of_typeTag {c : Con} {t : Tag} (h : c.typeTag = some t) :
     c.isRigid = false := by
@@ -297,6 +310,7 @@ as an absent field has no type in Rémy's rows. -/
 @[match_pattern] abbrev Ty.optional (τ : Ty) : Ty := .maybe .undefined τ
 @[match_pattern] abbrev Ty.strLit (s : String) : Ty := .app (.strLit s) []
 @[match_pattern] abbrev Ty.boolLit (b : Bool) : Ty := .app (.boolLit b) []
+@[match_pattern] abbrev Ty.promise (τ : Ty) : Ty := .app .promise [τ]
 @[match_pattern] abbrev Ty.variant (d : Disc) (ts : List Tag) (cases : List Ty) : Ty :=
   .app (.variant d ts) cases
 
@@ -371,6 +385,12 @@ inductive Cls where
   whose type isn't known yet records; a store needs a field that holds a
   value, `HasProp l a data b`. -/
   | hasProp (l : String)
+  /-- `OptProp l a p b` (`a has {l?: b}`): reading `.l` from a value of
+  type `a` whose field `l`, holding a `b`, has the presence `p`, whatever
+  it is, gives a `b` or `undefined`. It is what inty's read of a field
+  whose presence is a variable (an optional field `l?: b`) records: the
+  read doesn't decide whether the field is there. -/
+  | optProp (l : String)
   /-- `Merge p k τ s r`: a spread operand whose slot for some label has the
   presence `p`, the kind `k` and the type `τ`, written over a slot `s`,
   gives the slot `r`: the operand's own field if it has one (a getter's
@@ -396,6 +416,11 @@ inductive Cls where
   which may stand for one. It waits while `a` is a type variable, so a test
   of a value whose type isn't known yet has a principal type. -/
   | testable
+  /-- `Stringable a`: a value of `a` converts to a string without throwing
+  (a template literal's `${x}`): a primitive, a number, string, boolean,
+  `null` or `undefined` (inty's takes more: arrays of such, and objects
+  that declare a `toString`). It waits while `a` is a type variable. -/
+  | stringable
   /-- `Inject T τ`: a value of `τ` is one of `T`, an annotation's type
   (which has no type variables, so a substitution doesn't reach it): `τ`
   is `T`; or `T` is a sum `Nullable σ` (`Optional σ`) and `τ` is `Null`
@@ -415,13 +440,20 @@ inductive Cls where
   tags (`variantRest`). It waits while `τ` is a type variable, so taking a
   variant apart (`caseTag`) has a principal type. -/
   | caseTag (d : Disc) (t : Tag)
+  /-- `Awaited τ ρ`: what an `async` function returning a `τ` fulfils its
+  promise with is a `ρ`. JavaScript adopts a promise returned (a `return`
+  of a `Promise ρ` fulfils with what that one is fulfilled with), so `τ` is
+  `Promise ρ`, or `τ` is `ρ`; either way `ρ` holds no promise
+  (`Ty.promFreeN`), so the promise isn't one of a promise, which
+  JavaScript can't make. It waits while `τ` is a type variable. -/
+  | awaited
   deriving DecidableEq, Repr
 
 /-- How many types a class is applied to. -/
 def Cls.arity : Cls → Nat
-  | .plus | .indexWrite | .notNew | .testable | .inject _ => 1
-  | .strip | .injectW => 2
-  | .indexable | .hasProp _ | .caseTag _ _ => 3
+  | .plus | .indexWrite | .notNew | .testable | .stringable | .inject _ => 1
+  | .strip | .injectW | .awaited => 2
+  | .indexable | .hasProp _ | .optProp _ | .caseTag _ _ => 3
   | .merge => 5
 
 /-- A class constraint: a class applied to types, such as `Plus a`. -/
@@ -721,6 +753,10 @@ end
 theorem Ty.subst_fn (σ : Subst) (t : Ty) (ps : List Ty) (r : Ty) :
     (Ty.fn t ps r).subst σ = .fn (t.subst σ) (ps.map (·.subst σ)) (r.subst σ) := by
   simp
+
+@[simp] theorem Ty.subst_promise (σ : Subst) (τ : Ty) :
+    (Ty.promise τ).subst σ = .promise (τ.subst σ) := by
+  simp [Ty.promise]
 
 mutual
 def PTy.subst (σ : Subst) : PTy → PTy

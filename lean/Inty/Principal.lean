@@ -42,6 +42,7 @@ theorem BinOpTyS.cutC {S : Sys} {C D : List Pred} {op : BinOp} {τ₁ τ₂ τ :
   | num h => exact .num h
   | cmp h hp => exact .cmp h (hp.cutS hD)
   | strictEq => exact .strictEq
+  | strcat hp => exact .strcat (hp.cutS hD)
 
 /-- A typing under assumptions `D` is one under any `C` that entails each of
 them (the cut rule). -/
@@ -53,10 +54,20 @@ theorem HasTypeS.cutC {S : Sys} {L : List String} {D : List Pred} {Γ : Ctx} {R 
   | var hi hlen hc => intro C hD; exact .var hi hlen (fun c hc' => (hc c hc').cutS hD)
   | func hlen _ ih => intro C hD; exact .func hlen (ih hD)
   | funcCheck hT hT₀ hlen _ ih => intro C hD; exact .funcCheck hT hT₀ hlen (ih hD)
+  | funcAsync hlen _ ha hn ih => intro C hD; exact .funcAsync hlen (ih hD) (ha.cutS hD) (hn.cutS hD)
+  | await_ _ _ ih₁ ih₂ => intro C hD; exact .await_ (ih₁ hD) (ih₂ hD)
   | app _ hlen _ ihf iha => intro C hD; exact .app (ihf hD) hlen (fun p hp => iha p hp hD)
+  | appOpt _ hr hn h₁ h₂ _ ihf iha =>
+    intro C hD; exact .appOpt (ihf hD) hr hn h₁ h₂ (fun p hp => iha p hp hD)
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     intro C hD
     refine .let_ s F (fun m hm => ih₁ m hm (fun d hd => ?_)) hv hs ha (ih₂ hD)
+    rcases List.mem_append.mp hd with hd | hd
+    · exact (hD d hd).weakenS (fun c hc => List.mem_append_left _ hc)
+    · exact .of_mem (List.mem_append_right _ hd)
+  | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    intro C hD
+    refine .letrec ss a P F hl hs hf (fun m hm p hp => ih₁ m hm p hp (fun d hd => ?_)) hw hsimp (ih₂ hD)
     rcases List.mem_append.mp hd with hd | hd
     · exact (hD d hd).weakenS (fun c hc => List.mem_append_left _ hc)
     · exact .of_mem (List.mem_append_right _ hd)
@@ -75,6 +86,10 @@ theorem HasTypeS.cutC {S : Sys} {L : List String} {D : List Pred} {Γ : Ctx} {R 
   | break_ => intro C _; exact .break_
   | continue_ => intro C _; exact .continue_
   | tryCatch _ _ ihb ihh => intro C hD; exact .tryCatch (ihb hD) (ihh hD)
+  | forOf _ _ ihe ihb => intro C hD; exact .forOf (ihe hD) (ihb hD)
+  | letOpt _ ihb => intro C hD; exact .letOpt (ihb hD)
+  | assignOpt hi ha hp hT _ ih => intro C hD; exact .assignOpt hi ha hp hT (ih hD)
+  | getOpt _ hp ih => intro C hD; exact .getOpt (ih hD) (hp.cutS hD)
   | tryFinally _ _ ihb ihf => intro C hD; exact .tryFinally (ihb hD) (ihf hD)
   | obj hes hks hτs hss hL _ hm ih =>
     intro C hD; exact .obj hes hks hτs hss hL (fun p hp => ih p hp hD) hm

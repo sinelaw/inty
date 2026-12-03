@@ -79,6 +79,20 @@ theorem Pred.decide₀_record_sound {l : String} {ls : List String} {slots : Lis
     (zip_tyEq_cons (TyEq.app (by simpa using hl) hz)
       (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons (TyEq.refl _) zip_tyEq_nil)))
 
+theorem Pred.decide₀_optRecord_sound {l : String} {ls : List String} {slots : List Ty}
+    {π σ s : Ty} (hs : Ty.field l ls slots = some s) {ψ : Subst}
+    (hab : TyEq (s.subst ψ) ((Ty.slot π .data σ).subst ψ)) :
+    InstEq (Pred.subst ψ ⟨.optProp l, [.record ls slots, π, σ]⟩) := by
+  have hs' : Ty.field l ls (slots.map (·.subst ψ)) = some (s.subst ψ) := by
+    rw [Ty.field_subst, hs]; rfl
+  obtain ⟨fs', hf', hl, hz⟩ := Ty.field_replace hs' hab
+  refine InstEq.of_predEq (q := ⟨.optProp l, [.record ls fs', π.subst ψ, σ.subst ψ]⟩) ?_
+    (Inst.optProp (by simpa using hf')).instEq
+  simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+  exact PredEq.of_pairs (by simp)
+    (zip_tyEq_cons (TyEq.app (by simpa using hl) hz)
+      (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons (TyEq.refl _) zip_tyEq_nil)))
+
 
 /-- What `Pred.decideCopy`'s equation says: the result is what is copied
 of the slot, up to equal types. -/
@@ -224,6 +238,29 @@ theorem Pred.decideInject_sound {τ T a b : Ty} (h : Pred.decideInject τ T = .e
       exact (h₀ _ _ h).elim
   · exact Pred.decideInject₀_sound h hab
 
+/-- What `Pred.decideAwaited`'s equation says. -/
+theorem Pred.decideAwaited_sound {t ρ a b : Ty} (h : Pred.decideAwaited t ρ = .eq a b) {ψ : Subst}
+    (hab : TyEq (a.subst ψ) (b.subst ψ)) : InstEq (Pred.subst ψ ⟨.awaited, [t, ρ]⟩) := by
+  simp only [Pred.subst, List.map_cons, List.map_nil]
+  unfold Pred.decideAwaited at h
+  split at h
+  · cases h
+    simp only [Ty.subst_app, List.map_cons, List.map_nil]
+    exact InstEq.of_predEq
+      (PredEq.of_pairs (by simp) (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons hab zip_tyEq_nil)))
+      Inst.awaitedProm.instEq
+  · rename_i c args _
+    split at h
+    · rename_i hc
+      cases h
+      simp only [Ty.subst_app] at hab ⊢
+      exact InstEq.of_predEq (q := ⟨.awaited, [.app c (args.map (·.subst ψ)),
+          .app c (args.map (·.subst ψ))]⟩)
+        (PredEq.of_pairs (by simp) (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons hab zip_tyEq_nil)))
+        (Inst.awaitedSelf hc).instEq
+    · cases h
+  · cases h
+
 /-- What `Pred.decideStrip`'s equation says. -/
 theorem Pred.decideStrip_sound {t σ a b : Ty} (h : Pred.decideStrip t σ = .eq a b) {ψ : Subst}
     (hab : TyEq (a.subst ψ) (b.subst ψ)) : InstEq (Pred.subst ψ ⟨.strip, [t, σ]⟩) := by
@@ -293,6 +330,12 @@ theorem Pred.decide₀_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}
     · rename_i hs
       cases h
       exact Pred.decide₀_record_sound hs hab
+    · cases h
+  · -- A record's field that may be left out.
+    split at h
+    · rename_i hs
+      cases h
+      exact Pred.decide₀_optRecord_sound hs hab
     · cases h
   · -- An array's `length`.
     split at h
@@ -365,6 +408,12 @@ theorem Pred.decide₀_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}
       cases h
       simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
       exact (Inst.testable hc).instEq
+  · split at h
+    · rename_i hc
+      cases h
+      simp only [Pred.subst, List.map_cons, List.map_nil, Ty.subst_app]
+      exact (Inst.stringable hc).instEq
+    · cases h
   · -- A `Merge` whose operand's field is present.
     rename_i k τ s r
     unfold Pred.decidePre at h
@@ -402,6 +451,7 @@ theorem Pred.decide₀_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}
       (Inst.mergeAbs hc).instEq
   · exact Pred.decideInject_sound h hab
   · exact Pred.decideStrip_sound h hab
+  · exact Pred.decideAwaited_sound h hab
   · exact Pred.decideCase_sound h hab
 
 theorem Pred.decide_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}
@@ -656,13 +706,17 @@ theorem Ty.ftv_nil_of_mem_app {c : Con} {args : List Ty} {τ : Ty} (h : (Ty.app 
     (hτ : τ ∈ args) : τ.ftv = [] := by
   simp only [Ty.ftv_app, List.flatMap_eq_nil_iff] at h; exact h τ hτ
 
-/-- What an object literal is checked against (`objTarget`): an `ObjCase`,
-with no type variables if the expected type has none. -/
-theorem objTarget_sound {T P : Ty} {ls : List String} {es : List Expr} (hT : T.ftv = [])
-    (h : objTarget T ls es = some P) : ObjCase ls es T P ∧ P.ftv = [] := by
-  unfold objTarget at h
+/-- What an object literal is checked against in a record or a variant
+(`objTargetOf`): `T` itself, or the variant's case, with no type variables
+if the expected type has none. -/
+theorem objTargetOf_sound {T P : Ty} {ls : List String} {es : List Expr} (hT : T.ftv = [])
+    (h : objTargetOf T ls es = some P) :
+    (P = T ∨ ∃ l ts Ps t, ∃ i : Nat, T.whnf = .variant (.field l) ts Ps ∧
+      litTag l ls es = some t ∧ firstIdx t ts = some i ∧ Ps[i]? = some P ∧
+      P.tagOf l = some t) ∧ P.ftv = [] := by
+  unfold objTargetOf at h
   split at h
-  · cases h; exact ⟨.self, hT⟩
+  · cases h; exact ⟨.inl rfl, hT⟩
   · rename_i l ts Ps hw
     split at h
     · rename_i t hlt
@@ -673,13 +727,28 @@ theorem objTarget_sound {T P : Ty} {ls : List String} {es : List Expr} (hT : T.f
           split at h
           · rename_i ht
             cases h
-            exact ⟨.variant hw hlt hi hP ht,
+            exact ⟨.inr ⟨l, ts, Ps, t, i, hw, hlt, hi, hP, ht⟩,
               Ty.ftv_nil_of_mem_app (Ty.ftv_nil_of_whnf hw hT) (List.mem_of_getElem? hP)⟩
           · cases h
         · cases h
       · cases h
     · cases h
   · cases h
+
+/-- What an object literal is checked against (`objTarget`): an `ObjCase`,
+with no type variables if the expected type has none. -/
+theorem objTarget_sound {T P : Ty} {ls : List String} {es : List Expr} (hT : T.ftv = [])
+    (h : objTarget T ls es = some P) : ObjCase ls es T P ∧ P.ftv = [] := by
+  unfold objTarget at h
+  split at h
+  · rename_i z σ hw
+    have hσ : σ.ftv = [] := Ty.ftv_nil_of_mem_app (Ty.ftv_nil_of_whnf hw hT) (by simp)
+    obtain ⟨hc | ⟨l, ts, Ps, t, i, hv, hl, hi, hP, ht⟩, hP'⟩ := objTargetOf_sound hσ h
+    · subst hc; exact ⟨.maybeSelf hw, hP'⟩
+    · exact ⟨.maybeVariant hw hv hl hi hP ht, hP'⟩
+  · obtain ⟨hc | ⟨l, ts, Ps, t, i, hv, hl, hi, hP, ht⟩, hP'⟩ := objTargetOf_sound hT h
+    · subst hc; exact ⟨.self, hP'⟩
+    · exact ⟨.variant hv hl hi hP ht, hP'⟩
 
 theorem Ty.dataField_closed {T : Ty} {l : String} {τ : Ty} (hT : T.ftv = [])
     (h : T.dataField l = some τ) : τ.ftv = [] := by
@@ -909,6 +978,39 @@ theorem infer_pushes {T : Ty} (hT : T.ftv = []) : ∀ {e : Expr} {Γ : Ctx} {R :
         · cases h
       · cases h
     · cases h
+  | letrec fs e _ _ ihe =>
+    intro Γ R rm n o h _
+    simp only [infer] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    split at h
+    rotate_left
+    · cases h
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨o₂', h₂', rfl⟩ := Option.map_eq_some_iff.mp h₂
+    exact checkEx_ty (ihe h₂')
+  | await_ e body _ ihb =>
+    intro Γ R rm n o h _
+    simp only [infer] at h
+    split at h
+    · cases h
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    split at h
+    · cases h
+    simp only [Option.some.injEq] at h; subst h
+    obtain ⟨o₂', h₂', rfl⟩ := Option.map_eq_some_iff.mp h₂
+    simp only [checkEx_ty (ihb h₂'), Ty.closed_subst hT]
   | _ => intro _ _ _ _ _ _ hp; simp [Expr.pushes] at hp
 
 /-- Inferring `e` against `ex`, as its caller sees it (`checkEx`): the
@@ -1342,6 +1444,11 @@ theorem HasTypeS.spread_subst {L : List String} {C : List Pred} {Γ : Ctx} {R : 
   obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
   exact hm q hq
 
+theorem CtxEq.append_left (Δ : Ctx) {Γ Γ' : Ctx} (h : CtxEq Γ Γ') : CtxEq (Δ ++ Γ) (Δ ++ Γ') := by
+  induction Δ with
+  | nil => simpa using h
+  | cons s Δ ih => exact CtxEq.cons (SchemeEq.refl s) ih
+
 /-- Soundness of Algorithm W: the inferred type, under the inferred
 substitution and any further substitution that resolves the class
 constraints, is a valid typing. -/
@@ -1442,6 +1549,82 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     replace hf := hf.conv ((unify_sound hu).subst φ)
     simp only [Ty.subst_fn, List.map_map, Function.comp_def] at hf ha
     exact .app hf (by simp [ha.1]) ha.2
+  | funcAsync k body ih =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σ' hu
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have hb := ih h₁ RetOk.synth .none _ C hsat.1
+    have ha := hsat.2 _ (List.mem_cons_self ..)
+    have hn := hsat.2 _ (List.mem_cons_of_mem _ (List.mem_singleton_self _))
+    simp only [Pred.subst, List.map_cons, List.map_nil] at ha hn
+    simp only [Ctx.subst, List.map_append, List.map_map, List.map_cons, Function.comp_def,
+      Scheme.mono_subst, Ty.subst_fn, Ty.subst_promise, Ty.subst_compose, Ret.subst_compose,
+      Ret.subst_some] at hb ha hn ⊢
+    replace hb := hb.conv ((unify_sound hu).subst φ).symm
+    exact .funcAsync (by simp [varBlock]) (by simpa [Function.comp_def] using hb) ha hn
+  | await_ e body ih₁ ih₂ =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_pushes (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    split at h
+    · cases h
+    rename_i σ₃ hu
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have he := ih₁ h₁ (by ret_ok) .none _ C hsat.1
+    have hb := InferSound.check ih₂ h₂ (by ret_ok) hex _ C hsat.2
+    simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose, Ctx.subst_cons,
+      Scheme.mono_subst] at he hb ⊢
+    replace he := he.conv ((unify_sound hu).subst φ)
+    simp only [Ty.subst_promise] at he
+    exact .await_ he hb
+  | appOpt r k f args ihf iha =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    rotate_left
+    · cases h
+    rename_i hrk
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    split at h
+    · cases h
+    rename_i σ₃ hu
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have hf := ihf h₁ (by ret_ok) .none _ C hsat.1
+    have ha := inferArgs_sound args iha h₂ (by ret_ok) .none _ C hsat.2
+    simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at hf ha ⊢
+    replace hf := hf.conv ((unify_sound hu).subst φ)
+    have hl : o₂.τs.length = args.length := by have := ha.1; omega
+    refine .appOpt (τs := (o₂.τs.take r).map (·.subst (Subst.compose φ σ₃)))
+      (σs := (o₂.τs.drop r ++ varBlock o₂.next (k - args.length)).map
+        (·.subst (Subst.compose φ σ₃))) ?_ (by simp; omega) (by simp [varBlock]; omega)
+      hrk.1 hrk.2 (fun p hp => ?_)
+    · simpa [Ty.subst_fn, List.map_map, List.map_append, Function.comp_def] using hf
+    · rw [← List.map_append, ← List.append_assoc, List.take_append_drop, List.map_append,
+        ← List.zip_take_length, List.take_append_of_le_length (by simp; omega),
+        List.zip_take_length] at hp
+      exact ha.2 p (by simpa [List.map_map, Function.comp_def] using hp)
   | let_ mb ann e₁ e₂ ih₁ ih₂ =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_pushes (fun _ => rfl)]
@@ -1712,6 +1895,159 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
       simp only [InferSound.check_ty h₂ hex T rfl, InferSound.check_ty h₃ hex T rfl,
         Ty.closed_subst hT] at he₂ he₃ ⊢
       exact .unwrap hc hs he₂ he₃
+  | letrec fs e ihf _ ihe =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_pushes (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i hfun
+    simp only [Bool.not_eq_true', Bool.not_eq_false] at hfun
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σu hu
+    split at h
+    · cases h
+    rename_i σi preds₁ himp
+    -- Each function, typed where the group's functions have the types
+    -- inference found, under any substitution satisfying what improvement
+    -- left.
+    have hm : ∀ ψ C', Sat C' preds₁ ψ → ∀ p ∈ fs.zip
+        ((varBlock n fs.length).map (·.subst (Subst.compose σi (Subst.compose σu o₁.σ)))),
+        HasType L C' (((varBlock n fs.length).map
+            (·.subst (Subst.compose σi (Subst.compose σu o₁.σ)))).map (fun τ => Scheme.mono (τ.subst ψ)) ++
+          Ctx.subst ψ (Ctx.subst (Subst.compose σi (Subst.compose σu o₁.σ)) Γ))
+          (Ret.subst ψ (Ret.subst (Subst.compose σi (Subst.compose σu o₁.σ)) R)) rm .synth p.1
+          (p.2.subst ψ) := by
+      intro ψ C' hψ p hp
+      have hsat₁ : Sat C' o₁.preds (Subst.compose (Subst.compose ψ σi) σu) :=
+        Sat.map.mp (improveAll_sound _ himp hψ)
+      obtain ⟨hlen, hargs⟩ := inferArgs_sound fs ihf h₁ (by ret_ok) .none _ C' hsat₁
+      have hu' := (unify_sound hu).subst (Subst.compose ψ σi)
+      simp only [Ty.subst_fn, List.map_map, Function.comp_def] at hu'
+      obtain ⟨-, -, hcomp⟩ := TyEq.app_iff.mp hu'
+      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hp
+      obtain ⟨hfi, hτi⟩ := List.getElem?_zip_eq_some.mp hi
+      have hil : i < fs.length := (List.getElem?_eq_some_iff.mp hfi).1
+      have hiτ : i < o₁.τs.length := hlen ▸ hil
+      have hβ : (varBlock n fs.length)[i]? = some (.var (n + i)) := by
+        simp [varBlock, hil]
+      simp only [List.getElem?_map, hβ, Option.map_some, Option.some.injEq] at hτi
+      have hty := hargs (p.1, (o₁.τs[i]).subst (Subst.compose (Subst.compose ψ σi) σu))
+        (List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hfi, by simp [hiτ]⟩))
+      have heq := hcomp (((Ty.var (n + i)).subst o₁.σ).subst σu |>.subst (Subst.compose ψ σi),
+          (o₁.τs[i].subst σu).subst (Subst.compose ψ σi))
+        (List.mem_of_getElem? (i := i + 2) (by
+          simp [List.getElem?_zip_eq_some, hβ, hiτ, Ty.subst_compose]))
+      rw [← hτi]
+      simp only [Ctx.subst_compose, Ret.subst_compose, Ty.subst_compose, Ex.mode] at hty heq ⊢
+      refine (hty.conv heq.symm).weaken ?_ (RetEq.refl _) (fun _ => rfl)
+      simp only [Ctx.subst, List.map_append, List.map_map, Function.comp_def, Scheme.mono_subst]
+      exact (CtxEq.refl _).ctxGen
+    generalize hσ₁ : Subst.compose σi (Subst.compose σu o₁.σ) = σ₁ at hm h ⊢
+    generalize hgs : groupSchemes (Expr.groupGeneralises fs e) (Ctx.subst σ₁ Γ) (Ret.subst σ₁ R)
+      ((varBlock n fs.length).map (·.subst σ₁)) preds₁ = gs at h
+    obtain ⟨ss, rest⟩ := gs
+    split at h
+    rotate_left
+    · cases h
+    rename_i hcheck
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have he₂ := InferSound.check ihe h₂ (by ret_ok) hex φ C hsat.2
+    simp only [Ctx.subst_compose, Ret.subst_compose]
+    generalize hΓ₁ : Ctx.subst σ₁ Γ = Γ₁ at hm hgs he₂ ⊢
+    generalize hR₁ : Ret.subst σ₁ R = R₁ at hm hgs he₂ h₂ ⊢
+    generalize hτs : (varBlock n fs.length).map (·.subst σ₁) = τs₁ at hm hgs
+    have hτl : τs₁.length = fs.length := by rw [← hτs]; simp [varBlock]
+    have hRo₁ : RetOk rm R₁ := hR₁ ▸ hRo.subst σ₁
+    have hfun' : ∀ f ∈ fs, ∃ k b, f = .func k b := fun f hf => by
+      have := List.all_eq_true.mp hfun f hf
+      cases f <;> simp_all [Expr.isFunc]
+    have hsimp : ∀ s ∈ ss, s.Simple := fun s hs =>
+      Scheme.simple_of_check (List.all_eq_true.mp hcheck s hs)
+    simp only [groupSchemes] at hgs
+    split at hgs
+    · -- Generalised: rename the generalised variables to the block at `m`.
+      rename_i hg
+      simp only [Prod.mk.injEq] at hgs; obtain ⟨rfl, rfl⟩ := hgs
+      let ᾱ := genVars Γ₁ R₁ (.fn .undefined τs₁ .undefined) preds₁
+      let G := (preds₁.filter (fun c => c.tv.any (· ∈ ᾱ))).map Pred.normHead
+      let φ₀ := Subst.compose φ o₂.σ
+      have hw : ∀ j, j < fs.length → Expr.writesList j fs = false ∧ e.writes j = false := by
+        intro j hj
+        have := List.all_eq_true.mp hg j (List.mem_range.mpr hj)
+        simpa using this
+      refine .letrec ((τs₁.map fun τ => generalize ᾱ τ G).map (Scheme.subst φ₀)) ᾱ.length
+        (G.map (fun c => (Pred.gen ᾱ c).subst φ₀)) [] (by simp [hτl])
+        (fun s hs => ?_) hfun' (fun m _ p hp => ?_) (.inr hw) (.inr fun s hs => ?_) ?_
+      · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨τ, -, rfl⟩ := List.mem_map.mp hs₀
+        simp [generalize, Scheme.subst, Function.comp_def]
+      · let ψ := renameBlock ᾱ m ++ φ₀
+        have hout : ∀ a, a ∈ ctxTv Γ₁ ++ Ret.tv R₁ → a ∉ ᾱ := fun _ ha => genVars_not_env ha
+        have hfind : ∀ a, a ∉ ᾱ → TyEq ((Ty.var a).subst ψ) ((Ty.var a).subst φ₀) := fun a ha => by
+          simp only [ψ, Ty.subst, renameBlock_append_find m _ ha]; exact TyEq.refl _
+        have hΓ : CtxEq (Ctx.subst ψ Γ₁) (Ctx.subst φ₀ Γ₁) := Ctx.subst_congr_tv (fun a ha =>
+          hfind a (hout a (List.mem_append_left _ ha)))
+        have hR : RetEq (Ret.subst ψ R₁) (Ret.subst φ₀ R₁) := Ret.subst_congr_tv (fun a ha =>
+          hfind a (hout a (List.mem_append_right _ ha)))
+        rw [List.zip_map_right, List.zip_map_right] at hp
+        obtain ⟨⟨f, τ⟩, hq, rfl⟩ := List.mem_map.mp (by simpa only [List.map_map] using hp)
+        have hty := hm ψ (C ++ G.map (·.subst ψ)) (fun c hc => ?_) (f, τ) hq
+        · simp only [Function.comp_apply, Prod.map_fst, Prod.map_snd, id]
+          rw [← generalize_open ᾱ m φ₀ τ G]
+          have hP : (G.map fun c => (Pred.gen ᾱ c).subst φ₀).map (·.inst (varBlock m ᾱ.length)) =
+              G.map (·.subst ψ) := by
+            have := generalize_openPreds ᾱ m φ₀ τ G
+            simp only [Scheme.openPreds, Scheme.instPreds, Scheme.subst, generalize, List.map_map,
+              Function.comp_def] at this ⊢
+            exact this.symm
+          rw [hP]
+          have hctx : (τs₁.map fun τ => Scheme.mono (τ.subst ψ)) =
+              ((τs₁.map fun τ => generalize ᾱ τ G).map (Scheme.subst φ₀)).map
+                (fun s => Scheme.mono (s.open m)) := by
+            simp only [List.map_map, Function.comp_def, ← generalize_open ᾱ m φ₀]
+            rfl
+          rw [← hctx]
+          refine hty.weaken (CtxEq.append_left _ (by simpa [φ₀] using hΓ)).ctxGen
+            (by simpa [φ₀] using hR)
+            (fun hm' => by simpa using hRo₁.ret_eq (Subst.compose φ o₂.σ) ψ hm')
+        · by_cases hg' : c.tv.any (· ∈ ᾱ) = true
+          · exact EntailsS.of_predEq ((Pred.normHead_predEq c).subst ψ).symm (EntailsS.of_mem
+              (List.mem_append_right _ (List.mem_map_of_mem (List.mem_map_of_mem
+                (List.mem_filter.mpr ⟨hc, hg'⟩)))))
+          · have hr : c ∈ preds₁.filter (fun c => !c.tv.any (· ∈ ᾱ)) :=
+              List.mem_filter.mpr ⟨hc, by simpa using hg'⟩
+            have hc' : PredEq (c.subst ψ) (c.subst φ₀) := Pred.subst_predEq_congr_tv (fun a ha =>
+              hfind a (fun hα => hg' (List.any_eq_true.mpr ⟨a, ha, by simpa using hα⟩)))
+            exact EntailsS.of_predEq hc'.symm ((hsat.1 c hr).append_right _)
+      · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨τ, hτ, rfl⟩ := List.mem_map.mp hs₀
+        exact (hsimp _ (List.mem_map_of_mem hτ)).subst φ₀
+      · simpa [φ₀, Ctx.subst, Function.comp_def] using he₂
+    · simp only [Prod.mk.injEq] at hgs; obtain ⟨rfl, rfl⟩ := hgs
+      let φ₀ := Subst.compose φ o₂.σ
+      refine .letrec ((τs₁.map Scheme.mono).map (Scheme.subst φ₀)) 0 [] [] (by simp [hτl])
+        (fun s hs => ?_) hfun' (fun m _ p hp => ?_) (.inl ⟨rfl, rfl⟩) (.inr fun s hs => ?_) ?_
+      · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨τ, -, rfl⟩ := List.mem_map.mp hs₀
+        simp [Scheme.mono, Scheme.subst]
+      · rw [List.zip_map_right, List.zip_map_right] at hp
+        obtain ⟨⟨f, τ⟩, hq, rfl⟩ := List.mem_map.mp (by simpa only [List.map_map] using hp)
+        have hty := hm φ₀ C hsat.1 (f, τ) hq
+        simp only [φ₀, Ctx.subst_compose, Ret.subst_compose, Ty.subst_compose] at hty
+        simpa [φ₀, Ctx.subst, Function.comp_def, Scheme.mono_subst, Ty.subst_compose] using hty
+      · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
+        obtain ⟨τ, hτ, rfl⟩ := List.mem_map.mp hs₀
+        exact (hsimp _ (List.mem_map_of_mem hτ)).subst φ₀
+      · simpa [φ₀, Ctx.subst, Function.comp_def] using he₂
   | caseTag e₁ l t e₂ e₃ ih₁ ih₂ ih₃ =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_pushes (fun _ => rfl)]
@@ -1803,6 +2139,18 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
       have he₂ := ih₂ h₂ (by ret_ok) .none _ C hsat.2
       simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at he₁ he₂ ⊢
       exact .binop .strictEq he₁ he₂
+    | strcat =>
+      simp only at h
+      split at h
+      · cases h
+      rename_i σ₃ hu
+      simp only [Option.some.injEq] at h; subst h
+      simp only [Sat.map, Sat.append, Sat.singleton] at hsat
+      have he₁ := ih₁ h₁ (by ret_ok) .none _ C hsat.1.1
+      have he₂ := ih₂ h₂ (by ret_ok) .none _ C hsat.1.2
+      simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at he₁ he₂ hsat ⊢
+      replace he₁ := he₁.conv ((unify_sound hu).subst φ)
+      exact .binop (.strcat (by simpa [Pred.subst] using hsat.2)) (by simpa using he₁) he₂
     | lt | le | gt | ge =>
       simp only at h
       split at h
@@ -1908,6 +2256,62 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     rw [InferSound.check_ty h₂ hu _ rfl] at hb
     simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at hc hx hb ⊢
     exact .while_ hc hx hb
+  | forOf m e body ihe ihb =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σu hu
+    split at h
+    · cases h
+    rename_i o₂ h₂
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map, Sat.append] at hsat
+    have he := ihe h₁ (by ret_ok) .none _ C hsat.1
+    have hu' : Ex.Closed (some Ty.unknown) := Ex.Closed.some rfl
+    have hb := InferSound.check ihb h₂ (by ret_ok) hu' φ C hsat.2
+    rw [InferSound.check_ty h₂ hu' _ rfl] at hb
+    simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose, Ctx.subst_cons,
+      Scheme.mono_subst] at he hb ⊢
+    replace he := he.conv (((unify_sound hu).subst o₂.σ).subst φ)
+    exact .forOf (by simpa using he) hb
+  | letOpt body ih =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    have hb := ih h (by ret_ok) .none φ C hsat
+    simp only [Ctx.subst_cons, Scheme.mono_subst] at hb
+    exact .letOpt (by simpa using hb)
+  | assignOpt i e ih =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i s hs
+    split at h
+    rotate_left
+    · cases h
+    rename_i hmono
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    split at h
+    · cases h
+    rename_i σ' hu
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.map] at hsat
+    have he := ih h₁ (by ret_ok) .none _ C hsat
+    simp only [Ty.subst_compose, Ctx.subst_compose, Ret.subst_compose] at he ⊢
+    have hT := (unify_sound hu).subst φ
+    simp only [Scheme.inst_nil_subst] at hT ⊢
+    exact .assignOpt (s := Scheme.subst φ (Scheme.subst σ' (Scheme.subst o₁.σ s)))
+      (by simp [Ctx.getElem?_subst, hs]) (by simp [Scheme.subst, hmono.1])
+      (by simp [Scheme.subst, hmono.2]) (by simpa using hT) he
   | break_ =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_pushes (fun _ => rfl)]
@@ -1994,7 +2398,7 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
               rw [List.map_map]
               exact List.map_congr_left fun τ hτ => by
                 simp [Ty.subst_app, Ty.closed_subst (hτc τ hτ)]
-            rw [Ty.closed_subst hPc, Ty.subst_app, objSlots_subst, hmap] at he
+            rw [Ty.closed_subst hPc, Ty.subst_app, objSlotsF_subst, hmap] at he
             split at h
             · cases h
             rename_i o₁ h₁
@@ -2029,10 +2433,10 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     simp only [Ctx.subst_compose, Ret.subst_compose] at ha ⊢
     rw [← Ty.subst_compose]
     have hθ : ∀ θ ∈ θs, TyEq (θ.subst (Subst.compose φ σ'))
-        ((Ty.record L (objSlots L ls ss)).subst (Subst.compose φ σ')) := fun θ hθ => by
-      simpa only [Ty.subst_compose] using hthis θ hθ φ
+        ((Ty.record L (objSlotsF L ls ss (absVars L o₁.next))).subst (Subst.compose φ σ')) :=
+      fun θ hθ => by simpa only [Ty.subst_compose] using hthis θ hθ φ
     have hslot' := hslot _ _ hθ
-    simp only [Ty.subst_app, objSlots_subst] at hslot' ⊢
+    simp only [Ty.subst_app, objSlotsF_subst] at hslot' ⊢
     refine .obj (by omega) (by omega) (by simp [ha.1]; omega) (by simp; omega) hL ha.2 ?_
     rw [zip4_map]
     intro x hx
@@ -2129,6 +2533,17 @@ theorem infer_sound : ∀ {e : Expr}, InferSound L e := by
     simp only [Option.some.injEq] at h; subst h
     simp only [Sat.append, Sat.singleton] at hsat
     exact .get (ih h₁ (by ret_ok) .none φ C hsat.1) (by simpa [Pred.subst] using hsat.2)
+  | getOpt e l ih =>
+    intro Γ R rm ex n o h hRo hex φ C hsat
+    rw [exMode_synth (fun _ => rfl)]
+    simp only [infer] at h
+    split at h
+    · cases h
+    rename_i o₁ h₁
+    simp only [Option.some.injEq] at h; subst h
+    simp only [Sat.append, Sat.singleton] at hsat
+    simpa using HasTypeS.getOpt (ih h₁ (by ret_ok) .none φ C hsat.1)
+      (by simpa [Pred.subst] using hsat.2)
   | set e l v ihe ihv =>
     intro Γ R rm ex n o h hRo hex φ C hsat
     rw [exMode_synth (fun _ => rfl)]
@@ -2330,18 +2745,29 @@ theorem inferProgram_sound {e : Expr} {τ : Ty} (h : inferProgram e = some τ) :
     ∃ C, HoldsOrVar C ∧ HasType e.labels.eraseDups C [] none .synth .synth e τ :=
   inferIn_sound rfl h
 
+/-- A program inference accepts has `await` only in `async` statements: the
+scope checks include it. -/
+theorem inferIn_awaits {Γ : Ctx} {e : Expr} {τ : Ty} (h : inferIn L Γ e = some τ) :
+    e.awaits false = true := by
+  simp only [inferIn] at h
+  split at h
+  · rename_i hs
+    simp only [Expr.scoped, Bool.and_eq_true] at hs
+    exact hs.2
+  · cases h
+
 /-- A closed program inference accepts with records over any labels never
 gets stuck, whatever the clock (the wire format's labels are the program's
 and its annotations'). -/
 theorem inferIn_never_stuck {e : Expr} {τ : Ty} (h : inferIn L [] e = some τ)
     (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s := by
   obtain ⟨C, hC, ht⟩ := inferIn_sound rfl h
-  exact never_stuck ht hC clock s
+  exact never_stuck ht hC (inferIn_awaits h) clock s
 
 /-- A program inference accepts never gets stuck, whatever the clock. -/
 theorem inferProgram_never_stuck {e : Expr} {τ : Ty} (h : inferProgram e = some τ)
     (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s := by
   obtain ⟨C, hC, ht⟩ := inferProgram_sound h
-  exact never_stuck ht hC clock s
+  exact never_stuck ht hC (inferIn_awaits h) clock s
 
 end Inty

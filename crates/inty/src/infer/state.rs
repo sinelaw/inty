@@ -307,6 +307,15 @@ pub struct InferState {
     /// The rigid variables `catch (e)` gives a caught exception, for the
     /// diagnostic when one is used at a concrete type.
     pub(crate) caught_exceptions: crate::fxhash::HashSet<crate::types::TVarId>,
+    /// The program's reads that may be of `undefined` (a `let x;` or a
+    /// `var` read before it may be assigned, `ast::tdz::TdzReport`), by
+    /// span: of the binding's type or `undefined`.
+    pub(crate) maybe_unassigned: crate::fxhash::HashSet<(usize, usize)>,
+    /// The spans of the property reads of a field whose presence was a
+    /// variable when read (an optional field, `x?: T`), which give
+    /// `T | Undefined` (`read_field_entry`): what the Lean model's lowering
+    /// (`model_wire`) writes as its read of a field that may be left out.
+    pub optional_reads: crate::fxhash::HashSet<(usize, usize)>,
     /// The type of every caught value (`catch (e)`, a promise's
     /// `.catch((e) => …)`): one rigid type, so that the values two
     /// handlers catch are of one type (`thrown_type`).
@@ -944,6 +953,8 @@ impl InferState {
             last_index_container: None,
             last_member_receiver: None,
             caught_exceptions: crate::fxhash::HashSet::default(),
+            maybe_unassigned: crate::fxhash::HashSet::default(),
+            optional_reads: crate::fxhash::HashSet::default(),
             thrown: None,
             never_absent: crate::fxhash::HashSet::default(),
             annotation_type_params: crate::fxhash::HashMap::default(),
@@ -3567,12 +3578,17 @@ impl InferState {
                 .filter(|pred| {
                     if !matches!(
                         pred.class,
-                        ClassName::IndexWrite | ClassName::FieldWrite | ClassName::Testable
+                        ClassName::IndexWrite
+                            | ClassName::FieldWrite
+                            | ClassName::Testable
+                            | ClassName::Stringable
                     ) {
                         return true;
                     }
                     let ty = self.zonk_head(&pred.types[0]);
-                    if matches!(ty, Type::Var(_)) {
+                    // (On a skolem, an annotation's type parameter, it is
+                    // decided: kept, the skolem would escape the scheme.)
+                    if matches!(ty, Type::Var(TVarName::Flex(_))) {
                         return true;
                     }
                     let span = pred.origin.unwrap_or_default();
@@ -3583,6 +3599,9 @@ impl InferState {
                         }
                         None if pred.class == ClassName::Testable => {
                             self.resolve_testable(&ty, span)
+                        }
+                        None if pred.class == ClassName::Stringable => {
+                            self.resolve_stringable(&ty, span)
                         }
                         None => self.resolve_index_write(&ty, span),
                     };

@@ -107,6 +107,8 @@ pub struct Parser {
     /// The spans of the factory functions `class` declarations lowered to
     /// (`Program::class_decls`).
     class_decls: Vec<Span>,
+    /// Whether TypeScript-only syntax was taken (`Program::typescript_syntax`).
+    typescript_syntax: bool,
     /// Original source text. Used to slice byte ranges out of the source
     /// when we need to reconstruct content the lexer didn't capture as a
     /// JSDoc annotation — currently only TS-style `field: T` annotations
@@ -145,6 +147,7 @@ impl Parser {
             class_brands: Vec::new(),
             dynamic_imports: Vec::new(),
             class_decls: Vec::new(),
+            typescript_syntax: false,
             source,
             base: 0,
         }
@@ -237,6 +240,7 @@ impl Parser {
             type_aliases: Vec::new(),
             class_brands: std::mem::take(&mut self.class_brands),
             class_decls: std::mem::take(&mut self.class_decls),
+            typescript_syntax: self.typescript_syntax,
             language: crate::ast::SourceLanguage::JavaScript,
         })
     }
@@ -1056,7 +1060,7 @@ impl Parser {
                     });
                 }
                 let value = if self.check(&Token::Function) {
-                    self.parse_function_expression()?
+                    self.parse_function_expression(false)?
                 } else {
                     self.parse_assignment_expression()?
                 };
@@ -1331,6 +1335,7 @@ impl Parser {
                     self.pos = saved;
                     break;
                 }
+                self.typescript_syntax = true;
             }
 
             // `async name() { … }`: a method whose body is lifted into
@@ -1568,6 +1573,7 @@ impl Parser {
                         // and let downstream type parsing fail loudly.
                         String::new()
                     };
+                    self.typescript_syntax = true;
                     ts_annotation = Some(TypeAnnotation {
                         name: key_name.clone(),
                         content,
@@ -4002,7 +4008,18 @@ impl Parser {
 
             Token::LBrace => self.parse_object_literal(),
 
-            Token::Function => self.parse_function_expression(),
+            Token::Function => self.parse_function_expression(false),
+
+            // `async function (…) { … }`, as an `async` declaration is.
+            Token::Async
+                if matches!(
+                    self.tokens.get(self.pos + 1).map(|s| &s.value),
+                    Some(Token::Function)
+                ) =>
+            {
+                self.advance();
+                self.parse_function_expression(true)
+            }
 
             Token::TemplateNoSub(_) | Token::TemplateHead(_) => self.parse_template_literal(),
 
@@ -4574,12 +4591,17 @@ impl Parser {
         })
     }
 
-    fn parse_function_expression(&mut self) -> Result<Expr> {
+    /// `function (…) { … }`, or with `is_async` (its `async` consumed)
+    /// `async function (…) { … }`, whose body is wrapped as an `async`
+    /// declaration's (`wrap_body_in_promise_resolve`).
+    fn parse_function_expression(&mut self, is_async: bool) -> Result<Expr> {
         let start = self.current_span().start;
         let func_span = self.current_span();
 
         self.expect(&Token::Function)?;
+        self.next_fn_is_async = is_async;
         let generator = self.parse_generator_star()?;
+        self.next_fn_is_async = false;
 
         let name = if let Token::Ident(name) = self.current().clone() {
             self.advance();
@@ -4600,11 +4622,14 @@ impl Parser {
         self.expect(&Token::RParen)?;
 
         self.next_fn_is_generator = generator;
+        self.next_fn_is_async = is_async;
         let body = Box::new(Self::prepend_param_destructuring(
             self.parse_function_body_block()?,
             prefix,
         ));
-        let body = if generator {
+        let body = if is_async {
+            Self::wrap_body_in_promise_resolve(body, Span::new(start, self.prev_span().end))
+        } else if generator {
             Self::wrap_generator_body(body, Span::new(start, self.prev_span().end))
         } else {
             body

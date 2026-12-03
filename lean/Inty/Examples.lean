@@ -511,4 +511,71 @@ def nullableNum (e body : Expr) : Expr := .let_ false (some (.mono (.nullable .n
 -- parameter's type.
 #guard (inferProgram (.func 1 (.unwrap (.var 0) (num 0) (.var 0)))).isSome
 
+/-- A recursive group: `function isEven(n) { return n === 0 ? true :
+isOdd(n - 1); } function isOdd(n) { return n === 0 ? false : isEven(n - 1);
+} isEven(4)`. In each body, `var 0` is `n`, `var 1` the function itself,
+`var 2` `this`, then `var 3` and `var 4` the group's two functions. -/
+def evenOdd : Expr :=
+  .letrec
+    [.func 1 (.cond (.binop (.strictEq false) (.var 0) (num 0)) (.lit (.boolean true))
+      (.app (.var 4) [.binop .minus (.var 0) (num 1)])),
+     .func 1 (.cond (.binop (.strictEq false) (.var 0) (num 0)) (.lit (.boolean false))
+      (.app (.var 3) [.binop .minus (.var 0) (num 1)]))]
+    (.app (.var 0) [num 4])
+
+#guard match eval 20 [] [] evenOdd with | .ok (.boolean b) => b | _ => false
+#guard match eval 3 [] [] evenOdd with | .timeout => true | _ => false
+#guard inferProgram evenOdd == some .boolean
+-- `function id(x) { return x; } id(1); id("s")`: generalised after the group.
+#guard inferProgram (.letrec [.func 1 (.var 0)]
+  (.seq (.app (.var 0) [num 1]) (.app (.var 0) [str "s"]))) == some .string
+-- `function f(x) { f(1); return f("s"); }`: monomorphic inside it.
+#guard inferProgram (.letrec [.func 1 (.seq (.app (.var 3) [num 1]) (.app (.var 3) [str "s"]))]
+  (num 0)) == none
+
+/-! ### `async`, `await` and exceptions -/
+
+/-- `const g = async () => 7;
+const f = async () => { try { const x = await g(); throw x + 1; } catch (e) { return e * 2; } };
+f()`: the call gives `f`'s promise, pending on `g`'s, which is fulfilled. -/
+def asyncProg : Expr :=
+  .let_ false none (.funcAsync 0 (.ret (num 7)))
+    (.let_ false none (.funcAsync 0
+        (.tryCatch (.await_ (.app (.var 2) []) (.throw_ (.binop .plus (.var 0) (num 1))))
+          (.ret (.binop .times (.var 0) (num 2)))))
+      (.app (.var 0) []))
+
+/-- A promise's state in the cell `ℓ`, if it is settled. -/
+def promState (h : Heap) (ℓ : Nat) : Option (Bool × Float) :=
+  match h[ℓ]? with
+  | some (.pcell (some (ok, .number n)) _) => some (ok, n)
+  | _ => none
+
+-- The program gives `f`'s promise (cell 7), pending; `g`'s (cell 6) is
+-- fulfilled with 7, and has one job: `f`'s body, resumed.
+#guard match run 100 [] [] asyncProg with
+  | (.ok (.prom 7), _, h) => promState h 6 == some (true, 7) && promState h 7 == none
+  | _ => false
+-- The job: `x` is 7, `8` is thrown and caught, and `f`'s promise is
+-- fulfilled with 16; a choice that is no job is passed over.
+#guard match run 100 [] [] asyncProg with
+  | (.ok _, c, h) =>
+    match runJobs c h [(6, 0), (6, 0)] with
+    | (.ok _, _, h') => promState h' 7 == some (true, 16)
+    | _ => false
+  | _ => false
+
+
+/-- Inference covers async functions and `await`: `g` gives a promise of a
+number, `f` awaits it and adds one, so calling `f` gives `Promise<number>`. -/
+def asyncInfer : Expr :=
+  .let_ false none (.funcAsync 0 (.ret (num 7)))
+    (.let_ false none (.funcAsync 0
+        (.await_ (.app (.var 2) []) (.ret (.binop .plus (.var 0) (num 1)))))
+      (.app (.var 0) []))
+
+#guard inferProgram asyncInfer == some (.promise .number)
+-- Awaiting a number is rejected, as in inty: `await` takes a promise.
+#guard inferProgram (.let_ false none (.funcAsync 0 (.await_ (num 1) (.ret (.var 0)))) (num 0)) == none
+
 end Inty.Examples

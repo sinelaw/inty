@@ -46,6 +46,9 @@ pub enum Value {
 pub struct Closure {
     pub name: Option<String>,
     pub params: Vec<String>,
+    /// Its optional parameters (JavaScript defaults), which a call may
+    /// leave out: they get `undefined`, then their defaults.
+    pub optional: Vec<String>,
     pub body: Box<Stmt>,
     pub env: RuntimeEnv,
     /// An arrow function: its `this` is the one in `env`.

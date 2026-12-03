@@ -80,7 +80,7 @@ const p1 = pair(1, "one");
 /** const p2: {first: String, second: Number} */
 const p2 = pair("two", 2);
 console.log(`${p1.first} ${p1.second} ${p2.first} ${p2.second}`);
-/** function describe<a, b>(a, b) => String */
+/** function describe<a, b> where Stringable a, Stringable b => (a, b) => String */
 function describe(n, s) {
   function wrap(v) {
     return [v, v];

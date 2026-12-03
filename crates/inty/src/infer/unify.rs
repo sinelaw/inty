@@ -545,6 +545,20 @@ impl InferState {
             // against one (`subsume`, the Lean model's `Inject`). A
             // recursive alias is unrolled below.
             (Type::Maybe(z1, a), Type::Maybe(z2, b)) if z1 == z2 => self.unify(span, a, b),
+            // A sum met by its own nothing, where its value is still
+            // unknown (`c ? a : null`, with `a` not yet known, is `Null | b`,
+            // then checked against `Null`) or is that nothing already (a
+            // generator's `value: T | Undefined` with `T` `Undefined`): the
+            // value is the nothing, and the sum is it (`Type::maybe`).
+            (Type::Maybe(z, inner), t) | (t, Type::Maybe(z, inner))
+                if *t == z.ty() && {
+                    let inner = self.zonk_head(inner);
+                    inner == z.ty() || matches!(inner, Type::Var(TVarName::Flex(_)))
+                } =>
+            {
+                let inner = self.zonk_head(inner);
+                self.unify(span, &inner, &z.ty())
+            }
             (Type::Maybe(..), t) | (t, Type::Maybe(..)) if !matches!(t, Type::Named(..)) => {
                 Err(self.unification_error(span, t1, t2))
             }
@@ -1001,6 +1015,13 @@ impl InferState {
         for (prop_name, entry) in &row.props {
             match self.array_member_type(elem, &prop_name.0) {
                 Some(ty) => {
+                    // `join` and `toString` convert each element (see
+                    // `infer_member_on_type`).
+                    if self.language == crate::ast::SourceLanguage::JavaScript
+                        && matches!(prop_name.0.as_str(), "join" | "toString")
+                    {
+                        self.add_constraint(crate::types::TypePred::stringable(elem.clone()), span);
+                    }
                     if self
                         .unify_presence(span, &entry.presence, &crate::types::Presence::Pre)
                         .is_err()
@@ -2189,7 +2210,9 @@ impl EqualCheck {
             }
         }
         let a = state.zonk_head(a);
+        let a = Self::sum(state, a);
         let b = state.zonk_head(b);
+        let b = Self::sum(state, b);
         match (&a, &b) {
             (Type::Var(x), Type::Var(y)) => Some(state.root_name(x) == state.root_name(y)),
             (Type::Named(i, xs), Type::Named(j, ys)) if i == j && xs.len() == ys.len() => {
@@ -2296,6 +2319,21 @@ impl EqualCheck {
             (Type::Module(m1), Type::Module(m2)) => Some(m1.source == m2.source),
             (x, y) => Some(x == y),
         }
+    }
+
+    /// A sum as `Type::maybe` makes it, its case looked at: `Null | Null`
+    /// is `Null`, and `Null | (Null | t)` is `Null | t` (a variable bound
+    /// to the nothing makes such a sum, `Null | a` once `a` is `Null`).
+    fn sum(state: &mut InferState, t: Type) -> Type {
+        let mut t = t;
+        while let Type::Maybe(z, inner) = &t {
+            match state.zonk_head(inner) {
+                inner if inner == z.ty() => return inner,
+                Type::Maybe(z2, inner2) if z2 == *z => t = Type::Maybe(*z, inner2),
+                _ => break,
+            }
+        }
+        t
     }
 
     /// `row` with the fields its tail is bound to, through rows and

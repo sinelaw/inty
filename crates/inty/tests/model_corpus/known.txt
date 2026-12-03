@@ -1,48 +1,191 @@
 # Disagreements between inty and the Lean model on inty's own programs
 # (tests/model_corpus.rs), each a program's wire line after its reason.
-
 # A test of a tag no case of the sum has: inty warns that the branch is
 # dead; the model's Case has no instance.
+(letann (fn number (variant s:kind (rec (s:kind (strlit s:circle)) (s:r number)) (rec (s:kind (strlit s:square)) (s:s number)))) (func 1 (casetag (var 0) s:kind s:circle (casetag (var 0) s:kind s:triangle (ret (get (var 0) s:s)) (ret (num 0 0))) (ret (get (var 0) s:r)))) (undef))
 (let (func 1 (letmutann (sum number string) (var 0) (typetest (var 0) s:boolean (ret (num 2 0)) (ret (num 1 0))))) (undef))
 
 # A function whose body loops forever: inty sees it never completes and
 # returns a type variable; the model's body falls off the loop's end and
 # returns undefined.
 (let (func 0 (seq (while (bool true) (undef)) (undef))) (let (cond (bool true) (app (var 0)) (num 1 0)) (let (minus (var 0) (num 1 0)) (undef))))
+(let (func 0 (letmut (num 0 0) (seq (while (bool true) (seq (cond (gt (var 0) (num 3 0)) (ret (var 0)) (undef)) (assign 0 (minus (var 0) (neg (num 1 0)))))) (undef)))) (let (minus (app (var 0)) (num 1 0)) (undef)))
+(let (func 0 (letmut (num 0 0) (seq (while (bool true) (seq (cond (gt (var 0) (num 3 0)) (ret (var 0)) (undef)) (assign 0 (minus (var 0) (neg (num 1 0)))))) (undef)))) (let (minus (app (var 0)) (num 1 0)) (undef)))
 
 # `&&` or `||` of two types: inty types it as what can come out (`"s" &&
 # []` is an array; `false || "s"` is `false` or a string), the model's
 # `const t = a; t ? b : t` gives both branches one type (a join left out
 # on purpose, lean/GAPS.md).
-(let (str s:F%20%207I7xRvS) (cond (var 0) (arr) (var 0)))
-(let (undef) (cond (var 0) (var 0) (bool true)))
-(let (bool false) (cond (var 0) (var 0) (str s:xuP9s%20JyV)))
-(let (bool true) (cond (var 0) (neg (num 488 0)) (var 0)))
-(let (str s:jGE%200W1c2w) (cond (var 0) (ne (neg (num 51 1)) (bool false)) (var 0)))
-(let (bool true) (cond (var 0) (neg (num 3 0)) (var 0)))
+(let (bool true) (cond (var 0) (num 92 1) (var 0)))
+(let (bool false) (cond (var 0) (var 0) (undef)))
+(let (undef) (cond (var 0) (num 559 0) (var 0)))
+(let (null) (cond (var 0) (var 0) (undef)))
+(let (undef) (cond (var 0) (var 0) (num 75 1)))
+(let (null) (cond (var 0) (var 0) (neg (neg (num 158 0)))))
+(let (str s:5W%20tZl9) (cond (var 0) (var 0) (num 72 1)))
+(letmut (let (str s:%200ccqteK4R) (cond (var 0) (neg (num 914 0)) (var 0))) (undef))
 
 # A member that never completes (`fail(msg) { throw msg; }`): inty types
 # its result `never`, so `util.fail` serves at several types; the model's
 # object holds the member monomorphically (README, divergence table).
 (let (obj (method s:fail (func 1 (throw (var 0))))) (let (func 1 (ret (cond (var 0) (num 1 0) (mcall (var 3) s:fail (str s:x))))) (let (func 1 (ret (cond (var 0) (str s:s) (mcall (var 4) s:fail (str s:y))))) (seq (minus (app (var 1) (bool true)) (num 1 0)) (get (app (var 0) (bool true)) s:length)))))
 (let (obj (field s:fail (func 1 (throw (var 0))))) (let (func 1 (ret (cond (var 0) (num 1 0) (mcall (var 3) s:fail (str s:x))))) (let (func 1 (ret (cond (var 0) (str s:s) (mcall (var 4) s:fail (str s:y))))) (seq (minus (app (var 1) (bool true)) (num 1 0)) (get (app (var 0) (bool true)) s:length)))))
+(let (ctor 0 (class (method s:m (func 0 (throw (num 1 0)))) (method s:$class$C$0 (func 0 (undef))))) (let (new (var 0)) (let (func 0 (ret (minus (mcall (var 2) s:m) (num 1 0)))) (let (func 0 (ret (get (mcall (var 3) s:m) s:length))) (undef)))))
 
 # A branch of exactly `null` or `undefined`: inty makes an optional of the
 # other branch's type (`c ? x : undefined` is `T | Undefined`), as an
 # annotation would; the model's branches have one type (the join of types
 # the branches don't share, left out on purpose: lean/GAPS.md).
-(cond (bool false) (typeof (str s:)) (null))
-(not (cond (bool true) (null) (neg (num 249 0))))
-(cond (neg (num 22 1)) (bool false) (undef))
-(letmut (cond (num 6 0) (null) (num 34 1)) (undef))
-(cond (bool true) (neg (num 2 0)) (null))
-(cond (str s:h) (str s:711nhMn) (undef))
-(cond (neg (num 56 1)) (undef) (bool false))
-(not (cond (num 5 0) (bool true) (undef)))
-(cond (bool false) (undef) (neg (num 51 1)))
-(cond (str s:%20%20H9%20N9%20a) (undef) (neg (num 146 0)))
-(cond (str s:%208W2pQ) (undef) (bool false))
+(letann (arr number) (arr) (let (cond (gt (get (var 0) s:length) (num 0 0)) (index (var 0) (minus (get (var 0) s:length) (num 1 0))) (undef)) (let (gt (get (var 1) s:length) (num 2 0)) (let (cond (var 0) (str s:a) (null)) (let (cond (var 1) (undef) (num 1 0)) (let (unwrap (var 3) (num 0 0) (var 0)) (undef)))))))
+(cond (num 4 0) (typeof (bool false)) (undef))
+(cond (undef) (undef) (bool false))
+(letmut (cond (num 37 1) (undef) (str s:F)) (undef))
+(cond (arr) (neg (num 64 1)) (undef))
+(cond (neg (num 95 1)) (undef) (str s:q3))
+(cond (bool true) (arr (undef)) (null))
+(letmut (cond (num 41 1) (str s:2%20891) (undef)) (undef))
+(cond (undef) (undef) (arr (undef)))
+(cond (arr (bool true) (bool false)) (null) (bool false))
+(cond (bool false) (str s:1%20f%20G) (undef))
+(cond (bool true) (str s:yBxp%20%20Tg7) (undef))
+(seq (null) (arr (cond (arr) (num 6 1) (null))))
+(cond (ne (undef) (num 653 0)) (bool false) (undef))
+(cond (neg (num 429 0)) (str s:fgzT) (undef))
+(cond (null) (neg (num 786 0)) (null))
 
 # A store to an array's `length` (`xs.length = 0` empties it in place):
 # inty takes a number there; the model's arrays have a `length` to read.
-(let (arr (num 1 0) (num 2 0)) (set (var 0) s:length (num 1 0)))
+(let (arr (num 1 0) (num 2 0) (num 3 0)) (seq (set (var 0) s:length (num 1 0)) (get (var 0) s:length)))
+(let (arr (num 1 0) (num 2 0) (num 3 0)) (seq (set (var 0) s:length (num 0 0)) (seq (setindex (var 0) (num 0 0) (num 4 0)) (get (var 0) s:length))))
+(let (arr (num 1 0)) (set (var 0) s:length (num 3 0)))
+(let (func 1 (seq (set (var 0) s:length (num 0 0)) (ret (var 0)))) (letann (arr string) (arr) (seq (set (var 0) s:length (num 0 0)) (let (app (var 1) (arr (num 1 0) (num 2 0))) (let (get (var 1) s:length) (undef))))))
+
+# A method that doesn't read `this`, read off its object and called on
+# its own (`const g = o.m; g()`): inty accepts it, since only a method
+# that reads `this` can't be called detached; the model's method holds
+# the receiver's type as its `this`, and a plain call passes `undefined`.
+(let (obj (field s:x (num 1 0)) (method s:m (func 0 (ret (num 2 0))))) (let (get (var 0) s:m) (let (plus (app (var 0)) (mcall (var 1) s:m)) (undef))))
+
+# A variable of a variant's case passed where the variant is expected
+# (`area(c)` with `c: {kind: "circle", r: Number}` and `area` taking
+# `{kind: "circle", …} | {kind: "square", …}`): model_wire checks the
+# argument against the parameter's type, as inty does, but the model's
+# `Inject` has no instance from a case's record into a tagged variant (an
+# object literal goes in by `objCheck`).
+(letann (fn number (variant s:kind (rec (s:kind (strlit s:circle)) (s:r number)) (rec (s:kind (strlit s:square)) (s:s number)))) (func 1 (casetag (var 0) s:kind s:circle (ret (get (var 0) s:s)) (ret (get (var 0) s:r)))) (letmutann (rec (s:kind (strlit s:circle)) (s:r number)) (obj (field s:kind (str s:circle)) (field s:r (num 10 0))) (letmut (app (var 1) (letann (variant s:kind (rec (s:kind (strlit s:circle)) (s:r number)) (rec (s:kind (strlit s:square)) (s:s number))) (var 0) (var 0))) (undef))))
+
+# A binding whose sum comes from inference, not an annotation, then
+# tested (`const q = p(1); q === null ? 0 : q.x`, with `p` returning
+# `T | Null`): model_wire takes apart only what an annotation says is a
+# sum, and the model's plain test doesn't narrow.
+(letann (fn undefined string) (func 1 (undef)) (letann (fn undefined (rec (s:palette (nullable string)))) (func 1 (let (get (var 0) s:palette) (seq (cond (var 0) (app (var 4) (var 0)) (undef)) (undef)))) (undef)))
+(letann (fn (nullable number) number) (func 1 (ret (cond (gt (var 0) (num 9 0)) (null) (plus (var 0) (num 1 0))))) (let (func 0 (seq (letmut (app (var 2) (num 0 0)) (while (ne (var 0) (null)) (seq (let (plus (var 0) (num 1 0)) (undef)) (assign 0 (app (var 3) (var 0)))))) (undef))) (undef)))
+(letann (fn (nullable number) number) (func 1 (ret (cond (gt (var 0) (num 9 0)) (null) (plus (var 0) (num 1 0))))) (let (func 0 (letmut (app (var 2) (num 0 0)) (seq (while (ne (var 0) (null)) (seq (let (plus (var 0) (num 1 0)) (undef)) (assign 0 (app (var 3) (var 0))))) (undef)))) (undef)))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (let (cond (eq (var 0) (null)) (num 0 0) (get (var 0) s:x)) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (let (cond (eq (null) (var 0)) (num 0 0) (get (var 0) s:x)) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (letmut (num 0 0) (seq (cond (eq (var 1) (null)) (assign 0 (num 0 0)) (assign 0 (get (var 1) s:x))) (undef)))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (let (app (var 1) (num 2 0)) (seq (cond (not (let (eq (var 1) (null)) (cond (var 0) (var 0) (eq (var 1) (null))))) (let (plus (get (var 1) s:x) (get (var 0) s:x)) (undef)) (undef)) (undef)))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (let (app (var 1) (num 2 0)) (seq (cond (let (not (eq (var 1) (null))) (cond (var 0) (not (eq (var 1) (null))) (var 0))) (let (plus (get (var 1) s:x) (get (var 0) s:x)) (undef)) (undef)) (undef)))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (seq (cond (ne (var 0) (null)) (let (get (var 0) s:x) (undef)) (undef)) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (letmut (app (var 0) (num 1 0)) (seq (cond (ne (var 0) (null)) (let (get (var 0) s:x) (undef)) (undef)) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (undef)) (let (func 0 (let (app (var 3) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (seq (trycatch (app (var 3)) (ret (get (var 1) s:x))) (ret (get (var 0) s:x)))))) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (ret (get (var 0) s:x))))) (let (func 0 (letmut (num 0 0) (let (func 0 (seq (assign 2 (num 1 0)) (undef))) (seq (app (var 0)) (ret (var 1)))))) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (seq (cond (ne (var 0) (null)) (let (func 0 (ret (get (var 2) s:x))) (undef)) (undef)) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (seq (cond (var 0) (let (get (var 0) s:x) (undef)) (undef)) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (seq (cond (eq (var 0) (null)) (undef) (let (get (var 0) s:x) (undef))) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (let (let (ne (var 0) (null)) (cond (var 0) (gt (get (var 1) s:x) (num 0 0)) (var 0))) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (let (let (eq (var 0) (null)) (cond (var 0) (var 0) (gt (get (var 1) s:x) (num 0 0)))) (undef))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (app (var 0) (num 1 0)) (let (app (var 1) (num 2 0)) (seq (cond (let (ne (var 1) (null)) (cond (var 0) (ne (var 1) (null)) (var 0))) (let (plus (get (var 1) s:x) (get (var 0) s:x)) (undef)) (undef)) (undef)))))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (ret (get (var 0) s:x))))) (undef)))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (cond (not (var 0)) (throw (str s:none)) (ret (get (var 0) s:x))))) (undef)))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (let (app (var 3) (num 2 0)) (seq (cond (let (eq (var 1) (null)) (cond (var 0) (var 0) (eq (var 1) (null)))) (ret (num 0 0)) (undef)) (ret (plus (get (var 1) s:x) (get (var 0) s:x))))))) (undef)))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (ret (get (var 0) s:x))))) (let (func 0 (letmut (num 1 0) (seq (assign 0 (num 2 0)) (ret (var 0))))) (undef))))
+(builtins (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (seq (app (var 11) (arr (num 1 0) (num 2 0)) (func 1 (letmut (var 0) (seq (assign 0 (plus (var 0) (num 1 0))) (undef))))) (ret (get (var 0) s:x)))))) (undef))))
+(builtins (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (ret (get (var 0) s:x))))) (let (func 0 (seq (app (var 11) (arr (num 1 0) (num 2 0)) (func 1 (letmut (var 0) (seq (assign 0 (plus (var 0) (num 1 0))) (undef))))) (ret (num 0 0)))) (undef)))))
+(builtins (letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (let (func 0 (let (app (var 2) (num 1 0)) (seq (cond (eq (var 0) (null)) (ret (num 0 0)) (undef)) (ret (get (var 0) s:x))))) (let (func 0 (seq (app (var 11) (arr (num 1 0) (num 2 0)) (func 1 (letmut (var 0) (seq (assign 0 (plus (var 0) (num 1 0))) (undef))))) (ret (num 0 0)))) (undef)))))
+(builtins (letmut (arr (num 1 0) (num 2 0) (num 3 0)) (letmut (app (var 5) (var 0) (func 1 (ret (gt (var 0) (num 0 0))))) (letmut (cond (eq (typeof (var 0)) (str s:undefined)) (num 0 0) (var 0)) (undef)))))
+
+# A test model_wire doesn't take apart: `typeof x === "undefined"` of an
+# optional, `||` of two tag tests (`s.kind === "row" || s.kind ===
+# "col"`), and a loop's test of nothing joined by `&&` (`while (q !== null
+# && n < q.x)`).
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (letann (fn number (nullable (rec (s:x number)))) (func 1 (letmut (num 0 0) (seq (while (let (ne (var 1) (null)) (cond (var 0) (lt (var 1) (num 3 0)) (var 0))) (seq (undef) (assign 0 (plus (var 0) (get (var 1) s:x))))) (ret (var 0))))) (undef)))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (letann (fn number (nullable (rec (s:x number)))) (func 1 (letmut (num 0 0) (seq (while (let (ne (var 1) (null)) (cond (var 0) (lt (var 1) (num 3 0)) (var 0))) (assign 0 (plus (var 0) (get (var 1) s:x)))) (ret (var 0))))) (undef)))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (letann (fn number (nullable (rec (s:x number)))) (func 1 (letmut (num 0 0) (seq (letmut (num 0 0) (while (let (ne (var 2) (null)) (cond (var 0) (lt (var 1) (get (var 3) s:x)) (var 0))) (seq (assign 1 (plus (var 1) (get (var 2) s:x))) (assign 0 (plus (var 0) (get (var 2) s:x)))))) (ret (var 0))))) (undef)))
+(letann (fn (nullable (rec (s:x number))) number) (func 1 (ret (cond (gt (var 0) (num 0 0)) (obj (field s:x (var 0))) (null)))) (letann (fn number (nullable (rec (s:x number)))) (func 1 (letmut (num 0 0) (seq (while (let (ne (var 1) (null)) (cond (var 0) (lt (var 1) (get (var 2) s:x)) (var 0))) (assign 0 (plus (var 0) (num 1 0)))) (ret (var 0))))) (undef)))
+(letann (fn number (variant s:kind (rec (s:children (arr number)) (s:kind (strlit s:col))) (rec (s:children (arr number)) (s:kind (strlit s:row))) (rec (s:kind (strlit s:leaf)) (s:v string)))) (func 1 (seq (cond (casetag (var 0) s:kind s:row (eq (get (var 0) s:kind) (str s:col)) (bool true)) (ret (get (get (var 0) s:children) s:length)) (undef)) (ret (get (get (var 0) s:v) s:length)))) (letann (fn number (variant s:kind (rec (s:children (arr number)) (s:kind (strlit s:col))) (rec (s:children (arr number)) (s:kind (strlit s:row))) (rec (s:kind (strlit s:leaf)) (s:v string)))) (func 1 (seq (cond (casetag (var 0) s:kind s:row (ne (get (var 0) s:kind) (str s:col)) (bool false)) (ret (get (get (var 0) s:v) s:length)) (undef)) (ret (get (get (var 0) s:children) s:length)))) (letann (fn number (sum number string boolean)) (func 1 (seq (cond (typetest (var 0) s:string (eq (typeof (var 0)) (str s:number)) (bool true)) (ret (num 1 0)) (undef)) (ret (cond (var 0) (num 1 0) (num 0 0))))) (undef))))
+(letann (fn number (optional string)) (func 1 (cond (eq (typeof (var 0)) (str s:undefined)) (ret (num 0 0)) (ret (get (var 0) s:length)))) (undef))
+
+# A function literal with fewer parameters than the function type
+# expected of it: inty lets it ignore the extra arguments, as JavaScript
+# does; the model's function types take one argument per parameter
+# (optional parameters, ROADMAP phase 7).
+(builtins (letopt (seq (assignopt 0 (str s:abc)) (let (func 0 (ret (get (unwrap (var 2) (throw (undef)) (var 0)) s:length))) (let (app (var 4) (arr (num 1 0)) (var 0)) (undef))))))
+(letann (fn undefined (rec (s:f (fn undefined string number)))) (func 1 (seq (mcall (var 0) s:f (str s:a) (num 1 0)) (undef))) (let (obj (field s:f (func 2 (undef)))) (app (var 1) (obj (field s:f (func 1 (seq (get (var 0) s:length) (undef))))))))
+(letann (fn undefined (rec (s:f (fn undefined string number)))) (func 1 (seq (mcall (var 0) s:f (str s:a) (num 1 0)) (undef))) (let (obj (field s:f (func 2 (undef)))) (app (var 1) (spread (var 0) (obj (field s:f (func 1 (seq (get (var 0) s:length) (undef)))))))))
+(letann (fn undefined (rec (s:f (fn undefined string number)))) (func 1 (seq (mcall (var 0) s:f (str s:a) (num 1 0)) (undef))) (let (obj (field s:f (func 2 (undef)))) (app (var 1) (spread (var 0) (obj (field s:f (func 0 (undef))))))))
+
+# A field of a plain function type called as a method (`s.stop()` with
+# `s: {stop: () => Undefined}`): inty's plain function type is of a
+# function that uses no `this`, callable on an object or detached; the
+# model's method call needs the field's `this` to be the receiver.
+(builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (mcall (app (var 16) (num 15 1)) s:fill (num 0 0)) (undef))))
+(builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (app (var 16) (num 3 0)) (let (mcall (var 0) s:fill (num 0 0)) (undef)))))
+(builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (mcall (app (var 16) (num 3 0)) s:fill (neg (num 1 0))) (undef))))
+(builtins (declared 1 (4 (fn (rec (s:fill (fn (arr (tv 2)) (tv 2))) (s:length number)) number)) (let (mcall (app (var 16) (num 2 0)) s:fill (str s:a)) (undef))))
+(letann (fn undefined (fn undefined)) (func 1 (seq (app (var 0)) (undef))) (letann (rec (s:stop (fn undefined))) (obj (field s:stop (func 0 (ret (undef))))) (letann (fn undefined (fn undefined)) (func 1 (seq (set (var 3) s:stop (var 0)) (undef))) (let (get (var 1) s:stop) (seq (app (var 0)) (seq (app (var 3) (get (var 2) s:stop)) (seq (mcall (var 2) s:stop) (seq (app (var 1) (func 0 (ret (undef)))) (let (num 1 0) (undef))))))))))
+(builtins (letpoly 1 (fn (rec (s:items (arr (tv 0))) (s:on (fn undefined (tv 0)))) (arr (tv 0))) (func 1 (ret (obj (field s:items (var 0)) (field s:on (func 1 (undef)))))) (letpoly 1 (fn undefined (rec (s:items (arr (tv 0))) (s:on (fn undefined (tv 0))))) (func 1 (seq (app (var 11) (get (var 0) s:items) (func 1 (ret (mcall (var 3) s:on (var 0))))) (undef))) (letann (fn (arr (variant s:kind (rec (s:kind (strlit s:a)) (s:x number)) (rec (s:kind (strlit s:b)) (s:y string))))) (func 0 (ret (arr (obj (field s:kind (str s:a)) (field s:x (num 1 0)))))) (let (app (var 0)) (app (var 2) (spread (app (var 3) (var 0)) (obj (field s:on (func 1 (seq (cond (eq (get (var 0) s:kind) (str s:b)) (get (get (var 0) s:y) s:length) (undef)) (undef))))))))))))
+
+# A field every case of a variant has, read without a test of the tag
+# (`t.kind` on `{kind: "a", …} | {kind: "b", …}`): inty reads it off each
+# case; the model reads a variant's fields only once a test of its tag takes
+# it apart (left out on purpose, lean/GAPS.md).
+(letann (fn number (mu 0 (variant s:kind (rec (s:kids (arr (self 0))) (s:kind (strlit s:a))) (rec (s:kind (strlit s:b)) (s:n number))))) (func 1 (casetag (var 0) s:kind s:b (ret (get (get (var 0) s:kids) s:length)) (ret (get (var 0) s:n)))) (letann (fn string (mu 0 (variant s:kind (rec (s:kids (arr (self 0))) (s:kind (strlit s:a))) (rec (s:kind (strlit s:b)) (s:n number))))) (func 1 (ret (get (var 0) s:kind))) (undef)))
+
+# A string iterated by `for … of`: the model's rules type an array's
+# elements only (lean/GAPS.md); its interpreter iterates the string's code
+# points, as inty and JavaScript do.
+(letmut (num 0 0) (seq (forof (str s:a😀b) (assign 1 (plus (var 1) (num 1 0)))) (var 0)))
+(letmut (str s:) (seq (forof (str s:ab) (assign 1 (plus (var 0) (var 1)))) (var 0)))
+
+# A conversion to a string or a number (a template literal, `String(x)`,
+# `Number(x)`) of an array, or of an object whose type declares a
+# `toString()` or `valueOf()` returning a primitive: inty's `Stringable`
+# takes them; the model's has the primitives only (lean/GAPS.md).
+(builtins (declared 1 (1 (fn number (tv 0)) (where (stringable (tv 0)))) (let (obj (field s:valueOf (func 0 (ret (num 5 0))))) (let (plus (app (var 17) (var 0)) (num 1 0)) (undef)))))
+(strcat (str s:) (obj (field s:toString (func 0 (ret (str s:t))))))
+(strcat (str s:) (obj (field s:toString (num 1 0)) (field s:valueOf (func 0 (ret (num 2 0))))))
+(let (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (strcat (str s:) (num 1 0)) (str s:%20)) (str s:a)) (str s:%20)) (bool true)) (str s:%20)) (null)) (str s:%20)) (undef)) (str s:%20)) (arr (num 1 0) (num 2 0))) (str s:%20)) (arr (arr (str s:a)) (arr (str s:b)))) (undef))
+(let (obj (field s:toString (func 0 (ret (str s:o))))) (let (strcat (str s:) (var 0)) (undef)))
+(let (ctor 1 (class (field s:x (var 0)) (method s:toString (func 0 (ret (strcat (str s:v) (get (var 1) s:x))))) (method s:$class$V$0 (func 0 (undef))))) (let (strcat (str s:) (new (var 0) (num 1 0))) (undef)))
+
+# A `throw` of a value that doesn't convert to a string, or a caught
+# value converted to one: inty requires what is thrown to convert
+# (`Stringable`), so a caught value converts freely; the model's `throw`
+# takes any value, so it converts nothing caught.
+(builtins (declared 2 (0 (fn (rec (s:message string) (s:name string) (s:stack string) (s:toString (fn string))) string)) (1 (fn string (tv 0)) (where (stringable (tv 0)))) (seq (trycatch (throw (app (var 16) (str s:x))) (let (plus (strcat (str s:failed:%20) (var 0)) (app (var 18) (var 0))) (undef))) (undef))))
+(seq (throw (obj (field s:toString (num 1 0)))) (undef))
+
+# A call of a function giving back its argument, `<T>(T) => T`
+# (`Object.freeze`), where a type is expected: inty checks the argument
+# against it (`check_identity_call`, so `{wavy: null}` is a `String |
+# Null` field); the model synthesises a call's arguments.
+(builtins (declared 2 (3 (fn (tv 0) (tv 0))) (1 (fn (tv 0) (tv 0))) (letann (fn (rec (s:fg (nullable string)) (s:wavy (nullable string))) (nullable string)) (func 1 (ret (app (var 19) (obj (field s:fg (var 0)) (field s:wavy (null)))))) (let (func 1 (ret (var 0))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 19) (obj (field s:fg (null)) (field s:wavy (str s:x)))) (letann (rec (s:fg (nullable string)) (s:wavy (nullable string))) (app (var 1) (obj (field s:fg (str s:a)) (field s:wavy (null)))) (let (get (app (var 20) (arr (num 1 0) (num 2 0))) s:length) (undef))))))))
+
+# An annotation's scheme with a constraint (`/** function f<T> where
+# Stringable T => (x: T) => String */`): inty checks the body with the
+# constraint assumed; the wire's `letpoly` carries no constraint, so the
+# model checks it without.
+(builtins (declared 1 (1 (fn string (tv 0)) (where (stringable (tv 0)))) (letpoly 1 (fn string (tv 0)) (func 1 (ret (app (var 19) (var 0)))) (seq (app (var 0) (num 1 0)) (app (var 0) (arr (str s:a)))))))
+
+# An array spread (`[...e]`) of a string: inty spreads any iterable; the
+# model's spread joins arrays (`concat`), as its `for … of` iterates them
+# only (`Iterable`, lean/GAPS.md).
+(let (mcall (arr) s:concat/1 (str s:ab)) (index (var 0) (num 1 0)))
+
+# An array spread checked against an annotation's element sum
+# (`/** var ys: (Number | String)[] */ var ys = [...xs, "three"]`, `xs` a
+# `Number[]`): inty injects each element the spread copies into the sum;
+# the model's `concat` keeps the arrays' one element type, which a copy
+# into a sum's array would need a map over the elements to change.
+(letmut (arr (num 1 0) (num 2 0)) (letmutann (arr (sum number string)) (mcall (mcall (arr) s:concat/1 (var 0)) s:concat/1 (arr (str s:three))) (undef)))

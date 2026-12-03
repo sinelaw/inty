@@ -1682,6 +1682,12 @@ impl InferState {
             }
             Type::Array(elem_ty) => {
                 if let Some(ty) = self.array_member_type(elem_ty, property) {
+                    // `join` and `toString` convert each element.
+                    if language == SourceLanguage::JavaScript
+                        && matches!(property, "join" | "toString")
+                    {
+                        self.require_stringable(elem_ty, span)?;
+                    }
                     return Ok(ty);
                 }
             }
@@ -1907,6 +1913,7 @@ impl InferState {
         if matches!(presence, Presence::Var(_))
             && self.language == crate::ast::SourceLanguage::JavaScript
         {
+            self.optional_reads.insert((span.start, span.end));
             let ty = self.zonk_head(&entry.ty);
             return Ok(Type::union(vec![ty, Type::Undefined]));
         }

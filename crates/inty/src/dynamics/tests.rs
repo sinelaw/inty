@@ -533,3 +533,73 @@ fn strings_iterate_their_characters() {
         "ba",
     );
 }
+
+#[test]
+fn for_of_reads_the_array_afresh_at_each_step() {
+    // What the body appends is iterated too, as JavaScript's array
+    // iterator does.
+    assert_number(
+        "const xs = [1, 2]; let n = 0; \
+         for (const x of xs) { n = n + x; if (x === 1) { xs[xs.length] = 10; } } n;",
+        13.0,
+    );
+    // A string is iterated by code points.
+    assert_number(
+        "let n = 0; for (const c of \"a😀b\") { n = n + 1; } n;",
+        3.0,
+    );
+}
+
+#[test]
+fn numbers_are_written_as_javascript_writes_them() {
+    use super::step::js_number_to_string as s;
+    for (n, want) in [
+        (1.0, "1"),
+        (-0.0, "0"),
+        (0.1 + 0.2, "0.30000000000000004"),
+        (123.456, "123.456"),
+        (1e21, "1e+21"),
+        (1e20, "100000000000000000000"),
+        (1.5e-7, "1.5e-7"),
+        (0.000001, "0.000001"),
+        (-2.5, "-2.5"),
+        (f64::INFINITY, "Infinity"),
+        (f64::NEG_INFINITY, "-Infinity"),
+        (f64::NAN, "NaN"),
+        (5e-324, "5e-324"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"),
+    ] {
+        assert_eq!(s(n), want, "{n:?}");
+    }
+    assert_string("`${1e21} ${-0} ${1 / 0}`", "1e+21 0 Infinity");
+}
+
+#[test]
+fn math_and_boolean_as_javascript_computes_them() {
+    assert_number("Math.round(-2.5)", -2.0);
+    assert_number("Math.round(2.5)", 3.0);
+    assert_number("Math.round(0.49999999999999994)", 0.0);
+    assert_number("Math.max(1, 3, 2)", 3.0);
+    assert_number("Math.min(1, 3, -2)", -2.0);
+    assert_number("Math.floor(-1.5) + Math.ceil(1.2) + Math.trunc(-1.7)", -1.0);
+    assert_number("Math.sign(-3) + Math.abs(-4) + Math.sqrt(9)", 6.0);
+    assert_bool("1 / Math.round(-0.4) < 0", true);
+    assert_bool("1 / Math.max(-0, 0) > 0", true);
+    assert_bool("Boolean(\"\") || Boolean(0)", false);
+    assert_bool("Math.PI > 3.14", true);
+}
+
+/// A template literal converts as JavaScript's ToString does: an object
+/// without a `toString` of its own is `[object Object]`, one with one is
+/// what it gives (else what `valueOf` gives), an array its elements joined
+/// (`null` as nothing). It wrote its debugging form, `<object @1>`.
+/// Found by the Lean model's differential test. (Checked against Node.)
+#[test]
+fn a_template_literal_converts_as_javascript_does() {
+    assert_string("`${{ a: 1 }}`", "[object Object]");
+    assert_string("`${{ toString: () => \"t\" }}`", "t");
+    assert_string("`${{ toString: 1, valueOf: () => 2 }}`", "2");
+    assert_string("`${[1, null, [2, 3], \"a\"]}`", "1,,2,3,a");
+    assert_string("`${1e21} ${-0} ${true}`", "1e+21 0 true");
+    assert!(run("`${{ toString: () => ({}) }}`").is_err());
+}

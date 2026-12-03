@@ -204,11 +204,17 @@ const CASES: &[Case] = &[
 
 /// Whether inty accepts the program whose entry is `path`, as the CLI
 /// checks it.
-fn inty_accepts(path: &Path) -> bool {
+fn inty_accepts(path: &Path, builtins: bool) -> bool {
     let path = path.to_path_buf();
     inty::worker::run_with_inference_stack("inty-modules", move || {
-        let mut state = InferState::new();
-        inty::modules::check_module(&mut state, initial_env(), &path).is_ok()
+        // (A program using the model's builtins or declared globals, with
+        // the standard library, as the CLI checks it.)
+        let (env, mut state) = if builtins {
+            inty::stdlib::initial_env_with_stdlib().expect("the standard library loads")
+        } else {
+            (initial_env(), InferState::new())
+        };
+        inty::modules::check_module(&mut state, env, &path).is_ok()
             && state.take_errors().is_empty()
             && state.resolve_constraints().is_ok()
     })
@@ -246,7 +252,7 @@ fn the_model_on_programs_of_several_modules() {
     for ((case, entry, wire), line) in lowered.iter().zip(&lines) {
         let (typing, run) = parse_model_line(line);
         let model = typing != Typing::Reject;
-        let inty = inty_accepts(entry);
+        let inty = inty_accepts(entry, wire.starts_with("(builtins "));
         if model != inty || model != case.value.is_some() {
             failures.push(format!(
                 "{}: inty {}, the model {}\n  wire: {wire}\n  model: {line}",

@@ -444,6 +444,7 @@ attribute [simp] Con.isRigid
     (Ty.record ls ss).rsub ρ = .record ls (ss.map (·.rsub ρ)) := by
   simp [Ty.record, Ty.rsub, Con.rimgA, Con.rimg]
 @[simp] theorem Ty.rsub_array (ρ : RSubst) (τ : Ty) : (Ty.array τ).rsub ρ = .array (τ.rsub ρ) := rfl
+@[simp] theorem Ty.rsub_promise (ρ : RSubst) (τ : Ty) : (Ty.promise τ).rsub ρ = .promise (τ.rsub ρ) := rfl
 @[simp] theorem Ty.rsub_tuple (ρ : RSubst) (τs : List Ty) :
     (Ty.tuple τs).rsub ρ = .tuple (τs.map (·.rsub ρ)) := by
   simp [Ty.tuple, Ty.rsub, Con.rimgA, Con.rimg]
@@ -496,6 +497,16 @@ theorem Ty.field_rsub (ρ : RSubst) (l : String) :
 theorem objSlots_rsub (ρ : RSubst) (L ls : List String) (ss : List Ty) :
     (objSlots L ls ss).map (·.rsub ρ) = objSlots L ls (ss.map (·.rsub ρ)) := by
   simp only [objSlots, List.map_map, ← List.map_reverse, Ty.field_rsub]
+  apply List.map_congr_left
+  intro l _
+  simp only [Function.comp_apply]
+  generalize Ty.field l ls.reverse ss.reverse = o
+  cases o <;> simp
+
+theorem objSlotsF_rsub (ρ : RSubst) (L ls : List String) (ss : List Ty) (a : String → Ty) :
+    (objSlotsF L ls ss a).map (·.rsub ρ) =
+      objSlotsF L ls (ss.map (·.rsub ρ)) (fun l => (a l).rsub ρ) := by
+  simp only [objSlotsF, List.map_map, ← List.map_reverse, Ty.field_rsub]
   apply List.map_congr_left
   intro l _
   simp only [Function.comp_apply]
@@ -628,6 +639,10 @@ theorem ObjCase.rsub (ρ : RSubst) {ls : List String} {es : List Expr} {T P : Ty
   | self => exact .self
   | variant hw hl hi hP ht =>
     exact .variant (Ty.whnf_rsub_nr hw rfl) hl hi (by simp [hP]) (Ty.tagOf_rsub ρ ht)
+  | maybeSelf hw => exact .maybeSelf (Ty.whnf_rsub_nr hw rfl)
+  | maybeVariant hw hσ hl hi hP ht =>
+    exact .maybeVariant (Ty.whnf_rsub_nr hw rfl) (Ty.whnf_rsub_nr hσ rfl) hl hi (by simp [hP])
+      (Ty.tagOf_rsub ρ ht)
 
 /-- Renaming rigid variables keeps the constructors of the natives'
 types. -/
@@ -649,6 +664,10 @@ theorem InstW.rsub (ρ : RSubst) {p : Pred} (h : InstW p) : InstW (p.rsub ρ) :=
       have : Ty.field l ls (fs.map (·.rsub ρ)) = some (.slot .pre (k.rsub ρ) (σ.rsub ρ)) := by
         simp [Ty.field_rsub, hf]
       simpa [Pred.rsub] using InstW.narrow (Inst.hasProp this) (by simp)
+    | @optProp l ls fs p σ hf =>
+      have : Ty.field l ls (fs.map (·.rsub ρ)) = some (.slot (p.rsub ρ) .data (σ.rsub ρ)) := by
+        simp [Ty.field_rsub, hf]
+      simpa [Pred.rsub] using InstW.narrow (Inst.optProp this) (by simp)
     | mergeData => simpa [Pred.rsub] using InstW.narrow Inst.mergeData (by simp)
     | mergeGetter => simpa [Pred.rsub] using InstW.narrow Inst.mergeGetter (by simp)
     | mergeAbs hs => simpa [Pred.rsub] using InstW.narrow (Inst.mergeAbs (hs.rsub ρ)) (by simp)
@@ -676,9 +695,12 @@ theorem InstW.rsub (ρ : RSubst) {p : Pred} (h : InstW p) : InstW (p.rsub ρ) :=
       have hr : c.isRigid = false := by
         cases hc' : c.isRigid
         · rfl
-        · exact absurd (.inr hc') hn
+        · exact absurd (.inr (.inr hc')) hn
       simpa [Pred.rsub, Ty.rsub_app_nr hr] using
         InstW.narrow (Inst.testable (c := c) (args := args.map (·.rsub ρ)) hn) (by simp)
+    | @stringable c args hn =>
+      simpa [Pred.rsub, Ty.rsub_app_nr (Con.isRigid_of_isPrim hn)] using
+        InstW.narrow (Inst.stringable (c := c) (args := args.map (·.rsub ρ)) hn) (by simp)
     | injectSelf _ => exact absurd rfl (hc _)
     | injectNothing _ _ => exact absurd rfl (hc _)
     | injectSome _ _ _ _ _ => exact absurd rfl (hc _)
@@ -686,6 +708,12 @@ theorem InstW.rsub (ρ : RSubst) {p : Pred} (h : InstW p) : InstW (p.rsub ρ) :=
     | injectLit _ _ => exact absurd rfl (hc _)
     | stripSome => simpa [Pred.rsub] using InstW.narrow Inst.stripSome (by simp)
     | @stripSelf c args _ _ _ => simpa [Pred.rsub] using InstW.stripSelf (τ := (Ty.app c args).rsub ρ)
+    | awaitedProm =>
+      simpa [Pred.rsub, Ty.rsub_app_nr (c := .promise) rfl] using
+        InstW.narrow Inst.awaitedProm (by simp)
+    | @awaitedSelf c args h =>
+      simpa [Pred.rsub, Ty.rsub_app_nr (Con.isRigid_of_promFreeHead h)] using
+        InstW.narrow (Inst.awaitedSelf (args := args.map (·.rsub ρ)) h) (by simp)
     | @caseHit ts i t Rs R d hn hi hR =>
       refine InstW.narrow ?_ (by simp [Pred.rsub, Cls.rsub])
       simpa [Pred.rsub, Cls.rsub, variantRest_rsub, ← eraseIdx_map, Ty.rsub_app, Con.rimgA,
@@ -978,6 +1006,14 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
     rw [List.zip_map_right] at hp
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
     exact iha q hq
+  | @appOpt _ _ _ _ _ τs _ _ _ _ σs _ hr hn h₁ h₂ _ ihf iha =>
+    refine .appOpt (τs := τs.map (·.rsub ρ)) (σs := σs.map (·.rsub ρ)) ?_
+      (by simpa using hr) (by simpa using hn) (by simpa using h₁) (by simpa using h₂)
+      (fun p hp => ?_)
+    · simpa [List.map_append, List.map_map, Function.comp_def] using ihf
+    · rw [← List.map_append, List.zip_map_right] at hp
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
+      exact iha q hq
   | let_ s F _ hv hs ha _ ih₁ ih₂ =>
     refine .let_ (s.rsub ρ) F (fun m hm => ?_) ?_ (hs.imp id (·.rsub ρ)) ?_ (by simpa using ih₂)
     · rw [Scheme.open_rsub, Scheme.openPreds_rsub, ← List.map_append]
@@ -1020,6 +1056,7 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
     | num h => exact .binop (.num h) ih₁ ih₂
     | cmp h hc => exact .binop (.cmp h (by simpa [Pred.rsub] using hc.rsubS hS)) ih₁ ih₂
     | strictEq => exact .binop .strictEq ih₁ ih₂
+    | strcat hc => exact .binop (.strcat (by simpa [Pred.rsub] using hc.rsubS hS)) ih₁ ih₂
   | ret _ ih => exact .ret ih
   | throw_ _ ih => exact .throw_ ih
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
@@ -1028,12 +1065,26 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
   | break_ => exact .break_
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa [Scheme.mono_rsub] using ihh)
+  | forOf _ _ ihe ihb => exact .forOf (by simpa using ihe) (by simpa [Scheme.mono_rsub] using ihb)
+  | funcAsync hlen _ ha hn ih =>
+    refine .funcAsync (by simpa using hlen) ?_ (by simpa [Pred.rsub] using ha.rsubS hS)
+      (by simpa [Pred.rsub] using hn.rsubS hS)
+    simpa [List.map_append, Function.comp_def, Scheme.mono_rsub] using ih
+  | await_ _ _ ihe ihb => exact .await_ (by simpa using ihe) (by simpa [Scheme.mono_rsub] using ihb)
+  | letOpt _ ihb => exact .letOpt (by simpa [Scheme.mono_rsub] using ihb)
+  | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
+    refine .assignOpt (s := s.rsub ρ) (by simp [List.getElem?_map, hi]) (by simpa using ha)
+      (by simp [Scheme.rsub, hp]) ?_ ih
+    have := TyEq.rsub ρ hT
+    rw [← Scheme.inst_rsub] at this
+    simpa using this
+  | getOpt _ hp ih => simpa using HasTypeS.getOpt ih (by simpa [Pred.rsub] using hp.rsubS hS)
   | unwrap _ hs _ _ ih₁ ih₂ ih₃ =>
     exact .unwrap ih₁ (by simpa [Pred.rsub] using hs.rsubS hS) ih₂
       (by simpa [Scheme.mono_rsub] using ih₃)
   | tryFinally _ _ ihb ihf => exact .tryFinally ihb ihf
-  | @obj _ _ _ _ _ _ _ _ τs hes hks hτs hss hL _ hm ih =>
-    simp only [Ty.rsub_record, objSlots_rsub]
+  | @obj _ _ _ _ _ _ a _ _ τs hes hks hτs hss hL _ hm ih =>
+    simp only [Ty.rsub_record, objSlotsF_rsub]
     refine .obj (τs := τs.map (·.rsub ρ)) hes hks (by simpa using hτs) (by simpa using hss) hL
       (fun p hp => ?_) (fun x hx => ?_)
     · rw [List.zip_map_right] at hp
@@ -1042,7 +1093,7 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
     · rw [zip4_map] at hx
       obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
       have := (hm y hy).rsub ρ
-      simpa [Ty.rsub_record, objSlots_rsub] using this
+      simpa [Ty.rsub_record, objSlotsF_rsub] using this
   | @cls _ _ _ τs _ _ _ _ _ hes hks hτs hss hnd hL _ hm ih =>
     simp only [Ty.rsub_record, objSlots_rsub]
     refine .cls (τs := τs.map (·.rsub ρ)) hes hks (by simpa using hτs) (by simpa using hss) hnd hL
@@ -1095,14 +1146,34 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
   | drop _ ih => exact .drop ih
   | litStr hw => exact .litStr (Ty.whnf_rsub_nr hw rfl)
   | litBool hw => exact .litBool (Ty.whnf_rsub_nr hw rfl)
-  | objCheck hc hn hk hl hL hd he _ ih =>
-    refine .objCheck (hc.rsub ρ) hn hk hl hL (Ty.dataFields_rsub ρ hd) ?_ (fun p hp => ?_)
-    · simpa [objSlots_rsub, List.map_map, Function.comp_def] using he.rsub ρ
+  | @objCheck _ _ _ _ _ _ a _ _ _ _ hc hn hk hl hL hd he _ ih =>
+    have he' := he.rsub ρ
+    simp only [Ty.rsub_record, objSlotsF_rsub, List.map_map, Function.comp_def] at he'
+    refine .objCheck (a := fun l => (a l).rsub ρ) (hc.rsub ρ) hn hk hl hL (Ty.dataFields_rsub ρ hd) ?_ (fun p hp => ?_)
+    · simpa [List.map_map, Function.comp_def] using he'
     · rw [List.zip_map_right] at hp
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
       exact ih q hq
   | caseTag _ hc _ _ ih₁ ih₂ ih₃ =>
     exact .caseTag ih₁ (by simpa [Pred.rsub, Cls.rsub] using hc.rsubS hS)
       (by simpa [Scheme.mono_rsub] using ih₂) (by simpa [Scheme.mono_rsub] using ih₃)
+  | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
+    refine .letrec (ss.map (Scheme.rsub ρ)) a (P.map (PPred.rsub ρ)) F (by simpa using hl)
+      (fun s hs' => ?_) hf (fun m hm p hp => ?_) (hw.imp_left fun h => ⟨h.1, by simp [h.2]⟩)
+      (hsimp.imp id fun h s hs' => ?_) (by simpa using ih₂)
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      obtain ⟨h₁, h₂⟩ := hs s₀ hs₀
+      exact ⟨h₁, by simp [Scheme.rsub, h₂]⟩
+    · rw [List.zip_map_right] at hp
+      obtain ⟨⟨f, s₀⟩, hq, rfl⟩ := List.mem_map.mp hp
+      have := ih₁ m hm (f, s₀) hq
+      simp only [List.map_append, List.map_map, Function.comp_def, Scheme.mono_rsub] at this
+      have hP : ∀ p : PPred, (p.rsub ρ).inst (varBlock m a) = (p.inst (varBlock m a)).rsub ρ :=
+        fun p => by have := PPred.inst_rsub ρ (varBlock m a) p; rwa [varBlock_rsub] at this
+      simp only [List.map_map, Function.comp_def, Scheme.open_rsub, hP, Prod.map_fst, Prod.map_snd,
+        id]
+      exact this
+    · obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs'
+      exact (h s₀ hs₀).rsub ρ
 
 end Inty

@@ -205,6 +205,13 @@ Error: Arity mismatch: the function takes 0 arguments, but 3 are passed
      │ 
      │ Help: a parameter declared `name?: T` may be left out; a callback may take fewer parameters than it is passed
 ─────╯
+Error: Type 'Undefined | a' is not an instance of Indexable
+    ╭─[ crates/inty/tests/microbench.js:98:15 ]
+    │
+ 98 │         ref = ref_data[text];
+    │               ───────┬──────  
+    │                      ╰──────── Type 'Undefined | a' is not an instance of Indexable
+────╯
 Error: Undefined variable: 'print'
     ╭─[ crates/inty/tests/microbench.js:62:26 ]
     │
@@ -478,13 +485,6 @@ Error: Arity mismatch: the function takes 0 arguments, but 5 are passed
       │ 
       │ Help: a parameter declared `name?: T` may be left out; a callback may take fewer parameters than it is passed
 ──────╯
-Error: Type 'Null' is not an instance of Indexable
-    ╭─[ crates/inty/tests/microbench.js:98:15 ]
-    │
- 98 │         ref = ref_data[text];
-    │               ───────┬──────  
-    │                      ╰──────── Type 'Null' is not an instance of Indexable
-────╯
 Error: Branches have different types: 'Number' and 'Undefined'
       ╭─[ crates/inty/tests/microbench.js:1024:1 ]
       │

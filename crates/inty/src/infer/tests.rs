@@ -2921,7 +2921,6 @@ fn object_property_shorthand() {
 /// confusing "expected expression" parse error.
 #[test]
 fn export_default_class_extends_a_checked_class_is_rejected() {
-    use crate::error::IntyError;
     let src = "import { B } from \"./b.js\"; export default class extends B {}";
     let mut scanner = Scanner::new(src);
     let mut tokens = Vec::new();
@@ -4036,11 +4035,14 @@ fn use_before_initialisation_is_reported() {
         "const r = f(1);\nconst f = (x) => x + 1;",
         "const a = b;\nconst b = a;",
         "f();\nconst x = 1;\nfunction f() { return x; }",
-        "const y = v * 2;\nvar v = 3;",
     ] {
         let err = check_program(src, &[]).unwrap_err();
         assert!(err.contains("before"), "{}: {}", src, err);
     }
+    // A `var` read before its assignment is of `undefined`, which its type
+    // then says.
+    let err = check_program("const y = v * 2;\nvar v = 3;", &[]).unwrap_err();
+    assert!(err.contains("Undefined"), "{err}");
     // Hoisted function declarations may be called early; functions that
     // run later may read later bindings.
     for src in [
@@ -6277,7 +6279,8 @@ fn this_mismatch_points_at_the_call_that_made_a_method() {
     // doesn't fit: both are located.
     let module = "let editor;\n\
                   function attach(e) { editor = e; }\n\
-                  function rename(w) { const n = editor.ask(w); editor.say(n); }";
+                  function got() { const w = editor; if (w == null) { throw \"unset\"; } return w; }\n\
+                  function rename(w) { const editor = got(); const n = editor.ask(w); editor.say(n); }";
     let user = "attach({ say: (t) => {}, ask: (t) => t + 1 });";
     let (err, text) = first_error_across(module, user);
     let Some(crate::error::TypeError::ThisMismatch {
@@ -6306,9 +6309,10 @@ fn member_mismatch_through_subsume_locates_both_sides() {
     // constructor: the class read `count` as a number, the literal's is a
     // string. The read and the field are where the two types came from.
     let module = "let source;\n\
+                  function got() { const w = source; if (w == null) { throw \"unset\"; } return w; }\n\
                   class Counter {\n\
                     constructor(s) { source = s; }\n\
-                    total() { return source.count * 2; }\n\
+                    total() { const source = got(); return source.count * 2; }\n\
                   }";
     let user = "const src = { count: \"three\" };\nconst c = new Counter(src);";
     let (err, text) = first_error_across(module, user);
@@ -6717,7 +6721,8 @@ fn a_failure_inside_a_member_names_the_member() {
 fn an_array_has_the_methods_a_record_of_reads_needs() {
     let module = "let holder;\n\
                   function attach(h) { holder = h; }\n\
-                  function firsts() { return holder.cursors.map((c) => c.pos).some((p) => p > 0); }";
+                  function got() { const w = holder; if (w == null) { throw \"unset\"; } return w; }\n\
+                  function firsts() { const holder = got(); return holder.cursors.map((c) => c.pos).some((p) => p > 0); }";
     let ok = "attach({ cursors: [{pos: 1}, {pos: 2}] });";
     let mut state = InferState::new();
     let program = crate::frontends::javascript::parse_source(module).unwrap();
@@ -6749,8 +6754,9 @@ fn a_flag_mismatch_names_the_member() {
     // a getter fits.)
     let module = "let view;\n\
                   function attach(v) { view = v; }\n\
-                  function reset() { view.primary = {pos: 0}; }\n\
-                  function pos() { return view.primary.pos + 1; }";
+                  function got() { const w = view; if (w == null) { throw \"unset\"; } return w; }\n\
+                  function reset() { const view = got(); view.primary = {pos: 0}; }\n\
+                  function pos() { const view = got(); return view.primary.pos + 1; }";
     let user = "class View {\n\
                   constructor() { this.cursors = [{pos: 1}]; }\n\
                   get primary() { return this.cursors[0]; }\n\
@@ -6784,7 +6790,8 @@ fn a_flag_mismatch_names_the_member() {
 fn a_read_of_an_imported_value_takes_a_getter() {
     let module = "let view;\n\
                   function attach(v) { view = v; }\n\
-                  function pos() { return view.primary.pos + view.top(); }";
+                  function got() { const w = view; if (w == null) { throw \"unset\"; } return w; }\n\
+                  function pos() { const view = got(); return view.primary.pos + view.top(); }";
     let user = "class View {\n\
                   constructor() { this.cursors = [{pos: 1}]; }\n\
                   get primary() { return this.cursors[0]; }\n\
@@ -6890,7 +6897,9 @@ fn a_record_of_reads_can_be_iterated() {
         "f([1, 2]);",
         "let buf;\n\
          function attach(b) { buf = b; }\n\
+         function got() { const w = buf; if (w == null) { throw \"unset\"; } return w; }\n\
          function draw() {\n\
+           const buf = got();\n\
            for (const o of buf.items(1)) o.start + 1;\n\
            return buf.items(2).find((o) => o.start > 0);\n\
          }",
@@ -7369,4 +7378,147 @@ fn a_unification_too_deep_is_reported() {
         .unwrap();
     let err = handle.join().unwrap();
     assert!(err.contains("nest too deeply"), "{err}");
+}
+
+/// A branch of exactly `null` makes an optional of the other branch's type:
+/// where that type is still unknown, the sum is `Null | a`, and meeting
+/// `Null` makes `a` `Null` and the sum `Null` (it was a mismatch, "expected
+/// 'Null', found 'Null | a'", on programs that run fine). Found by the Lean
+/// model's differential test.
+#[test]
+fn a_sum_of_a_value_not_yet_known_meets_its_nothing() {
+    for src in [
+        "function f(a) { const x = false ? a : null; /** const y: Null */ const y = x; return y; }",
+        "const v = true ? [null] : [false ? ([])[0] : null];",
+        "const x = false ? ([])[0] : null; /** const y: Null */ const y = x;",
+        "const o = true ? {b: null} : {b: false ? ([])[0] : null};",
+        // Two function types whose results so meet: the union-find links
+        // the results, and its debug check of the link takes `Null | Null`
+        // as `Null` (it panicked, "linking two types that aren't equal:
+        // Null and Null").
+        "const g = [function (x) { return true ? null : x; }, function (a) { return null; }];",
+    ] {
+        assert!(check_program(src, &[]).is_ok(), "{src}");
+    }
+    // The value is still a value where it is one.
+    let src = "function g(a) { return true ? a : null; } const s = g(\"s\"); s.length;";
+    let err = check_program(src, &[]).expect_err("s may be null");
+    assert!(err.contains("Null"), "{err}");
+}
+
+/// A function's truthiness is tested through a recursive type too: a
+/// function that assigns itself to its parameter gives the parameter a
+/// recursive function type, whose test always comes out the same (it
+/// passed: `Testable` looked at the named type, not its unfolding). Found
+/// by the Lean model's differential test. A recursive record is still
+/// tested.
+#[test]
+fn a_recursive_function_type_is_not_testable() {
+    for src in [
+        "const f = function g(a, b) { return (b = g) ? 1 : 0; };",
+        "const f = function g(a, b) { b = g; return b ? 1 : 0; };",
+    ] {
+        let err = check_program(src, &[]).expect_err("a function is always truthy");
+        assert!(err.contains("Testable"), "{src}: {err}");
+    }
+    assert!(check_program(
+        "/** type L = {v: Number, next: L | Null} */ /** const l: L */ const l = {v: 1, next: null}; const t = l ? 1 : 0;",
+        &[]
+    )
+    .is_ok());
+}
+
+/// Definitions out of order: a function declaration, or a `const` of a
+/// function literal, may mention one declared after it, as long as nothing
+/// runs the mention before the declaration (the Lean model's lowering
+/// reorders such a run; Node checks the programs in its corpus). What does
+/// run it first throws a `ReferenceError`, and inty rejects it.
+#[test]
+fn definitions_out_of_order_and_uses_that_run_too_early() {
+    for src in [
+        "const a = (x) => b(x) + 1; const b = (y) => y * 2; const r = a(3);",
+        "const ev = (n) => n === 0 ? true : od(n - 1); const od = (n) => n === 0 ? false : ev(n - 1); const r = ev(4);",
+        "function f(n) { return n === 0 ? 0 : g(n - 1) + 1; } const g = (n) => f(n); const r = f(3);",
+        "const k = () => one() + two(); function two() { return 2; } const one = () => 1; const r = k();",
+        "const show = (n) => `${n}!`; const twice = (n) => show(n) + show(n); const r = twice(2);",
+    ] {
+        check_program(src, &[]).unwrap_or_else(|e| panic!("{src}: {e}"));
+    }
+    for src in [
+        "const r = f(1); const f = (x) => x;",
+        "const f = () => g(); const r = f(); const g = () => 1;",
+        "const r = f(); const g = () => 1; function f() { return g(); }",
+    ] {
+        assert!(check_program(src, &[]).is_err(), "{src}");
+    }
+}
+
+/// A template literal's substitution may hold braces of its own (an object
+/// literal, a function body): the substitution ends at the `}` that closes
+/// it, not at the first one. It ended there, and the rest didn't parse.
+/// Found by the Lean model's differential test.
+#[test]
+fn a_substitution_holds_braces() {
+    for src in [
+        "const s = `a${({ a: 1 }).a}b`;",
+        "const s = `${[1].map((x) => { return x + 1; })[0]}`;",
+        "const s = `${`${({ b: \"c\" }).b}`}d`;",
+    ] {
+        check_program(src, &[]).unwrap_or_else(|e| panic!("{src}: {e}"));
+    }
+}
+
+/// A value converted to a string must convert without throwing
+/// (`Stringable`): `{ toString: 1 }`, or a `toString` returning an object,
+/// throws a `TypeError` in a template literal, `String(x)`, `Number(x)` or
+/// an array's `join`, all of which passed. A record whose type doesn't
+/// declare `toString` may still hold one (an annotation's `{x: Number}`
+/// takes `{x: 1, toString: 1}`), so only a declared `toString()` or
+/// `valueOf()` returning a primitive makes an object convert.
+#[test]
+fn a_value_converted_to_a_string_must_convert() {
+    for src in [
+        "const o = { toString: 1 }; const s = `${o}`;",
+        "const o = { toString: () => ({}) }; const s = `${o}`;",
+        "const o = { toString: 1 }; const s = String(o);",
+        "const o = { toString: 1 }; const n = Number(o);",
+        "const o = { toString: 1 }; const s = [o].join(\",\");",
+        "const o = { toString: 1 }; const s = [o].toString();",
+        "/** function f(o: {x: Number}) => String */ function f(o) { return `${o}`; }",
+        "function f(o) { return `${o.y}`; } f({ y: { toString: 1 } });",
+        "const f = () => 1; const s = `${f}`;",
+        "throw { toString: 1 };",
+        "/** function f<T>(x: T) => String */ function f(x) { return String(x); }",
+    ] {
+        let err = check_with_stdlib(src, &[]).expect_err(src);
+        assert!(err.contains("Stringable"), "{src}: {err}");
+    }
+    for src in [
+        "const s = `${1} ${\"a\"} ${true} ${null} ${undefined} ${[1, 2]} ${[[\"a\"], [\"b\"]]}`;",
+        "const o = { toString: () => \"o\" }; const s = `${o}`;",
+        "const o = { valueOf: () => 5 }; const n = Number(o) + 1;",
+        "class V { constructor(x) { this.x = x; } toString() { return `v${this.x}`; } } const s = `${new V(1)}`;",
+        "try { throw new Error(\"x\"); } catch (e) { const s = `failed: ${e}` + String(e); }",
+        "/** function f<T> where Stringable T => (x: T) => String */ function f(x) { return String(x); } f(1); f([\"a\"]);",
+    ] {
+        check_with_stdlib(src, &[]).unwrap_or_else(|e| panic!("{src}: {e}"));
+    }
+    assert_eq!(
+        check_with_stdlib("function show(x) { return `<${x}>`; }", &["show"]).unwrap(),
+        vec!["<a> where Stringable a => (a) => String".to_string()]
+    );
+}
+
+/// An array literal passed where an iterable of a known element type is
+/// expected binds the parameter to the array: the parameter's other
+/// constraints (`o.find(…)`) are then decided on it. They weren't, and the
+/// call's result was a variable nothing checked: `r.toFixed(1)` passed on
+/// `undefined`. Found by the Lean model's corpus.
+#[test]
+fn an_array_literal_where_an_iterable_is_expected_fixes_the_parameter() {
+    let f = "function f(o) { for (const x of o) { x + 1; } return o.find((y) => y > 5); } ";
+    let err = check_program(&format!("{f}const r = f([1, 2]); r.toFixed(1);"), &[])
+        .expect_err("r may be undefined");
+    assert!(err.contains("undefined"), "{err}");
+    assert!(check_program(&format!("{f}const r = f([1, 2]); r ?? 0;"), &[]).is_ok());
 }

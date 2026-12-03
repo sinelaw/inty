@@ -145,6 +145,10 @@ theorem Inst.rsub {ρ : RSubst} (hρ : ρ.Renaming) {p : Pred} (h : Inst p) : In
     have : Ty.field l ls (fs.map (·.rsub ρ)) = some (.slot .pre (k.rsub ρ) (σ.rsub ρ)) := by
       simp [Ty.field_rsub, hf]
     simpa [Pred.rsub] using Inst.hasProp this
+  | @optProp l ls fs p σ hf =>
+    have : Ty.field l ls (fs.map (·.rsub ρ)) = some (.slot (p.rsub ρ) .data (σ.rsub ρ)) := by
+      simp [Ty.field_rsub, hf]
+    simpa [Pred.rsub] using Inst.optProp this
   | mergeData => simpa [Pred.rsub] using Inst.mergeData
   | mergeGetter => simpa [Pred.rsub] using Inst.mergeGetter
   | mergeAbs hs => simpa [Pred.rsub] using Inst.mergeAbs (hs.rsub ρ)
@@ -171,9 +175,12 @@ theorem Inst.rsub {ρ : RSubst} (hρ : ρ.Renaming) {p : Pred} (h : Inst p) : In
     have hr : c.isRigid = false := by
       cases hc' : c.isRigid
       · rfl
-      · exact absurd (.inr hc') hn
+      · exact absurd (.inr (.inr hc')) hn
     simpa [Pred.rsub, Ty.rsub_app_nr hr] using
       Inst.testable (c := c) (args := args.map (·.rsub ρ)) hn
+  | @stringable c args hn =>
+    simpa [Pred.rsub, Ty.rsub_app_nr (Con.isRigid_of_isPrim hn)] using
+      Inst.stringable (c := c) (args := args.map (·.rsub ρ)) hn
   | @injectSelf T hT =>
     simpa [Pred.rsub, Cls.rsub] using
       Inst.injectSelf (T := T.rsub ρ) (by rw [Ty.ftv_rsub_ren hρ]; exact hT)
@@ -194,6 +201,10 @@ theorem Inst.rsub {ρ : RSubst} (hρ : ρ.Renaming) {p : Pred} (h : Inst p) : In
         rw [← heq, Ty.ftv_rsub_ren hρ]; exact ha
       simpa [Pred.rsub, Cls.rsub, heq] using
         Inst.injectSome he' hT' ha' hc (by simpa using hz)
+  | awaitedProm => simpa [Pred.rsub, Ty.rsub_app_nr (c := .promise) rfl] using Inst.awaitedProm
+  | @awaitedSelf c args h =>
+    simpa [Pred.rsub, Ty.rsub_app_nr (Con.isRigid_of_promFreeHead h)] using
+      Inst.awaitedSelf (args := args.map (·.rsub ρ)) h
   | stripSome => simpa [Pred.rsub] using Inst.stripSome
   | injectArm hT hw hn htag hi hR he ha =>
     have hr := Con.isRigid_of_typeTag htag

@@ -81,7 +81,10 @@ pub fn instances_of(class: ClassName) -> &'static [InstanceDecl] {
         ClassName::Indexable => INDEXABLE_INSTANCES,
         // Any container but a string, any type but a function's: no
         // catalog shape says that.
-        ClassName::IndexWrite | ClassName::FieldWrite | ClassName::Testable => &[],
+        ClassName::IndexWrite
+        | ClassName::FieldWrite
+        | ClassName::Testable
+        | ClassName::Stringable => &[],
         // Structural: any type with the property is an instance.
         ClassName::HasProp => &[],
         // Relations between a type and a sum, not catalogued shapes.

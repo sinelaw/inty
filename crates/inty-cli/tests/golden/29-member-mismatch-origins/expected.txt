@@ -1,14 +1,14 @@
 
 Error: Type mismatch in member `count`: expected 'Number', found 'String'
-   ╭─[ panel.js:5:20 ]
-   │
- 5 │   total() { return source.count * 2; }
-   │                    ──────┬─────  
-   │                          ╰─────── Type mismatch in member `count`: expected 'Number', found 'String'
-   │                          │       
-   │                          ╰─────── Expected type: from property access '.count'
-   │ 
-   │ Note: `count` is a member of the types compared: expected '{count: Number | a}', found '{count: String}'
-───╯
+    ╭─[ panel.js:11:42 ]
+    │
+ 11 │   total() { const source = got(); return source.count * 2; }
+    │                                          ──────┬─────  
+    │                                                ╰─────── Type mismatch in member `count`: expected 'Number', found 'String'
+    │                                                │       
+    │                                                ╰─────── Expected type: from property access '.count'
+    │ 
+    │ Note: `count` is a member of the types compared: expected '{count: Number | a}', found '{count: String}'
+────╯
 
 1 of 2 files had errors

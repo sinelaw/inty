@@ -39,7 +39,7 @@ def Lit.ty : Lit → Ty
 
 /-- Decides `Expr.IsValue`. -/
 def Expr.isValue : Expr → Bool
-  | .lit _ | .var _ | .func _ _ | .ctor _ _ => true
+  | .lit _ | .var _ | .func _ _ | .ctor _ _ | .funcAsync _ _ => true
   | _ => false
 
 /-- The result of inferring an expression: a substitution to apply to the
@@ -180,6 +180,14 @@ def Pred.decideStrip (t σ : Ty) : Improve :=
     | _ => .eq σ (.app c args)
   | _ => .fail
 
+/-- An `Awaited t ρ` on a known `t`: a promise's value, or `t` itself if its
+head says no value of it is a promise. -/
+def Pred.decideAwaited (t ρ : Ty) : Improve :=
+  match t with
+  | .app .promise [σ] => .eq ρ σ
+  | .app c args => if c.promFreeHead then .eq ρ (.app c args) else .fail
+  | _ => .fail
+
 /-- A `Case_{l,t}` on a variant tagged by `l'` with the tags `ts` and the
 cases `Ps`: the case of the tag `t` and the rest, if the tags differ. -/
 def Pred.decideCase (d : Disc) (t : Tag) (d' : Disc) (ts : List Tag) (Ps : List Ty)
@@ -208,6 +216,10 @@ def Pred.decide₀ : Cls → Ty → List Ty → Improve
     match Ty.field l ls slots with
     | some s => .eq s (.slot .pre κ σ)
     | none => .fail
+  | .optProp l, .record ls slots, [π, σ] =>
+    match Ty.field l ls slots with
+    | some s => .eq s (.slot π .data σ)
+    | none => .fail
   | .hasProp l, .array τ, [κ, σ] =>
     if l = "length" then .eq (.tuple [κ, σ]) (.tuple [.getter, .number])
     else match arrayMethod τ l with
@@ -223,11 +235,13 @@ def Pred.decide₀ : Cls → Ty → List Ty → Improve
   -- (An instance holds: a trivial equation drops it.)
   | .indexWrite, .array _, [] => .eq .number .number
   | .notNew, .app c _, [] => if c = .newTarget ∨ c.isRigid then .fail else .eq .number .number
-  | .testable, .app c _, [] => if c = .fn ∨ c.isRigid then .fail else .eq .number .number
+  | .testable, .app c _, [] => if c = .fn ∨ c = .promise ∨ c.isRigid then .fail else .eq .number .number
+  | .stringable, .app c _, [] => if c.isPrim then .eq .number .number else .fail
   | .merge, .pre, [k, τ, s, r] => Pred.decidePre k τ s r
   | .merge, .abs, [_, _, s, r] => Pred.decideCopy s r
   | .inject T, τ, [] => Pred.decideInject τ T
   | .strip, t, [σ] => Pred.decideStrip t σ
+  | .awaited, t, [ρ] => Pred.decideAwaited t ρ
   | .caseTag d t, .app (.variant d' ts) Ps, [σ, ρ] => Pred.decideCase d t d' ts Ps σ ρ
   | _, _, _ => .fail
 
@@ -366,6 +380,33 @@ def letScheme (gen : Bool) (Γ₁ : Ctx) (R₁ : Option Ty) (τ₁ : Ty) (preds 
       preds.filter (fun c => !c.tv.any (· ∈ ᾱ)))
   else (.mono τ₁, preds)
 
+/-- A recursive group's schemes, of its functions' types `τs`, and the
+constraints left outside them: as `letScheme`, generalising the variables
+of all the types at once, so each scheme quantifies the same variables
+under the same constraints. -/
+def groupSchemes (gen : Bool) (Γ₁ : Ctx) (R₁ : Option Ty) (τs : List Ty) (preds : List Pred) :
+    List Scheme × List Pred :=
+  if gen then
+    let ᾱ := genVars Γ₁ R₁ (.fn .undefined τs .undefined) preds
+    (τs.map fun τ => generalize ᾱ τ ((preds.filter (fun c => c.tv.any (· ∈ ᾱ))).map Pred.normHead),
+      preds.filter (fun c => !c.tv.any (· ∈ ᾱ)))
+  else (τs.map .mono, preds)
+
+/-- Whether an expression is a function expression, as each of a recursive
+group's must be. -/
+def Expr.isFunc : Expr → Bool
+  | .func _ _ => true
+  | _ => false
+
+/-- Whether a recursive group of functions `fs`, then `e`, may be
+generalised: nothing assigns to the group's functions. -/
+def Expr.groupGeneralises (fs : List Expr) (e : Expr) : Bool :=
+  (List.range fs.length).all fun j => !Expr.writesList j fs && !e.writes j
+
+/-- Fresh type variables from `n` for an object literal's absent labels,
+one per label of `L` (the `i`-th label's is `n + i`). -/
+def absVars (L : List String) (n : Nat) : String → Ty := fun l => .var (n + L.idxOf l)
+
 /-- An object literal's fields' slots, from their kinds, expressions and
 types (as `FieldSlot`), and the `this` type of each method and getter;
 `none` if one of those isn't a function expression, or a getter has
@@ -438,9 +479,10 @@ def arrTarget : Option Ty → Option (Ty × Ty)
   | none => none
 
 /-- The record an object literal with the labels `ls` and the expressions
-`es` is checked against, if `T` is expected of it: `T` itself, a record, or
-the case of a variant `T` the literal's tag picks. -/
-def objTarget (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
+`es` is checked against, if `T` is expected of it, a record or a variant:
+`T` itself, a record, or the case of a variant `T` the literal's tag
+picks. -/
+def objTargetOf (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
   match T.whnf with
   | .app (.record _) _ => some T
   | .app (.variant (.field l) ts) Ps =>
@@ -455,14 +497,23 @@ def objTarget (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
     | none => none
   | _ => none
 
+/-- The record an object literal with the labels `ls` and the expressions
+`es` is checked against, if `T` is expected of it: `objTargetOf T`, or, `T`
+a sum with nothing (`σ | Null`), `objTargetOf σ`. -/
+def objTarget (T : Ty) (ls : List String) (es : List Expr) : Option Ty :=
+  match T.whnf with
+  | .app (.maybe _) [σ] => objTargetOf σ ls es
+  | _ => objTargetOf T ls es
+
 /-- Whether checking `e` against `T` pushes `T` into it: into the branches
-of `?:` and `unwrap`, a sequence's last statement, a `let`'s body, a `try`, a function
+of `?:` and `unwrap`, a sequence's last statement, a `let`'s body or a
+recursive group's, a `try`, a function
 literal's body against a function type, an array literal's elements against
 an array type; `return`, `break` and `continue` have any type. Any other
 expression is synthesised, and its type injected into `T`. -/
 def Expr.pushes (T : Ty) : Expr → Bool
   | .cond .. | .seq .. | .let_ .. | .tryCatch .. | .tryFinally .. | .ret _ | .break_
-  | .continue_ | .unwrap .. | .caseTag .. => true
+  | .continue_ | .unwrap .. | .caseTag .. | .letrec .. | .await_ .. => true
   | .lit (.string s) => decide (T.whnf = .strLit s)
   | .lit (.boolean b) => decide (T.whnf = .boolLit b)
   | .obj ls es ks =>
@@ -611,6 +662,27 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
         | some σ₃ =>
           some ⟨Subst.compose σ₃ (Subst.compose o₂.σ o₁.σ), β.subst σ₃,
             (o₁.preds.map (·.subst o₂.σ) ++ o₂.preds).map (·.subst σ₃), o₂.next + 1⟩
+  -- A call that may leave optional parameters out: the required ones are
+  -- the arguments' types, an optional one is `σ?` for its argument's `σ`
+  -- or, left out, a fresh `σ`.
+  | Γ, R, rm, _, .appOpt r k f args, n =>
+    if r ≤ args.length ∧ args.length ≤ k then
+      match infer Γ R rm none f n with
+      | none => none
+      | some o₁ =>
+        match inferArgs (Ctx.subst o₁.σ Γ) (Ret.subst o₁.σ R) rm none args o₁.next with
+        | none => none
+        | some o₂ =>
+          let m := k - args.length
+          let β := Ty.var (o₂.next + m)
+          let ps := o₂.τs.take r ++
+            (o₂.τs.drop r ++ varBlock o₂.next m).map (.maybe .undefined)
+          match unify (o₁.τ.subst o₂.σ) (.fn .undefined ps β) with
+          | none => none
+          | some σ₃ =>
+            some ⟨Subst.compose σ₃ (Subst.compose o₂.σ o₁.σ), β.subst σ₃,
+              (o₁.preds.map (·.subst o₂.σ) ++ o₂.preds).map (·.subst σ₃), o₂.next + m + 1⟩
+    else none
   -- An annotated binding: the initialiser is checked against the declared
   -- type, which has no variables, and which the variable gets.
   | Γ, R, rm, ex, .let_ _ (some a) e₁ e₂, n =>
@@ -686,6 +758,31 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
             some ⟨Subst.compose σ' o.σ, (s.inst []).subst (Subst.compose σ' o.σ),
               o.preds.map (·.subst σ'), o.next⟩
       else none
+  -- `x = e` to a `let x;`: `x`'s type is `e`'s, made optional.
+  | Γ, R, rm, _, .assignOpt i e, n =>
+    match Γ[i]? with
+    | none => none
+    | some s =>
+      if s.arity = 0 ∧ s.preds = [] then
+        match infer Γ R rm none e n with
+        | none => none
+        | some o =>
+          match unify ((s.inst []).subst o.σ) (.maybe .undefined o.τ) with
+          | none => none
+          | some σ' =>
+            some ⟨Subst.compose σ' o.σ, o.τ.subst σ', o.preds.map (·.subst σ'), o.next⟩
+      else none
+  -- `let x;`: `x` is optional, of a fresh type its assignments decide.
+  | Γ, R, rm, _, .letOpt body, n =>
+    infer (.mono (.maybe .undefined (.var n)) :: Γ) R rm none body (n + 1)
+  -- `e.l` reading a field that may be left out: `OptProp l τ π β`, for a
+  -- fresh presence `π` and `β`; the read is a `β?`.
+  | Γ, R, rm, _, .getOpt e l, n =>
+    match infer Γ R rm none e n with
+    | none => none
+    | some o =>
+      some ⟨o.σ, .maybe .undefined (.var (o.next + 1)),
+        o.preds ++ [⟨.optProp l, [o.τ, .var o.next, .var (o.next + 1)]⟩], o.next + 2⟩
   -- An expected type is pushed into both branches.
   | Γ, R, rm, ex, .cond c t e, n =>
     match infer Γ R rm none c n with
@@ -742,6 +839,13 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
               (preds ++ [(⟨.plus, [o₂.τ]⟩ : Pred)]).map (·.subst σ₃), o₂.next⟩
         -- `===` and `!==` take any two values.
         | .strictEq _ => some ⟨σ₂₁, .boolean, preds, o₂.next⟩
+        -- A template literal's joining: a string and a value that converts.
+        | .strcat =>
+          match unify (o₁.τ.subst o₂.σ) .string with
+          | none => none
+          | some σ₃ =>
+            some ⟨Subst.compose σ₃ σ₂₁, .string,
+              (preds ++ [(⟨.stringable, [o₂.τ]⟩ : Pred)]).map (·.subst σ₃), o₂.next⟩
         -- `-`, `*`, `/`, `%` take two numbers.
         | .minus | .times | .div | .mod =>
           match unify (o₁.τ.subst o₂.σ) .number with
@@ -790,6 +894,22 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
       | some o₂ =>
         some ⟨Subst.compose o₂.σ o₁.σ, .undefined,
           (o₁.preds ++ [Pred.mk .testable [o₁.τ]]).map (·.subst o₂.σ) ++ o₂.preds, o₂.next⟩
+  -- `for … of`: the iterated value is an array of a fresh element type,
+  -- which the body sees; the body's value is dropped, as a loop's is.
+  | Γ, R, rm, _, .forOf _ e body, n =>
+    match infer Γ R rm none e n with
+    | none => none
+    | some o₁ =>
+      match unify o₁.τ (.array (.var o₁.next)) with
+      | none => none
+      | some σu =>
+        match (infer (.mono ((Ty.var o₁.next).subst σu) :: Ctx.subst (Subst.compose σu o₁.σ) Γ)
+            (Ret.subst (Subst.compose σu o₁.σ) R) rm (some .unknown) body (o₁.next + 1)).map
+            (checkEx (some .unknown) body) with
+        | none => none
+        | some o₂ =>
+          some ⟨Subst.compose o₂.σ (Subst.compose σu o₁.σ), .undefined,
+            o₁.preds.map (·.subst (Subst.compose o₂.σ σu)) ++ o₂.preds, o₂.next⟩
   -- `break` and `continue` have any type: the expected one, or a fresh
   -- variable.
   | _, _, _, ex, .break_, n | _, _, _, ex, .continue_, n => some ⟨[], ex.getD (.var n), [], n + 1⟩
@@ -819,7 +939,7 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
         some ⟨Subst.compose o₂.σ o₁.σ, o₁.τ.subst o₂.σ, o₁.preds.map (·.subst o₂.σ) ++ o₂.preds,
           o₂.next⟩
   -- An object literal over the labels `L`: its fields present, each as
-  -- its kind says, the other labels absent. A method's and a getter's
+  -- its kind says, the other labels absent, each at a fresh type. A method's and a getter's
   -- `this` is the literal's type (`unifyThis`).
   -- An object literal checked against a record, or a variant's case:
   -- each field against its type there, which must make that record.
@@ -831,7 +951,8 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
         match P.dataFields ls with
         | some τs =>
           if ls.all (· ∈ L) ∧ es.length = ls.length ∧
-              (unify P (.record L (objSlots L ls (τs.map fun τ => .slot .pre .data τ)))).isSome then
+              (unify P (.record L (objSlotsF L ls (τs.map fun τ => .slot .pre .data τ)
+                (absVars L n)))).isSome then
             match inferFields Γ R rm es τs n with
             | none => none
             | some o => some ⟨o.σ, T, o.preds, o.next⟩
@@ -846,10 +967,11 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
         match fieldSlots ks es o.τs with
         | none => none
         | some (θs, ss) =>
-          let T := Ty.record L (objSlots L ls ss)
+          let T := Ty.record L (objSlotsF L ls ss (absVars L o.next))
           match unifyThis θs T with
           | none => none
-          | some σ' => some ⟨Subst.compose σ' o.σ, T.subst σ', o.preds.map (·.subst σ'), o.next⟩
+          | some σ' =>
+            some ⟨Subst.compose σ' o.σ, T.subst σ', o.preds.map (·.subst σ'), o.next + L.length⟩
     else none
   -- A class's instance: its fields' initialisers, each seeing the fields
   -- before it, and its other members, functions whose `this` is the
@@ -1031,6 +1153,32 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
   -- (a fresh variable), `e₃` as the case of the tag (another), which
   -- `Case_{l,t}` relates to `e₁`'s type; an expected type is pushed into
   -- both branches.
+  -- A recursive group: each function's type is a fresh variable, which the
+  -- functions see; inferred together, each is unified with its variable,
+  -- then, the constraints on known types decided, the group is generalised
+  -- as one (`groupSchemes`), as a `let` is.
+  | Γ, R, rm, ex, .letrec fs e, n =>
+    if !fs.all Expr.isFunc then none else
+    match inferArgs ((varBlock n fs.length).map .mono ++ Γ) R rm none fs (n + fs.length) with
+    | none => none
+    | some o₁ =>
+      match unify (Ty.fn .undefined ((varBlock n fs.length).map (·.subst o₁.σ)) .undefined)
+          (Ty.fn .undefined o₁.τs .undefined) with
+      | none => none
+      | some σu =>
+        match improveAll false o₁.preds.length (o₁.preds.map (·.subst σu)) with
+        | none => none
+        | some (σi, preds₁) =>
+          let σ₁ := Subst.compose σi (Subst.compose σu o₁.σ)
+          let (ss, rest) := groupSchemes (Expr.groupGeneralises fs e) (Ctx.subst σ₁ Γ)
+            (Ret.subst σ₁ R) ((varBlock n fs.length).map (·.subst σ₁)) preds₁
+          if ss.all (fun s => s.preds.all (PPred.isSimple s.arity)) then
+            match (infer (ss ++ Ctx.subst σ₁ Γ) (Ret.subst σ₁ R) rm ex e o₁.next).map
+                (checkEx ex e) with
+            | none => none
+            | some o₂ =>
+              some ⟨Subst.compose o₂.σ σ₁, o₂.τ, rest.map (·.subst o₂.σ) ++ o₂.preds, o₂.next⟩
+          else none
   | Γ, R, rm, ex, .caseTag e₁ d t e₂ e₃, n =>
     match infer Γ R rm none e₁ n with
     | none => none
@@ -1053,6 +1201,43 @@ def infer : Ctx → Option Ty → Mode → Option Ty → Expr → Nat → Option
                 [(⟨.caseTag d t, [o₁.τ.subst o₂.σ, σv, ρv.subst o₂.σ]⟩ : Pred)]).map
                   (·.subst o₃.σ) ++ o₃.preds).map (·.subst σ₄),
               o₃.next⟩
+  -- An `async` function: as a function, `this` the variable `n` and the
+  -- parameters `n + 1, …`; its body returns the variable after them, `τb`,
+  -- and its call gives a promise of the next, `ρ`, with `Awaited τb ρ` (what
+  -- the body returns, resolved: a promise's value, or a value that can't be
+  -- a promise) and `this` not `newTarget` (it isn't a constructor).
+  | Γ, _, _, _, .funcAsync k body, n =>
+    let θ := Ty.var n
+    let τs := varBlock (n + 1) k
+    let τb := Ty.var (n + 1 + k)
+    let ρ := Ty.var (n + 2 + k)
+    match infer (τs.map .mono ++ .mono (.fn θ τs (.promise ρ)) :: .mono θ :: Γ) (some τb) .synth
+        none body (n + 3 + k) with
+    | none => none
+    | some o =>
+      match unify (τb.subst o.σ) o.τ with
+      | none => none
+      | some σ' =>
+        let σ := Subst.compose σ' o.σ
+        some ⟨σ, (Ty.fn θ τs (.promise ρ)).subst σ,
+          (o.preds ++ [(⟨.awaited, [τb.subst o.σ, ρ.subst o.σ]⟩ : Pred),
+            ⟨.notNew, [θ.subst o.σ]⟩]).map (·.subst σ'), o.next⟩
+  -- `const x = await e; body`: `e` is a promise of a fresh variable, the
+  -- type of `x` in `body`, which takes in an expected type.
+  | Γ, R, rm, ex, .await_ e body, n =>
+    match infer Γ R rm none e n with
+    | none => none
+    | some o₁ =>
+      let β := Ty.var o₁.next
+      match (infer (.mono β :: Ctx.subst o₁.σ Γ) (Ret.subst o₁.σ R) rm ex body (o₁.next + 1)).map
+          (checkEx ex body) with
+      | none => none
+      | some o₂ =>
+        match unify (o₁.τ.subst o₂.σ) (.promise (β.subst o₂.σ)) with
+        | none => none
+        | some σ₃ =>
+          some ⟨Subst.compose σ₃ (Subst.compose o₂.σ o₁.σ), o₂.τ.subst σ₃,
+            (o₁.preds.map (·.subst o₂.σ) ++ o₂.preds).map (·.subst σ₃), o₂.next⟩
 
 /-- Infer an object literal's fields, left to right, threading the
 substitution, each checked against its own type. -/
@@ -1116,8 +1301,9 @@ end
 /-- Infer the type of a program in a context with no free type variables,
 such as the builtins', none of whose variables is mutable, with records
 over the labels `L`. It must pass the scope checks (`Expr.scoped`): it
-assigns only to its own `let`s and parameters, and has `break` and
-`continue` only in loops. The constraints on known types are decided
+assigns only to its own `let`s and parameters, has `break` and
+`continue` only in loops, and `await` only in `async` functions'
+statements. The constraints on known types are decided
 (`improveAll`), and every one left must be settled: an instance, or on a
 type variable (`HoldsOrVar`), which inty leaves in place. -/
 def inferIn (L : List String) (Γ : Ctx) (e : Expr) : Option Ty :=
@@ -1136,14 +1322,14 @@ slots for. -/
 def Expr.labels : Expr → List String
   | .lit _ | .var _ | .break_ | .continue_ => []
   | .func _ b | .ret b | .throw_ b | .unop _ b | .assign _ b => b.labels
-  | .app f args => f.labels ++ Expr.labelsList args
+  | .app f args | .appOpt _ _ f args => f.labels ++ Expr.labelsList args
   | .let_ _ _ a b | .binop _ a b | .seq a b | .while_ a b | .tryCatch a b | .tryFinally a b =>
     a.labels ++ b.labels
   | .cond a b c => a.labels ++ b.labels ++ c.labels
   | .obj ls es _ | .cls ls es _ => ls ++ Expr.labelsList es
   | .ctor _ b => b.labels
   | .new_ f args => f.labels ++ Expr.labelsList args
-  | .get e l => l :: e.labels
+  | .get e l | .getOpt e l => l :: e.labels
   | .set e l v => l :: (e.labels ++ v.labels)
   | .spread a b | .index a b => a.labels ++ b.labels
   | .arr es => Expr.labelsList es
@@ -1152,6 +1338,10 @@ def Expr.labels : Expr → List String
   | .unwrap a b c => a.labels ++ b.labels ++ c.labels
   | .caseTag a (.field l) _ b c => l :: (a.labels ++ b.labels ++ c.labels)
   | .caseTag a .typeOf _ b c => a.labels ++ b.labels ++ c.labels
+  | .letrec fs e => Expr.labelsList fs ++ e.labels
+  | .forOf _ e body => e.labels ++ body.labels
+  | .letOpt e | .assignOpt _ e | .funcAsync _ e => e.labels
+  | .await_ a b => a.labels ++ b.labels
 /-- `labels`, for a list of expressions. -/
 def Expr.labelsList : List Expr → List String
   | [] => []

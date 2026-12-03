@@ -165,14 +165,14 @@ const queueMicrotask;
 // types as String — both work because the call signature is
 // `(T) => String` for some fresh T per use.
 
-/** const String: <T> {
+/** const String: <T> where Stringable T => {
         (T) => String,
         fromCharCode: (Number) => String,
         fromCodePoint: (Number) => String
     } */
 const String;
 
-/** const Number: <T> {
+/** const Number: <T> where Stringable T => {
         (T) => Number,
         isInteger: (Number) => Boolean,
         isFinite: (Number) => Boolean,
@@ -196,7 +196,7 @@ const Boolean;
 // of an IIFE whose return type isn't known until inference finishes.
 // `new Promise((resolve, reject) => …)` hands the executor the two
 // settling functions; each construction instantiates T and E fresh.
-/** const Promise: <T, E>{
+/** const Promise: <T, E> where Stringable E => {
         ((resolve: (T) => Undefined, reject: (E) => Undefined) => Undefined) => Promise<T>,
         resolve: (T) => Promise<T>,
         reject: (E) => Promise<T>,
@@ -276,7 +276,7 @@ const Infinity;
 // (Error) => Undefined} */`): every Error instance has the same `name` /
 // `message` / `stack` row. Callers can still throw and catch any of them;
 // they unify structurally.
-/** type Error = {name: String, message: String, stack: String} */
+/** type Error = {name: String, message: String, stack: String, proto toString: () => String} */
 /** const Error: (message?: String) => Error */
 const Error;
 

@@ -18,27 +18,35 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.func` | `infer_function`, `infer_function_with_this`, `infer_body_return_type` |
 | `HasTypeS.funcCheck` | `check_function_literal`, `infer_function_expecting`, `infer_body_return_type_expecting` |
 | `HasTypeS.app` | `infer_call`, `check_argument` |
-| `HasTypeS.let_` | `infer_stmt_var`, `infer_stmt_function_decl`, `generalize`, `infer_function_group`, `infer_group_bodies`, `infer_group_with_deps`, `infer_ready_groups` (a group of mutually recursive functions is const G = function () { return {f: …, g: …}; } and each name a function calling G().f, as the front end writes it; a module's import is the exporting module's binding) |
+| `HasTypeS.appOpt` | `infer_call` (a call of a function whose last parameters have defaults, which may leave them out: a parameter left out is undefined, and the function's body applies its default) |
+| `HasTypeS.let_` | `infer_stmt_var`, `infer_stmt_function_decl`, `generalize` (a module's import is the exporting module's binding) |
+| `HasTypeS.letrec` | `infer_function_group`, `infer_group_bodies`, `infer_group_with_deps`, `infer_ready_groups`, `generalize` (a group of mutually recursive function declarations, monomorphic inside, generalised as one after) |
 | `HasTypeS.letPoly` | `check_polymorphic_annotation`, `check_function_annotation` (a `function` declaration's), `skolemize` |
 | `HasTypeS.assign` | `infer_assign`, `infer_store_target`, `infer_unary` (x += e is x = x + e, and x++ whose value is dropped is x = x - -1, as the front end writes them) |
 | `HasTypeS.assignCheck` | `infer_assign`, `subsume` (the value subsumed into the variable's type; a rule of the system Sys.inty, not of HasType) |
 | `HasTypeS.cond` | `infer_conditional`, `infer_stmt_if`, `infer_binary` (a && b and a \|\| b are const t = a; t ? b : t, as the front end writes them) |
 | `HasTypeS.unop` | `infer_unary` |
-| `HasTypeS.binop` | `infer_binary`, `infer_add` |
+| `HasTypeS.binop` | `infer_binary`, `infer_add`, `infer_template_literal` (a template literal is its parts joined in turn, the model's strcat of a string and a value; the value must convert, `require_stringable`, which in the model is a primitive's type, where inty's also takes arrays and objects declaring a toString method) |
 | `HasTypeS.ret` | `infer_stmt` |
 | `HasTypeS.throw_` | `infer_stmt` |
 | `HasTypeS.seq` | `infer_stmt_list`, `infer_stmt_list_inner`, `infer_sequence` |
 | `HasTypeS.while_` | `infer_stmt_while`, `infer_stmt_for` (for (init; test; update) body is { init; while (test) { body; update } }, as the front end writes it, where no continue skips the update and no closure sees a loop variable) |
+| `HasTypeS.forOf` | `infer_stmt_for_of`, `require_iterable` (an array's elements; inty also iterates strings, maps and sets, which the model doesn't) |
+| `HasTypeS.letOpt` | `infer_stmt_var` (a `let x;`: it holds undefined until assigned, so a read the use-before-initialisation pass finds may come first, `analyse`, is the binding's type or undefined; any other is the binding's type, which the lowering writes as a test that can't fail) |
+| `HasTypeS.funcAsync` | `infer_function`, `infer_call`, `async_return`, `settle_async_returns` (the parser writes an async function's body as Promise.resolve of an arrow called at once, its return e marked: the promise's value is e's, or the value of the promise e is; the model's own rule, whose body runs until it awaits) |
+| `HasTypeS.await_` | `infer_unary` (await e takes a promise, Promise<T>, to its T; the model's binds const x = await e in the rest, as the lowering writes each await its statement evaluates first) |
+| `HasTypeS.assignOpt` | `infer_assign` (an assignment to a `let x;`: a value of its type stored where an optional of it is held) |
 | `HasTypeS.break_` | `infer_stmt` |
 | `HasTypeS.continue_` | `infer_stmt` |
 | `HasTypeS.tryCatch` | `infer_stmt_try` |
 | `HasTypeS.tryFinally` | `infer_stmt_try` |
-| `HasTypeS.obj` | `infer_object`, `infer_object_members`, `infer_object_member` |
+| `HasTypeS.obj` | `infer_object`, `infer_object_members`, `infer_object_member` (a label the literal hasn't is absent at any type, as inty ignores an absent field's type, so an empty literal has every optional field's type) |
 | `HasTypeS.objCheck` | `try_check_object`, `infer_object_expecting` |
 | `HasTypeS.cls` | `infer_function` (a class lowers to a factory function) |
 | `HasTypeS.ctor` | `infer_function` |
 | `HasTypeS.new_` | `infer_new` |
 | `HasTypeS.get` | `infer_member`, `infer_member_on_type` |
+| `HasTypeS.getOpt` | `read_field_entry` (a read of a field whose presence is a variable, an optional field: its type or undefined, at any presence) |
 | `HasTypeS.set` | `infer_assign`, `infer_store_target` |
 | `HasTypeS.spread` | `infer_object`, `merge_spread` |
 | `HasTypeS.arr` | `infer_array` |
@@ -77,6 +85,4 @@ Beside the rules: `Expr.assignsMutable` is `check_assignment_target`;
 | `infer_rest_row` | the same |
 | `infer_stmt_do_while` | `do … while` (remaining syntax) |
 | `infer_stmt_for_in` | `for … in` (remaining syntax) |
-| `infer_stmt_for_of` | `for … of` (remaining syntax) |
-| `infer_template_literal` | template literals (remaining syntax) |
 | `infer_tuple` | tuples (remaining syntax) |
