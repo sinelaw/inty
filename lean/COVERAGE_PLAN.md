@@ -330,6 +330,10 @@ cheapest first.
      test generates array spreads; its seed shift found a debug-only panic
      in inty (a link check not taking `Null | Null` as `Null`, after the
      `Null | a` fix of this branch), fixed.
+   - Not done, on purpose: tuples. For soundness they are records with
+     integer labels (inty takes only literal-index reads and writes of
+     them), so lowering would add no theory, and neither codebase measured
+     annotates one (lean/GAPS.md).
    - Not done, on purpose: classes step 3, a checked class extending a
      base declared without a body. JavaScript adds the subclass's members
      to the object the base's constructor made, a change of that cell's
