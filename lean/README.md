@@ -30,6 +30,7 @@ pins the version.
 | A typed program's result is good for its type, at every clock | `eval_sound` | `Soundness.lean` |
 | A closed typed program never gets stuck | `never_stuck` | `Soundness.lean` |
 | ... with native builtins in scope | `never_stuck_with_builtins` | `Builtins.lean` |
+| ... nor do its promises' jobs, run after it in any order | `never_stuck_jobs` | `Soundness.lean` |
 | A program making no call and running no loop never runs out of clock | `eval_noClock` | `NoTimeout.lean` |
 | More clock doesn't change a finished result | `run_mono` | `Clock.lean` |
 | Typing is closed under type substitution | `HasTypeS.subst` | `TypeSubst.lean` |
@@ -106,6 +107,21 @@ Its corollary `Inty.never_stuck` says a closed well-typed program never
 evaluates to `stuck`. That is the property `src/meta/soundness.rs` samples
 with proptest ("Whenever inty accepts a program, the operational semantics
 must not get stuck on it"), here proved for all programs of the calculus.
+`Inty.never_stuck_jobs` goes on past the program: its promises' jobs, run
+after it in any order, never get stuck either. An `async` function's body
+runs (`runA`) until it ends or awaits; at an `await` it suspends with its
+frames, one for each statement it is inside of (`Frame`), kept as a waiter
+in the awaited promise's cell. When that promise settles, each waiter is a
+job: its frames resumed (`resume`) with the promise's value, or with what
+rejected it thrown at the `await`, so a `try`/`catch`/`finally` around it
+runs as JavaScript's does; and the promise the body's call gave settled as
+the body ends, fulfilled with what it returned, rejected with what it
+threw, or waiting on a promise it returned. The world types each promise's
+cell (`Cell.prom`): a fulfilled promise's value has the promise's type, and
+each waiter's frames take that type to the body's (`WaiterOK`, `FramesOK`).
+`V` relates no value to a promise's cell (`V_pcell`), so a job, whichever
+cell it names, runs only on a promise's.
+
 The key lemma for polymorphism is `Inty.HasTypeS.subst` (in
 `Inty/TypeSubst.lean`): typing is preserved by substituting types for type
 variables. The soundness proof uses it to type a generalised `const` at each
@@ -549,7 +565,10 @@ These choices are meant to hold up as the calculus grows.
   function called from a loop ends that loop, which the scope check rules
   out; and a function has no identity, so `f === f` is false (typing
   allows it: `===` takes any two values; the differential generator
-compares only values of one type, never functions). The differential
+compares only values of one type, never functions); and a promise
+  resolved with itself stays pending, where JavaScript rejects it with a
+  `TypeError` (typing allows it: an `async` function can return its own
+  promise, but it can't name it before the call gives it). The differential
 test keeps to
   programs where none of these arises.
 

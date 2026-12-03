@@ -48,6 +48,14 @@ example : ∀ {L : List String} {C : List Pred} {rm md : Mode} {e : Expr} {τ : 
       eval clock [] [] e ≠ .stuck s :=
   never_stuck
 
+/-- A program's promises' jobs, run after it in any order, never get stuck
+either. -/
+example : ∀ {L : List String} {C : List Pred} {rm md : Mode} {e : Expr} {τ : Ty},
+    HasType L C [] none rm md e τ → HoldsOrVar C → e.awaits false = true →
+    ∀ {clock c : Nat} {r : Result} {h : Heap}, run clock [] [] e = (r, c, h) → r ≠ .timeout →
+      ∀ (js : List (Nat × Nat)) (s : Stuck), (runJobs c h js).1 ≠ .stuck s :=
+  never_stuck_jobs
+
 /-- The clock counts calls and loop iterations only: a program that makes no
 call, runs no loop and defines no getter never runs out of it, whatever it
 is. -/

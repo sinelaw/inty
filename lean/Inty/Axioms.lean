@@ -22,6 +22,9 @@ new axiom changes this output and fails the build.
 /-- info: 'Inty.never_stuck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Inty.never_stuck
 
+/-- info: 'Inty.never_stuck_jobs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Inty.never_stuck_jobs
+
 /-- info: 'Inty.HasTypeS.subst' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Inty.HasTypeS.subst
 

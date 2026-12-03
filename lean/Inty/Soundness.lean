@@ -5378,6 +5378,325 @@ theorem run_sound (L : List String) (e : Expr) (hA : e.awaits false = true) : Ru
 theorem runA_sound (L : List String) (e : Expr) (hA : e.awaits true = true) : RunSoundA L e :=
   (run_sound_aux L e).2 hA
 
+/-! ## Promises' jobs -/
+
+/-- A safe outcome is one in the world it ends in, from its own clock. -/
+theorem Safe.rebase {p : Ran} {k : Nat} {W : World} {τ : Ty} {R : Option Ty}
+    (h : Safe p k W τ R) : ∃ W', W <+: W' ∧ Safe p p.2.1 W' τ R := by
+  obtain ⟨-, h | ⟨W', hW, hH, hr⟩⟩ := h
+  · exact ⟨W, List.prefix_refl W, Nat.le_refl _, .inl h⟩
+  · exact ⟨W', hW, Nat.le_refl _, .inr ⟨W', List.prefix_refl W', hH, hr⟩⟩
+
+theorem Safe.ne_awaiting {p : Ran} {k : Nat} {W : World} {τ : Ty} {R : Option Ty}
+    (h : Safe p k W τ R) (pv : Value) (fs : List (Frame Value)) : p.1 ≠ .awaiting pv fs := by
+  intro e
+  obtain ⟨-, h | ⟨-, -, -, ⟨_, e', _⟩ | habr | ⟨_, e', _⟩⟩⟩ := h <;>
+    rw [e] at * <;> simp_all [Result.Abrupt]
+
+theorem SafeA.safe {p : Ran} {k : Nat} {W : World} {τ τr : Ty} (h : SafeA p k W τ τr)
+    (hn : ∀ pv fs, p.1 ≠ .awaiting pv fs) : Safe p k W τ (some τr) := by
+  rcases h with h | ⟨-, -, -, -, pv, fs, -, e, -⟩
+  · exact h
+  · exact absurd e (hn pv fs)
+
+/-- A safe outcome other than out of clock has a well-typed heap. -/
+theorem Safe.heap {r : Result} {c k : Nat} {hp : Heap} {W : World} {τ : Ty} {R : Option Ty}
+    (h : Safe (r, c, hp) k W τ R) (ht : r ≠ .timeout) : ∃ W', W <+: W' ∧ HeapOK c W' hp := by
+  obtain ⟨-, h | ⟨W', hW, hH, -⟩⟩ := h
+  · exact absurd h ht
+  · exact ⟨W', hW, hH⟩
+
+theorem Safe.ok_inv {v : Value} {c k : Nat} {hp : Heap} {W : World} {τ : Ty} {R : Option Ty}
+    (h : Safe (.ok v, c, hp) k W τ R) : ∃ W', W <+: W' ∧ HeapOK c W' hp ∧ V c W' τ v := by
+  obtain ⟨-, e | ⟨W', hW, hH, ⟨v', e, hv⟩ | habr | ⟨_, e, _⟩⟩⟩ := h
+  · cases e
+  · cases e; exact ⟨W', hW, hH, hv⟩
+  · simp [Result.Abrupt] at habr
+  · cases e
+
+theorem Safe.thrown_inv {v : Value} {c k : Nat} {hp : Heap} {W : World} {τ : Ty} {R : Option Ty}
+    (h : Safe (.thrown v, c, hp) k W τ R) : ∃ W', W <+: W' ∧ HeapOK c W' hp ∧ v.isPcell = false := by
+  obtain ⟨-, e | ⟨W', hW, hH, ⟨_, e, _⟩ | habr | ⟨_, e, _⟩⟩⟩ := h
+  · cases e
+  · cases e
+  · exact ⟨W', hW, hH, habr⟩
+  · cases e
+
+/-- A suspended body's frame, continued with what the statement inside it
+gave (a safe outcome of the frame's input type), is safe at its output
+type: `Frame.step` does what `runA` does after the part that suspended. -/
+theorem frame_step_sound {c : Nat} {W : World} {h : Heap} {r : Result} {f : Frame Value}
+    {σ τ τr : Ty} (hf : FrameOK (V c W) W τr f σ τ) (hs : Safe (r, c, h) c W σ (some τr)) :
+    SafeA (Frame.step c h r f) c W τ τr := by
+  have hne : ∀ pv fs, r ≠ .awaiting pv fs := hs.ne_awaiting
+  cases f with
+  | bind body env =>
+    obtain ⟨L, C, Γ, rm, md, hC, hG, hAb, hb⟩ := hf
+    cases r
+    case ok v =>
+      obtain ⟨W', hW', hH', hv⟩ := hs.ok_inv
+      simp only [Frame.step]
+      have hW₁ : W' <+: W' ++ [Cell.mono σ] := List.prefix_append _ _
+      have hcell : HeapOK c (W' ++ [Cell.mono σ]) (h ++ [v]) :=
+        hH'.alloc (by simp) (fun j s' v' hs hv' => by
+          match j, hs, hv' with
+          | 0, hs, hv' =>
+            simp at hs hv'; subst hs hv'
+            exact SchemeV.mono_iff.mpr (hv.mono (Nat.le_refl _) hW₁)
+          | _ + 1, hs, _ => simp at hs)
+      have hG₁ : G (W' ++ [Cell.mono σ]) (.mono σ :: Γ) (h.length :: env) :=
+        ⟨by rw [hH'.1]; simp [Cell.mono], G.mono (hW'.trans hW₁) hG⟩
+      exact (runA_sound L body hAb hb hC hG₁ hcell).weaken (Nat.le_refl _) (hW'.trans hW₁)
+    case awaiting pv fs => exact absurd rfl (hne pv fs)
+    all_goals (simp only [Frame.step]; exact .inl (hs.retype (by simp)))
+  | seq e env =>
+    obtain ⟨L, C, Γ, rm, md, hC, hG, hAe, he⟩ := hf
+    cases r
+    case ok v =>
+      obtain ⟨W', hW', hH', -⟩ := hs.ok_inv
+      simp only [Frame.step]
+      exact (runA_sound L e hAe he hC (G.mono hW' hG) hH').weaken (Nat.le_refl _) hW'
+    case awaiting pv fs => exact absurd rfl (hne pv fs)
+    all_goals (simp only [Frame.step]; exact .inl (hs.retype (by simp)))
+  | loop test body env =>
+    obtain ⟨rfl, L, C, Γ, rm, md, hC, hG, hAw, hw⟩ := hf
+    cases r
+    case ok v =>
+      obtain ⟨W', hW', hH', -⟩ := hs.ok_inv
+      simp only [Frame.step]
+      cases c with
+      | zero => exact .inl ⟨Nat.le_refl _, .inl rfl⟩
+      | succ c' =>
+        exact (runA_sound L _ hAw hw hC (G.mono hW' hG) (hH'.mono (by omega))).weaken
+          (by omega) hW'
+    case continued =>
+      obtain ⟨W', hW', hH'⟩ := hs.heap (by simp)
+      simp only [Frame.step]
+      cases c with
+      | zero => exact .inl ⟨Nat.le_refl _, .inl rfl⟩
+      | succ c' =>
+        exact (runA_sound L _ hAw hw hC (G.mono hW' hG) (hH'.mono (by omega))).weaken
+          (by omega) hW'
+    case broke =>
+      obtain ⟨W', hW', hH'⟩ := hs.heap (by simp)
+      simp only [Frame.step]; exact .inl (Safe.ok (Nat.le_refl _) hW' hH' (by simp))
+    case awaiting pv fs => exact absurd rfl (hne pv fs)
+    all_goals (simp only [Frame.step]; exact .inl (hs.retype (by simp)))
+  | ofLoop v i body env =>
+    obtain ⟨rfl, L, C, Γ, rm, σ', hC, hG, hv, hAb, hb⟩ := hf
+    cases r
+    case ok w =>
+      obtain ⟨W', hW', hH', -⟩ := hs.ok_inv
+      simp only [Frame.step]
+      cases c with
+      | zero => exact .inl ⟨Nat.le_refl _, .inl rfl⟩
+      | succ c' =>
+        exact (ofLoopA_sound (runA_sound L body hAb) hb hC hAb c' W' h (i + 1) (G.mono hW' hG)
+          (hH'.mono (by omega)) (hv.mono (by omega) hW')).weaken (by omega) hW'
+    case continued =>
+      obtain ⟨W', hW', hH'⟩ := hs.heap (by simp)
+      simp only [Frame.step]
+      cases c with
+      | zero => exact .inl ⟨Nat.le_refl _, .inl rfl⟩
+      | succ c' =>
+        exact (ofLoopA_sound (runA_sound L body hAb) hb hC hAb c' W' h (i + 1) (G.mono hW' hG)
+          (hH'.mono (by omega)) (hv.mono (by omega) hW')).weaken (by omega) hW'
+    case broke =>
+      obtain ⟨W', hW', hH'⟩ := hs.heap (by simp)
+      simp only [Frame.step]; exact .inl (Safe.ok (Nat.le_refl _) hW' hH' (by simp))
+    case awaiting pv fs => exact absurd rfl (hne pv fs)
+    all_goals (simp only [Frame.step]; exact .inl (hs.retype (by simp)))
+  | catch_ handler env =>
+    obtain ⟨rfl, L, C, Γ, rm, md, hC, hG, hAh, hh⟩ := hf
+    cases r
+    case thrown v =>
+      obtain ⟨W', hW', hH', hpc⟩ := hs.thrown_inv
+      simp only [Frame.step]
+      have hW₁ : W' <+: W' ++ [Cell.mono .unknown] := List.prefix_append _ _
+      have hcell : HeapOK c (W' ++ [Cell.mono .unknown]) (h ++ [v]) :=
+        hH'.alloc (by simp) (fun j s' v' hs hv' => by
+          match j, hs, hv' with
+          | 0, hs, hv' =>
+            simp at hs hv'; subst hs hv'
+            exact SchemeV.mono_iff.mpr (by simpa using hpc)
+          | _ + 1, hs, _ => simp at hs)
+      have hG₁ : G (W' ++ [Cell.mono .unknown]) (.mono .unknown :: Γ) (h.length :: env) :=
+        ⟨by rw [hH'.1]; simp [Cell.mono], G.mono (hW'.trans hW₁) hG⟩
+      exact (runA_sound L handler hAh hh hC hG₁ hcell).weaken (Nat.le_refl _) (hW'.trans hW₁)
+    case awaiting pv fs => exact absurd rfl (hne pv fs)
+    all_goals (simp only [Frame.step]; exact .inl hs)
+  | finally_ fin env =>
+    obtain ⟨rfl, L, C, Γ, rm, hC, hG, hAf, hfin⟩ := hf
+    cases r
+    case timeout => simp only [Frame.step]; exact .inl hs
+    case stuck s => simp only [Frame.step]; exact .inl hs
+    case fault f => simp only [Frame.step]; exact .inl hs
+    case awaiting pv fs => exact absurd rfl (hne pv fs)
+    all_goals
+      obtain ⟨-, e | ⟨W₁, hW₁, hH₁, hs'⟩⟩ := hs
+      · cases e
+      simp only [Frame.step]
+      have hsf := run_sound L fin hAf hfin hC (G.mono hW₁ hG) hH₁
+      have hc₂ := run_clock_le c env h fin
+      generalize run c env h fin = q at hsf hc₂ ⊢
+      obtain ⟨r', c₂, h₂⟩ := q
+      obtain ⟨-, hq⟩ := hsf
+      simp only at hc₂
+      cases r'
+      case ok v' =>
+        simp only
+        rcases hq with hq | ⟨W₂, hW₂, hH₂, _⟩
+        · cases hq
+        · exact .inl ⟨by simp only; omega,
+            .inr ⟨W₂, hW₁.trans hW₂, hH₂, outcome_mono hs' hc₂ hW₂⟩⟩
+      all_goals exact .inl ((Safe.retype ⟨hc₂, hq⟩ (by simp)).weaken (Nat.le_refl _) hW₁)
+
+/-- A suspended body resumed with a safe outcome of the type its frames
+take is safe at the type they give. -/
+theorem resume_sound {τr : Ty} : ∀ (fs : List (Frame Value)) {c : Nat} {W : World} {h : Heap}
+    {r : Result} {σ τ : Ty}, FramesOK (V c W) W τr fs σ τ → Safe (r, c, h) c W σ (some τr) →
+    SafeA (resume c h r fs) c W τ τr
+  | [], c, W, h, r, σ, τ, hfs, hs => by simp only [resume]; exact .inl (hs.lifts hfs)
+  | f :: fs, c, W, h, r, σ, τ, ⟨σ₀, σ₁, hl, hf, hfs⟩, hs => by
+    have hst := frame_step_sound hf (hs.lifts hl)
+    simp only [resume]
+    generalize Frame.step c h r f = p at hst ⊢
+    obtain ⟨r', c', h'⟩ := p
+    cases r'
+    case awaiting pv fs' =>
+      simp only
+      rcases hst with hst | ⟨hc', W', hW', hH', pv', fs'', σ', e, hpv, hfs'⟩
+      · exact absurd rfl (hst.ne_awaiting pv fs')
+      · simp only [Result.awaiting.injEq] at e; obtain ⟨rfl, rfl⟩ := e
+        exact .inr ⟨hc', W', hW', hH', pv, fs' ++ fs, σ', rfl, hpv,
+          hfs'.append (hfs.mono (fun _ _ h => V.mono hc' hW' h) hW')⟩
+    all_goals
+      simp only
+      have hst := hst.safe (by simp)
+      have hc' : c' ≤ c := hst.1
+      obtain ⟨W', hW', hs'⟩ := hst.rebase
+      exact (resume_sound fs (hfs.mono (fun _ _ h => V.mono hc' hW' h) hW') hs').weaken hc' hW'
+
+/-- What a job gives: out of clock, or a well-typed heap and a fault or
+`undefined`, the promise it settles settled. -/
+def JobOK (p : Ran) (k : Nat) (W : World) : Prop :=
+  p.2.1 ≤ k ∧ (p.1 = .timeout ∨ ∃ W', W <+: W' ∧ HeapOK p.2.1 W' p.2.2 ∧
+    ((∃ f, p.1 = .fault f) ∨ p.1 = .ok .undefined))
+
+theorem JobOK.not_stuck {p : Ran} {k : Nat} {W : World} (h : JobOK p k W) (s : Stuck) :
+    p.1 ≠ .stuck s := by
+  obtain ⟨-, h | ⟨-, -, -, ⟨f, h⟩ | h⟩⟩ := h <;> rw [h] <;> simp
+
+/-- The cell a job runs on is a promise's: no other cell holds a
+promise's state. -/
+theorem HeapOK.pcell {k : Nat} {W : World} {h : Heap} {ℓ : Nat} {st : Option (Bool × Value)}
+    {ws : List (List (Frame Value) × Nat)} (hH : HeapOK k W h) (hℓ : h[ℓ]? = some (.pcell st ws)) :
+    ∃ ρ, W[ℓ]? = some (.prom ρ) ∧ CellV k W (.prom ρ) (.pcell st ws) := by
+  have hlt : ℓ < W.length := by
+    rw [← hH.1]; exact (List.getElem?_eq_some_iff.mp hℓ).1
+  obtain ⟨c, hc⟩ : ∃ c, W[ℓ]? = some c := ⟨W[ℓ], List.getElem?_eq_getElem hlt⟩
+  obtain ⟨v, hv, hcv⟩ := hH.2 ℓ c hc
+  rw [hℓ] at hv; cases hv
+  cases c with
+  | scheme s => exact absurd hcv.1 (by simp [Value.isPcell])
+  | prom ρ => exact ⟨ρ, hc, hcv⟩
+  | arr τ => obtain ⟨_, e, _⟩ := hcv; cases e
+  | obj τ =>
+    cases τ with
+    | var => simp [CellV, CellP] at hcv
+    | mu => simp [CellV, CellP] at hcv
+    | app c args =>
+      cases c
+      case record ls => obtain ⟨_, e, _⟩ := hcv; cases e
+      all_goals simp [CellV, CellP] at hcv
+
+/-- A job on a well-typed heap: its body resumed with the promise's value
+(or with what rejected it, thrown), then the promise it settles settled,
+keeps the heap well typed, and never gets stuck. -/
+theorem runJob_sound {c : Nat} {W : World} {h : Heap} {ℓ i : Nat} {p : Ran}
+    (hH : HeapOK c W h) (hj : runJob c h ℓ i = some p) : JobOK p c W := by
+  unfold runJob at hj
+  split at hj
+  rotate_left
+  · cases hj
+  rename_i ok v ws hℓ
+  split at hj
+  rotate_left
+  · cases hj
+  rename_i fs q hw
+  obtain ⟨ρ, hρ, hcell⟩ := hH.pcell hℓ
+  obtain ⟨_, _, e, hst, hrj, hws⟩ := CellV_prom.mp hcell
+  simp only [Value.pcell.injEq] at e; obtain ⟨rfl, rfl⟩ := e
+  have hH₁ : HeapOK c W (h.set ℓ (.pcell (some (ok, v)) (ws.eraseIdx i))) :=
+    hH.set hρ (CellV_prom.mpr ⟨_, _, rfl, hst, hrj,
+      fun x hx => hws x (List.mem_of_mem_eraseIdx hx)⟩)
+  obtain ⟨ρq, hq, ⟨τb, hfs, C, hC, ha⟩ | ⟨rfl, hρq⟩⟩ := hws _ (List.mem_of_getElem? hw)
+  all_goals
+    cases c with
+    | zero =>
+      simp only [Option.some.injEq] at hj; subst hj
+      exact ⟨Nat.le_refl _, .inl rfl⟩
+    | succ c' => ?_
+  · simp only [Option.some.injEq] at hj; subst hj
+    generalize hr₀ : (if ok = true then Result.ok v else Result.thrown v) = r₀
+    have hH₁' := hH₁.mono (Nat.le_succ c')
+    have hs₀ : Safe (r₀, c', h.set ℓ (.pcell (some (ok, v)) (ws.eraseIdx i))) c' W ρ (some τb) := by
+      subst hr₀
+      cases ok
+      · exact ⟨Nat.le_refl _, .inr ⟨W, List.prefix_refl W, hH₁', .inr (.inl (hrj v rfl))⟩⟩
+      · exact Safe.ok (Nat.le_refl _) (List.prefix_refl W) hH₁'
+          ((hst v rfl).1.mono (Nat.le_succ c') (List.prefix_refl W))
+    have hres := resume_sound fs (hfs.mono (fun _ _ h => V.mono (Nat.le_succ c') (List.prefix_refl W) h)
+      (List.prefix_refl W)) hs₀
+    obtain ⟨hc, hset⟩ := hres.settles
+    generalize resume c' _ r₀ fs = p at hc hset ⊢
+    obtain ⟨r, c₂, h₂⟩ := p
+    simp only at hc hset
+    unfold settleJob
+    rcases hset with e | ⟨W₂, hW₂, hH₂, ⟨f, e⟩ | hset⟩
+    · subst e; exact ⟨by simp only; omega, .inl rfl⟩
+    · subst e; exact ⟨by simp only; omega, .inr ⟨W₂, hW₂, hH₂, .inl ⟨f, rfl⟩⟩⟩
+    · obtain ⟨hnt, hns, hnf⟩ := hset.not_halt
+      obtain ⟨h', hh', hH'⟩ := settle_sound hH₂ (prefix_getElem? hW₂ hq) hC ha hset
+      cases r
+      case timeout => exact absurd rfl hnt
+      case stuck s => exact absurd rfl (hns s)
+      case fault f => exact absurd rfl (hnf f)
+      all_goals
+        simp only [hh']
+        exact ⟨by simp only; omega, .inr ⟨W₂, hW₂, hH', .inr rfl⟩⟩
+  · -- Adoption: the promise settles as the one it waits on did.
+    simp only [Option.some.injEq] at hj; subst hj
+    simp only [resume, settleJob]
+    have hH₁' := hH₁.mono (Nat.le_succ c')
+    cases ok
+    · obtain ⟨h', hh', hH'⟩ := hH₁'.setState hq (v := v) (ok := false) nofun (hrj v rfl)
+      simp only [Bool.false_eq_true, ite_false, settle, hh']
+      exact ⟨Nat.le_succ c', .inr ⟨W, List.prefix_refl W, hH', .inr rfl⟩⟩
+    · obtain ⟨hv, hnp⟩ := hst v rfl
+      obtain ⟨h', hh', hH'⟩ := hH₁'.setState hq (v := v) (ok := true)
+        (fun _ => ⟨V.tyEq _ hρq (hv.mono (Nat.le_succ c') (List.prefix_refl W)), hnp⟩) (V_not_pcell hv)
+      simp only [ite_true, settle, resolveP_of_not_prom hnp, hh']
+      exact ⟨Nat.le_succ c', .inr ⟨W, List.prefix_refl W, hH', .inr rfl⟩⟩
+
+/-- Jobs run in any order on a well-typed heap never get stuck. -/
+theorem runJobs_sound : ∀ (js : List (Nat × Nat)) {c : Nat} {W : World} {h : Heap},
+    HeapOK c W h → ∀ s, (runJobs c h js).1 ≠ .stuck s
+  | [], _, _, _, _, s => by simp [runJobs]
+  | (ℓ, i) :: js, c, W, h, hH, s => by
+    simp only [runJobs]
+    cases hj : runJob c h ℓ i with
+    | none => exact runJobs_sound js hH s
+    | some p =>
+      have hok := runJob_sound hH hj
+      obtain ⟨r, c', h'⟩ := p
+      cases r
+      case ok v =>
+        obtain ⟨-, e | ⟨W', -, hH', -⟩⟩ := hok
+        · cases e
+        · exact runJobs_sound js hH' s
+      all_goals exact hok.not_stuck s
+
 /-- Type soundness, for `eval`: a value of the type, a `return` of a value
 of the return type, a `throw`, or out of clock; never stuck. `await` is
 only in `async` bodies (`Expr.awaits`, part of `Expr.scoped`): elsewhere
@@ -5407,5 +5726,26 @@ theorem eval_sound (clock : Nat) (ht : HasType L C Γ R rm md e τ) (hC : HoldsO
 theorem never_stuck (ht : HasType L C [] none rm md e τ) (hC : HoldsOrVar C)
     (hA : e.awaits false = true) (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
   never_stuckW ht.toWide hC.toW hA clock s
+
+/-- A closed program that types, run to the end with any clock, then its
+promises' jobs, in any order (JavaScript's, first in first out, is one),
+never gets stuck: an `async` body resumed where it awaited, with the
+promise's value or with what rejected it thrown there, and the promise its
+call gave settled as it ends, is as well typed as the program. -/
+theorem never_stuck_jobsW (ht : HasTypeS Sys.wide L C [] none rm md e τ) (hC : HoldsOrVarW C)
+    (hA : e.awaits false = true) {clock c : Nat} {r : Result} {h : Heap}
+    (hrun : run clock [] [] e = (r, c, h)) (hr : r ≠ .timeout) (js : List (Nat × Nat))
+    (s : Stuck) : (runJobs c h js).1 ≠ .stuck s := by
+  have hs := run_sound L e hA ht (k := clock) (W := []) (env := []) (h := []) hC (by simp [G])
+    ⟨rfl, fun _ _ h => by simp at h⟩
+  rw [hrun] at hs
+  obtain ⟨W', -, hH⟩ := hs.heap hr
+  exact runJobs_sound js hH s
+
+theorem never_stuck_jobs (ht : HasType L C [] none rm md e τ) (hC : HoldsOrVar C)
+    (hA : e.awaits false = true) {clock c : Nat} {r : Result} {h : Heap}
+    (hrun : run clock [] [] e = (r, c, h)) (hr : r ≠ .timeout) (js : List (Nat × Nat))
+    (s : Stuck) : (runJobs c h js).1 ≠ .stuck s :=
+  never_stuck_jobsW ht.toWide hC.toW hA hrun hr js s
 
 end Inty
