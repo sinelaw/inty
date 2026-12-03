@@ -73,6 +73,13 @@ def Value.isProm : Value → Bool
   | .prom _ => true
   | _ => false
 
+/-- Whether a value is what a promise's cell holds (`Value.pcell`), which no
+program has as a value: so no variable's cell, element or property is a
+promise's, and a job (`runJob`) runs on a promise. -/
+def Value.isPcell : Value → Bool
+  | .pcell .. => true
+  | _ => false
+
 /-- `Lifts σ τ`: lifts (`LiftS`, a conversion, an injection or a drop to
 `unknown`) one after another, each under constraints that hold or are on
 type variables, take a value of `σ` to one of `τ` (`Lifts.V`). -/
@@ -161,13 +168,15 @@ any value, or fulfilled with a value of its type that isn't a promise,
 and its waiters are well typed (`WaiterOK`). `W` is the world, which the
 waiters' environments and promises are in. -/
 def CellP (P : Ty → Value → Prop) (W : World) : Cell → Value → Prop
-  | .scheme s, v => ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) → P (s.inst τs) v
+  | .scheme s, v => v.isPcell = false ∧
+      ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) → P (s.inst τs) v
   | .obj (.record ls slots), v => ∃ fs, v = .fields fs ∧ (∀ l s, Ty.field l ls slots = some s →
       MemberP P (.record ls slots) fs l s) ∧ ∀ l, Ty.field l ls slots = none → fs.lookup l = none
   | .obj _, _ => False
   | .arr τ, v => ∃ vs, v = .items vs ∧ ∀ w ∈ vs, P τ w
   | .prom ρ, v => ∃ st ws, v = .pcell st ws ∧
-      (∀ w, st = some (true, w) → P ρ w ∧ w.isProm = false) ∧ ∀ x ∈ ws, WaiterOK P W ρ x
+      (∀ w, st = some (true, w) → P ρ w ∧ w.isProm = false) ∧
+      (∀ w, st = some (false, w) → w.isPcell = false) ∧ ∀ x ∈ ws, WaiterOK P W ρ x
 
 theorem FrameOK.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q τ v) {W W' : World}
     (hW : W <+: W') {τr : Ty} : ∀ {f : Frame Value} {σ τ : Ty}, FrameOK P W τr f σ τ →
@@ -196,10 +205,10 @@ theorem WaiterOK.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → 
 theorem CellP.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q τ v) {W W' : World}
     (hW : W <+: W') {c : Cell} {v : Value} (h : CellP P W c v) : CellP Q W' c v := by
   cases c with
-  | scheme s => exact fun τs hl hp => hPQ _ _ (h τs hl hp)
+  | scheme s => exact ⟨h.1, fun τs hl hp => hPQ _ _ (h.2 τs hl hp)⟩
   | prom ρ =>
-    obtain ⟨st, ws, rfl, hst, hws⟩ := h
-    exact ⟨st, ws, rfl, fun w hw => ⟨hPQ _ _ (hst w hw).1, (hst w hw).2⟩,
+    obtain ⟨st, ws, rfl, hst, hrj, hws⟩ := h
+    exact ⟨st, ws, rfl, fun w hw => ⟨hPQ _ _ (hst w hw).1, (hst w hw).2⟩, hrj,
       fun x hx => (hws x hx).mono hPQ hW⟩
   | arr τ =>
     obtain ⟨vs, rfl, hvs⟩ := h
@@ -217,9 +226,11 @@ theorem CellP.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q �
 
 /-- An abrupt completion that runs on past a call: a `throw` of any value,
 a `break` or `continue`, which a well-scoped program keeps inside its loop
-(`Expr.jumpsInLoop`), or a documented fault, at which the program stops. -/
+(`Expr.jumpsInLoop`), or a documented fault, at which the program stops.
+What is thrown is a program's value, so not a promise's cell. -/
 def Result.Abrupt : Result → Prop
-  | .thrown _ | .broke | .continued | .fault _ => True
+  | .thrown v => v.isPcell = false
+  | .broke | .continued | .fault _ => True
   | _ => False
 
 theorem Result.Abrupt.bindC {p : Ran} {K : Value → Nat → Heap → Ran} (h : p.1.Abrupt) :
@@ -313,8 +324,8 @@ def V (k : Nat) (W : World) : Ty → Value → Prop
   | .null, v => v = .null
   | .strLit t, v => v = .string t
   | .boolLit b, v => v = .boolean b
-  | .unknown, _ => True
-  | .newTarget, _ => True
+  | .unknown, v => v.isPcell = false
+  | .newTarget, v => v.isPcell = false
   | .fn θ τs ρ, f => (f.typeString = "function" ∧ (TyEq θ .newTarget → f.isCtor = true)) ∧
       ∀ j, j ≤ k → ∀ W', W <+: W' → ∀ h thisv args, args.length = τs.length →
       (∀ i, i < j → HeapInv (CellP (fun τ v => V i W' τ v) W') W' h) →
@@ -365,7 +376,7 @@ abbrev CellV (k : Nat) (W : World) : Cell → Value → Prop := CellP (V k W) W
 
 /-- A value has every instance of the scheme whose constraints hold. -/
 def SchemeV (k : Nat) (W : World) (s : Scheme) (v : Value) : Prop :=
-  ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) → V k W (s.inst τs) v
+  v.isPcell = false ∧ ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) → V k W (s.inst τs) v
 
 theorem CellV_scheme : CellV k W (.scheme s) v ↔ SchemeV k W s v := Iff.rfl
 
@@ -377,6 +388,7 @@ theorem CellV_arr : CellV k W (.arr τ) v ↔ ∃ vs, v = .items vs ∧ ∀ w �
 
 theorem CellV_prom : CellV k W (.prom ρ) v ↔ ∃ st ws, v = .pcell st ws ∧
       (∀ w, st = some (true, w) → V k W ρ w ∧ w.isProm = false) ∧
+      (∀ w, st = some (false, w) → w.isPcell = false) ∧
       ∀ x ∈ ws, WaiterOK (V k W) W ρ x := Iff.rfl
 
 /-- The heap is described by the world, at index `k`. -/
@@ -397,8 +409,9 @@ theorem V_fn {k : Nat} {W : World} {θ ρ : Ty} {τs : List Ty} {f : Value} :
 @[simp] theorem V_boolean : V k W .boolean v ↔ ∃ b, v = .boolean b := by rw [V.eq_def]
 @[simp] theorem V_undefined : V k W .undefined v ↔ v = .undefined := by rw [V.eq_def]
 @[simp] theorem V_null : V k W .null v ↔ v = .null := by rw [V.eq_def]
-@[simp] theorem V_unknown : V k W .unknown v ↔ True := by rw [V.eq_def]
-@[simp] theorem V_newTarget : V k W .newTarget v ↔ True := by rw [V.eq_def]
+@[simp] theorem V_unknown : V k W .unknown v ↔ v.isPcell = false := by rw [V.eq_def]
+@[simp] theorem V_newTarget : V k W .newTarget v ↔ v.isPcell = false := by rw [V.eq_def]
+
 @[simp] theorem V_var : V k W (.var a) v ↔ False := by rw [V.eq_def]
 
 theorem V_record : V k W (.record ls slots) v ↔ ∃ ℓ τc, v = .obj ℓ ∧
@@ -550,6 +563,47 @@ theorem V_maybe_def : V k W (.maybe z τ) v ↔ v = z.value ∨ ∃ n, StripV k 
   simp only [StripV]
   refine or_congr Iff.rfl (exists_congr fun n => or_congr Iff.rfl ?_)
   cases (Ty.strip n τ).2 <;> simp
+
+/-- No value of a type is a promise's cell. -/
+theorem V_pcell {k : Nat} {W : World} {st : Option (Bool × Value)}
+    {ws : List (List (Frame Value) × Nat)} : ∀ (τ : Ty), V k W τ (.pcell st ws) → False
+  | .var _, hv => by rw [V.eq_def] at hv; exact hv
+  | .mu i sys, hv => by
+    obtain ⟨c, args, -, hv⟩ := V_view.mp hv
+    exact V_pcell (.app c args) hv
+  | .app c args, hv => by
+    rw [V.eq_def] at hv
+    split at hv
+    all_goals first
+      | (simp [Value.typeString, Value.isPcell] at hv; done)
+      | (simp at *; done)
+      | skip
+    · obtain ⟨_, R, _, -, -, -, hif⟩ := hv
+      split at hif
+      · exact V_pcell _ hif
+      · exact hif
+    · rcases hv with hv | ⟨n, hv | hv⟩
+      · rename_i z _ _; cases z <;> simp [Nothing.value] at hv
+      · obtain ⟨z, -, hz⟩ := List.mem_map.mp hv; cases z <;> simp [Nothing.value] at hz
+      · split at hv
+        · split at hv
+          · exact V_pcell _ hv
+          · exact hv
+        · exact hv
+termination_by τ => τ.rank
+decreasing_by
+  all_goals first
+    | exact Ty.rank_app_lt_mu _ _ _ _
+    | (rw [‹Ty.app _ _ = _›]
+       first
+         | exact Ty.rank_lt_maybe ‹_› _ _
+         | exact Ty.rank_lt_tsum ‹_› _ _)
+
+theorem V_not_pcell {k : Nat} {W : World} {τ : Ty} {v : Value} (hv : V k W τ v) :
+    v.isPcell = false := by
+  cases v
+  case pcell => exact (V_pcell τ hv).elim
+  all_goals rfl
 
 @[simp] theorem Ty.strip_zero (τ : Ty) : Ty.strip 0 τ = ([], none) := rfl
 
@@ -1014,12 +1068,12 @@ theorem VList.length : ∀ {τs : List Ty} {vs : List Value}, VList k W τs vs �
 
 theorem SchemeV.mono {j k : Nat} {W W' : World} (hjk : j ≤ k) (hW : W <+: W')
     (h : SchemeV k W s v) : SchemeV j W' s v :=
-  fun τs hl hp => V.mono hjk hW (h τs hl hp)
+  ⟨h.1, fun τs hl hp => V.mono hjk hW (h.2 τs hl hp)⟩
 
 theorem SchemeV.mono_iff {k : Nat} {τ : Ty} {v : Value} :
     SchemeV k W (.mono τ) v ↔ V k W τ v :=
-  ⟨fun h => by simpa using h [] rfl (by simp [HoldsOrVarS, Scheme.instPreds, Scheme.mono]),
-    fun h τs _ _ => by simpa using h⟩
+  ⟨fun h => by simpa using h.2 [] rfl (by simp [HoldsOrVarS, Scheme.instPreds, Scheme.mono]),
+    fun h => ⟨V_not_pcell h, fun τs _ _ => by simpa using h⟩⟩
 
 
 /-- A type that unfolds to a type variable has no values. -/
@@ -1031,8 +1085,8 @@ theorem V_whnf_var {k : Nat} {W : World} {τ : Ty} {v : Value} {a : Nat} (h : τ
 
 /-- A scheme with no quantified variables has one instance. -/
 theorem SchemeV.of_arity_zero {k : Nat} {s : Scheme} (ha : s.arity = 0)
-    (h : V k W (s.inst []) v) : SchemeV k W s v := fun τs hl _ => by
-  rw [ha] at hl; rw [List.eq_nil_of_length_eq_zero hl]; exact h
+    (h : V k W (s.inst []) v) : SchemeV k W s v := ⟨V_not_pcell h, fun τs hl _ => by
+  rw [ha] at hl; rw [List.eq_nil_of_length_eq_zero hl]; exact h⟩
 
 theorem HeapOK.mono {j k : Nat} {W : World} {h : Heap} (hjk : j ≤ k) (hH : HeapOK k W h) :
     HeapOK j W h :=
@@ -1284,23 +1338,25 @@ theorem BinOp.eval_sound {W' : World} (hC : HoldsOrVarW C) (hop : BinOpTyS Sys.w
 
 /-- Running a syntactic value gives a value, and takes no clock and no
 cell. -/
+theorem Lit.eval_isPcell (l : Lit) : l.eval.isPcell = false := by cases l <;> rfl
+
 theorem IsValue.run_value (hv : e.IsValue) (ht : HasTypeS Sys.wide L C Γ R rm md e τ) (hG : G W Γ env)
-    (hH : HeapOK k W h) : ∃ v, run k env h e = (.ok v, k, h) := by
+    (hH : HeapOK k W h) : ∃ v, run k env h e = (.ok v, k, h) ∧ v.isPcell = false := by
   induction ht
-  case lit => exact ⟨_, by simp [run]; rfl⟩
-  case func => exact ⟨_, by simp [run]; rfl⟩
-  case funcCheck => exact ⟨_, by simp [run]; rfl⟩
-  case ctor => exact ⟨_, by simp [run]; rfl⟩
-  case funcAsync => exact ⟨_, by simp [run]; rfl⟩
+  case lit => exact ⟨_, by simp [run]; rfl, Lit.eval_isPcell _⟩
+  case func => exact ⟨_, by simp [run]; rfl, rfl⟩
+  case funcCheck => exact ⟨_, by simp [run]; rfl, rfl⟩
+  case ctor => exact ⟨_, by simp [run]; rfl, rfl⟩
+  case funcAsync => exact ⟨_, by simp [run]; rfl, rfl⟩
   case var hi _ _ =>
     obtain ⟨ℓ, hℓ, hs⟩ := G.lookup hG hi
-    obtain ⟨v, hv, _⟩ := hH.2 ℓ _ hs
-    exact ⟨v, by simp [run, hℓ, hv]⟩
+    obtain ⟨v, hv, hcv⟩ := hH.2 ℓ _ hs
+    exact ⟨v, by simp [run, hℓ, hv], hcv.1⟩
   case conv ih => exact ih hv hG
   case inj ih => exact ih hv hG
   case drop ih => exact ih hv hG
-  case litStr => exact ⟨_, by simp [run]; rfl⟩
-  case litBool => exact ⟨_, by simp [run]; rfl⟩
+  case litStr => exact ⟨_, by simp [run]; rfl, rfl⟩
+  case litBool => exact ⟨_, by simp [run]; rfl, rfl⟩
   all_goals cases hv
 
 /-! ## Objects -/
@@ -2522,7 +2578,7 @@ theorem copyOwn_sound {ℓ : Nat} {ls : List String} {ss : List Ty} :
         | error r' =>
           exact SafeFields.of_error (ih.weaken hc₁ hW₁)
       · cases r <;> simp only [Result.Abrupt] at habr <;>
-          exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, trivial⟩⟩
+          exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, by first | trivial | exact habr⟩⟩
       · cases hR
     · simp only [hm, Bool.false_eq_true, ite_false]
       refine (copyOwn_sound xs hℓ hnd.2 hxs' hH).imp fun c' W' cs ⟨hcnd, hcs⟩ => ⟨hcnd, fun l' => ?_⟩
@@ -2840,7 +2896,7 @@ theorem runArgs_sound {L : List String} {C : List Pred} {Γ : Ctx} {R : Option T
         · exact ⟨by simp only; omega, .inr ⟨W₂, hW₁.trans hW₂, hH₂, hq⟩⟩
     · simp only at habr
       cases r <;> simp only [Result.Abrupt] at habr <;> simp only [runArgs, hp] <;>
-        exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inl trivial⟩⟩
+        exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inl (by first | trivial | exact habr)⟩⟩
     · simp only at hr; subst hr
       simp only [runArgs, hp]
       exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inr ⟨v, rfl, hv⟩⟩⟩
@@ -3073,7 +3129,8 @@ theorem letrec_closure_sound {L : List String} {C : List Pred} {Γ : Ctx} {R : O
     (hC : HoldsOrVarW C) {W : World} {env : Env} (hG : G W (ss ++ Γ) env)
     {f : Expr} {s : Scheme} (hp : (f, s) ∈ fs.zip ss) (j : Nat) :
     SchemeV j W s (recClosure env f) := by
-  intro τs hτ hpreds
+  refine ⟨?_, fun τs hτ hpreds => ?_⟩
+  · obtain ⟨n, b, rfl⟩ := hf f (List.of_mem_zip hp).1; rfl
   obtain ⟨has, hPs⟩ := hs s (List.of_mem_zip hp).2
   have hfmem := (List.of_mem_zip hp).1
   obtain ⟨n, b, rfl⟩ := hf f hfmem
@@ -3176,9 +3233,9 @@ theorem Safe.lift {p : Ran} {k : Nat} {W : World} {τ₀ τ : Ty} {R : Option Ty
     · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inl habr)⟩⟩
     · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inr hret)⟩⟩
   · -- Dropped: every value is an `unknown`.
-    obtain ⟨hc, h | ⟨W', hW, hH, ⟨v, hv, -⟩ | habr | hret⟩⟩ := h
+    obtain ⟨hc, h | ⟨W', hW, hH, ⟨v, hv, hV⟩ | habr | hret⟩⟩ := h
     · exact ⟨hc, .inl h⟩
-    · exact ⟨hc, .inr ⟨W', hW, hH, .inl ⟨v, hv, by simp⟩⟩⟩
+    · exact ⟨hc, .inr ⟨W', hW, hH, .inl ⟨v, hv, by simpa using V_not_pcell hV⟩⟩⟩
     · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inl habr)⟩⟩
     · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inr hret)⟩⟩
 
@@ -3306,7 +3363,7 @@ theorem runInits_sound {L : List String} {C : List Pred} {R : Option Ty} {rm md 
           · exact ⟨by simp only; omega, .inr ⟨W₃, hW₁.trans (hW₂.trans hW₃), hH₃, hq⟩⟩
       · simp only at habr
         cases r <;> simp only [Result.Abrupt] at habr <;>
-          exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inl trivial⟩⟩
+          exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inl (by first | trivial | exact habr)⟩⟩
       · simp only at hr; subst hr
         exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, .inr ⟨v, rfl, hv⟩⟩⟩
     all_goals
@@ -3470,7 +3527,7 @@ theorem V.lift {C : List Pred} {md md₀ : Mode} {τ₀ τ : Ty} {k : Nat} {W : 
   rcases hl with ⟨-, he, -⟩ | ⟨-, -, -, hi⟩ | ⟨-, -, rfl⟩
   · exact V.tyEq _ he hv
   · exact EntailsS.inject hC hi hv
-  · simp
+  · simpa using V_not_pcell hv
 
 theorem Lifts.val {σ τ : Ty} {k : Nat} {W : World} {v : Value} :
     Lifts σ τ → V k W σ v → V k W τ v
@@ -3626,17 +3683,20 @@ theorem resolveP_of_not_prom {h : Heap} {q : Nat} {v : Value} (hv : v.isProm = f
 isn't a promise, or rejected with any value. -/
 theorem HeapOK.setState {k : Nat} {W : World} {h : Heap} {q : Nat} {ρ : Ty} {ok : Bool}
     {v : Value} (hH : HeapOK k W h) (hq : W[q]? = some (.prom ρ))
-    (hv : ok = true → V k W ρ v ∧ v.isProm = false) :
+    (hv : ok = true → V k W ρ v ∧ v.isProm = false) (hpc : v.isPcell = false) :
     ∃ h', Inty.setState h q (ok, v) = some h' ∧ HeapOK k W h' := by
   obtain ⟨c, hc, hcell⟩ := hH.2 q _ hq
-  obtain ⟨st, ws, rfl, hst, hws⟩ := CellV_prom.mp hcell
+  obtain ⟨st, ws, rfl, hst, -, hws⟩ := CellV_prom.mp hcell
   cases st with
   | none =>
     refine ⟨_, by simp [Inty.setState, hc], hH.set hq (CellV_prom.mpr
-      ⟨some (ok, v), ws, rfl, fun w hw => ?_, hws⟩)⟩
-    simp only [Option.some.injEq, Prod.mk.injEq] at hw
-    obtain ⟨rfl, rfl⟩ := hw
-    exact hv rfl
+      ⟨some (ok, v), ws, rfl, fun w hw => ?_, fun w hw => ?_, hws⟩)⟩
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hw
+      obtain ⟨rfl, rfl⟩ := hw
+      exact hv rfl
+    · simp only [Option.some.injEq, Prod.mk.injEq] at hw
+      obtain ⟨-, rfl⟩ := hw
+      exact hpc
   | some st => exact ⟨h, by simp [Inty.setState, hc], hH⟩
 
 /-- A waiter added to a promise, well typed for its cell. -/
@@ -3646,9 +3706,9 @@ theorem HeapOK.addWaiter {k : Nat} {W : World} {h : Heap} {σ : Ty} {pv : Value}
     ∃ h', Inty.addWaiter h pv w = some h' ∧ HeapOK k W h' := by
   obtain ⟨ℓ, σc, rfl, hℓ, hσ⟩ := V_promise.mp hp
   obtain ⟨c, hc, hcell⟩ := hH.2 ℓ _ hℓ
-  obtain ⟨st, ws, rfl, hst, hws⟩ := CellV_prom.mp hcell
+  obtain ⟨st, ws, rfl, hst, hrj, hws⟩ := CellV_prom.mp hcell
   refine ⟨_, by simp [Inty.addWaiter, hc],
-    hH.set hℓ (CellV_prom.mpr ⟨st, ws ++ [w], rfl, hst, fun x hx => ?_⟩)⟩
+    hH.set hℓ (CellV_prom.mpr ⟨st, ws ++ [w], rfl, hst, hrj, fun x hx => ?_⟩)⟩
   rcases List.mem_append.mp hx with hx | hx
   · exact hws x hx
   · simp only [List.mem_singleton] at hx; subst hx; exact hw σc hσ
@@ -3659,7 +3719,8 @@ returned or as its value; a `throw`; a `break` or `continue` (which the
 scope checks rule out, and which leave it pending); or suspended at an
 `await` of a promise, with frames that take its value to one of `τb`. -/
 def Settles (k : Nat) (W : World) (τb : Ty) (r : Result) : Prop :=
-  (∃ v, (r = .ok v ∨ r = .returned v) ∧ V k W τb v) ∨ (∃ v, r = .thrown v) ∨ r = .broke ∨
+  (∃ v, (r = .ok v ∨ r = .returned v) ∧ V k W τb v) ∨ (∃ v, r = .thrown v ∧ v.isPcell = false) ∨
+    r = .broke ∨
     r = .continued ∨
     (∃ pv fs σ, r = .awaiting pv fs ∧ V k W (.promise σ) pv ∧ FramesOK (V k W) W τb fs σ τb)
 
@@ -3669,15 +3730,15 @@ theorem settle_sound {k : Nat} {W : World} {h : Heap} {q : Nat} {ρq τb : Ty} {
     {C : List Pred} (hH : HeapOK k W h) (hq : W[q]? = some (.prom ρq)) (hC : HoldsOrVarW C)
     (ha : EntailsS Sys.wide C ⟨.awaited, [τb, ρq]⟩) (hr : Settles k W τb r) :
     ∃ h', settle h q r = some h' ∧ HeapOK k W h' := by
-  rcases hr with ⟨v, hrv, hv⟩ | ⟨v, rfl⟩ | rfl | rfl | ⟨pv, fs, σ, rfl, hpv, hfs⟩
+  rcases hr with ⟨v, hrv, hv⟩ | ⟨v, rfl, hpc⟩ | rfl | rfl | ⟨pv, fs, σ, rfl, hpv, hfs⟩
   · have e : settle h q r = resolveP h q v := by rcases hrv with rfl | rfl <;> rfl
     rw [e]
     rcases EntailsS.awaited hC ha hv with ⟨σ, hp, hσ⟩ | ⟨hnp, hv'⟩
     · obtain ⟨ℓ, σc, rfl, -, -⟩ := V_promise.mp hp
       exact hH.addWaiter hp fun σc hσc => ⟨ρq, hq, .inr ⟨rfl, hσc.symm.trans hσ⟩⟩
     · rw [resolveP_of_not_prom hnp]
-      exact hH.setState hq fun _ => ⟨hv', hnp⟩
-  · exact hH.setState hq nofun
+      exact hH.setState hq (fun _ => ⟨hv', hnp⟩) (V_not_pcell hv')
+  · exact hH.setState hq nofun hpc
   · exact ⟨h, rfl, hH⟩
   · exact ⟨h, rfl, hH⟩
   · exact hH.addWaiter hpv fun σc hσc =>
@@ -3706,7 +3767,7 @@ theorem SafeA.settles {p : Ran} {k : Nat} {W : World} {τb : Ty} (h : SafeA p k 
     obtain ⟨r, c, hp⟩ := p
     cases r <;> simp only [Result.Abrupt] at habr
     · exact .inl ⟨_, rfl⟩
-    · exact .inr (.inr (.inl ⟨_, rfl⟩))
+    · exact .inr (.inr (.inl ⟨_, rfl, habr⟩))
     · exact .inr (.inr (.inr (.inl rfl)))
     · exact .inr (.inr (.inr (.inr (.inl rfl))))
   · cases hR
@@ -3715,7 +3776,7 @@ theorem SafeA.settles {p : Ran} {k : Nat} {W : World} {τb : Ty} (h : SafeA p k 
 
 theorem Settles.not_halt {k : Nat} {W : World} {τb : Ty} {r : Result} (h : Settles k W τb r) :
     r ≠ .timeout ∧ (∀ s, r ≠ .stuck s) ∧ ∀ f, r ≠ .fault f := by
-  rcases h with ⟨v, hrv | hrv, -⟩ | ⟨v, rfl⟩ | rfl | rfl | ⟨pv, fs, σ, rfl, -⟩ <;>
+  rcases h with ⟨v, hrv | hrv, -⟩ | ⟨v, rfl, -⟩ | rfl | rfl | ⟨pv, fs, σ, rfl, -⟩ <;>
     (try subst hrv) <;> simp
 
 /-- An `async` call's promise: a new cell, settled as the body ended. -/
@@ -3739,7 +3800,7 @@ theorem settleCall_sound {p : Ran} {i j : Nat} {W W₁ : World} {τb ρ : Ty} {C
         match i, hs, hv with
         | 0, hs, hv =>
           simp at hs hv; subst hs hv
-          exact CellV_prom.mpr ⟨none, [], rfl, by simp, by simp⟩
+          exact CellV_prom.mpr ⟨none, [], rfl, by simp, by simp, by simp⟩
         | _ + 1, hs, _ => simp at hs)
     obtain ⟨h', hset, hH₁⟩ := settle_sound hH₀ hq hC ha (hs.mono (Nat.le_refl _) hW₂)
     obtain ⟨h₁, h₂, h₃⟩ := hs.not_halt
@@ -4015,9 +4076,9 @@ theorem let_sound_gen {L : List String} {mb : Bool} {ann : Option Scheme} {e₁ 
       exact hK' v _ _ W₁ (run_clock_le k env h e₁) hW₁ hH₁ (SchemeV.of_arity_zero ha hv)
     · -- A syntactic value: it allocates nothing, so each instance's world
       -- is `W` itself.
-      obtain ⟨v, hrun⟩ := IsValue.run_value hv (hgen m (fun a ha => hm a (.inl ha))) hG hH
+      obtain ⟨v, hrun, hpc⟩ := IsValue.run_value hv (hgen m (fun a ha => hm a (.inl ha))) hG hH
       rw [hrun, ok_bindC]
-      refine hK' v k h W (Nat.le_refl k) (List.prefix_refl W) hH fun τs hl hp => ?_
+      refine hK' v k h W (Nat.le_refl k) (List.prefix_refl W) hH ⟨hpc, fun τs hl hp => ?_⟩
       have hs := hsafe τs hl hp
       rw [hrun] at hs
       obtain ⟨_, hs⟩ := hs
@@ -4046,9 +4107,9 @@ theorem let_sound_gen {L : List String} {mb : Bool} {ann : Option Scheme} {e₁ 
         ← Scheme.inst_rsub, Scheme.rsub_of_rkeys_nil _ hr, ← hlen, rigids_rsub_at] at h
     -- A syntactic value: it allocates nothing, so each instance's world
     -- is `W` itself.
-    obtain ⟨v, hrun⟩ := IsValue.run_value hv (hgen k₀ (fun h => hk₀ k₀ (.inl h) rfl)) hG hH
+    obtain ⟨v, hrun, hpc⟩ := IsValue.run_value hv (hgen k₀ (fun h => hk₀ k₀ (.inl h) rfl)) hG hH
     rw [hrun, ok_bindC, Nat.min_self]
-    have hv : SchemeV k W a v := fun τs hl _ => by
+    have hv : SchemeV k W a v := ⟨hpc, fun τs hl _ => by
       have hs := ih₁ (hinst τs hl) hC hG hH
       rw [hrun] at hs
       obtain ⟨_, hs⟩ := hs
@@ -4058,7 +4119,7 @@ theorem let_sound_gen {L : List String} {mb : Bool} {ann : Option Scheme} {e₁ 
         obtain rfl := hW'.eq_of_length (by rw [← hH'.1, hH.1])
         exact hvv
       · simp [Result.Abrupt] at hv'
-      · simp at hv'
+      · simp at hv'⟩
     have hW₂ : W <+: W ++ [.scheme a] := List.prefix_append _ _
     have hcell : HeapOK k (W ++ [.scheme a]) (h ++ [v]) :=
       hH.alloc (by simp) (fun i s' v' hs hv' => by
@@ -4213,7 +4274,7 @@ theorem run_sound_aux (L : List String) (e : Expr) :
       obtain ⟨v, hv, hsv⟩ := hH.2 ℓ _ hs
       simp only [run, hℓ, hv]
       exact Safe.ok (Nat.le_refl k) (List.prefix_refl W) hH
-        (hsv _ hlen (fun c h => (hc c h).holdsOrVar hC))
+        (hsv.2 _ hlen (fun c h => (hc c h).holdsOrVar hC))
 
   | func n body ih =>
     refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
@@ -4512,8 +4573,8 @@ theorem run_sound_aux (L : List String) (e : Expr) :
     cases ht with
     | throw_ he =>
       simp only [run]
-      exact Safe.bindC (ih he hC hG hH) fun v W₁ _ _ hH₁ _ =>
-        ⟨Nat.le_refl _, .inr ⟨W₁, List.prefix_refl W₁, hH₁, .inr (.inl trivial)⟩⟩
+      exact Safe.bindC (ih he hC hG hH) fun v W₁ _ _ hH₁ hv =>
+        ⟨Nat.le_refl _, .inr ⟨W₁, List.prefix_refl W₁, hH₁, .inr (.inl (V_not_pcell hv))⟩⟩
 
   | seq e₁ e₂ ih₁ ih₂ =>
     refine ⟨fun hA => ?_, fun hA => ?_⟩
@@ -4754,15 +4815,20 @@ theorem run_sound_aux (L : List String) (e : Expr) :
         cases r
         case thrown v =>
           simp only
-          rcases hs with hs | ⟨W₁, hW₁, hH₁, _⟩
+          rcases hs with hs | ⟨W₁, hW₁, hH₁, hr⟩
           · cases hs
           · -- The caught value, in a new cell of the opaque type.
+            have hpc : v.isPcell = false := by
+              rcases hr with ⟨_, e, _⟩ | habr | ⟨_, e, _⟩
+              · cases e
+              · exact habr
+              · cases e
             have hW₂ : W₁ <+: W₁ ++ [.mono .unknown] := List.prefix_append _ _
             have hcell : HeapOK c₁ (W₁ ++ [.mono .unknown]) (h₁ ++ [v]) :=
               hH₁.alloc (by simp) (fun i s' v' hs' hv' => by
                 match i, hs', hv' with
                 | 0, hs', hv' =>
-                  simp at hs' hv'; subst hs' hv'; exact SchemeV.mono_iff.mpr (by simp)
+                  simp at hs' hv'; subst hs' hv'; exact SchemeV.mono_iff.mpr (by simpa using hpc)
                 | _ + 1, hs', _ => simp at hs')
             have hG₂ : G (W₁ ++ [.mono .unknown]) (.mono .unknown :: Γ) (h₁.length :: env) :=
               ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
@@ -4784,15 +4850,21 @@ theorem run_sound_aux (L : List String) (e : Expr) :
         simp only at hc₁
         cases r
         case thrown v =>
-          obtain ⟨-, e | ⟨W₁, hW₁, hH₁, -⟩⟩ := hsb.cases
+          obtain ⟨-, e | ⟨W₁, hW₁, hH₁, hr⟩⟩ := hsb.cases
           · cases e
           · simp only
+            have hpc : v.isPcell = false := by
+              rcases hr with (⟨_, e, _⟩ | habr | ⟨_, e, _⟩) | ⟨_, _, _, e, _⟩
+              · cases e
+              · exact habr
+              · cases e
+              · cases e
             have hW₂ : W₁ <+: W₁ ++ [.mono .unknown] := List.prefix_append _ _
             have hcell : HeapOK c₁ (W₁ ++ [.mono .unknown]) (h₁ ++ [v]) :=
               hH₁.alloc (by simp) (fun i s' v' hs' hv' => by
                 match i, hs', hv' with
                 | 0, hs', hv' =>
-                  simp at hs' hv'; subst hs' hv'; exact SchemeV.mono_iff.mpr (by simp)
+                  simp at hs' hv'; subst hs' hv'; exact SchemeV.mono_iff.mpr (by simpa using hpc)
                 | _ + 1, hs', _ => simp at hs')
             have hG₂ : G (W₁ ++ [.mono .unknown]) (.mono .unknown :: Γ) (h₁.length :: env) :=
               ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
@@ -5285,7 +5357,7 @@ theorem run_sound_aux (L : List String) (e : Expr) :
       rw [hctor]
       have hcall := (V_fn.mp hvf').2 c₂ (Nat.le_refl _) _
         (List.prefix_refl _) (h₂ ++ [.fields []]) (.obj h₂.length) vs hvs.length
-        (fun i hi => hH₃.mono (by omega)) (by simp)
+        (fun i hi => hH₃.mono (by omega)) (by simp [Value.isPcell])
         (fun i hi => hvs.mono (by omega) hW₃)
       generalize call c₂ (h₂ ++ [.fields []]) vf (.obj h₂.length) vs = pc at hcall ⊢
       obtain ⟨rc, c₃, h₃⟩ := pc
@@ -5298,7 +5370,7 @@ theorem run_sound_aux (L : List String) (e : Expr) :
         exact Safe.ok hc₃ (hW₃.trans hW₄) (hH₄ hlt) (hV hlt)
       · simp only at habr hlt hH₄ hc₃
         cases rc <;> simp only [Result.Abrupt] at habr <;>
-          exact ⟨hc₃, .inr ⟨W₄, hW₃.trans hW₄, hH₄ hlt, .inr (.inl trivial)⟩⟩
+          exact ⟨hc₃, .inr ⟨W₄, hW₃.trans hW₄, hH₄ hlt, .inr (.inl (by first | trivial | exact habr))⟩⟩
 
 theorem run_sound (L : List String) (e : Expr) (hA : e.awaits false = true) : RunSound L e :=
   (run_sound_aux L e).1 hA

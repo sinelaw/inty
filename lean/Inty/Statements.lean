@@ -383,7 +383,8 @@ example : V k W .string v ↔ ∃ s, v = .string s := V_string
 example : V k W .boolean v ↔ ∃ b, v = .boolean b := V_boolean
 example : V k W .undefined v ↔ v = .undefined := V_undefined
 example : V k W .null v ↔ v = .null := V_null
-example : V k W .unknown v ↔ True := V_unknown
+example : V k W .unknown v ↔ v.isPcell = false := V_unknown
+example : V k W .newTarget v ↔ v.isPcell = false := V_newTarget
 example : V k W (.var a) v ↔ False := V_var
 example : V k W (.record ls slots) v ↔ ∃ ℓ τc, v = .obj ℓ ∧
     W[ℓ]? = some (.obj τc) ∧ TyEq (.record ls slots) τc := V_record
@@ -404,10 +405,19 @@ example : MemberP P T fs l s ↔
     (∃ k σ, TyEq s (.slot .abs k σ) ∧ fs.lookup l = none) := Iff.rfl
 example : CellV k W (.obj (.var a)) v ↔ False := Iff.rfl
 example : CellV k W (.arr τ) v ↔ ∃ vs, v = .items vs ∧ ∀ w ∈ vs, V k W τ w := CellV_arr
-example : CellV k W (.scheme s) v ↔
+example : CellV k W (.scheme s) v ↔ v.isPcell = false ∧
     ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) → V k W (s.inst τs) v := Iff.rfl
+example : V k W (.promise σ) v ↔ ∃ ℓ σc, v = .prom ℓ ∧ W[ℓ]? = some (.prom σc) ∧ TyEq σ σc :=
+  V_promise
+example : CellV k W (.prom ρ) v ↔ ∃ st ws, v = .pcell st ws ∧
+    (∀ w, st = some (true, w) → V k W ρ w ∧ w.isProm = false) ∧
+    (∀ w, st = some (false, w) → w.isPcell = false) ∧
+    ∀ x ∈ ws, WaiterOK (V k W) W ρ x := CellV_prom
+example : Value.isPcell v = true ↔ ∃ st ws, v = .pcell st ws := by
+  cases v <;> simp [Value.isPcell]
 example : Result.Abrupt r ↔
-    (∃ v, r = .thrown v) ∨ r = .broke ∨ r = .continued ∨ ∃ f, r = .fault f := by
+    (∃ v, r = .thrown v ∧ v.isPcell = false) ∨ r = .broke ∨ r = .continued ∨
+      ∃ f, r = .fault f := by
   cases r <;> simp [Result.Abrupt] <;> exact ⟨.outOfBounds, trivial⟩
 example : V k W (.fn θ τs ρ) f ↔ (f.typeString = "function" ∧ (TyEq θ .newTarget → f.isCtor = true)) ∧
     ∀ j ≤ k, ∀ W', W <+: W' → ∀ h thisv args,

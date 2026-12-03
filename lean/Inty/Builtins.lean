@@ -319,7 +319,7 @@ def builtinEnv : Env := List.range 16
 /-- An iteration's scheme is what its native has, at every instance. -/
 theorem iterScheme_sound (it : IterKind) (k : Nat) (W : World) :
     SchemeV k W (iterScheme it) (.prim (.arrIter it)) := by
-  intro τs hl _
+  refine ⟨rfl, fun τs hl _ => ?_⟩
   cases it
   case map =>
     match τs, hl with
@@ -361,7 +361,7 @@ theorem builtins_sound (k : Nat) :
   match ℓ, hs with
   | 0, hs =>
     simp [builtinCtx] at hs; subst hs
-    exact ⟨_, rfl, fun τs _ _ => by
+    exact ⟨_, rfl, rfl, fun τs _ _ => by
       simpa [Scheme.inst, PTy.inst] using Prim.truthy_sound k _ _ _ undefined_ne_newTarget⟩
   | 1, hs =>
     simp [builtinCtx] at hs; subst hs
