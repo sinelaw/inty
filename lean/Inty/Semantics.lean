@@ -75,6 +75,10 @@ inductive Prim where
   | arrSlice (n : Nat)
   /-- An array's `indexOf`. -/
   | arrIndexOf
+  /-- An array's `concat` of one array: a new array of the receiver's
+  elements, then the argument's (what an array spread, `[...a, ...b]`,
+  makes). -/
+  | arrConcat
   /-- An array's iteration method of the kind `k` (`Array.prototype.map`,
   `filter`, `find`, `some`, `every`, `forEach`), called as a function of
   the array and the callback (`map(xs, f)`): the callback on each element
@@ -479,6 +483,10 @@ def Prim.apply : Prim → Heap → Value → List Value → Result × Heap
         (.ok (.arr h.length), h ++ [.items (sliceOf vs (sliceBounds vs.length ns))])
       else (.stuck .arityMismatch, h)
     | _, _ => (.stuck .typeMismatch, h)
+  | .arrConcat, h, .arr ℓ, [.arr ℓ'] =>
+    match h[ℓ]?, h[ℓ']? with
+    | some (.items vs), some (.items ws) => (.ok (.arr h.length), h ++ [.items (vs ++ ws)])
+    | _, _ => (.stuck .typeMismatch, h)
   | .arrIndexOf, h, .arr ℓ, [v] =>
     match h[ℓ]? with
     | some (.items vs) =>
@@ -506,6 +514,7 @@ def Prim.ofArray : String → Option Prim
   | "slice/1" => some (.arrSlice 1)
   | "slice/2" => some (.arrSlice 2)
   | "indexOf/1" => some .arrIndexOf
+  | "concat/1" => some .arrConcat
   | _ => none
 
 /-- What reading a property finds: a value, a getter to call (with the

@@ -1755,6 +1755,47 @@ theorem Prim.arrIndexOf_sound {τ : Ty} {k : Nat} {W : World} :
     | [a], _ => simp [Prim.apply, hcv]
     | [], hargs | _ :: _ :: _, hargs => simp at hargs
 
+/-- An array's `concat` of an array of the same element type: a new array
+of both's elements, in a new cell of the receiver's cell's type. -/
+theorem Prim.arrConcat_sound {τ : Ty} {k : Nat} {W : World} :
+    V k W (.fn (.array τ) [.array τ] (.array τ)) (.prim .arrConcat) := by
+  rw [V_fn]
+  refine ⟨⟨rfl, fun h => absurd h array_ne_newTarget⟩, ?_⟩
+  intro j _ W' _ h thisv args hlen hh hthis hargs
+  cases j with
+  | zero => simp only [call]; exact ⟨Nat.le_refl 0, .inl rfl⟩
+  | succ j =>
+    have hH := hh j (by omega)
+    have hv := hthis j (by omega)
+    rw [V_array] at hv
+    obtain ⟨ℓ, τc, rfl, hℓ, hτc⟩ := hv
+    obtain ⟨cv, hcv, hsv⟩ := hH.2 ℓ _ hℓ
+    obtain ⟨vs, rfl, hvs⟩ := CellV_arr.mp hsv
+    have ha := hargs j (by omega)
+    match args, ha with
+    | [a], ha =>
+      rw [VList_cons, V_array] at ha
+      obtain ⟨⟨ℓ', τc', rfl, hℓ', hτc'⟩, -⟩ := ha
+      obtain ⟨cv', hcv', hsv'⟩ := hH.2 ℓ' _ hℓ'
+      obtain ⟨ws, rfl, hws⟩ := CellV_arr.mp hsv'
+      have hb : h.length = W'.length := hH.1
+      have hW₂ := List.prefix_append W' [Cell.arr τc]
+      simp only [call, Prim.apply, hcv, hcv']
+      refine ⟨by simp, .inr ⟨by simp, W' ++ [Cell.arr τc], hW₂, fun _ => ?_,
+        .inl ⟨_, rfl, fun _ => ?_⟩⟩⟩
+      · exact hH.alloc (by simp) (fun i s' v' hs hv' => by
+          match i, hs, hv' with
+          | 0, hs, hv' =>
+            simp at hs hv'; subst hs hv'
+            refine CellV_arr.mpr ⟨_, rfl, fun w hw => ?_⟩
+            rcases List.mem_append.mp hw with hw | hw
+            · exact (hvs w hw).mono (Nat.le_refl _) hW₂
+            · exact (V.tyEq _ (hτc'.symm.trans hτc) (hws w hw)).mono (Nat.le_refl _) hW₂
+          | _ + 1, hs, _ => simp at hs)
+      · rw [V_array, hb]
+        exact ⟨_, _, rfl, by simp, hτc⟩
+    | [], ha | _ :: _ :: _, ha => simp at ha
+
 /-- An array's methods: each name `arrayMethod` types is a native of that
 type (`Prim.ofArray`). -/
 theorem arrayMethod_sound {τ : Ty} {l : String} {σ : Ty} (hl : arrayMethod τ l = some σ)
@@ -1765,6 +1806,7 @@ theorem arrayMethod_sound {τ : Ty} {l : String} {σ : Ty} (hl : arrayMethod τ 
   · exact ⟨_, rfl, Prim.arrSlice_sound (n := 1) (by decide)⟩
   · exact ⟨_, rfl, Prim.arrSlice_sound (n := 2) (by decide)⟩
   · exact ⟨_, rfl, Prim.arrIndexOf_sound⟩
+  · exact ⟨_, rfl, Prim.arrConcat_sound⟩
 
 /-- Reading a property: an instance of `HasProp` says the object's contents
 have it, a getter called gives a value of its type, and a type variable has

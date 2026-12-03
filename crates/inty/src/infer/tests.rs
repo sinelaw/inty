@@ -7392,6 +7392,11 @@ fn a_sum_of_a_value_not_yet_known_meets_its_nothing() {
         "const v = true ? [null] : [false ? ([])[0] : null];",
         "const x = false ? ([])[0] : null; /** const y: Null */ const y = x;",
         "const o = true ? {b: null} : {b: false ? ([])[0] : null};",
+        // Two function types whose results so meet: the union-find links
+        // the results, and its debug check of the link takes `Null | Null`
+        // as `Null` (it panicked, "linking two types that aren't equal:
+        // Null and Null").
+        "const g = [function (x) { return true ? null : x; }, function (a) { return null; }];",
     ] {
         assert!(check_program(src, &[]).is_ok(), "{src}");
     }

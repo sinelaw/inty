@@ -124,6 +124,12 @@
 - `dynamics` converts a value in a template literal as JavaScript does: an
   object through its own `toString` (then `valueOf`), else as `[object
   Object]`; an array as its elements joined. It wrote `<object @1>`.
+- A debug build of inty no longer panics ("linking two types that aren't
+  equal: Null and Null") where two function types whose results are
+  `Null | a` and `Null` meet (`[function (x) { return true ? null : x; },
+  function (a) { return null; }]`): its check of a link now takes
+  `Null | Null` as `Null`, as the types are made. Found by the Lean model's
+  differential test.
 - `dynamics` applies a parameter's default as JavaScript does: a call may
   leave out a parameter with a default, which then gets the default (or
   keeps an argument other than `undefined`). It stopped with an arity

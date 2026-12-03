@@ -2210,7 +2210,9 @@ impl EqualCheck {
             }
         }
         let a = state.zonk_head(a);
+        let a = Self::sum(state, a);
         let b = state.zonk_head(b);
+        let b = Self::sum(state, b);
         match (&a, &b) {
             (Type::Var(x), Type::Var(y)) => Some(state.root_name(x) == state.root_name(y)),
             (Type::Named(i, xs), Type::Named(j, ys)) if i == j && xs.len() == ys.len() => {
@@ -2317,6 +2319,21 @@ impl EqualCheck {
             (Type::Module(m1), Type::Module(m2)) => Some(m1.source == m2.source),
             (x, y) => Some(x == y),
         }
+    }
+
+    /// A sum as `Type::maybe` makes it, its case looked at: `Null | Null`
+    /// is `Null`, and `Null | (Null | t)` is `Null | t` (a variable bound
+    /// to the nothing makes such a sum, `Null | a` once `a` is `Null`).
+    fn sum(state: &mut InferState, t: Type) -> Type {
+        let mut t = t;
+        while let Type::Maybe(z, inner) = &t {
+            match state.zonk_head(inner) {
+                inner if inner == z.ty() => return inner,
+                Type::Maybe(z2, inner2) if z2 == *z => t = Type::Maybe(*z, inner2),
+                _ => break,
+            }
+        }
+        t
     }
 
     /// `row` with the fields its tail is bound to, through rows and

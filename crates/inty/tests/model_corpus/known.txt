@@ -177,3 +177,15 @@
 # constraint assumed; the wire's `letpoly` carries no constraint, so the
 # model checks it without.
 (builtins (declared 1 (1 (fn string (tv 0)) (where (stringable (tv 0)))) (letpoly 1 (fn string (tv 0)) (func 1 (ret (app (var 19) (var 0)))) (seq (app (var 0) (num 1 0)) (app (var 0) (arr (str s:a)))))))
+
+# An array spread (`[...e]`) of a string: inty spreads any iterable; the
+# model's spread joins arrays (`concat`), as its `for … of` iterates them
+# only (`Iterable`, lean/GAPS.md).
+(let (mcall (arr) s:concat/1 (str s:ab)) (index (var 0) (num 1 0)))
+
+# An array spread checked against an annotation's element sum
+# (`/** var ys: (Number | String)[] */ var ys = [...xs, "three"]`, `xs` a
+# `Number[]`): inty injects each element the spread copies into the sum;
+# the model's `concat` keeps the arrays' one element type, which a copy
+# into a sum's array would need a map over the elements to change.
+(letmut (arr (num 1 0) (num 2 0)) (letmutann (arr (sum number string)) (mcall (mcall (arr) s:concat/1 (var 0)) s:concat/1 (arr (str s:three))) (undef)))

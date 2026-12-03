@@ -1998,6 +1998,13 @@ example : ∀ (x : Heap) (x_1 : List Value) (n ℓ : Nat),
           else (Result.stuck Stuck.arityMismatch, x)
         | x_2, x_3 => (Result.stuck Stuck.typeMismatch, x) :=
   @Prim.apply.eq_12
+example : ∀ (x : Heap) (ℓ ℓ' : Nat),
+      Prim.apply Prim.arrConcat x (Value.arr ℓ) [Value.arr ℓ'] =
+        match x[ℓ]?, x[ℓ']? with
+        | some (Value.items vs), some (Value.items ws) =>
+          (Result.ok (Value.arr (List.length x)), x ++ [Value.items (vs ++ ws)])
+        | x_1, x_2 => (Result.stuck Stuck.typeMismatch, x) :=
+  @Prim.apply.eq_13
 example : ∀ (x : Heap) (ℓ : Nat) (v : Value),
       Prim.apply Prim.arrIndexOf x (Value.arr ℓ) [v] =
         match x[ℓ]? with
@@ -2009,7 +2016,7 @@ example : ∀ (x : Heap) (ℓ : Nat) (v : Value),
                 | none => -1)),
             x)
         | x_1 => (Result.stuck Stuck.typeMismatch, x) :=
-  @Prim.apply.eq_13
+  @Prim.apply.eq_14
 example : ∀ (x : Prim) (x_1 : Heap) (x_2 : Value) (x_3 : List Value),
       (∀ (n : Nat) (s : String), x = Prim.strSlice n → x_2 = Value.string s → False) →
         (∀ (n ℓ : Nat), x = Prim.arrSlice n → x_2 = Value.arr ℓ → False) →
@@ -2025,9 +2032,10 @@ example : ∀ (x : Prim) (x_1 : Heap) (x_2 : Value) (x_3 : List Value),
                               x = Prim.charCodeAt → x_2 = Value.string s → x_3 = [Value.number i] → False) →
                             (∀ (s t : String),
                                 x = Prim.strIndexOf → x_2 = Value.string s → x_3 = [Value.string t] → False) →
-                              (∀ (ℓ : Nat) (v : Value), x = Prim.arrIndexOf → x_2 = Value.arr ℓ → x_3 = [v] → False) →
-                                Prim.apply x x_1 x_2 x_3 = (Result.stuck Stuck.arityMismatch, x_1) :=
-  @Prim.apply.eq_14
+                              (∀ (ℓ ℓ' : Nat), x = Prim.arrConcat → x_2 = Value.arr ℓ → x_3 = [Value.arr ℓ'] → False) →
+                                (∀ (ℓ : Nat) (v : Value), x = Prim.arrIndexOf → x_2 = Value.arr ℓ → x_3 = [v] → False) →
+                                  Prim.apply x x_1 x_2 x_3 = (Result.stuck Stuck.arityMismatch, x_1) :=
+  @Prim.apply.eq_15
 example : ∀ (x : Value), UnOp.eval UnOp.not x = Result.ok (Value.boolean !Value.truthy x) :=
   @UnOp.eval.eq_1
 example : ∀ (x : Value), UnOp.eval UnOp.typeof x = Result.ok (Value.string (Value.typeString x)) :=
@@ -2716,7 +2724,7 @@ example : ∀ (a : List Value), Value.truthy (Value.items a) = true :=
 #equations Num1.eval 6
 #equations Num2.eval 2
 #equations isNegZero 1
-#equations Prim.apply 14
+#equations Prim.apply 15
 #equations UnOp.eval 4
 #equations BinOp.eval 17
 #equations BinOp.numeric 11

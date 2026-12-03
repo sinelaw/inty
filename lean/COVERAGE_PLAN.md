@@ -316,6 +316,20 @@ cheapest first.
      class stays in too_big.txt: each use of its type costs the model's
      unifier, which compares recursive types by their subterm graphs,
      several times the last.
+   - Done: destructuring and array spread. inty's parser desugars
+     destructuring into reads the model already has (object patterns,
+     array patterns, parameters' patterns, defaults); what was left out
+     was the rest element, `const [h, ...rest] = xs`, now `xs.slice(1)`
+     (the model's native), and array spread, `[a, ...b, c]`, now the
+     elements joined left to right by a new native, an array's `concat`
+     of an array (`Prim.arrConcat`, its type `(τ[]) → τ[]`, proved: a new
+     cell of the receiver's cell's type holding both's elements). A
+     leading spread joins onto `[]`, so spreading a string (an iterable
+     inty takes) has no array type in the model (known.txt). The object
+     rest pattern stays out (an object less some keys). The differential
+     test generates array spreads; its seed shift found a debug-only panic
+     in inty (a link check not taking `Null | Null` as `Null`, after the
+     `Null | a` fix of this branch), fixed.
    - Not done, on purpose: classes step 3, a checked class extending a
      base declared without a body. JavaScript adds the subclass's members
      to the object the base's constructor made, a change of that cell's

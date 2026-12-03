@@ -2201,11 +2201,52 @@ impl Cx {
                 Err(why) => self.skip(why, "(undef)".to_string()),
             },
             Expr::This { .. } => self.this(),
+            // `[a, ...b, c]`: the model's array of the elements before the
+            // first spread, then each spread array or run of elements
+            // joined on (`concat`), left to right, as JavaScript makes it
+            // (a leading spread joins onto `[]`, so a spread of what isn't
+            // an array has no array type in the model).
+            Expr::Array { elements, .. }
+                if elements
+                    .iter()
+                    .any(|e| matches!(e, Some(Expr::Spread { .. }))) =>
+            {
+                let mut acc: Option<String> = None;
+                let mut run: Vec<String> = Vec::new();
+                for el in elements {
+                    match el {
+                        Some(Expr::Spread { argument, .. }) => {
+                            let base = match (acc.take(), run.is_empty()) {
+                                (None, true) => "(arr)".to_string(),
+                                (None, false) => format!("(arr {})", run.join(" ")),
+                                (Some(a), true) => a,
+                                (Some(a), false) => {
+                                    format!("(mcall {a} s:concat/1 (arr {}))", run.join(" "))
+                                }
+                            };
+                            run.clear();
+                            acc = Some(format!(
+                                "(mcall {base} s:concat/1 {})",
+                                self.expr(argument)?
+                            ));
+                        }
+                        Some(e) => run.push(self.expr(e)?),
+                        None => return unsupported("an array hole"),
+                    }
+                }
+                self.natives.push("concat".into());
+                let acc = acc.expect("a spread");
+                Ok(if run.is_empty() {
+                    acc
+                } else {
+                    format!("(mcall {acc} s:concat/1 (arr {}))", run.join(" "))
+                })
+            }
             Expr::Array { elements, .. } => {
                 let mut out = String::from("(arr");
                 for el in elements {
                     match el {
-                        Some(Expr::Spread { .. }) => return unsupported("an array spread"),
+                        Some(Expr::Spread { .. }) => unreachable!("a spread is above"),
                         Some(e) => {
                             out.push(' ');
                             out.push_str(&self.expr(e)?);
@@ -2666,7 +2707,18 @@ impl Cx {
                 Ok(format!("(unwrap {a} {b} (var 0))"))
             }
             Expr::Spread { .. } => unsupported("a spread"),
-            Expr::RestArray { .. } | Expr::RestRow { .. } => unsupported("destructuring"),
+            // `const [h, ...rest] = xs`: `rest` is `xs.slice(skip)`, as
+            // JavaScript's iterator gives an array's elements past those
+            // taken (inty types the source an array).
+            Expr::RestArray { source, skip, .. } => {
+                self.natives.push("slice".into());
+                Ok(format!(
+                    "(mcall {} s:slice/1 (num {skip} 0))",
+                    self.expr(source)?
+                ))
+            }
+            // (An object less some keys, which the model can't make.)
+            Expr::RestRow { .. } => unsupported("an object rest pattern"),
             // `` `q₀${e₀}q₁…` ``: each part joined in turn, a substitution
             // converted as it is reached (the model's `strcat`).
             Expr::TemplateLiteral {

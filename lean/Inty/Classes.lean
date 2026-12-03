@@ -223,6 +223,7 @@ def arrayMethod (τ : Ty) : String → Option Ty
   | "slice/1" => some (.fn (.array τ) [.number] (.array τ))
   | "slice/2" => some (.fn (.array τ) [.number, .number] (.array τ))
   | "indexOf/1" => some (.fn (.array τ) [τ] .number)
+  | "concat/1" => some (.fn (.array τ) [.array τ] (.array τ))
   | _ => none
 
 /-- A map of types that keeps the constructors of the methods' types
