@@ -729,12 +729,22 @@ def cmd_compare(opts):
             bad += 1
     gone = [n for n in a if n not in b]
     new = [n for n in b if n not in a]
+    # lemmas Lean generates on demand (a matcher's congruence equations,
+    # `hcongr`, equation lemmas) when a tactic such as `grind` or `simp`
+    # first needs them: not new statements anyone wrote
+    auto = re.compile(r"\.(match_\d+\.congr_eq_\d+|hcongr_\d+|eq_\d+|eq_def|congr_simp)$")
+    gen = [n for n in new if auto.search(n)]
+    new = [n for n in new if not auto.search(n)]
     print(f"{len(a)} constants before, {len(b)} after; {len(gone)} removed, {len(new)} added, "
           f"{bad} changed")
     for n in gone:
         print(f"  removed: {n} ({a[n][0]})")
     for n in new:
         print(f"  added: {n} ({b[n][0]})")
+    if gen:
+        print(f"{len(gen)} auxiliary lemmas Lean generated on demand (not new statements):")
+        for n in gen:
+            print(f"  generated: {n}")
     sys.exit(1 if bad or new else 0)
 
 
