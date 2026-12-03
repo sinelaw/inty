@@ -342,7 +342,8 @@ def minimize_command(srv, i, text, orig, opts, log):
     orig_ms = orig["ms"]
     orig_axioms = set(orig["axioms"])
     budget = opts.time_factor * orig_ms + opts.time_slack
-    timeout = max(3 * budget, 2000)
+    # anything slower than the budget is rejected anyway
+    timeout = budget + 50
     big = orig_ms > opts.big_ms
     failed = set()
     accepted = []
@@ -388,7 +389,10 @@ def module_of(path):
 def run_job(job):
     path, idxs, opts, shard = job
     logs = []
-    log = logs.append
+
+    def log(msg):
+        logs.append(msg)
+        print(f"{path}: {msg}", flush=True)
     t0 = time.time()
     srv = Server(path, module_of(path))
     src = open(path, "rb").read()
@@ -462,8 +466,6 @@ def cmd_minimize(opts):
         futs = [ex.submit(run_job, j) for j in jobs]
         for fu in cf.as_completed(futs):
             path, shard, results, tries, secs, logs = fu.result()
-            for l in logs:
-                print(f"{path}: {l}", flush=True)
             print(f"done {path}#{shard}: {len(results)} theorems changed, {tries} tries, "
                   f"{secs:.0f}s", flush=True)
             allres.setdefault(path, {}).update(results)
