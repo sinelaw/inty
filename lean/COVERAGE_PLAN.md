@@ -657,6 +657,75 @@ This is where the model is most useful: the bug above is in one of these.
 - **Iteration, `Map`/`Set`, generators, `Promise`/`async`.** These are
   large, `async` most of all, since it needs a semantics for the event loop.
 
+## What is left, and what is left out
+
+Of what inty has and the model lacks, measured in Rosadore and Fresh
+(their JavaScript outside vendored bundles):
+
+- `async`/`await` and `Promise` (in 77 of 252 files): new theory, a type
+  and a semantics that suspends. Next, below.
+- `Iterable` (`for … of` over a string, a `Map`, a `Set`; `new Map(e)`):
+  a constraint class like `Strip`, with an instance per container. After
+  `async`.
+- Left out on purpose, each a row of [GAPS.md](GAPS.md): `?.` (36 uses:
+  it is `unwrap`, a read and an injection, each proved), generators (4),
+  object rest patterns (4), `for … in` and `do … while` (none).
+
+## `async`, `await` and promises
+
+JavaScript's, exceptions included:
+
+- An `async` function's call runs its body until the first `await`, then
+  gives its caller a pending promise; the rest runs later, from the job
+  queue. A `throw` out of the body rejects the promise (the caller sees no
+  exception), and a value returned, or the body's value, fulfils it; a
+  promise returned is adopted.
+- `await p` always suspends, even on a settled `p`. When `p` is
+  fulfilled the function resumes with its value; when rejected, with a
+  `throw` of its reason at the `await`, which a `try` around it catches
+  and which runs a `finally`.
+
+The model's interpreter is big-step, so suspending can't keep the rest of
+the function on Lean's stack. Instead:
+
+- `run` has one more outcome, `awaiting p fs`: the promise awaited and the
+  rest of the function as a list of frames, first-order data (an
+  expression, the environment it runs in, a loop's position): the rest of
+  a sequence (`seq`), a loop to go on with (`while`, `for … of`), a
+  handler (`catch`), a `finally`. A construct whose part awaited adds its
+  frame on the way out; `resume` runs the frames, each doing what `run`
+  does after that part.
+- The `await` is a statement, `const x = await e; body` (`Expr.await_`),
+  in an `async` function's statements: a sequence, a loop's body, a
+  `try`'s parts, a branch, a binding's body. model_wire writes an `await`
+  inside an expression as one of these before it, in the order JavaScript
+  evaluates it (`f(a(), await b)` is `const t₀ = f; const t₁ = a(); const
+  t₂ = await b; t₀(t₁, t₂)`).
+- A promise is a cell: its state (pending, fulfilled with a value,
+  rejected with a reason) and the continuations waiting on it, each the
+  frames of an `async` function's call and that call's own promise. A
+  scheduler takes any settled promise with a continuation waiting, runs
+  the continuation with its value or its reason, and settles the call's
+  promise with the outcome. Soundness is for every choice it makes, so
+  for every order JavaScript's queue can run jobs in.
+
+Types: `Promise τ` (`Con.promise`), its values the promise cells the
+world gives `Promise τ`, a fulfilled one holding a `τ`, a rejected one
+anything (as a caught value is `unknown`). A continuation waiting on a
+`Promise σ` is typed as a function from `σ` is: each frame's expression
+well-typed in the context its environment has in the world. Since a
+cell's type never changes, only its contents, the worlds still only grow.
+
+Typing: `async (x…) => body` has `(τs) => Promise ρ`, its body typed with
+the return context marked `async ρ`, where `return e` takes a `ρ` or a
+`Promise ρ` (`Awaited`, the class inty decides by the head, waiting on a
+variable) and `const x = await e` takes an `e` of `Promise σ`, `x` a `σ`.
+
+Steps, each pushed: (1) syntax, semantics, types and typing rules;
+(2) soundness, scheduler included; (3) inference and its soundness, with
+completeness after, recorded in GAPS.md until then; (4) wire, model_wire
+(with the statement form), differential generator and corpus.
+
 ## Keeping the cost down
 
 Inference completeness is the expensive proof: `InferComplete.lean` is
