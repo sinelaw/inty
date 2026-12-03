@@ -439,8 +439,6 @@ decreasing_by
     | (have := List.sizeOf_lt_of_mem ‹_›; omega)
 
 
-theorem Expr.sizeOf_pos (e : Expr) : 0 < sizeOf e := by cases e <;> simp <;> omega
-
 mutual
 /-- Whether `e` assigns to the variable `var i` (in a function in it, too). -/
 def Expr.writes (i : Nat) : Expr → Bool

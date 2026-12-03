@@ -11,7 +11,7 @@ edits.
 | Lines in `Inty/*.lean` | 40,229 | 39,662 (−567) |
 | Bytes | 1,969,170 | 1,938,553 (−30,617) |
 | Proof text of the 382 changed theorems, without whitespace | 311,957 chars | 289,237 chars (−7.3%) |
-| `lake build`, elapsed | 2m54s | 2m46s |
+| `lake build`, elapsed | 2m54s | 2m46s (2m41s after removing dead theorems) |
 | `lake build`, CPU (user) | 6m35s | 5m43s |
 
 The minimize step took about 4 hours on 4 cores, for about 125,000 checks.
@@ -44,35 +44,27 @@ doesn't flag.
 - **No theorem gained an axiom.** Each edit was kept only if its axioms
   were a subset of the original's.
 
-## Not done: unreachable theorems
+## Unreachable theorems: 35 removed
 
-118 of the 1,623 theorems are used by none of the roots. The roots are
-`Statements.lean`, `Examples.lean`, `Axioms.lean`, `Main.lean`, the leaf
-result modules (AssignSub, LabelWeaken, MergeScheme, NoTimeout, PolyAnn,
-Wire), and any name the markdown docs mention.
+Of the 1,623 theorems, 118 aren't used by the roots' proof terms. The
+roots are `Statements.lean`, `Examples.lean`, `Axioms.lean`, `Main.lean`,
+the leaf result modules, and any name the markdown docs mention.
 
-They are still in the source. Many are small `@[simp]` lemmas, like the
-`Ty.rsub_number` family, or API lemmas kept for completeness. A `@[simp]`
-lemma proved by `rfl` can be used by `dsimp` without appearing in any
-proof term, so a few may in fact be needed. `leanmin.py dead --remove`
-deletes them all, and `lake build` then shows which were used. The list:
+Two kinds of use leave no trace in a proof term:
 
-- `Inty.Rigid` (30): `Ty.rsub_var`, `Con.rimg_maybe`, `Con.rimg_record`, `Ty.view_of_whnf_var`, `Ty.whnf_rsub_var`, `Ty.undefined_rsub`, `Scheme.rsub_arity`, `Ty.rsub_number`, `Ty.rsub_string`, `Ty.rsub_boolean`, `Ty.rsub_null`, `Ty.rsub_unknown`, `Ty.rsub_pre`, `Ty.rsub_abs`, `Ty.rsub_data`, `Ty.rsub_getter`, `Ty.rsub_proto`, `Ty.rsub_newTarget`, `Ty.rsub_absSlot`, `Ty.rsub_slot`, `Ty.rsub_array`, `Ty.rsub_promise`, `Ty.rsub_tuple`, `Ty.rsub_maybe`, `EntailsS.rsub`, `Ty.whnf_rsub_con`, `Ty.SlotOnVar.rsub`, `Pred.OnVar.rsub`, `HoldsOrVarW.rsub`, `RSubst.Off.mono`
-- `Inty.InferComplete` (15): `Agree.scheme`, `Agree.mono`, `Sat.predEq`, `findIdx_getElem`, `letScheme_rest`, `exists_four_of_map`, `RTy.gen_bvs`, `Ty.gen_bvs`, `Agree.below`, `FnShaped.subst`, `TyEqs.map_subst`, `Ty.newTarget_subst`, `Ty.field_map_fn`, `objSlots_field_some`, `Ty.whnf_whnf`
-- `Inty.RigidKeys` (10): `flatMap_congr'`, `RTy.rkeys_toPTy`, `Ty.rkeys_toRTy`, `Ty.rkeys_toPTy`, `RTy.rkeys_subst`, `Ty.rkeys_subst`, `PTy.rkeys_subst`, `Scheme.rkeys_subst`, `ctxRkeys_subst`, `Ret.rkeys_subst`
-- `Inty.Infer` (7): `Ret.subst_none`, `Ret.subst_some`, `Ret.subst_congr`, `checkEx_none`, `exMode_none`, `Ex.mode_none`, `Ex.mode_some`
-- `Inty.Soundness` (7): `CellV_scheme`, `Ty.strip_zero`, `Ty.rank_zero`, `VList.of_mem_zip`, `zip_zip_mem`, `mergeLabels_keys`, `TyEq.record_array`
-- `Inty.TreeVars` (7): `Ty.tv_subst`, `TyEq.mem_tv`, `Pred.tv_subst_of`, `Scheme.tv_subst_tv`, `ctxTv_subst_nil`, `Ty.tv_subst_nil`, `Scheme.subst_congr_ftv`
-- `Inty.Types` (7): `Ty.ftv_var`, `PTy.bvss_eq`, `PTy.bvs_app`, `PTy.bvs_mu`, `RTy.toPTy_bvs`, `Ty.toPTy_bvs`, `PTy.bvs_subst`
-- `Inty.Wide` (6): `Scheme.toW_arity`, `Scheme.toW_mono`, `Pred.toW_plus`, `Scheme.toW_open`, `PPred.toW_cls_args`, `Scheme.Simple.toW`
-- `Inty.Equi` (5): `TyEq.of_eq`, `Ty.whnf_var`, `PredEq.args`, `PredEq.four`, `PredEq.args_length`
-- `Inty.InferInv` (5): `RTy.subst_congr'`, `Ty.subst_congr'`, `Subst.Within.single`, `Subst.Within.rsubst_below`, `Ty.Below.view`
-- `Inty.Classes` (4): `objSlots_eq_F`, `Con.promFreeHead_ne_promise`, `Subst.find_mem`, `Subst.find_of_mem`
-- `Inty.Rename` (3): `PTy.rsub_invol`, `PPred.rsub_invol`, `Scheme.rsub_invol`
-- `Inty.TypeSubst` (3): `zip3_map`, `varBlock_subst_fresh`, `Ret.tv_subst_nil`
-- `Inty.InferSound` (2): `Pred.merge_instEq`, `checkEx_next`
-- `Inty.Subst` (2): `Scheme.subst_arity`, `Ctx.subst_empty`
-- `Inty.Weaken` (2): `Scheme.mono_arity`, `Scheme.mono_preds`
-- `Inty.Clock` (1): `eval_clock_agree`
-- `Inty.Semantics` (1): `Value.eq_of_isTag`
-- `Inty.Syntax` (1): `Expr.sizeOf_pos`
+- **An attribute.** A `@[simp]` lemma proved by `rfl` is used by `simp`
+  through unfolding.
+- **A tactic argument.** `simp only [foo]`, with `foo` such a lemma, names
+  `foo` but the term doesn't.
+
+Removing all 118 broke the build on exactly these: first `Ty.ftv_var`,
+then `Scheme.toW_open`. So `dead --remove` keeps a theorem with an
+attribute, and the analysis keeps a theorem named anywhere in the sources
+outside its own declaration. That leaves 35 theorems, which were removed:
+
+`CellV_scheme`, `Con.promFreeHead_ne_promise`, `Expr.sizeOf_pos`, `Pred.merge_instEq`, `Pred.toW_plus`, `Pred.tv_subst_of`, `PredEq.args_length`, `PredEq.four`, `Ret.rkeys_subst`, `Ret.subst_congr`, `Ret.tv_subst_nil`, `Sat.predEq`, `Scheme.mono_arity`, `Scheme.mono_preds`, `Scheme.rsub_invol`, `Subst.Within.rsubst_below`, `Ty.gen_bvs`, `Ty.rank_zero`, `Ty.subst_congr'`, `Ty.tv_subst`, `Ty.whnf_whnf`, `TyEq.mem_tv`, `TyEq.of_eq`, `TyEq.record_array`, `TyEqs.map_subst`, `Value.eq_of_isTag`, `checkEx_next`, `ctxRkeys_subst`, `ctxTv_subst_nil`, `eval_clock_agree`, `exists_four_of_map`, `letScheme_rest`, `objSlots_eq_F`, `objSlots_field_some`, `varBlock_subst_fresh`.
+
+After the removal, `lake build` passes (2m41s), and `compare` against the
+original snapshot finds these 35 removed and nothing else changed, added
+or removed. The 83 others are kept: 29 carry an attribute, and 54 are
+named in a proof.

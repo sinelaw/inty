@@ -583,7 +583,8 @@ def doc_names():
         words |= set(re.findall(r"[A-Za-z_][A-Za-z0-9_'.₀-₉]*", open(f).read()))
     for root in [".", "../docs"]:
         for dp, _, fs in os.walk(root):
-            if ".lake" in dp:
+            # not leanmin's own docs: RESULTS.md lists the dead theorems
+            if ".lake" in dp or os.path.join("tools", "leanmin") in dp:
                 continue
             for f in fs:
                 if f.endswith(".md"):
@@ -638,6 +639,19 @@ def cmd_dead(opts):
         if any(".".join(parts[k:]) in words for k in range(len(parts) - 1, 0, -1) if len(parts) - k >= 2) \
            or n in words or (len(parts) == 2 and parts[1] in words):
             roots.add(n)
+    # named anywhere in the sources but their own declaration: a `simp only
+    # [foo]` that rewrites by an `rfl` lemma leaves no trace in the term
+    src = "\n".join(strip_comments(open(os.path.join("Inty", f)).read())
+                    for f in os.listdir("Inty") if f.endswith(".lean"))
+    counts = {}
+    for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_'.₀-₉!?]*", src):
+        counts[tok] = counts.get(tok, 0) + 1
+    for n in user_thms:
+        parts = n.split(".")[1:] if n.startswith("Inty.") else n.split(".")
+        # every way it may be written: `A.b`, `Inty.A.b`, or `b` inside `A`
+        forms = {".".join(parts[k:]) for k in range(len(parts))} | {n}
+        if sum(counts.get(f, 0) for f in forms) > 1:
+            roots.add(n)
     # theorems of a leaf module (one only the root files import) are what
     # the module is for: results in their own right, not helpers
     leaves = leaf_modules()
@@ -688,19 +702,39 @@ def remove_dead(dead):
         s.close()
         src = open(path, "rb").read()
         lines_at = [src.count(b"\n", 0, c["start"]) + 1 for c in cmds]
-        cut = []
+        cut, kept = [], []
         for l, n in ds:
             # the command whose range covers line l
             for i, c in enumerate(cmds):
                 end_line = src.count(b"\n", 0, c["stop"]) + 1
                 if lines_at[i] <= l <= end_line and c["kind"].endswith("theorem"):
-                    cut.append(i)
+                    # a theorem with an attribute (`@[simp]`, ...) can be
+                    # used by a tactic without appearing in any proof term
+                    # (`simp` by an `rfl` lemma, say): keep it
+                    text = src[c["start"]:c["stop"]].decode()
+                    if re.search(r"@\[", strip_comments(text).split("theorem", 1)[0]):
+                        kept.append(n)
+                    else:
+                        cut.append(i)
                     break
         for i in sorted(set(cut), reverse=True):
             c = cmds[i]
-            src = src[:c["start"]] + src[c["next"]:]
+            # cut the command's own text (its doc comment included) and the
+            # blank lines after it; a comment before the next command,
+            # which the parser counts as this one's trailing text, stays
+            j = c["stop"]
+            while j < len(src) and src[j:j + 1] in (b" ", b"\n", b"\t"):
+                j += 1
+            k = c["start"]
+            while k > 0 and src[k - 1:k] in (b" ", b"\n", b"\t"):
+                k -= 1
+            # keep the wider of the separators around it
+            before, after = src[k:c["start"]], src[c["stop"]:j]
+            sep = before if before.count(b"\n") >= after.count(b"\n") else after
+            src = src[:k] + sep + src[j:]
         open(path, "wb").write(src)
-        print(f"removed {len(set(cut))} theorems from {path}")
+        print(f"removed {len(set(cut))} theorems from {path}"
+              + (f"; kept {len(kept)} with an attribute" if kept else ""))
 
 
 # ------------------------------------------------------------- verify ---

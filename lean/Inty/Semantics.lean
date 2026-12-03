@@ -313,9 +313,6 @@ def Tag.value : Tag → Value
 @[simp] theorem Value.isTag_value (t : Tag) : t.value.isTag t = true := by
   cases t <;> simp [Tag.value, Value.isTag]
 
-theorem Value.eq_of_isTag {v : Value} {t : Tag} (h : v.isTag t = true) : v = t.value := by
-  cases v <;> cases t <;> simp_all [Value.isTag, Tag.value]
-
 theorem Tag.eq_of_value_isTag {t' t : Tag} (h : t'.value.isTag t = true) : t' = t := by
   cases t' <;> cases t <;> simp_all [Value.isTag, Tag.value]
 

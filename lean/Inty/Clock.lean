@@ -1330,11 +1330,4 @@ theorem eval_mono (c : Nat) {env : Env} {h : Heap} {e : Expr} (k : Nat)
     (hne : eval c env h e ≠ .timeout) : eval (c + k) env h e = eval c env h e := by
   simp only [eval, run_mono c env h e k hne, Ran.addClock]
 
-/-- Any two clocks that both finish agree. -/
-theorem eval_clock_agree {n m : Nat} (hn : eval n env h e ≠ .timeout)
-    (hm : eval m env h e ≠ .timeout) : eval n env h e = eval m env h e := by
-  rcases Nat.le_total n m with hl | hl
-  · obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le hl; exact (eval_mono n k hn).symm
-  · obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le hl; exact eval_mono m k hm
-
 end Inty

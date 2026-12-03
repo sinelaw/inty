@@ -102,7 +102,6 @@ theorem TyEq.refl (τ : Ty) : TyEq τ τ := fun _ => rfl
 theorem TyEq.symm {s t : Ty} (h : TyEq s t) : TyEq t s := fun n => (h n).symm
 theorem TyEq.trans {s t u : Ty} (h₁ : TyEq s t) (h₂ : TyEq t u) : TyEq s u :=
   fun n => (h₁ n).trans (h₂ n)
-theorem TyEq.of_eq {s t : Ty} (h : s = t) : TyEq s t := h ▸ TyEq.refl s
 
 /-! ## Heads -/
 
@@ -444,22 +443,11 @@ theorem PredEq.three {c c' : Cls} {a b d a' b' d' : Ty}
     c = c' ∧ TyEq a a' ∧ TyEq b b' ∧ TyEq d d' :=
   ⟨h.1, h.2.2 (a, a') (by simp), h.2.2 (b, b') (by simp), h.2.2 (d, d') (by simp)⟩
 
-theorem PredEq.four {c c' : Cls} {a b d e a' b' d' e' : Ty}
-    (h : PredEq ⟨c, [a, b, d, e]⟩ ⟨c', [a', b', d', e']⟩) :
-    c = c' ∧ TyEq a a' ∧ TyEq b b' ∧ TyEq d d' ∧ TyEq e e' :=
-  ⟨h.1, h.2.2 (a, a') (by simp), h.2.2 (b, b') (by simp), h.2.2 (d, d') (by simp),
-    h.2.2 (e, e') (by simp)⟩
-
 theorem PredEq.five {c c' : Cls} {a b d e f a' b' d' e' f' : Ty}
     (h : PredEq ⟨c, [a, b, d, e, f]⟩ ⟨c', [a', b', d', e', f']⟩) :
     c = c' ∧ TyEq a a' ∧ TyEq b b' ∧ TyEq d d' ∧ TyEq e e' ∧ TyEq f f' :=
   ⟨h.1, h.2.2 (a, a') (by simp), h.2.2 (b, b') (by simp), h.2.2 (d, d') (by simp),
     h.2.2 (e, e') (by simp), h.2.2 (f, f') (by simp)⟩
-
-/-- A constraint equal to one with the shape of an instance has that shape
-up to its arguments. -/
-theorem PredEq.args_length {c c' : Cls} {xs ys : List Ty} (h : PredEq ⟨c, xs⟩ ⟨c', ys⟩) :
-    xs.length = ys.length := h.2.1
 
 /-! ## Constructors of equal types -/
 

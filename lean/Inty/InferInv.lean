@@ -56,20 +56,6 @@ theorem RTy.subst_congr' {σ σ' : Subst} {r : RTy}
     simp only [RTy.subst_mu, RTy.mu.injEq, true_and]
     exact List.map_congr_left (fun p hp => ih p hp (fun a ha => h a ⟨p, hp, ha⟩))
 
-/-- Substitutions that agree on a type's variables, as types. -/
-theorem Ty.subst_congr' {σ σ' : Subst} {τ : Ty}
-    (h : ∀ a ∈ τ.ftv, (Ty.var a).subst σ = (Ty.var a).subst σ') : τ.subst σ = τ.subst σ' := by
-  induction τ using Ty.ind with
-  | var a => exact h a (by simp)
-  | app c args ih =>
-    simp only [Ty.ftv_app, List.mem_flatMap] at h
-    simp only [Ty.subst_app, Ty.app.injEq, true_and]
-    exact List.map_congr_left (fun p hp => ih p hp (fun a ha => h a ⟨p, hp, ha⟩))
-  | mu i sys =>
-    simp only [Ty.ftv_mu, List.mem_flatMap] at h
-    simp only [Ty.subst_mu, Ty.mu.injEq, true_and]
-    exact List.map_congr_left (fun p hp => RTy.subst_congr' (fun a ha => h a ⟨p, hp, ha⟩))
-
 theorem RTy.ftv_subst {σ : Subst} {r : RTy} {a : Nat} (h : a ∈ (r.subst σ).ftv) :
     ∃ b ∈ r.ftv, a ∈ ((Ty.var b).subst σ).ftv := by
   induction r using RTy.ind with
@@ -139,11 +125,6 @@ theorem Ty.Below.fn {n : Nat} {t r : Ty} {ps : List Ty} :
 
 /-- A right-hand side's variables are below `n`. -/
 def RTy.Below (n : Nat) (r : RTy) : Prop := ∀ a ∈ r.ftv, a < n
-
-theorem Subst.Within.rsubst_below {n : Nat} {σ : Subst} (hσ : σ.Within n) {r : RTy}
-    (h : r.Below n) : (r.subst σ).Below n := fun a ha => by
-  obtain ⟨b, hb, ha⟩ := RTy.ftv_subst ha
-  exact (hσ b).1 (h b hb) a ha
 
 theorem Ty.Below.view {n : Nat} {τ t : Ty} (h : τ.Below n) (hv : τ.view = some t) : t.Below n :=
   fun a ha => h a (Ty.view_ftv hv a ha)

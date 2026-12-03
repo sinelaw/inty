@@ -304,9 +304,6 @@ theorem Pred.decideCase_sound {d d' : Disc} {t : Tag} {ts : List Tag} {Ps : List
     · cases h
   · cases h
 
-theorem Pred.merge_instEq {q q' : Pred} (hq : Inst q') (e : PredEq q q') : InstEq q :=
-  InstEq.of_predEq e hq.instEq
-
 /-- A decision on a known first argument that is an equation is an instance,
 up to equal types, wherever the equation holds. -/
 theorem Pred.decide₀_sound {c : Cls} {t : Ty} {rest : List Ty} {a b : Ty}
@@ -676,9 +673,6 @@ theorem checkEx_ty {T : Ty} {e : Expr} {o : Out} (h : e.pushes T → o.τ = T) :
 
 /-- What `checkEx` leaves unchanged but its type. -/
 theorem checkEx_σ (ex : Option Ty) (e : Expr) (o : Out) : (checkEx ex e o).σ = o.σ := by
-  cases ex <;> simp only [checkEx] <;> split <;> (try split) <;> rfl
-
-theorem checkEx_next (ex : Option Ty) (e : Expr) (o : Out) : (checkEx ex e o).next = o.next := by
   cases ex <;> simp only [checkEx] <;> split <;> (try split) <;> rfl
 
 /-- An expression that takes in the expected type has it. -/

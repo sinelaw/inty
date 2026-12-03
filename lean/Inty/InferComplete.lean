@@ -131,9 +131,6 @@ theorem RetEq.trans : ∀ {R R' R'' : Option Ty}, RetEq R R' → RetEq R' R'' �
 
 /-! ## Satisfied constraints -/
 
-theorem Sat.predEq {C P : List Pred} {φ φ' : Subst} (h : ∀ p ∈ P, PredEq (p.subst φ') (p.subst φ))
-    (hs : Sat C P φ') : Sat C P φ := fun p hp => (hs p hp).of_predEq (h p hp)
-
 theorem Sat.absorb {C P : List Pred} {φ σ : Subst} (habs : Absorbs φ σ) (h : Sat C P φ) :
     Sat C (P.map (·.subst σ)) φ := fun p hp => by
   obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
@@ -333,14 +330,6 @@ theorem findIdx_some : ∀ {l : List Nat} {a : Nat}, a ∈ l → ∃ i, findIdx 
       obtain ⟨i, hi⟩ := findIdx_some ((List.mem_cons.mp h).resolve_left hne)
       exact ⟨i + 1, by simp [hi]⟩
 
-theorem letScheme_rest {gen : Bool} {Γ₁ : Ctx} {R₁ : Option Ty} {τ₁ : Ty} {preds : List Pred} :
-    ∀ c ∈ (letScheme gen Γ₁ R₁ τ₁ preds).2, c ∈ preds := by
-  intro c hc
-  simp only [letScheme] at hc
-  split at hc
-  · exact (List.mem_filter.mp hc).1
-  · exact hc
-
 /-- Substituting `f a` for each `a` in `ᾱ`, ahead of `σ`. -/
 theorem Ty.subst_zip_map_mem {ᾱ : List Nat} {f : Nat → Ty} {σ : Subst} {v : Nat} (hv : v ∈ ᾱ) :
     (Ty.var v).subst (ᾱ.zip (ᾱ.map f) ++ σ) = f v := by
@@ -360,11 +349,6 @@ theorem Ty.subst_zip_map_not_mem {ᾱ : List Nat} {f : Nat → Ty} {σ : Subst} 
     have h : v ≠ a := fun h => hv (h ▸ List.mem_cons_self)
     have := ih (fun h' => hv (List.mem_cons_of_mem _ h'))
     simpa [Ty.subst, Subst.find, h] using this
-
-theorem exists_four_of_map {f : Ty → Ty} {args : List Ty} {a b c d : Ty}
-    (h : args.map f = [a, b, c, d]) : ∃ q τ t r, args = [q, τ, t, r] := by
-  rcases args with _ | ⟨q, _ | ⟨τ, _ | ⟨t, _ | ⟨r, _ | _⟩⟩⟩⟩ <;> simp at h
-  exact ⟨q, τ, t, r, rfl⟩
 
 /-- A generalised variable of a type is a quantified variable of its
 generalisation. -/
@@ -390,28 +374,6 @@ theorem RTy.gen_bvs {ᾱ : List Nat} {a i : Nat} (hi : findIdx ᾱ a = some i) :
     obtain ⟨x, hx, hax⟩ := h
     simp only [RTy.gen_mu, PTy.bvs_mu, List.flatMap_map, List.mem_flatMap]
     exact ⟨x, hx, ih x hx hax⟩
-
-theorem Ty.gen_bvs {ᾱ : List Nat} {a i : Nat} (hi : findIdx ᾱ a = some i) :
-    ∀ {τ : Ty}, a ∈ τ.ftv → i ∈ (τ.gen ᾱ).bvs := by
-  intro τ
-  induction τ using Ty.ind with
-  | var b =>
-    intro h
-    simp only [Ty.ftv_var, List.mem_singleton] at h
-    subst h
-    simp [Ty.gen, hi, PTy.bvs]
-  | app c args ih =>
-    intro h
-    simp only [Ty.ftv_app, List.mem_flatMap] at h
-    obtain ⟨x, hx, hax⟩ := h
-    simp only [Ty.gen_app, PTy.bvs_app, List.flatMap_map, List.mem_flatMap]
-    exact ⟨x, hx, ih x hx hax⟩
-  | mu j sys =>
-    intro h
-    simp only [Ty.ftv_mu, List.mem_flatMap] at h
-    obtain ⟨x, hx, hax⟩ := h
-    simp only [Ty.gen_mu, PTy.bvs_mu, List.flatMap_map, List.mem_flatMap]
-    exact ⟨x, hx, RTy.gen_bvs hi hax⟩
 
 theorem Pred.fundep_some {p : Pred} {ds rs : List Ty} (h : p.fundep = some (ds, rs)) :
     (p.cls ≠ .plus ∧ p.cls ≠ .merge ∧ ∃ d, p.args = d :: rs ∧ ds = [d]) ∨
@@ -2156,14 +2118,6 @@ theorem TyEqs.mem_right {xs ys : List Ty} (h : TyEqs xs ys) {y : Ty} (hy : y ∈
 theorem PredEq.args_eqs {p q : Pred} (h : PredEq p q) : TyEqs p.args q.args :=
   TyEqs.of_zip h.2.1 h.2.2
 
-theorem TyEqs.map_subst {xs : List Ty} {σ σ' : Subst}
-    (h : ∀ x ∈ xs, TyEq (x.subst σ) (x.subst σ')) :
-    TyEqs (xs.map (·.subst σ)) (xs.map (·.subst σ')) := by
-  induction xs with
-  | nil => exact .nil
-  | cons x xs ih =>
-    exact .cons (h x List.mem_cons_self) (ih (fun y hy => h y (List.mem_cons_of_mem _ hy)))
-
 theorem Pred.fundep_mem {p : Pred} {ds rs : List Ty} (h : p.fundep = some (ds, rs)) :
     (∀ d ∈ ds, d ∈ p.args) ∧ ∀ r ∈ rs, r ∈ p.args := by
   rcases Pred.fundep_some h with ⟨-, -, d, he, rfl⟩ | ⟨q, k, τ, t, r, rfl, rfl, rfl⟩
@@ -2991,16 +2945,6 @@ theorem Ty.field_map_fn {l : String} (f : Ty → Ty) :
     split
     · rfl
     · exact Ty.field_map_fn f ls fs
-
-/-- An object's record type has, for a field it has once, its slot. -/
-theorem objSlots_field_some {L ls : List String} {ss : List Ty} {l : String} {s : Ty}
-    (hnd : ls.Nodup) (hL : l ∈ L) (hm : (l, s) ∈ ls.zip ss) (hlen : ls.length = ss.length) :
-    Ty.field l L (objSlots L ls ss) = some s := by
-  have hnd' : ((ls.zip ss).map (·.1)).Nodup := by rw [List.map_fst_zip (by omega)]; exact hnd
-  unfold objSlots
-  rw [Ty.field_map_some hL, Ty.field_eq_lookup, ← zip_reverse hlen, lookup_reverse hnd',
-    lookup_of_mem hnd' hm]
-  rfl
 
 /-- The same for an object literal's slots, its absent labels at any types. -/
 theorem objSlotsF_field_some {L ls : List String} {ss : List Ty} {a : String → Ty} {l : String}
@@ -5485,11 +5429,6 @@ theorem infer_complete (L : List String) : ∀ e, e.monoAnn = true → InferComp
   fun e h => infer_complete_polyOK L e (Expr.polyOK_of_monoAnn L h)
 
 /-! ## Programs -/
-
-theorem Ty.whnf_whnf (τ : Ty) : τ.whnf.whnf = τ.whnf := by
-  cases hv : τ.view with
-  | none => simp [Ty.whnf, hv]
-  | some t => rw [Ty.whnf_of_view hv]; exact Ty.whnf_of_view (Ty.view_of_shape (Ty.view_shape hv))
 
 theorem Ty.slotOnVar_complete {s : Ty} (h : s.SlotOnVar) : s.slotOnVar = true := by
   unfold Ty.SlotOnVar at h

@@ -378,8 +378,6 @@ abbrev CellV (k : Nat) (W : World) : Cell → Value → Prop := CellP (V k W) W
 def SchemeV (k : Nat) (W : World) (s : Scheme) (v : Value) : Prop :=
   v.isPcell = false ∧ ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) → V k W (s.inst τs) v
 
-theorem CellV_scheme : CellV k W (.scheme s) v ↔ SchemeV k W s v := by rfl
-
 theorem CellV_obj : CellV k W (.obj (.record ls slots)) v ↔ ∃ fs, v = .fields fs ∧
       (∀ l s, Ty.field l ls slots = some s → MemberP (V k W) (.record ls slots) fs l s) ∧
       ∀ l, Ty.field l ls slots = none → fs.lookup l = none := by rfl
@@ -623,15 +621,6 @@ theorem Ty.rank_app_le_one {c : Con} {args : List Ty} (hc : ∀ z, c ≠ .maybe 
   unfold Ty.rank; split <;> simp_all
 
 theorem Ty.rank_le_one {t : Ty} (h : t.rank ≤ 1) :
-    (∃ a, t = .var a) ∨ ∃ c args, t = .app c args ∧ ∀ z, c ≠ .maybe z := by
-  cases t with
-  | var a => exact .inl ⟨a, rfl⟩
-  | app c args =>
-    refine .inr ⟨c, args, rfl, fun z e => ?_⟩
-    subst e; simp [Ty.rank] at h
-  | mu i sys => simp [Ty.rank] at h
-
-theorem Ty.rank_zero {t : Ty} (h : t.rank = 0) :
     (∃ a, t = .var a) ∨ ∃ c args, t = .app c args ∧ ∀ z, c ≠ .maybe z := by
   cases t with
   | var a => exact .inl ⟨a, rfl⟩
@@ -2174,10 +2163,6 @@ theorem zip_data_slots : ∀ (ls : List String) (τs : List Ty) (x : FieldKind �
     rcases hx with rfl | hx
     · exact ⟨rfl, rfl⟩
     · exact zip_data_slots ls τs x hx
-
-/-- A record and an array type are never equal. -/
-theorem TyEq.record_array {ls : List String} {fs : List Ty} {σ : Ty} :
-    ¬ TyEq (.record ls fs) (.array σ) := fun h => by cases TyEq.con h
 
 theorem lookup_replaceField_ne {l l' : String} (e : l' ≠ l) (v : Value) :
     ∀ fs : List (String × MemberKind × Value), (replaceField fs l v).lookup l' = fs.lookup l'

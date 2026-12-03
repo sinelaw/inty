@@ -69,12 +69,6 @@ def Ret.tv (R : Option Ty) : List Nat := (R.map Ty.tv).getD []
     Ret.subst (Subst.compose σ₂ σ₁) R = Ret.subst σ₂ (Ret.subst σ₁ R) := by
   cases R <;> simp
 
-theorem Ret.subst_congr {σ σ' : Subst} {R : Option Ty}
-    (h : ∀ a ∈ Ret.ftv R, σ.find a = σ'.find a) : Ret.subst σ R = Ret.subst σ' R := by
-  cases R with
-  | none => rfl
-  | some τ => simp only [Ret.subst_some, Option.some.injEq]; exact Ty.subst_congr (by simpa [Ret.ftv] using h)
-
 /-- Whether a scheme's constraint is on one of its `k` quantified variables
 (`Scheme.Simple`). -/
 def PPred.isSimple (k : Nat) : PPred → Bool

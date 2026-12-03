@@ -81,9 +81,6 @@ theorem CtxGenS.prepend {S : Sys} {C : List Pred} {e e' : Expr} {Δ Γ Γ' : Ctx
     have := hw _ hwr
     rwa [Nat.sub_add_cancel (by omega)] at this
 
-theorem Scheme.mono_arity (τ : Ty) : (Scheme.mono τ).arity = 0 := rfl
-theorem Scheme.mono_preds (τ : Ty) : (Scheme.mono τ).preds = [] := rfl
-
 /-- Monotypes bind nothing assignment needs. -/
 theorem monos_mono (τs : List Ty) (rest : List Scheme) (hrest : ∀ s ∈ rest, s.arity = 0 ∧ s.preds = [])
     {e : Expr} : ∀ j s, (τs.map Scheme.mono ++ rest)[j]? = some s →

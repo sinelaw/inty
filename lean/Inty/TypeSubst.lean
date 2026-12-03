@@ -129,20 +129,6 @@ theorem zip3_map {α β γ : Type} (f : β → β) (g : γ → γ) : ∀ (ks : L
 @[simp] theorem rigids_subst (σ : Subst) (k n : Nat) : (rigids k n).map (·.subst σ) = rigids k n := by
   simp [rigids]
 
-theorem varBlock_subst_fresh {σ : Subst} {m : Nat} (h : ∀ p ∈ σ, p.1 < m) (j : Nat) :
-    (varBlock m j).map (·.subst σ) = varBlock m j := by
-  simp only [varBlock, List.map_map]
-  refine List.map_congr_left fun i hi => ?_
-  have : σ.find i = none := Subst.find_none fun p hp e => by
-    have := h p hp; have := (List.mem_range'.mp hi); omega
-  simp [Ty.subst, this]
-
-theorem Ret.tv_subst_nil {σ : Subst} {R : Option Ty} (h : (R.map Ty.tv).getD [] = []) :
-    ((R.map (·.subst σ)).map Ty.tv).getD [] = [] := by
-  cases R with
-  | none => rfl
-  | some τr => simpa using Ty.tv_subst_nil (σ := σ) (by simpa using h)
-
 theorem Ty.dataField_subst {T : Ty} {l : String} {τ : Ty} (h : T.dataField l = some τ)
     (σ : Subst) : (T.subst σ).dataField l = some (τ.subst σ) := by
   unfold Ty.dataField at h ⊢
