@@ -1509,8 +1509,9 @@ def Expr.monoAnn : Expr → Bool
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.monoAnnList es
   | .letrec fs e => Expr.monoAnnList fs && e.monoAnn
   | .forOf _ e body => e.monoAnn && body.monoAnn
-  | .letOpt e | .assignOpt _ e | .getOpt e _ | .funcAsync _ e => e.monoAnn
-  | .await_ e body => e.monoAnn && body.monoAnn
+  | .letOpt e | .assignOpt _ e | .getOpt e _ => e.monoAnn
+  -- Inference doesn't type `async` or `await` yet.
+  | .funcAsync _ _ | .await_ _ _ => false
 /-- `monoAnn`, for a list of expressions. -/
 def Expr.monoAnnList : List Expr → Bool
   | [] => true
@@ -1561,8 +1562,9 @@ def Expr.PolyOK (L : List String) : Expr → Prop
   | .obj _ es _ | .arr es | .cls _ es _ => Expr.PolyOKList L es
   | .letrec fs e => Expr.PolyOKList L fs ∧ e.PolyOK L
   | .forOf _ e body => e.PolyOK L ∧ body.PolyOK L
-  | .letOpt e | .assignOpt _ e | .getOpt e _ | .funcAsync _ e => e.PolyOK L
-  | .await_ e body => e.PolyOK L ∧ body.PolyOK L
+  | .letOpt e | .assignOpt _ e | .getOpt e _ => e.PolyOK L
+  -- Inference doesn't type `async` or `await` yet.
+  | .funcAsync _ _ | .await_ _ _ => False
 /-- `PolyOK`, for a list of expressions. -/
 def Expr.PolyOKList (L : List String) : List Expr → Prop
   | [] => True
@@ -3182,6 +3184,7 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
   | litBool hw => exact .litBool hw
   | objCheck hc hnd hk hl hL hd he hf => exact .objCheck hc hnd hk hl hL hd he hf
   | caseTag h₁ hs h₂ h₃ => exact .caseTag h₁ hs h₂ h₃
+  | await_ he hb => exact .await_ he hb
   | inj h' _ hi =>
     obtain ⟨τ₀, he, ht⟩ := h'.top_synth
     have hi' : Entails C ⟨.inject T, [τ₀]⟩ :=
@@ -3199,6 +3202,7 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
     | tryFinally hb hf => exact .tryFinally (.inj hb hT hi') hf
     | unwrap h₁ hs h₂ h₃ => exact .unwrap h₁ hs (.inj h₂ hT hi') (.inj h₃ hT hi')
     | caseTag h₁ hs h₂ h₃ => exact .caseTag h₁ hs (.inj h₂ hT hi') (.inj h₃ hT hi')
+    | await_ he hb => exact .await_ he (.inj hb hT hi')
     | lit hl =>
       cases hl <;> simp only [Expr.pushes, decide_eq_true_eq, Bool.false_eq_true] at hp
       all_goals
@@ -3307,6 +3311,7 @@ theorem HasTypeS.check_top {L : List String} {C : List Pred} {Γ : Ctx} {R : Opt
     | tryFinally hb hf => exact .tryFinally (.drop hb) hf
     | unwrap h₁ hs h₂ h₃ => exact .unwrap h₁ hs (.drop h₂) (.drop h₃)
     | caseTag h₁ hs h₂ h₃ => exact .caseTag h₁ hs (.drop h₂) (.drop h₃)
+    | await_ he hb => exact .await_ he (.drop hb)
     | lit hl => cases hl <;> simp [Expr.pushes] at hp
     | _ => simp [Expr.pushes, funcTarget, arrTarget, objTarget, objTargetOf] at hp
 
@@ -5430,15 +5435,9 @@ theorem infer_complete_polyOK (L : List String) : ∀ e, e.PolyOK L → InferCom
   | func k body ih => exact infer_complete_func L k body ih
   | app f args ihf iha => exact infer_complete_app L f args ihf iha
   | appOpt r k f args ihf iha => exact infer_complete_appOpt L r k f args ihf iha
-  -- No typing rule types `async` or `await` yet.
-  | funcAsync _ _ _ =>
-    intro _ Γ R rm ex n ψ C md τ' Γ' R' _ _ _ _ _ _ _ _ _ ht
-    obtain ⟨_, _, ht, _⟩ := ht.top
-    cases ht
-  | await_ _ _ _ _ =>
-    intro _ Γ R rm ex n ψ C md τ' Γ' R' _ _ _ _ _ _ _ _ _ ht
-    obtain ⟨_, _, ht, _⟩ := ht.top
-    cases ht
+  -- Inference doesn't type `async` or `await` yet.
+  | funcAsync _ _ _ => intro h; simp [Expr.PolyOK] at h
+  | await_ _ _ _ _ => intro h; simp [Expr.PolyOK] at h
   | let_ mb ann e₁ e₂ ih₁ ih₂ => exact infer_complete_let_ L mb ann e₁ e₂ ih₁ ih₂
   | letrec fs e ihf _ ihe => exact infer_complete_letrec L fs e ihf ihe
   | assign i e ih => exact infer_complete_assign L i e ih

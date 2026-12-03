@@ -415,6 +415,10 @@ theorem HasTypeS.toWideOf {S : Sys} (hS : S.NarrowLike) {L : List String} {C : L
   | break_ => exact .break_
   | continue_ => exact .continue_
   | forOf _ _ ihe ihb => exact .forOf ihe (by simpa using ihb)
+  | funcAsync hlen _ ha hn ih =>
+    exact .funcAsync hlen (by simpa [List.map_append, Function.comp_def] using ih)
+      (by simpa [Pred.toW] using (ha.narrowOf hS).toW) (by simpa [Pred.toW] using (hn.narrowOf hS).toW)
+  | await_ _ _ ihe ihb => exact .await_ ihe (by simpa using ihb)
   | letOpt _ ihb => exact .letOpt (by simpa using ihb)
   | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
     exact .assignOpt (s := s.toW) (by simp [List.getElem?_map, hi]) (by simpa using ha)

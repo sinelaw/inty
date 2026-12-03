@@ -39,7 +39,7 @@ def Lit.ty : Lit → Ty
 
 /-- Decides `Expr.IsValue`. -/
 def Expr.isValue : Expr → Bool
-  | .lit _ | .var _ | .func _ _ | .ctor _ _ => true
+  | .lit _ | .var _ | .func _ _ | .ctor _ _ | .funcAsync _ _ => true
   | _ => false
 
 /-- The result of inferring an expression: a substitution to apply to the
@@ -513,7 +513,7 @@ an array type; `return`, `break` and `continue` have any type. Any other
 expression is synthesised, and its type injected into `T`. -/
 def Expr.pushes (T : Ty) : Expr → Bool
   | .cond .. | .seq .. | .let_ .. | .tryCatch .. | .tryFinally .. | .ret _ | .break_
-  | .continue_ | .unwrap .. | .caseTag .. | .letrec .. => true
+  | .continue_ | .unwrap .. | .caseTag .. | .letrec .. | .await_ .. => true
   | .lit (.string s) => decide (T.whnf = .strLit s)
   | .lit (.boolean b) => decide (T.whnf = .boolLit b)
   | .obj ls es ks =>
@@ -1267,8 +1267,9 @@ end
 /-- Infer the type of a program in a context with no free type variables,
 such as the builtins', none of whose variables is mutable, with records
 over the labels `L`. It must pass the scope checks (`Expr.scoped`): it
-assigns only to its own `let`s and parameters, and has `break` and
-`continue` only in loops. The constraints on known types are decided
+assigns only to its own `let`s and parameters, has `break` and
+`continue` only in loops, and `await` only in `async` functions'
+statements. The constraints on known types are decided
 (`improveAll`), and every one left must be settled: an instance, or on a
 type variable (`HoldsOrVar`), which inty leaves in place. -/
 def inferIn (L : List String) (Γ : Ctx) (e : Expr) : Option Ty :=

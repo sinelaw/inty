@@ -44,12 +44,81 @@ inductive Cell where
   | scheme (s : Scheme)
   | obj (τ : Ty)
   | arr (τ : Ty)
+  /-- A promise's: fulfilled, if ever, with a value of `τ`. -/
+  | prom (τ : Ty)
 
 /-- A variable's cell, of a monotype. -/
 abbrev Cell.mono (τ : Ty) : Cell := .scheme (.mono τ)
 
 /-- A world: what each cell allocated so far holds. -/
 abbrev World := List Cell
+
+/-- `G W Γ env`: each variable's cell has the scheme `Γ` gives it. -/
+def G (W : World) : Ctx → Env → Prop
+  | [], [] => True
+  | s :: Γ, ℓ :: env => W[ℓ]? = some (.scheme s) ∧ G W Γ env
+  | _, _ => False
+
+theorem prefix_getElem? {α : Type} {W W' : List α} (hW : W <+: W') {ℓ : Nat} {s : α}
+    (hs : W[ℓ]? = some s) : W'[ℓ]? = some s := by
+  obtain ⟨t, rfl⟩ := hW
+  rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hs).1, hs]
+
+theorem G.mono {W W' : World} (hW : W <+: W') : ∀ {Γ : Ctx} {env : Env}, G W Γ env → G W' Γ env
+  | [], [], _ => trivial
+  | _ :: _, _ :: _, ⟨hs, hG⟩ => ⟨prefix_getElem? hW hs, G.mono hW hG⟩
+
+/-- Whether a value is a promise. -/
+def Value.isProm : Value → Bool
+  | .prom _ => true
+  | _ => false
+
+/-- `Lifts σ τ`: lifts (`LiftS`, a conversion, an injection or a drop to
+`unknown`) one after another, each under constraints that hold or are on
+type variables, take a value of `σ` to one of `τ` (`Lifts.V`). -/
+inductive Lifts : Ty → Ty → Prop
+  | refl (τ : Ty) : Lifts τ τ
+  | step {C : List Pred} {md md₀ : Mode} {τ₀ τ₁ τ : Ty} : HoldsOrVarW C →
+      LiftS Sys.wide C md md₀ τ₀ τ₁ → Lifts τ₁ τ → Lifts τ₀ τ
+
+/-- A suspended `async` body's frame `f` (`Frame`), in an `async` function
+returning `τr`, takes what the statement inside it gives, of `σ`, to what
+the frame's own statement gives, of `τ`: the rest of the statement is
+well typed where its environment is, and has its `await`s where an `async`
+body may (`Expr.awaits`). `P` gives the values of each type (for the array
+a `for … of` frame iterates). -/
+def FrameOK (P : Ty → Value → Prop) (W : World) (τr : Ty) : Frame Value → Ty → Ty → Prop
+  | .bind body env, σ, τ => ∃ L C Γ rm md, HoldsOrVarW C ∧ G W Γ env ∧ body.awaits true ∧
+      HasTypeS Sys.wide L C (.mono σ :: Γ) (some τr) rm md body τ
+  | .seq e env, _, τ => ∃ L C Γ rm md, HoldsOrVarW C ∧ G W Γ env ∧ e.awaits true ∧
+      HasTypeS Sys.wide L C Γ (some τr) rm md e τ
+  | .loop test body env, _, τ => τ = .undefined ∧ ∃ L C Γ rm md, HoldsOrVarW C ∧ G W Γ env ∧
+      (Expr.while_ test body).awaits true ∧
+      HasTypeS Sys.wide L C Γ (some τr) rm md (.while_ test body) .undefined
+  | .ofLoop v _ body env, _, τ => τ = .undefined ∧ ∃ L C Γ rm σ, HoldsOrVarW C ∧ G W Γ env ∧
+      P (.array σ) v ∧ body.awaits true ∧
+      HasTypeS Sys.wide L C (.mono σ :: Γ) (some τr) rm .check body .unknown
+  | .catch_ handler env, σ, τ => σ = τ ∧ ∃ L C Γ rm md, HoldsOrVarW C ∧ G W Γ env ∧
+      handler.awaits true ∧ HasTypeS Sys.wide L C (.mono .unknown :: Γ) (some τr) rm md handler τ
+  | .finally_ fin env, σ, τ => σ = τ ∧ ∃ L C Γ rm, HoldsOrVarW C ∧ G W Γ env ∧
+      fin.awaits false ∧ HasTypeS Sys.wide L C Γ (some τr) rm .check fin .unknown
+
+/-- A suspended body's frames, innermost first, take a value of `σ` to one
+of `τ`, lifting along the way. -/
+def FramesOK (P : Ty → Value → Prop) (W : World) (τr : Ty) : List (Frame Value) → Ty → Ty → Prop
+  | [], σ, τ => Lifts σ τ
+  | f :: fs, σ, τ => ∃ σ₀ σ₁, Lifts σ σ₀ ∧ FrameOK P W τr f σ₀ σ₁ ∧ FramesOK P W τr fs σ₁ τ
+
+/-- A waiter on a promise of `ρ`: a suspended `async` body, which settles
+the promise in the cell `w.2`, a promise of `ρq`. Its frames (`w.1`) take
+the promise's value to what the body returns, of a type `τb` that resolves
+to `ρq` (`Awaited`); or it has none, and `ρ` is `ρq`: the promise adopts
+the one it waits on. -/
+def WaiterOK (P : Ty → Value → Prop) (W : World) (ρ : Ty) (w : List (Frame Value) × Nat) : Prop :=
+  ∃ ρq, W[w.2]? = some (.prom ρq) ∧
+    ((∃ τb, FramesOK P W τb w.1 ρ τb ∧
+      ∃ C, HoldsOrVarW C ∧ EntailsS Sys.wide C ⟨.awaited, [τb, ρq]⟩) ∨
+     (w.1 = [] ∧ TyEq ρ ρq))
 
 /-- The heap `h` has a cell for each of `W`'s, holding a value that `P`
 relates to what `W` says of it. -/
@@ -87,18 +156,51 @@ theorem MemberP.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q
 /-- What a cell holds, given which values `P` gives each type: a variable's
 value has every instance of its scheme whose constraints hold; an object's
 properties hold its record type's fields (`MemberP`); an array's elements
-each have the element type. -/
-def CellP (P : Ty → Value → Prop) : Cell → Value → Prop
+each have the element type; a promise's state is pending, rejected with
+any value, or fulfilled with a value of its type that isn't a promise,
+and its waiters are well typed (`WaiterOK`). `W` is the world, which the
+waiters' environments and promises are in. -/
+def CellP (P : Ty → Value → Prop) (W : World) : Cell → Value → Prop
   | .scheme s, v => ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) → P (s.inst τs) v
   | .obj (.record ls slots), v => ∃ fs, v = .fields fs ∧ (∀ l s, Ty.field l ls slots = some s →
       MemberP P (.record ls slots) fs l s) ∧ ∀ l, Ty.field l ls slots = none → fs.lookup l = none
   | .obj _, _ => False
   | .arr τ, v => ∃ vs, v = .items vs ∧ ∀ w ∈ vs, P τ w
+  | .prom ρ, v => ∃ st ws, v = .pcell st ws ∧
+      (∀ w, st = some (true, w) → P ρ w ∧ w.isProm = false) ∧ ∀ x ∈ ws, WaiterOK P W ρ x
 
-theorem CellP.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q τ v) {c : Cell}
-    {v : Value} (h : CellP P c v) : CellP Q c v := by
+theorem FrameOK.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q τ v) {W W' : World}
+    (hW : W <+: W') {τr : Ty} : ∀ {f : Frame Value} {σ τ : Ty}, FrameOK P W τr f σ τ →
+      FrameOK Q W' τr f σ τ
+  | .bind .., _, _, ⟨L, C, Γ, rm, md, hC, hG, h⟩ => ⟨L, C, Γ, rm, md, hC, hG.mono hW, h⟩
+  | .seq .., _, _, ⟨L, C, Γ, rm, md, hC, hG, h⟩ => ⟨L, C, Γ, rm, md, hC, hG.mono hW, h⟩
+  | .loop .., _, _, ⟨e, L, C, Γ, rm, md, hC, hG, h⟩ => ⟨e, L, C, Γ, rm, md, hC, hG.mono hW, h⟩
+  | .ofLoop .., _, _, ⟨e, L, C, Γ, rm, σ, hC, hG, hv, h⟩ =>
+    ⟨e, L, C, Γ, rm, σ, hC, hG.mono hW, hPQ _ _ hv, h⟩
+  | .catch_ .., _, _, ⟨e, L, C, Γ, rm, md, hC, hG, h⟩ => ⟨e, L, C, Γ, rm, md, hC, hG.mono hW, h⟩
+  | .finally_ .., _, _, ⟨e, L, C, Γ, rm, hC, hG, h⟩ => ⟨e, L, C, Γ, rm, hC, hG.mono hW, h⟩
+
+theorem FramesOK.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q τ v) {W W' : World}
+    (hW : W <+: W') {τr : Ty} : ∀ {fs : List (Frame Value)} {σ τ : Ty}, FramesOK P W τr fs σ τ →
+      FramesOK Q W' τr fs σ τ
+  | [], _, _, h => h
+  | _ :: _, _, _, ⟨σ₀, σ₁, hl, hf, hfs⟩ => ⟨σ₀, σ₁, hl, hf.mono hPQ hW, FramesOK.mono hPQ hW hfs⟩
+
+theorem WaiterOK.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q τ v) {W W' : World}
+    (hW : W <+: W') {ρ : Ty} {w : List (Frame Value) × Nat} (h : WaiterOK P W ρ w) :
+    WaiterOK Q W' ρ w := by
+  obtain ⟨ρq, hq, ⟨τb, hfs, ha⟩ | hadopt⟩ := h
+  · exact ⟨ρq, prefix_getElem? hW hq, .inl ⟨τb, hfs.mono hPQ hW, ha⟩⟩
+  · exact ⟨ρq, prefix_getElem? hW hq, .inr hadopt⟩
+
+theorem CellP.mono {P Q : Ty → Value → Prop} (hPQ : ∀ τ v, P τ v → Q τ v) {W W' : World}
+    (hW : W <+: W') {c : Cell} {v : Value} (h : CellP P W c v) : CellP Q W' c v := by
   cases c with
   | scheme s => exact fun τs hl hp => hPQ _ _ (h τs hl hp)
+  | prom ρ =>
+    obtain ⟨st, ws, rfl, hst, hws⟩ := h
+    exact ⟨st, ws, rfl, fun w hw => ⟨hPQ _ _ (hst w hw).1, (hst w hw).2⟩,
+      fun x hx => (hws x hx).mono hPQ hW⟩
   | arr τ =>
     obtain ⟨vs, rfl, hvs⟩ := h
     exact ⟨vs, rfl, fun w hw => hPQ _ _ (hvs w hw)⟩
@@ -193,7 +295,8 @@ calling the function does (see the module docs); the call's `this` and
 arguments need only be good below the clock it is given, since the body
 runs a tick down. A record is an object whose cell the world says holds
 fields of a record type equal to it, and an array one whose cell holds
-elements of a type equal to its element type (`CellP`). A string
+elements of a type equal to its element type (`CellP`), and a promise one
+whose cell the world says is a promise of a type equal to its. A string
 literal's type has its string. A variant has the values of its cases, each
 a record with its tag, told apart by a field; told apart by `typeof`, the
 values of its cases whose `typeof` is their tag, each case's head of a
@@ -214,14 +317,15 @@ def V (k : Nat) (W : World) : Ty → Value → Prop
   | .newTarget, _ => True
   | .fn θ τs ρ, f => (f.typeString = "function" ∧ (TyEq θ .newTarget → f.isCtor = true)) ∧
       ∀ j, j ≤ k → ∀ W', W <+: W' → ∀ h thisv args, args.length = τs.length →
-      (∀ i, i < j → HeapInv (CellP (fun τ v => V i W' τ v)) W' h) →
+      (∀ i, i < j → HeapInv (CellP (fun τ v => V i W' τ v) W') W' h) →
       (∀ i, i < j → V i W' θ thisv) → (∀ i, i < j → VList i W' τs args) →
       Lands (call j h f thisv args) j W'
-        (fun c W'' h'' => c < j → HeapInv (CellP (fun τ v => V c W'' τ v)) W'' h'')
+        (fun c W'' h'' => c < j → HeapInv (CellP (fun τ v => V c W'' τ v) W'') W'' h'')
         (fun c W'' v => c < j → V c W'' ρ v)
   | .record ls slots, v => ∃ ℓ τc, v = .obj ℓ ∧ W[ℓ]? = some (.obj τc) ∧
       TyEq (.record ls slots) τc
   | .array τ, v => ∃ ℓ τc, v = .arr ℓ ∧ W[ℓ]? = some (.arr τc) ∧ TyEq τ τc
+  | .promise σ, v => ∃ ℓ σc, v = .prom ℓ ∧ W[ℓ]? = some (.prom σc) ∧ TyEq σ σc
   | .variant (.field l) ts Rs, v => ∃ i : Nat, ∃ R t ls slots ℓ τc, Rs[i]? = some R ∧
       ts[i]? = some t ∧ R.tagOf l = some t ∧ TyEq R (.record ls slots) ∧
       v = .obj ℓ ∧ W[ℓ]? = some (.obj τc) ∧ TyEq (.record ls slots) τc
@@ -257,7 +361,7 @@ decreasing_by
 end
 
 /-- What a cell holds, at index `k` in `W`. -/
-abbrev CellV (k : Nat) (W : World) : Cell → Value → Prop := CellP (V k W)
+abbrev CellV (k : Nat) (W : World) : Cell → Value → Prop := CellP (V k W) W
 
 /-- A value has every instance of the scheme whose constraints hold. -/
 def SchemeV (k : Nat) (W : World) (s : Scheme) (v : Value) : Prop :=
@@ -270,6 +374,10 @@ theorem CellV_obj : CellV k W (.obj (.record ls slots)) v ↔ ∃ fs, v = .field
       ∀ l, Ty.field l ls slots = none → fs.lookup l = none := Iff.rfl
 
 theorem CellV_arr : CellV k W (.arr τ) v ↔ ∃ vs, v = .items vs ∧ ∀ w ∈ vs, V k W τ w := Iff.rfl
+
+theorem CellV_prom : CellV k W (.prom ρ) v ↔ ∃ st ws, v = .pcell st ws ∧
+      (∀ w, st = some (true, w) → V k W ρ w ∧ w.isProm = false) ∧
+      ∀ x ∈ ws, WaiterOK (V k W) W ρ x := Iff.rfl
 
 /-- The heap is described by the world, at index `k`. -/
 def HeapOK (k : Nat) (W : World) (h : Heap) : Prop := HeapInv (CellV k W) W h
@@ -299,6 +407,10 @@ theorem V_record : V k W (.record ls slots) v ↔ ∃ ℓ τc, v = .obj ℓ ∧
 
 theorem V_array : V k W (.array τ) v ↔ ∃ ℓ τc, v = .arr ℓ ∧ W[ℓ]? = some (.arr τc) ∧
       TyEq τ τc := by
+  rw [V.eq_def]
+
+theorem V_promise : V k W (.promise σ) v ↔ ∃ ℓ σc, v = .prom ℓ ∧ W[ℓ]? = some (.prom σc) ∧
+      TyEq σ σc := by
   rw [V.eq_def]
 
 @[simp] theorem V_strLit : V k W (.strLit t) v ↔ v = .string t := by rw [V.eq_def]
@@ -340,7 +452,7 @@ theorem V_view : V k W τ v ↔ ∃ c args, τ.view = some (.app c args) ∧ V k
 type's values don't depend on the index or the world. -/
 theorem V.base {k k' : Nat} {W W' : World} {τ : Ty} {v : Value}
     (hfn : ∀ θ τs ρ, τ ≠ .fn θ τs ρ) (hrec : ∀ ls slots, τ ≠ .record ls slots)
-    (harr : ∀ σ, τ ≠ .array σ) (hmu : ∀ i sys, τ ≠ .mu i sys)
+    (harr : ∀ σ, τ ≠ .array σ) (hprom : ∀ σ, τ ≠ .promise σ) (hmu : ∀ i sys, τ ≠ .mu i sys)
     (hmay : ∀ z σ, τ ≠ .maybe z σ) (hvar : ∀ l ts Rs, τ ≠ .variant l ts Rs) :
     V k W τ v ↔ V k' W' τ v := by
   rw [V.eq_def, V.eq_def]
@@ -351,11 +463,6 @@ theorem V.base {k k' : Nat} {W W' : World} {τ : Ty} {v : Value}
   rw [VList]
 @[simp] theorem VList_nil_cons : ¬ VList k W [] (v :: vs) := by simp [VList]
 @[simp] theorem VList_cons_nil : ¬ VList k W (τ :: τs) [] := by simp [VList]
-
-theorem prefix_getElem? {α : Type} {W W' : List α} (hW : W <+: W') {ℓ : Nat} {s : α}
-    (hs : W[ℓ]? = some s) : W'[ℓ]? = some s := by
-  obtain ⟨t, rfl⟩ := hW
-  rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hs).1, hs]
 
 theorem Ty.rank_app_zero {c : Con} {args : List Ty} (hc : ∀ z, c ≠ .maybe z)
     (ht : ∀ ts, c ≠ .variant .typeOf ts) : (Ty.app c args).rank = 0 := by
@@ -390,7 +497,13 @@ theorem V.mono_app0 {j k : Nat} {W W' : World} (hjk : j ≤ k) (hW : W <+: W') {
         rw [V_array] at hv ⊢
         obtain ⟨ℓ, τc, rfl, hℓ, hτ⟩ := hv
         exact ⟨ℓ, τc, rfl, prefix_getElem? hW hℓ, hτ⟩
-      · by_cases hvar : ∃ d ts Rs, Ty.app c args = .variant d ts Rs
+      · by_cases hprom : ∃ σ, Ty.app c args = .promise σ
+        · obtain ⟨σ, e⟩ := hprom
+          rw [e] at hv ⊢
+          rw [V_promise] at hv ⊢
+          obtain ⟨ℓ, τc, rfl, hℓ, hτ⟩ := hv
+          exact ⟨ℓ, τc, rfl, prefix_getElem? hW hℓ, hτ⟩
+        by_cases hvar : ∃ d ts Rs, Ty.app c args = .variant d ts Rs
         · obtain ⟨d, ts, Rs, e⟩ := hvar
           cases d with
           | typeOf => cases e; exact absurd rfl (ht ts)
@@ -401,7 +514,7 @@ theorem V.mono_app0 {j k : Nat} {W W' : World} (hjk : j ≤ k) (hW : W <+: W') {
             exact ⟨i, R, t, ls, slots, ℓ, τc, hR, ht, hRt, hRr, rfl, prefix_getElem? hW hℓ, hτ⟩
         · exact (V.base (fun θ τs ρ e => hfn ⟨θ, τs, ρ, e⟩)
             (fun ls slots e => hrec ⟨ls, slots, e⟩) (fun σ e => harr ⟨σ, e⟩)
-            (fun i sys e => by cases e) (fun z σ e => by cases e; exact hc z rfl)
+            (fun σ e => hprom ⟨σ, e⟩) (fun i sys e => by cases e) (fun z σ e => by cases e; exact hc z rfl)
             (fun l ts Rs e => hvar ⟨l, ts, Rs, e⟩)).mp hv
 
 /-- `V.mono` for a variant told apart by `typeof`: by its cases' heads. -/
@@ -575,7 +688,7 @@ theorem V.mono {j k : Nat} {W W' : World} (hjk : j ≤ k) (hW : W <+: W') {τ : 
 
 theorem CellV.mono {j k : Nat} {W W' : World} (hjk : j ≤ k) (hW : W <+: W') {c : Cell}
     {v : Value} (h : CellV k W c v) : CellV j W' c v :=
-  CellP.mono (fun _ _ h => V.mono hjk hW h) h
+  CellP.mono (fun _ _ h => V.mono hjk hW h) hW h
 
 /-! ## Equal types have the same values -/
 
@@ -583,9 +696,11 @@ theorem CellV.mono {j k : Nat} {W W' : World} (hjk : j ≤ k) (hW : W <+: W') {c
 sum's has the same values whatever its arguments, given as many. -/
 theorem V.app_congr_base {k : Nat} {W : World} {c : Con} {args args' : List Ty} {v : Value}
     (hl : args.length = args'.length) (hfn : c ≠ .fn) (hrec : ∀ ls, c ≠ .record ls)
-    (harr : c ≠ .array) (hmay : ∀ z, c ≠ .maybe z) (hvar : ∀ l ts, c ≠ .variant l ts) :
+    (harr : c ≠ .array) (hprom : c ≠ .promise) (hmay : ∀ z, c ≠ .maybe z)
+    (hvar : ∀ l ts, c ≠ .variant l ts) :
     V k W (.app c args) v ↔ V k W (.app c args') v := by
   cases c
+  case promise => exact absurd rfl hprom
   case variant l ts => exact absurd rfl (hvar l ts)
   case fn => exact absurd rfl hfn
   case record ls => exact absurd rfl (hrec ls)
@@ -753,26 +868,37 @@ theorem V.tyEq : ∀ (k : Nat) {W : World} {τ τ' : Ty} {v : Value},
             exact ⟨ℓ, τc, rfl, hℓ, (hz (σ', σ) (by simp)).trans hτc⟩
           | [], _, _, _, hv | _ :: _ :: _, _, _, _, hv => rw [V.eq_def] at hv; simp at hv
           | [_], [], hl, _, _ | [_], _ :: _ :: _, hl, _, _ => simp at hl
-        · by_cases hvar : ∃ l ts, c = .variant (.field l) ts
-          · obtain ⟨l, ts, rfl⟩ := hvar
-            change V k W (.variant (.field l) ts args') v
-            change V k W (.variant (.field l) ts args) v at hv
-            rw [V_variant_def] at hv ⊢
-            obtain ⟨i, R, t, ls, slots, ℓ, τc, hR, ht, hRt, hRr, rfl, hℓ, hτ⟩ := hv
-            have hi : i < args.length := (List.getElem?_eq_some_iff.mp hR).1
-            obtain ⟨R', hR'⟩ : ∃ R', args'[i]? = some R' :=
-              ⟨args'[i]'(by omega), List.getElem?_eq_getElem (by omega)⟩
-            have he : TyEq R' R := hz (R', R) (by
-              rw [List.mem_iff_getElem?]
-              exact ⟨i, by simp [List.getElem?_zip_eq_some, hR, hR']⟩)
-            exact ⟨i, R', t, ls, slots, ℓ, τc, hR', ht, Ty.tagOf_tyEq he.symm hRt, he.trans hRr, rfl,
-              hℓ, hτ⟩
-          · refine (V.app_congr_base hl.symm hfn (fun ls e => hrec ⟨ls, e⟩) harr hc
-              (fun d ts e => ?_)).mp hv
-            subst e
-            cases d with
-            | field l => exact hvar ⟨l, ts, rfl⟩
-            | typeOf => exact htc ts rfl
+        by_cases hprom : c = .promise
+        · subst hprom
+          match args, args', hl, hz, hv with
+          | [σ], [σ'], _, hz, hv =>
+            change V k W (.promise σ') v
+            change V k W (.promise σ) v at hv
+            rw [V_promise] at hv ⊢
+            obtain ⟨ℓ, τc, rfl, hℓ, hτc⟩ := hv
+            exact ⟨ℓ, τc, rfl, hℓ, (hz (σ', σ) (by simp)).trans hτc⟩
+          | [], _, _, _, hv | _ :: _ :: _, _, _, _, hv => rw [V.eq_def] at hv; simp at hv
+          | [_], [], hl, _, _ | [_], _ :: _ :: _, hl, _, _ => simp at hl
+        by_cases hvar : ∃ l ts, c = .variant (.field l) ts
+        · obtain ⟨l, ts, rfl⟩ := hvar
+          change V k W (.variant (.field l) ts args') v
+          change V k W (.variant (.field l) ts args) v at hv
+          rw [V_variant_def] at hv ⊢
+          obtain ⟨i, R, t, ls, slots, ℓ, τc, hR, ht, hRt, hRr, rfl, hℓ, hτ⟩ := hv
+          have hi : i < args.length := (List.getElem?_eq_some_iff.mp hR).1
+          obtain ⟨R', hR'⟩ : ∃ R', args'[i]? = some R' :=
+            ⟨args'[i]'(by omega), List.getElem?_eq_getElem (by omega)⟩
+          have he : TyEq R' R := hz (R', R) (by
+            rw [List.mem_iff_getElem?]
+            exact ⟨i, by simp [List.getElem?_zip_eq_some, hR, hR']⟩)
+          exact ⟨i, R', t, ls, slots, ℓ, τc, hR', ht, Ty.tagOf_tyEq he.symm hRt, he.trans hRr, rfl,
+            hℓ, hτ⟩
+        · refine (V.app_congr_base hl.symm hfn (fun ls e => hrec ⟨ls, e⟩) harr hprom hc
+            (fun d ts e => ?_)).mp hv
+          subst e
+          cases d with
+          | field l => exact hvar ⟨l, ts, rfl⟩
+          | typeOf => exact htc ts rfl
   -- A variant told apart by `typeof`, by its cases' heads.
   have htsum : ∀ {W : World} {ts : List Tag} {args args' : List Ty} {v : Value},
       TyEq (.variant .typeOf ts args') (.variant .typeOf ts args) →
@@ -946,16 +1072,6 @@ theorem HeapOK.set {k : Nat} {W : World} {h : Heap} {ℓ : Nat} {s : Cell} {v : 
     exact ⟨v', by rw [List.getElem?_set_ne e]; exact hv', hsv'⟩
 
 /-! ## Environments -/
-
-/-- `G W Γ env`: each variable's cell has the scheme `Γ` gives it. -/
-def G (W : World) : Ctx → Env → Prop
-  | [], [] => True
-  | s :: Γ, ℓ :: env => W[ℓ]? = some (.scheme s) ∧ G W Γ env
-  | _, _ => False
-
-theorem G.mono {W W' : World} (hW : W <+: W') : ∀ {Γ : Ctx} {env : Env}, G W Γ env → G W' Γ env
-  | [], [], _ => trivial
-  | _ :: _, _ :: _, ⟨hs, hG⟩ => ⟨prefix_getElem? hW hs, G.mono hW hG⟩
 
 theorem G.lookup : ∀ {i : Nat} {Γ : Ctx} {env : Env} {s : Scheme}, G W Γ env →
     Γ[i]? = some s → ∃ ℓ, env[i]? = some ℓ ∧ W[ℓ]? = some (.scheme s)
@@ -1175,6 +1291,7 @@ theorem IsValue.run_value (hv : e.IsValue) (ht : HasTypeS Sys.wide L C Γ R rm m
   case func => exact ⟨_, by simp [run]; rfl⟩
   case funcCheck => exact ⟨_, by simp [run]; rfl⟩
   case ctor => exact ⟨_, by simp [run]; rfl⟩
+  case funcAsync => exact ⟨_, by simp [run]; rfl⟩
   case var hi _ _ =>
     obtain ⟨ℓ, hℓ, hs⟩ := G.lookup hG hi
     obtain ⟨v, hv, _⟩ := hH.2 ℓ _ hs
@@ -3332,9 +3449,746 @@ theorem cls_cell {c : Nat} {W : World} {L ls : List String} {ss : List Ty}
     refine lookup_eq_none (fun x hx e => hlL (hL _ ?_))
     rw [← hl, ← e]; exact List.mem_map.mpr ⟨x, hx, rfl⟩
 
-theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
+/-! ## Lifts, frames, and `async` bodies' outcomes -/
+
+theorem HoldsOrVarW.nil : HoldsOrVarW [] := fun _ h => by simp at h
+
+theorem Lifts.trans {a b c : Ty} : Lifts a b → Lifts b c → Lifts a c
+  | .refl _, h => h
+  | .step hC hl h₁, h => .step hC hl (h₁.trans h)
+
+theorem Lifts.of_liftS {C : List Pred} {md md₀ : Mode} {τ₀ τ : Ty} (hC : HoldsOrVarW C)
+    (hl : LiftS Sys.wide C md md₀ τ₀ τ) : Lifts τ₀ τ :=
+  .step hC hl (.refl τ)
+
+theorem Lifts.of_tyEq {σ τ : Ty} (h : TyEq σ τ) : Lifts σ τ :=
+  .of_liftS (C := []) (md := .synth) (md₀ := .synth) HoldsOrVarW.nil (.inl ⟨rfl, h, nofun⟩)
+
+/-- A lift takes a value of a type to one of the type lifted to. -/
+theorem V.lift {C : List Pred} {md md₀ : Mode} {τ₀ τ : Ty} {k : Nat} {W : World} {v : Value}
+    (hC : HoldsOrVarW C) (hl : LiftS Sys.wide C md md₀ τ₀ τ) (hv : V k W τ₀ v) : V k W τ v := by
+  rcases hl with ⟨-, he, -⟩ | ⟨-, -, -, hi⟩ | ⟨-, -, rfl⟩
+  · exact V.tyEq _ he hv
+  · exact EntailsS.inject hC hi hv
+  · simp
+
+theorem Lifts.val {σ τ : Ty} {k : Nat} {W : World} {v : Value} :
+    Lifts σ τ → V k W σ v → V k W τ v
+  | .refl _, hv => hv
+  | .step hC hl h, hv => h.val (V.lift hC hl hv)
+
+theorem Safe.lifts {p : Ran} {k : Nat} {W : World} {τ₀ τ : Ty} {R : Option Ty}
+    (h : Safe p k W τ₀ R) (hl : Lifts τ₀ τ) : Safe p k W τ R := by
+  obtain ⟨hc, h | ⟨W', hW, hH, ⟨v, hv, hV⟩ | habr | hret⟩⟩ := h
+  · exact ⟨hc, .inl h⟩
+  · exact ⟨hc, .inr ⟨W', hW, hH, .inl ⟨v, hv, hl.val hV⟩⟩⟩
+  · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inl habr)⟩⟩
+  · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inr hret)⟩⟩
+
+section Frames
+variable {P : Ty → Value → Prop} {W : World} {τr : Ty}
+
+/-- Frames that take a value of `σ` take one of a type lifting to it. -/
+theorem FramesOK.pre : ∀ {fs : List (Frame Value)} {σ' σ τ : Ty}, Lifts σ' σ →
+    FramesOK P W τr fs σ τ → FramesOK P W τr fs σ' τ
+  | [], _, _, _, hl, h => hl.trans h
+  | _ :: _, _, _, _, hl, ⟨σ₀, σ₁, h₀, hf, hfs⟩ => ⟨σ₀, σ₁, hl.trans h₀, hf, hfs⟩
+
+/-- Frames that give a value of `τ` give one of what it lifts to. -/
+theorem FramesOK.post : ∀ {fs : List (Frame Value)} {σ τ τ' : Ty},
+    FramesOK P W τr fs σ τ → Lifts τ τ' → FramesOK P W τr fs σ τ'
+  | [], _, _, _, h, hl => h.trans hl
+  | _ :: _, _, _, _, ⟨σ₀, σ₁, h₀, hf, hfs⟩, hl => ⟨σ₀, σ₁, h₀, hf, hfs.post hl⟩
+
+theorem FramesOK.append : ∀ {fs fs' : List (Frame Value)} {σ μ τ : Ty},
+    FramesOK P W τr fs σ μ → FramesOK P W τr fs' μ τ → FramesOK P W τr (fs ++ fs') σ τ
+  | [], _, _, _, _, h, h' => h'.pre h
+  | _ :: _, _, _, _, _, ⟨σ₀, σ₁, h₀, hf, hfs⟩, h' => ⟨σ₀, σ₁, h₀, hf, hfs.append h'⟩
+
+theorem FramesOK.single {f : Frame Value} {σ τ : Ty} (hf : FrameOK P W τr f σ τ) :
+    FramesOK P W τr [f] σ τ :=
+  ⟨σ, τ, .refl _, hf, .refl _⟩
+
+/-- Frames with one more at the end. -/
+theorem FramesOK.snoc {fs : List (Frame Value)} {f : Frame Value} {σ μ τ : Ty}
+    (h : FramesOK P W τr fs σ μ) (hf : FrameOK P W τr f μ τ) : FramesOK P W τr (fs ++ [f]) σ τ :=
+  h.append (.single hf)
+
+end Frames
+
+/-- A safe outcome of an `async` function's body or one of its statements,
+at `τ`, in a function returning `τr` (`Safe`), or the body suspended at an
+`await` of a promise of `σ`, with frames that take its value to one of
+`τ`. -/
+def SafeA (p : Ran) (k : Nat) (W : World) (τ τr : Ty) : Prop :=
+  Safe p k W τ (some τr) ∨ (p.2.1 ≤ k ∧ ∃ W', W <+: W' ∧ HeapOK p.2.1 W' p.2.2 ∧
+    ∃ pv fs σ, p.1 = .awaiting pv fs ∧ V p.2.1 W' (.promise σ) pv ∧
+      FramesOK (V p.2.1 W') W' τr fs σ τ)
+
+/-- The fundamental lemma for an `async` body's statements (`runA`). -/
+def RunSoundA (L : List String) (e : Expr) : Prop :=
+  ∀ {k C Γ τr rm md W env h τ}, HasTypeS Sys.wide L C Γ (some τr) rm md e τ → HoldsOrVarW C →
+    G W Γ env → HeapOK k W h → SafeA (runA k env h e) k W τ τr
+
+theorem SafeA.weaken {p : Ran} {c k : Nat} {W W' : World} {τ τr : Ty}
+    (h : SafeA p c W' τ τr) (hc : c ≤ k) (hW : W <+: W') : SafeA p k W τ τr := by
+  rcases h with h | ⟨hp, W'', hW'', hH, rest⟩
+  · exact .inl (h.weaken hc hW)
+  · exact .inr ⟨Nat.le_trans hp hc, W'', hW.trans hW'', hH, rest⟩
+
+theorem SafeA.lifts {p : Ran} {k : Nat} {W : World} {τ₀ τ τr : Ty}
+    (h : SafeA p k W τ₀ τr) (hl : Lifts τ₀ τ) : SafeA p k W τ τr := by
+  rcases h with h | ⟨hp, W', hW, hH, pv, fs, σ, e, hpv, hfs⟩
+  · exact .inl (h.lifts hl)
+  · exact .inr ⟨hp, W', hW, hH, pv, fs, σ, e, hpv, hfs.post hl⟩
+
+theorem SafeA.lift {p : Ran} {k : Nat} {W : World} {τ₀ τ τr : Ty} {C : List Pred} {md md₀ : Mode}
+    (hC : HoldsOrVarW C) (hl : LiftS Sys.wide C md md₀ τ₀ τ) (h : SafeA p k W τ₀ τr) :
+    SafeA p k W τ τr :=
+  h.lifts (.of_liftS hC hl)
+
+theorem SafeA.not_stuck {p : Ran} {k : Nat} {W : World} {τ τr : Ty} {s : Stuck}
+    (h : SafeA p k W τ τr) : p.1 ≠ .stuck s := by
+  rcases h with h | ⟨-, -, -, -, pv, fs, -, e, -⟩
+  · exact h.not_stuck
+  · rw [e]; simp
+
+/-- What the statement lemmas shared by `run` and `runA` need of the
+property an outcome is to have (`Safe`'s or `SafeA`'s, at a type): it holds
+with more clock and in a smaller world, and of an outcome other than a
+value that `Safe` accepts. -/
+structure PostOK (Post : Ran → Nat → World → Prop) (R : Option Ty) : Prop where
+  weaken : ∀ {p c k W W'}, Post p c W' → c ≤ k → W <+: W' → Post p k W
+  safe : ∀ {p k W τ'}, Safe p k W τ' R → (∀ v, p.1 ≠ .ok v) → Post p k W
+
+theorem Safe.postOK {τ : Ty} {R : Option Ty} : PostOK (fun p k W => Safe p k W τ R) R :=
+  ⟨fun h hc hW => h.weaken hc hW, fun h hok => h.retype hok⟩
+
+theorem SafeA.postOK {τ τr : Ty} : PostOK (fun p k W => SafeA p k W τ τr) (some τr) :=
+  ⟨fun h hc hW => h.weaken hc hW, fun h hok => .inl (h.retype hok)⟩
+
+/-- `Safe.bindC`, for any such property. -/
+theorem Safe.bindPost {Post : Ran → Nat → World → Prop} {R : Option Ty} (hP : PostOK Post R)
+    {p : Ran} {k : Nat} {W : World} {τ₁ : Ty} {K : Value → Nat → Heap → Ran} (h : Safe p k W τ₁ R)
+    (hK : ∀ v W', p.1 = .ok v → W <+: W' → HeapOK p.2.1 W' p.2.2 → V p.2.1 W' τ₁ v →
+      Post (K v p.2.1 p.2.2) p.2.1 W') : Post (Inty.bindC p K) k W := by
+  obtain ⟨r, c, hp⟩ := p
+  cases r
+  case ok v =>
+    obtain ⟨hc, h⟩ := h
+    rcases h with h | ⟨W', hW, hH, ⟨v', h, hv⟩ | habr | ⟨v', h, _⟩⟩
+    · cases h
+    · simp only [Result.ok.injEq] at h; subst h
+      exact hP.weaken (hK v W' rfl hW hH hv) hc hW
+    · simp [Result.Abrupt] at habr
+    · cases h
+  all_goals (simp only [Inty.bindC]; exact hP.safe h (by simp))
+
+/-! ## Promises -/
+
+/-- A value of a type whose head is promise-free (`Con.promFreeHead`)
+isn't a promise. -/
+theorem V_promFree {k : Nat} {W : World} {c : Con} {args : List Ty} {v : Value}
+    (hc : c.promFreeHead = true) (hv : V k W (.app c args) v) : v.isProm = false := by
+  cases v <;> simp only [Value.isProm]
+  rename_i ℓ
+  exfalso
+  cases c <;> simp [Con.promFreeHead] at hc
+  all_goals (rw [V.eq_def] at hv; split at hv <;> simp_all [Value.typeString])
+
+/-- An entailed `Awaited τb ρ`, under constraints each an instance or on a
+type variable: a value of `τb` is a promise of a type equal to `ρ`, or a
+value of `ρ` that isn't a promise. -/
+theorem EntailsS.awaited {C : List Pred} {τb ρ : Ty} (hC : HoldsOrVarW C)
+    (h : EntailsS Sys.wide C ⟨.awaited, [τb, ρ]⟩) {k : Nat} {W : World} {v : Value}
+    (hv : V k W τb v) :
+    (∃ σ, V k W (.promise σ) v ∧ TyEq σ ρ) ∨ (v.isProm = false ∧ V k W ρ v) := by
+  rcases h.instOrVarN hC (by simp) (by simp) (by simp) with ⟨q, hq, hi⟩ | ⟨t, a, rest, ht, hw⟩
+  · obtain ⟨c, args⟩ := q
+    match args, hq.2.1 with
+    | [τ', ρ'], _ =>
+      obtain ⟨hcls, hτ, hρ⟩ := PredEq.two hq
+      subst hcls
+      have hv' := V.tyEq _ hτ hv
+      cases hi with
+      | awaitedProm => exact .inl ⟨ρ', hv', hρ.symm⟩
+      | awaitedSelf hpf => exact .inr ⟨V_promFree hpf hv', V.tyEq _ hρ.symm hv'⟩
+      | _ => cases hq.1
+  · simp only [List.cons.injEq] at ht
+    obtain ⟨rfl, -⟩ := ht
+    exact (V_whnf_var hw hv).elim
+
+theorem resolveP_of_not_prom {h : Heap} {q : Nat} {v : Value} (hv : v.isProm = false) :
+    resolveP h q v = setState h q (true, v) := by
+  cases v <;> simp_all [resolveP, Value.isProm]
+
+/-- Settling a promise's cell, fulfilled with a value of its type that
+isn't a promise, or rejected with any value. -/
+theorem HeapOK.setState {k : Nat} {W : World} {h : Heap} {q : Nat} {ρ : Ty} {ok : Bool}
+    {v : Value} (hH : HeapOK k W h) (hq : W[q]? = some (.prom ρ))
+    (hv : ok = true → V k W ρ v ∧ v.isProm = false) :
+    ∃ h', Inty.setState h q (ok, v) = some h' ∧ HeapOK k W h' := by
+  obtain ⟨c, hc, hcell⟩ := hH.2 q _ hq
+  obtain ⟨st, ws, rfl, hst, hws⟩ := CellV_prom.mp hcell
+  cases st with
+  | none =>
+    refine ⟨_, by simp [Inty.setState, hc], hH.set hq (CellV_prom.mpr
+      ⟨some (ok, v), ws, rfl, fun w hw => ?_, hws⟩)⟩
+    simp only [Option.some.injEq, Prod.mk.injEq] at hw
+    obtain ⟨rfl, rfl⟩ := hw
+    exact hv rfl
+  | some st => exact ⟨h, by simp [Inty.setState, hc], hH⟩
+
+/-- A waiter added to a promise, well typed for its cell. -/
+theorem HeapOK.addWaiter {k : Nat} {W : World} {h : Heap} {σ : Ty} {pv : Value}
+    {w : List (Frame Value) × Nat} (hH : HeapOK k W h) (hp : V k W (.promise σ) pv)
+    (hw : ∀ σc, TyEq σ σc → WaiterOK (V k W) W σc w) :
+    ∃ h', Inty.addWaiter h pv w = some h' ∧ HeapOK k W h' := by
+  obtain ⟨ℓ, σc, rfl, hℓ, hσ⟩ := V_promise.mp hp
+  obtain ⟨c, hc, hcell⟩ := hH.2 ℓ _ hℓ
+  obtain ⟨st, ws, rfl, hst, hws⟩ := CellV_prom.mp hcell
+  refine ⟨_, by simp [Inty.addWaiter, hc],
+    hH.set hℓ (CellV_prom.mpr ⟨st, ws ++ [w], rfl, hst, fun x hx => ?_⟩)⟩
+  rcases List.mem_append.mp hx with hx | hx
+  · exact hws x hx
+  · simp only [List.mem_singleton] at hx; subst hx; exact hw σc hσ
+
+/-- What an `async` body (or a job resuming one) can end with, for the
+promise it settles: a value of the type `τb` its function returns,
+returned or as its value; a `throw`; a `break` or `continue` (which the
+scope checks rule out, and which leave it pending); or suspended at an
+`await` of a promise, with frames that take its value to one of `τb`. -/
+def Settles (k : Nat) (W : World) (τb : Ty) (r : Result) : Prop :=
+  (∃ v, (r = .ok v ∨ r = .returned v) ∧ V k W τb v) ∨ (∃ v, r = .thrown v) ∨ r = .broke ∨
+    r = .continued ∨
+    (∃ pv fs σ, r = .awaiting pv fs ∧ V k W (.promise σ) pv ∧ FramesOK (V k W) W τb fs σ τb)
+
+/-- Settling the promise in `q`, a promise of `ρq`, as a body returning
+`τb` ended, where `τb` resolves to `ρq`, keeps the heap well typed. -/
+theorem settle_sound {k : Nat} {W : World} {h : Heap} {q : Nat} {ρq τb : Ty} {r : Result}
+    {C : List Pred} (hH : HeapOK k W h) (hq : W[q]? = some (.prom ρq)) (hC : HoldsOrVarW C)
+    (ha : EntailsS Sys.wide C ⟨.awaited, [τb, ρq]⟩) (hr : Settles k W τb r) :
+    ∃ h', settle h q r = some h' ∧ HeapOK k W h' := by
+  rcases hr with ⟨v, hrv, hv⟩ | ⟨v, rfl⟩ | rfl | rfl | ⟨pv, fs, σ, rfl, hpv, hfs⟩
+  · have e : settle h q r = resolveP h q v := by rcases hrv with rfl | rfl <;> rfl
+    rw [e]
+    rcases EntailsS.awaited hC ha hv with ⟨σ, hp, hσ⟩ | ⟨hnp, hv'⟩
+    · obtain ⟨ℓ, σc, rfl, -, -⟩ := V_promise.mp hp
+      exact hH.addWaiter hp fun σc hσc => ⟨ρq, hq, .inr ⟨rfl, hσc.symm.trans hσ⟩⟩
+    · rw [resolveP_of_not_prom hnp]
+      exact hH.setState hq fun _ => ⟨hv', hnp⟩
+  · exact hH.setState hq nofun
+  · exact ⟨h, rfl, hH⟩
+  · exact ⟨h, rfl, hH⟩
+  · exact hH.addWaiter hpv fun σc hσc =>
+      ⟨ρq, hq, .inl ⟨τb, hfs.pre (Lifts.of_tyEq hσc.symm), C, hC, ha⟩⟩
+
+theorem Settles.mono {j k : Nat} {W W' : World} {τb : Ty} {r : Result} (hjk : j ≤ k)
+    (hW : W <+: W') (h : Settles k W τb r) : Settles j W' τb r := by
+  rcases h with ⟨v, hrv, hv⟩ | h | h | h | ⟨pv, fs, σ, e, hpv, hfs⟩
+  · exact .inl ⟨v, hrv, hv.mono hjk hW⟩
+  · exact .inr (.inl h)
+  · exact .inr (.inr (.inl h))
+  · exact .inr (.inr (.inr (.inl h)))
+  · exact .inr (.inr (.inr (.inr ⟨pv, fs, σ, e, hpv.mono hjk hW,
+      hfs.mono (fun _ _ h => V.mono hjk hW h) hW⟩)))
+
+/-- An `async` body's safe outcome: out of clock, at a fault, or one that
+settles its promise. -/
+theorem SafeA.settles {p : Ran} {k : Nat} {W : World} {τb : Ty} (h : SafeA p k W τb τb) :
+    p.2.1 ≤ k ∧ (p.1 = .timeout ∨ ∃ W', W <+: W' ∧ HeapOK p.2.1 W' p.2.2 ∧
+      ((∃ f, p.1 = .fault f) ∨ Settles p.2.1 W' τb p.1)) := by
+  rcases h with ⟨hc, h | ⟨W', hW, hH, ⟨v, e, hv⟩ | habr | ⟨v, e, τr, hR, hv⟩⟩⟩ |
+      ⟨hc, W', hW, hH, pv, fs, σ, e, hpv, hfs⟩
+  · exact ⟨hc, .inl h⟩
+  · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inl ⟨v, .inl e, hv⟩)⟩⟩
+  · refine ⟨hc, .inr ⟨W', hW, hH, ?_⟩⟩
+    obtain ⟨r, c, hp⟩ := p
+    cases r <;> simp only [Result.Abrupt] at habr
+    · exact .inl ⟨_, rfl⟩
+    · exact .inr (.inr (.inl ⟨_, rfl⟩))
+    · exact .inr (.inr (.inr (.inl rfl)))
+    · exact .inr (.inr (.inr (.inr (.inl rfl))))
+  · cases hR
+    exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inl ⟨v, .inr e, hv⟩)⟩⟩
+  · exact ⟨hc, .inr ⟨W', hW, hH, .inr (.inr (.inr (.inr (.inr ⟨pv, fs, σ, e, hpv, hfs⟩))))⟩⟩
+
+theorem Settles.not_halt {k : Nat} {W : World} {τb : Ty} {r : Result} (h : Settles k W τb r) :
+    r ≠ .timeout ∧ (∀ s, r ≠ .stuck s) ∧ ∀ f, r ≠ .fault f := by
+  rcases h with ⟨v, hrv | hrv, -⟩ | ⟨v, rfl⟩ | rfl | rfl | ⟨pv, fs, σ, rfl, -⟩ <;>
+    (try subst hrv) <;> simp
+
+/-- An `async` call's promise: a new cell, settled as the body ended. -/
+theorem settleCall_sound {p : Ran} {i j : Nat} {W W₁ : World} {τb ρ : Ty} {C : List Pred}
+    (h : SafeA p i W₁ τb τb) (hij : i < j) (hW : W <+: W₁) (hC : HoldsOrVarW C)
+    (ha : EntailsS Sys.wide C ⟨.awaited, [τb, ρ]⟩) :
+    Lands (settleCall p) j W (fun c W' h' => c < j → HeapOK c W' h')
+      (fun c W' v => c < j → V c W' (.promise ρ) v) := by
+  obtain ⟨r, c, hp⟩ := p
+  obtain ⟨hc, h | ⟨W', hW', hH', ⟨f, hf⟩ | hs⟩⟩ := h.settles
+  · simp only at h hc; subst h
+    exact ⟨by simp only [settleCall]; omega, .inl rfl⟩
+  · simp only at hf hc hH'; subst hf
+    exact ⟨by simp only [settleCall]; omega, .inr ⟨by simp only [settleCall]; omega, W',
+      hW.trans hW', fun _ => hH', .inr trivial⟩⟩
+  · simp only at hs hc hH'
+    have hW₂ : W' <+: W' ++ [.prom ρ] := List.prefix_append _ _
+    have hq : (W' ++ [Cell.prom ρ])[hp.length]? = some (.prom ρ) := by simp [hH'.1]
+    have hH₀ : HeapOK c (W' ++ [.prom ρ]) (hp ++ [.pcell none []]) :=
+      hH'.alloc (by simp) (fun i s v hs hv => by
+        match i, hs, hv with
+        | 0, hs, hv =>
+          simp at hs hv; subst hs hv
+          exact CellV_prom.mpr ⟨none, [], rfl, by simp, by simp⟩
+        | _ + 1, hs, _ => simp at hs)
+    obtain ⟨h', hset, hH₁⟩ := settle_sound hH₀ hq hC ha (hs.mono (Nat.le_refl _) hW₂)
+    obtain ⟨h₁, h₂, h₃⟩ := hs.not_halt
+    have e : settleCall (r, c, hp) = (.ok (.prom hp.length), c, h') := by
+      cases r <;> simp_all [settleCall]
+      all_goals exact (h₃ .outOfBounds).elim
+    rw [e]
+    exact ⟨by simp only; omega, .inr ⟨by simp only; omega, W' ++ [.prom ρ], hW.trans (hW'.trans hW₂),
+      fun _ => hH₁, .inl ⟨_, rfl, fun _ => V_promise.mpr ⟨hp.length, ρ, rfl, hq, .refl _⟩⟩⟩⟩
+
+/-- An `async` closure whose body is well typed is good for any number of
+calls, as `closure_sound`: a call runs the body a tick down, then gives a
+new promise, settled as the body ended (`settleCall_sound`). It is no
+constructor (`NotNew θ`). -/
+theorem asyncClosure_sound {L : List String} {C : List Pred} {Γ : Ctx} {θ ρ τb : Ty} {τs : List Ty}
+    {body : Expr} {env : Env} (ih : RunSoundA L body)
+    (hb : HasTypeS Sys.wide L C (τs.map .mono ++ .mono (.fn θ τs (.promise ρ)) :: .mono θ :: Γ)
+      (some τb) .synth .synth body τb)
+    (ha : EntailsS Sys.wide C ⟨.awaited, [τb, ρ]⟩) (hn : EntailsS Sys.wide C ⟨.notNew, [θ]⟩)
+    (hC : HoldsOrVarW C) :
+    ∀ j W, G W Γ env → V j W (.fn θ τs (.promise ρ)) (.aclosure env τs.length body) := by
+  have hctor : TyEq θ .newTarget → (Value.aclosure env τs.length body).isCtor = true :=
+    fun h => absurd h (EntailsS.notNew hC hn)
+  intro j
+  induction j with
+  | zero =>
+    intro W _
+    rw [V_fn]
+    refine ⟨⟨rfl, hctor⟩, ?_⟩
+    intro i hi W' _ h' thisv args hl _ _ _
+    obtain rfl : i = 0 := by omega
+    simp only [call, callAsync, hl, Nat.le_refl, ↓reduceIte]
+    exact ⟨Nat.le_refl 0, .inl rfl⟩
+  | succ j ihj =>
+    intro W hGW
+    rw [V_fn]
+    refine ⟨⟨rfl, hctor⟩, ?_⟩
+    intro i hi W' hW' h' thisv args hl hh hthis hargs
+    cases i with
+    | zero =>
+      simp only [call, callAsync, hl, Nat.le_refl, ↓reduceIte]
+      exact ⟨Nat.le_refl 0, .inl rfl⟩
+    | succ i =>
+      simp only [call, callAsync, hl, Nat.le_refl, ↓reduceIte,
+        List.take_of_length_le (Nat.le_of_eq hl)]
+      have hH' : HeapOK i W' h' := hh i (by omega)
+      have hW₁ : W' <+: W' ++ τs.map Cell.mono := List.prefix_append _ _
+      have hW₂ : W' <+: W' ++ τs.map Cell.mono ++
+          [Cell.mono (.fn θ τs (.promise ρ)), Cell.mono θ] :=
+        hW₁.trans (List.prefix_append _ _)
+      have hcells : HeapOK i (W' ++ τs.map Cell.mono ++
+          [Cell.mono (.fn θ τs (.promise ρ)), Cell.mono θ])
+          (h' ++ args ++ [.aclosure env τs.length body, thisv]) := by
+        refine (hH'.allocList ((hargs i (by omega)).mono (Nat.le_refl i) hW₁)).alloc
+          (by simp) (fun idx s v hs hv => ?_)
+        match idx, hs, hv with
+        | 0, hs, hv =>
+          simp at hs hv; subst hs hv
+          exact SchemeV.mono_iff.mpr
+            ((ihj _ (G.mono (hW'.trans hW₂) hGW)).mono (by omega) (List.prefix_refl _))
+        | 1, hs, hv =>
+          simp at hs hv; subst hs hv
+          exact SchemeV.mono_iff.mpr ((hthis i (by omega)).mono (Nat.le_refl i) hW₂)
+        | _ + 2, hs, _ => simp at hs
+      have hGb := G.call (θ := θ) (ρ := .promise ρ) (τs := τs) (G.mono hW' hGW) hH'.1
+      exact settleCall_sound (ih hb hC hGb hcells) (by omega) hW₂ hC ha
+
+/-! ## `async` bodies' statements -/
+
+set_option hygiene false in
+/-- The `Expr.awaits` facts of a term's parts, from the term's (`hA`). -/
+local macro "aw" : tactic =>
+  `(tactic| (simp only [Expr.awaits, Bool.and_eq_true] at hA ⊢ <;> simp [hA]))
+
+theorem Expr.awaitsList_mem : ∀ {es : List Expr} {a : Expr}, Expr.awaitsList es = true →
+    a ∈ es → a.awaits false = true
+  | [], _, _, hm => by simp at hm
+  | e :: es, a, h, hm => by
+    simp only [Expr.awaitsList, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact h.1
+    · exact Expr.awaitsList_mem h.2 hm
+
+/-- An expression that isn't a statement runs in an `async` body as
+anywhere else. -/
+theorem RunSoundA.of_sync {L : List String} {e : Expr} (he : e.isStmt = false)
+    (h : RunSound L e) : RunSoundA L e := by
+  intro k C Γ τr rm md W env hp τ ht hC hG hH
+  rw [runA_of_not_stmt he]
+  exact .inl (h ht hC hG hH)
+
+/-- The two halves of the fundamental lemma, for an expression that isn't a
+statement: its `await`s are where they are whether or not it is in an
+`async` body. -/
+theorem RunSound.both {L : List String} {e : Expr} (he : e.isStmt = false)
+    (hb : e.awaits true = e.awaits false) (h : e.awaits false = true → RunSound L e) :
+    (e.awaits false = true → RunSound L e) ∧ (e.awaits true = true → RunSoundA L e) :=
+  ⟨h, fun hA => RunSoundA.of_sync he (h (hb ▸ hA))⟩
+
+/-- `SafeA`, spelled out. -/
+theorem SafeA.cases {p : Ran} {k : Nat} {W : World} {σ τr : Ty} (h : SafeA p k W σ τr) :
+    p.2.1 ≤ k ∧ (p.1 = .timeout ∨ ∃ W', W <+: W' ∧ HeapOK p.2.1 W' p.2.2 ∧
+      (((∃ v, p.1 = .ok v ∧ V p.2.1 W' σ v) ∨ p.1.Abrupt ∨
+        (∃ v, p.1 = .returned v ∧ ∃ τr', some τr = some τr' ∧ V p.2.1 W' τr' v)) ∨
+       (∃ pv fs σ', p.1 = .awaiting pv fs ∧ V p.2.1 W' (.promise σ') pv ∧
+        FramesOK (V p.2.1 W') W' τr fs σ' σ))) := by
+  rcases h with ⟨hc, h | ⟨W', hW, hH, hs⟩⟩ | ⟨hc, W', hW, hH, hs⟩
+  · exact ⟨hc, .inl h⟩
+  · exact ⟨hc, .inr ⟨W', hW, hH, .inl hs⟩⟩
+  · exact ⟨hc, .inr ⟨W', hW, hH, .inr hs⟩⟩
+
+/-- A body suspended inside a statement: the statement's frame is to do
+after the body's. -/
+theorem SafeA.snoc {pv : Value} {fs : List (Frame Value)} {c k : Nat} {h : Heap} {W : World}
+    {σ τ τr : Ty} {f : Frame Value} (hs : SafeA (.awaiting pv fs, c, h) k W σ τr)
+    (hf : ∀ W', W <+: W' → FrameOK (V c W') W' τr f σ τ) :
+    SafeA (.awaiting pv (fs ++ [f]), c, h) k W τ τr := by
+  obtain ⟨hc, e | ⟨W', hW, hH, ⟨⟨v, e, -⟩ | habr | ⟨v, e, -⟩⟩ |
+    ⟨pv', fs', σ', e, hpv, hfs⟩⟩⟩ := hs.cases
+  · cases e
+  · cases e
+  · simp [Result.Abrupt] at habr
+  · cases e
+  · simp only [Result.awaiting.injEq] at e; obtain ⟨rfl, rfl⟩ := e
+    exact .inr ⟨hc, W', hW, hH, pv, fs ++ [f], σ', rfl, hpv, hfs.snoc (hf W' hW)⟩
+
+/-- An outcome other than a value or a suspension is safe at any type. -/
+theorem SafeA.retype {p : Ran} {k : Nat} {W : World} {σ τ τr : Ty} (h : SafeA p k W σ τr)
+    (hok : ∀ v, p.1 ≠ .ok v) (haw : ∀ pv fs, p.1 ≠ .awaiting pv fs) : SafeA p k W τ τr := by
+  rcases h with h | ⟨-, -, -, -, pv, fs, -, e, -⟩
+  · exact .inl (h.retype hok)
+  · exact absurd e (haw pv fs)
+
+/-- A loop's next step in an `async` body, as `loopNext`'s: after the body
+(`p`, at `unknown`), the loop again (`K`), from where the body left it; or
+the body suspended, with the loop (`fr`) to do after it. -/
+theorem loopNextA_sound {clock c : Nat} {W : World} {τr : Ty} {p : Ran} {fr : Frame Value}
+    {K : Nat → Heap → Ran} (hcl : c ≤ clock) (hs : SafeA p c W .unknown τr)
+    (hK : ∀ c' W', c' < c → W <+: W' → HeapOK c' W' p.2.2 →
+      SafeA (K c' p.2.2) c' W' .undefined τr)
+    (hfr : ∀ W', W <+: W' → FrameOK (V p.2.1 W') W' τr fr .unknown .undefined) :
+    SafeA (loopNextA clock p fr K) c W .undefined τr := by
+  obtain ⟨r, c₂, h₂⟩ := p
+  obtain ⟨hc₂, hs'⟩ := hs.cases
+  simp only at hc₂ hK hfr hs'
+  have again : ∀ W₂, W <+: W₂ → HeapOK c₂ W₂ h₂ →
+      SafeA (match min c₂ clock with
+        | 0 => (.timeout, 0, h₂)
+        | c' + 1 => K c' h₂) c W .undefined τr := by
+    intro W₂ hW₂ hH₂
+    rw [Nat.min_eq_left (Nat.le_trans hc₂ hcl)]
+    cases c₂ with
+    | zero => exact .inl ⟨Nat.zero_le _, .inl rfl⟩
+    | succ c' => exact (hK c' W₂ (by omega) hW₂ (hH₂.mono (by omega))).weaken (by omega) hW₂
+  cases r
+  case awaiting pv fs => exact hs.snoc hfr
+  case ok v =>
+    rcases hs' with e | ⟨W₂, hW₂, hH₂, -⟩
+    · cases e
+    · exact again W₂ hW₂ hH₂
+  case continued =>
+    rcases hs' with e | ⟨W₂, hW₂, hH₂, -⟩
+    · cases e
+    · exact again W₂ hW₂ hH₂
+  case broke =>
+    rcases hs' with e | ⟨W₂, hW₂, hH₂, -⟩
+    · cases e
+    · exact .inl (Safe.ok hc₂ hW₂ hH₂ (by simp))
+  all_goals exact hs.retype (by simp) (by simp)
+
+/-- `ofLoop_sound`, in an `async` body. -/
+theorem ofLoopA_sound {L : List String} {C : List Pred} {Γ : Ctx} {τr : Ty} {rm : Mode}
+    {σ : Ty} {body : Expr} (ihb : RunSoundA L body)
+    (hb : HasTypeS Sys.wide L C (.mono σ :: Γ) (some τr) rm .check body .unknown)
+    (hC : HoldsOrVarW C) (hAb : body.awaits true = true) {env : Env} {v : Value} :
+    ∀ (c : Nat) (W : World) (h : Heap) (i : Nat), G W Γ env → HeapOK c W h →
+      V c W (.array σ) v → SafeA (ofLoopA c env h v i body) c W .undefined τr := by
+  intro c
+  induction c using Nat.strongRecOn with
+  | _ c ihc =>
+  intro W h i hG hH hv
+  obtain ⟨ℓ, τc, rfl, hW, hσ⟩ := V_array.mp hv
+  obtain ⟨w, hw, hcell⟩ := hH.2 ℓ _ hW
+  obtain ⟨vs, rfl, hvs⟩ := CellV_arr.mp hcell
+  rw [ofLoopA_eq]
+  simp only [Value.elemAt, hw]
+  cases hx : vs[i]? with
+  | none => exact .inl (Safe.ok (Nat.le_refl _) (List.prefix_refl _) hH (by simp))
+  | some x =>
+    simp only
+    have hxσ : V c W σ x := V.tyEq _ hσ.symm (hvs x (List.mem_of_getElem? hx))
+    have hW₁ : W <+: W ++ [Cell.mono σ] := List.prefix_append _ _
+    have hcell' : HeapOK c (W ++ [Cell.mono σ]) (h ++ [x]) :=
+      hH.alloc (by simp) (fun j s' v' hs hv' => by
+        match j, hs, hv' with
+        | 0, hs, hv' =>
+          simp at hs hv'; subst hs hv'
+          exact SchemeV.mono_iff.mpr (hxσ.mono (Nat.le_refl _) hW₁)
+        | _ + 1, hs, _ => simp at hs)
+    have hG₁ : G (W ++ [Cell.mono σ]) (.mono σ :: Γ) (h.length :: env) :=
+      ⟨by rw [hH.1]; simp [Cell.mono], G.mono hW₁ hG⟩
+    have hsb := (ihb hb hC hG₁ hcell').weaken (Nat.le_refl _) hW₁
+    have hc₂ := runA_clock_le c (h.length :: env) (h ++ [x]) body
+    refine loopNextA_sound (Nat.le_refl c) hsb (fun c' W' hc' hW' hH' => ?_) (fun W' hW' => ?_)
+    · exact ihc c' hc' W' _ (i + 1) (G.mono hW' hG) hH' (hv.mono (by omega) hW')
+    · exact ⟨rfl, L, C, Γ, rm, σ, hC, G.mono hW' hG,
+        hv.mono (Nat.le_trans hc₂ (Nat.le_refl _)) hW', hAb, hb⟩
+
+/-- A `let`, for `run` and `runA` alike: the initialiser runs (`run`),
+then its value, in a new cell of the binding's scheme, goes to what follows
+(`K`), which has the property `Post` wherever it is well typed. -/
+theorem let_sound_gen {L : List String} {mb : Bool} {ann : Option Scheme} {e₁ e₂ : Expr}
+    (ih₁ : RunSound L e₁) {k : Nat} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm md : Mode}
+    {W : World} {env : Env} {h : Heap} {τ₀ : Ty}
+    (ht : HasTypeTopS Sys.wide L C Γ R rm md (.let_ mb ann e₁ e₂) τ₀) (hC : HoldsOrVarW C)
+    (hG : G W Γ env) (hH : HeapOK k W h) {Post : Ran → Nat → World → Prop} (hP : PostOK Post R)
+    (K : Nat → Env → Heap → Ran)
+    (hK : ∀ s c W' env' h', HasTypeS Sys.wide L C (s :: Γ) R rm md e₂ τ₀ → G W' (s :: Γ) env' →
+      HeapOK c W' h' → Post (K c env' h') c W') :
+    Post (bindC (run k env h e₁) fun v c₁ h₁ => K (min c₁ k) (h₁.length :: env) (h₁ ++ [v])) k W := by
+  cases ht with
+  | let_ s F hgen hval _ _ h₂ =>
+    -- Type `e₁` at each instance of `s`: open `s` at variables above
+    -- everything in sight, then substitute the instance's types for them.
+    let m := maxPlusOne (F ++ ctxFtv Γ ++ s.ftv ++ C.flatMap Pred.ftv ++
+      (R.map Ty.ftv).getD [])
+    have hm : ∀ a, a ∈ F ∨ a ∈ ctxFtv Γ ∨ a ∈ s.ftv ∨ a ∈ C.flatMap Pred.ftv ∨
+        a ∈ (R.map Ty.ftv).getD [] → a < m :=
+      fun a ha => lt_maxPlusOne a (by rcases ha with h | h | h | h | h <;> simp [h])
+    have hinst : ∀ τs, τs.length = s.arity →
+        HasTypeS Sys.wide L (C ++ s.instPreds τs) Γ R rm (annMode ann) e₁ (s.inst τs) := by
+      intro τs hlen
+      have h := (hgen m (fun a ha => hm a (.inl ha))).subst Sys.wide_substable (Subst.block m τs)
+      have hfresh : ∀ a, a < m → (Subst.block m τs).find a = none := fun a ha =>
+        Subst.find_none (fun p hp e => by have := Subst.block_keys p hp; omega)
+      have hCσ : C.map (·.subst (Subst.block m τs)) = C := by
+        conv => rhs; rw [← List.map_id C]
+        exact List.map_congr_left (fun c hc => Pred.subst_id (fun a ha =>
+          hfresh a (hm a (.inr (.inr (.inr (.inl (List.mem_flatMap.mpr ⟨c, hc, ha⟩))))))))
+      have hRσ : R.map (·.subst (Subst.block m τs)) = R := by
+        cases R with
+        | none => rfl
+        | some τr =>
+          simp only [Option.map_some, Option.some.injEq]
+          exact Ty.subst_id (fun a ha =>
+            hfresh a (hm a (.inr (.inr (.inr (.inr (by simpa using ha)))))))
+      rwa [List.map_append, hCσ, hRσ,
+        Scheme.openPreds_block s (fun a ha => hm a (.inr (.inr (.inl ha)))) hlen,
+        ctx_subst_id (fun a ha => hfresh a (hm a (.inr (.inl ha)))),
+        Scheme.open_block s (fun a ha => hm a (.inr (.inr (.inl ha)))) hlen] at h
+    have hsafe : ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) →
+        Safe (run k env h e₁) k W (s.inst τs) R := fun τs hlen hp =>
+      ih₁ (hinst τs hlen) (hC.append hp) hG hH
+    -- What follows the initialiser: its value in a new cell.
+    have hK' : ∀ v c₁ h₁ W₁, c₁ ≤ k → W <+: W₁ → HeapOK c₁ W₁ h₁ → SchemeV c₁ W₁ s v →
+        Post (K (min c₁ k) (h₁.length :: env) (h₁ ++ [v])) c₁ W₁ := by
+      intro v c₁ h₁ W₁ hc hW₁ hH₁ hv
+      rw [Nat.min_eq_left hc]
+      have hW₂ : W₁ <+: W₁ ++ [.scheme s] := List.prefix_append _ _
+      have hcell : HeapOK c₁ (W₁ ++ [.scheme s]) (h₁ ++ [v]) :=
+        hH₁.alloc (by simp) (fun i s' v' hs hv' => by
+          match i, hs, hv' with
+          | 0, hs, hv' =>
+            simp at hs hv'; subst hs hv'; exact hv.mono (Nat.le_refl _) hW₂
+          | _ + 1, hs, _ => simp at hs)
+      have hG₂ : G (W₁ ++ [.scheme s]) (s :: Γ) (h₁.length :: env) :=
+        ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
+      exact hP.weaken (hK _ _ _ _ _ h₂ hG₂ hcell) (Nat.le_refl _) hW₂
+    rcases hval with ⟨ha, hp⟩ | ⟨hv, _⟩
+    · -- One instance: no quantified variables, no constraints.
+      refine Safe.bindPost hP (hsafe [] (by simp [ha]) (by simp [HoldsOrVarS, Scheme.instPreds, hp]))
+        fun v W₁ _ hW₁ hH₁ hv => ?_
+      exact hK' v _ _ W₁ (run_clock_le k env h e₁) hW₁ hH₁ (SchemeV.of_arity_zero ha hv)
+    · -- A syntactic value: it allocates nothing, so each instance's world
+      -- is `W` itself.
+      obtain ⟨v, hrun⟩ := IsValue.run_value hv (hgen m (fun a ha => hm a (.inl ha))) hG hH
+      rw [hrun, ok_bindC]
+      refine hK' v k h W (Nat.le_refl k) (List.prefix_refl W) hH fun τs hl hp => ?_
+      have hs := hsafe τs hl hp
+      rw [hrun] at hs
+      obtain ⟨_, hs⟩ := hs
+      rcases hs with hs | ⟨W', hW', hH', ⟨v', hv', hvv⟩ | hv' | ⟨_, hv', _⟩⟩
+      · simp at hs
+      · simp at hv'; subst hv'
+        obtain rfl := hW'.eq_of_length (by rw [← hH'.1, hH.1])
+        exact hvv
+      · simp [Result.Abrupt] at hv'
+      · simp at hv'
+  | letPoly a K _ _ _ hr hgen hv _ h₂ =>
+    -- Type `e₁` at each instance of `a`: at rigid type variables named
+    -- apart from everything in sight, which are then instantiated.
+    let k₀ := maxPlusOne (K ++ ctxRkeys Γ ++ C.flatMap Pred.rkeys ++ Ret.rkeys R)
+    have hk₀ : ∀ s, s ∈ K ∨ s ∈ ctxRkeys Γ ∨ s ∈ C.flatMap Pred.rkeys ∨ s ∈ Ret.rkeys R →
+        s ≠ k₀ := fun s hs =>
+      Nat.ne_of_lt (lt_maxPlusOne s (by rcases hs with h | h | h | h <;> simp [h]))
+    have hinst : ∀ τs, τs.length = a.arity →
+        HasTypeS Sys.wide L C Γ R rm .check e₁ (a.inst τs) := by
+      intro τs hlen
+      have h := (hgen k₀ (fun h => hk₀ k₀ (.inl h) rfl)).rsub (Sys.wide_rsubstable (RSubst.at k₀ τs)) [k₀]
+        (fun s i τ hρ => by simp only [RSubst.at] at hρ; split at hρ <;> simp_all)
+      rwa [preds_rsub_off (RSubst.at_off fun h => hk₀ _ (.inr (.inr (.inl h))) rfl),
+        ctx_rsub_off (RSubst.at_off fun h => hk₀ _ (.inr (.inl h)) rfl),
+        ret_rsub_off (RSubst.at_off fun h => hk₀ _ (.inr (.inr (.inr h))) rfl),
+        ← Scheme.inst_rsub, Scheme.rsub_of_rkeys_nil _ hr, ← hlen, rigids_rsub_at] at h
+    -- A syntactic value: it allocates nothing, so each instance's world
+    -- is `W` itself.
+    obtain ⟨v, hrun⟩ := IsValue.run_value hv (hgen k₀ (fun h => hk₀ k₀ (.inl h) rfl)) hG hH
+    rw [hrun, ok_bindC, Nat.min_self]
+    have hv : SchemeV k W a v := fun τs hl _ => by
+      have hs := ih₁ (hinst τs hl) hC hG hH
+      rw [hrun] at hs
+      obtain ⟨_, hs⟩ := hs
+      rcases hs with hs | ⟨W', hW', hH', ⟨v', hv', hvv⟩ | hv' | ⟨_, hv', _⟩⟩
+      · simp at hs
+      · simp at hv'; subst hv'
+        obtain rfl := hW'.eq_of_length (by rw [← hH'.1, hH.1])
+        exact hvv
+      · simp [Result.Abrupt] at hv'
+      · simp at hv'
+    have hW₂ : W <+: W ++ [.scheme a] := List.prefix_append _ _
+    have hcell : HeapOK k (W ++ [.scheme a]) (h ++ [v]) :=
+      hH.alloc (by simp) (fun i s' v' hs hv' => by
+        match i, hs, hv' with
+        | 0, hs, hv' =>
+          simp at hs hv'; subst hs hv'; exact hv.mono (Nat.le_refl _) hW₂
+        | _ + 1, hs, _ => simp at hs)
+    have hG₂ : G (W ++ [.scheme a]) (a :: Γ) (h.length :: env) :=
+      ⟨by rw [hH.1]; simp, G.mono hW₂ hG⟩
+    exact hP.weaken (hK _ _ _ _ _ h₂ hG₂ hcell) (Nat.le_refl _) hW₂
+
+/-- A `case` on a tag, for `run` and `runA` alike: the scrutinee runs
+(`run`), its tag is read, and the value, in a new cell of the case's type,
+goes to the branch taken (`K₃` for the tag's case, `K₂` for the rest), each
+with the property `Post` wherever it is well typed. -/
+theorem caseTag_sound_gen {L : List String} {d : Disc} {t : Tag} {e₁ e₂ e₃ : Expr}
+    (ih₁ : RunSound L e₁) {k : Nat} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm md : Mode}
+    {W : World} {env : Env} {h : Heap} {τ₀ : Ty}
+    (ht : HasTypeTopS Sys.wide L C Γ R rm md (.caseTag e₁ d t e₂ e₃) τ₀) (hC : HoldsOrVarW C)
+    (hG : G W Γ env) (hH : HeapOK k W h) {Post : Ran → Nat → World → Prop} (hP : PostOK Post R)
+    (K₂ K₃ : Nat → Env → Heap → Ran)
+    (hK₂ : ∀ θ c W' env' h', HasTypeS Sys.wide L C (.mono θ :: Γ) R rm md e₂ τ₀ →
+      G W' (.mono θ :: Γ) env' → HeapOK c W' h' → Post (K₂ c env' h') c W')
+    (hK₃ : ∀ θ c W' env' h', HasTypeS Sys.wide L C (.mono θ :: Γ) R rm md e₃ τ₀ →
+      G W' (.mono θ :: Γ) env' → HeapOK c W' h' → Post (K₃ c env' h') c W') :
+    Post (bindC (run k env h e₁) fun v c₁ h₁ =>
+      bindC (match (generalizing := false) d with
+        | .field l => getter (min c₁ k) h₁ v (v.read h₁ l)
+        | .typeOf => (.ok (.string v.typeString), min c₁ k, h₁)) fun w c₂ h₂ =>
+        if w.isTag t then K₃ (min c₂ k) (h₂.length :: env) (h₂ ++ [v])
+        else K₂ (min c₂ k) (h₂.length :: env) (h₂ ++ [v])) k W := by
+  cases ht with
+  | @caseTag _ _ _ _ _ τ₁ _ _ σ ρ _ _ _ _ h₁ hc h₂ h₃ =>
+    refine Safe.bindPost hP (ih₁ h₁ hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
+    have hc₁ := run_clock_le k env h e₁
+    rw [Nat.min_eq_left hc₁]
+    -- The value, in a new cell of the type the branch sees it at.
+    have hbranch : ∀ (θ : Ty) (e : Expr) (Kx : Nat → Env → Heap → Ran),
+        V (run k env h e₁).2.1 W₁ θ v →
+        HasTypeS Sys.wide L C (.mono θ :: Γ) R rm md e τ₀ →
+        (∀ c W' env' h', HasTypeS Sys.wide L C (.mono θ :: Γ) R rm md e τ₀ →
+          G W' (.mono θ :: Γ) env' → HeapOK c W' h' → Post (Kx c env' h') c W') →
+        Post (Kx (run k env h e₁).2.1 ((run k env h e₁).2.2.length :: env)
+          ((run k env h e₁).2.2 ++ [v])) (run k env h e₁).2.1 W₁ := by
+      intro θ e Kx hθ he ihe
+      have hW₂ : W₁ <+: W₁ ++ [.mono θ] := List.prefix_append _ _
+      have hcell : HeapOK (run k env h e₁).2.1 (W₁ ++ [.mono θ])
+          ((run k env h e₁).2.2 ++ [v]) :=
+        hH₁.alloc (by simp) (fun i s' v' hs' hv'' => by
+          match i, hs', hv'' with
+          | 0, hs', hv'' =>
+            simp at hs' hv''; subst hs' hv''
+            exact SchemeV.mono_iff.mpr (hθ.mono (Nat.le_refl _) hW₂)
+          | _ + 1, hs', _ => simp at hs')
+      have hG₂ : G (W₁ ++ [.mono θ]) (.mono θ :: Γ) ((run k env h e₁).2.2.length :: env) :=
+        ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
+      exact hP.weaken (ihe _ _ _ _ he hG₂ hcell) (Nat.le_refl _) hW₂
+    -- Another case than the tag's: its index among the rest.
+    have hrest : ∀ {ts : List Tag} {Rs : List Ty} {i j : Nat} {Rj : Ty} {tj : Tag},
+        j ≠ i → Rs[j]? = some Rj → ts[j]? = some tj → ∃ j' : Nat, (Rs.eraseIdx i)[j']? = some Rj ∧
+          (ts.eraseIdx i)[j']? = some tj := by
+      intro ts Rs i j Rj tj hji hRj htj
+      rcases Nat.lt_or_gt_of_ne hji with hlt | hgt
+      · exact ⟨j, by rw [List.getElem?_eraseIdx]; simp [hlt, hRj],
+          by rw [List.getElem?_eraseIdx]; simp [hlt, htj]⟩
+      · refine ⟨j - 1, ?_, ?_⟩ <;> rw [List.getElem?_eraseIdx] <;>
+          simp only [show ¬ j - 1 < i by omega, ↓reduceIte,
+            Nat.sub_add_cancel (show 1 ≤ j by omega)]
+        · exact hRj
+        · exact htj
+    rcases hc.instOrVarN hC (by simp) (by simp) (by simp) with ⟨q, hq, hi⟩ | ⟨_, a, _, he, hw⟩
+    · cases hi
+      case caseHit ts i t' Rs Ri d' hnd hti hR =>
+        obtain ⟨hcls, hτ, hσ, hρ⟩ := PredEq.three hq
+        cases hcls
+        cases d with
+        | field l =>
+          -- The value is of one of the cases, whose tag is read.
+          obtain ⟨j, Rj, tj, ls, slots, ℓ, τc, hRj, htj, hRt, hRr, rfl, hℓ, hτc⟩ :=
+            V_variant_def.mp (V.tyEq _ hτ hv)
+          have hvR : V (run k env h e₁).2.1 W₁ Rj (.obj ℓ) :=
+            V.tyEq _ hRr.symm (V_record.mpr ⟨ℓ, τc, rfl, hℓ, hτc⟩)
+          simp only
+          rw [tagOf_read hRt hvR hH₁]
+          simp only [bindC]
+          rw [Nat.min_eq_left hc₁]
+          split
+          · -- The tag read is the case's: it is that case.
+            rename_i htt
+            have htt := Tag.eq_of_value_isTag htt
+            subst htt
+            have hji : j = i := (hnd.getElem?_inj (List.getElem?_eq_some_iff.mp htj).1).mp
+              (by rw [htj, hti])
+            subst hji
+            rw [hR] at hRj; cases hRj
+            exact hbranch σ e₃ K₃ (V.tyEq _ hσ.symm hvR) h₃ (hK₃ _)
+          · -- Another case: one of the rest.
+            rename_i htt
+            have hji : j ≠ i := fun e => by
+              subst e; rw [htj] at hti; cases hti; exact htt (Value.isTag_value _)
+            obtain ⟨j', hj', htj'⟩ := hrest hji hRj htj
+            exact hbranch ρ e₂ K₂ (V.tyEq _ hρ.symm (V_variantRest hj' htj' hRt hRr hvR)) h₂ (hK₂ _)
+        | typeOf =>
+          -- The value is of one of the cases, whose tag is its `typeof`.
+          obtain ⟨j, Rj, tj, hRj, htj, hs, h0, hvR⟩ := V_tsum_def.mp (V.tyEq _ hτ hv)
+          simp only [bindC]
+          rw [Nat.min_eq_left hc₁]
+          subst hs
+          split
+          · rename_i htt
+            have htt := Tag.eq_of_value_isTag (t' := .str v.typeString) htt
+            subst htt
+            have hji : j = i := (hnd.getElem?_inj (List.getElem?_eq_some_iff.mp htj).1).mp
+              (by rw [htj, hti])
+            subst hji
+            rw [hR] at hRj; cases hRj
+            exact hbranch σ e₃ K₃ (V.tyEq _ hσ.symm (V_whnf.mpr hvR)) h₃ (hK₃ _)
+          · rename_i htt
+            have hji : j ≠ i := fun e => by
+              subst e; rw [htj] at hti; cases hti; exact htt (Value.isTag_value (.str _))
+            obtain ⟨j', hj', htj'⟩ := hrest hji hRj htj
+            exact hbranch ρ e₂ K₂ (V.tyEq _ hρ.symm (V_tsumRest hj' htj' rfl h0 hvR)) h₂ (hK₂ _)
+      all_goals (obtain ⟨hcls, -, -⟩ := hq; cases hcls)
+    · simp only [List.cons.injEq] at he; exact (V_whnf_var (by rw [he.1]; exact hw) hv).elim
+
+theorem run_sound_aux (L : List String) (e : Expr) :
+    (e.awaits false = true → RunSound L e) ∧ (e.awaits true = true → RunSoundA L e) := by
   induction e using Expr.ind with
   | lit l =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3347,7 +4201,9 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
     | litBool hw =>
       simp only [run]
       exact Safe.ok (Nat.le_refl k) (List.prefix_refl W) hH (V_whnf.mpr (by simp [hw, Lit.eval]))
+
   | var i =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3358,7 +4214,10 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       simp only [run, hℓ, hv]
       exact Safe.ok (Nat.le_refl k) (List.prefix_refl W) hH
         (hsv _ hlen (fun c h => (hc c h).holdsOrVar hC))
+
   | func n body ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3372,7 +4231,11 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       simp only [run]
       exact Safe.ok (Nat.le_refl k) (List.prefix_refl W) hH
         (V_whnf.mpr (hT ▸ closure_sound ih hb hC k W hG))
+
   | app f args ihf iha =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ihf := @And.left _ _ ihf (by aw)
+    replace iha : ∀ a ∈ _, RunSound L a := fun a ha => (iha a ha).1 (Expr.awaitsList_mem (by aw) ha)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3389,16 +4252,38 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       exact Lands.safe ((V_fn.mp (V.mono hc₂ hW₂ hvf)).2 _ (Nat.le_refl _) W₂ (List.prefix_refl _)
         _ .undefined vs hvs.length (fun i hi => hH₂.mono (by omega)) (by simp)
         (fun i hi => hvs.mono (by omega) (List.prefix_refl _)))
-  -- No typing rule types `async` or `await` yet.
-  | funcAsync n body _ =>
+
+  | funcAsync n body ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.right _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    cases ht
-  | await_ e body _ _ =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    cases ht
+    refine Safe.lift hC hτ₀ ?_
+    cases ht with
+    | funcAsync hlen hb ha hn =>
+      subst hlen
+      simp only [run]
+      exact Safe.ok (Nat.le_refl k) (List.prefix_refl W) hH (asyncClosure_sound ih hb ha hn hC k W hG)
+
+  | await_ e body ihe ihb =>
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · exfalso; simp [Expr.awaits] at hA
+    · replace ihe := @And.left _ _ ihe (by aw)
+      replace ihb := @And.right _ _ ihb (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | await_ he hb =>
+        rw [runA]
+        refine Safe.bindPost SafeA.postOK (ihe he hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
+        exact .inr ⟨Nat.le_refl _, W₁, List.prefix_refl _, hH₁, v, _, _, rfl, hv,
+          .single ⟨L, C, Γ, rm, _, hC, G.mono hW₁ hG, by aw, hb⟩⟩
+
   | appOpt r n f args ihf iha =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ihf := @And.left _ _ ihf (by aw)
+    replace iha : ∀ a ∈ _, RunSound L a := fun a ha => (iha a ha).1 (Expr.awaitsList_mem (by aw) ha)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3423,155 +4308,102 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       exact Lands.safe ((V_fn.mp (V.mono hc₂ hW₂ hvf)).2 _ (Nat.le_refl _) W₂ (List.prefix_refl _)
         _ .undefined _ hpad.length (fun i hi => hH₂.mono (by omega)) (by simp)
         (fun i hi => hpad.mono (by omega) (List.prefix_refl _)))
+
   | letrec fs e _ ihb ih =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | letrec ss a P F hl hs hf hgen hw _ h₂ =>
-      simp only [run]
-      have hw' := hw.imp_right fun h j hj => (h j hj).1
-      have hW : W <+: W ++ ss.map Cell.scheme := List.prefix_append _ _
-      -- The group's cells, after the enclosing ones.
-      have hGW : G (W ++ ss.map Cell.scheme) (ss ++ Γ) (recEnv h fs.length env) := by
-        rw [recEnv, ← hl]
-        refine G.block ss h.length (fun i hi => ?_) (G.mono hW hG)
-        rw [hH.1, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_map,
-          List.getElem?_eq_getElem hi]
-        rfl
-      -- Each holds its function's closure, of the function's scheme.
-      have hcells : HeapOK k (W ++ ss.map Cell.scheme)
-          (h ++ fs.map (recClosure (recEnv h fs.length env))) := by
-        refine hH.alloc (by simp [hl]) (fun i c v hc hv => ?_)
-        simp only [List.getElem?_map] at hc hv
-        cases hsi : ss[i]? with
-        | none => simp [hsi] at hc
-        | some s =>
-          cases hfi : fs[i]? with
-          | none => simp [hfi] at hv
-          | some f =>
-            simp only [hsi, hfi, Option.map_some, Option.some.injEq] at hc hv
-            subst hc hv
-            have hp : (f, s) ∈ fs.zip ss :=
-              List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hfi, hsi⟩)
-            exact letrec_closure_sound ihb hl hs hf hgen hw' hC hGW hp k
-      exact (ih h₂ hC hGW hcells).weaken (Nat.le_refl k) hW
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ihb : ∀ n b, Expr.func n b ∈ _ → RunSound L b := fun n b hm =>
+        (ihb n b hm).1 (by simpa [Expr.awaits] using Expr.awaitsList_mem (by aw) hm)
+      replace ih := @And.left _ _ ih (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | letrec ss a P F hl hs hf hgen hw _ h₂ =>
+        simp only [run]
+        have hw' := hw.imp_right fun h j hj => (h j hj).1
+        have hW : W <+: W ++ ss.map Cell.scheme := List.prefix_append _ _
+        -- The group's cells, after the enclosing ones.
+        have hGW : G (W ++ ss.map Cell.scheme) (ss ++ Γ) (recEnv h fs.length env) := by
+          rw [recEnv, ← hl]
+          refine G.block ss h.length (fun i hi => ?_) (G.mono hW hG)
+          rw [hH.1, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_map,
+            List.getElem?_eq_getElem hi]
+          rfl
+        -- Each holds its function's closure, of the function's scheme.
+        have hcells : HeapOK k (W ++ ss.map Cell.scheme)
+            (h ++ fs.map (recClosure (recEnv h fs.length env))) := by
+          refine hH.alloc (by simp [hl]) (fun i c v hc hv => ?_)
+          simp only [List.getElem?_map] at hc hv
+          cases hsi : ss[i]? with
+          | none => simp [hsi] at hc
+          | some s =>
+            cases hfi : fs[i]? with
+            | none => simp [hfi] at hv
+            | some f =>
+              simp only [hsi, hfi, Option.map_some, Option.some.injEq] at hc hv
+              subst hc hv
+              have hp : (f, s) ∈ fs.zip ss :=
+                List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hfi, hsi⟩)
+              exact letrec_closure_sound ihb hl hs hf hgen hw' hC hGW hp k
+        exact (ih h₂ hC hGW hcells).weaken (Nat.le_refl k) hW
+    · replace ihb : ∀ n b, Expr.func n b ∈ _ → RunSound L b := fun n b hm =>
+        (ihb n b hm).1 (by simpa [Expr.awaits] using Expr.awaitsList_mem (by aw) hm)
+      replace ih := @And.right _ _ ih (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | letrec ss a P F hl hs hf hgen hw _ h₂ =>
+        rw [runA]
+        have hw' := hw.imp_right fun h j hj => (h j hj).1
+        have hW : W <+: W ++ ss.map Cell.scheme := List.prefix_append _ _
+        -- The group's cells, after the enclosing ones.
+        have hGW : G (W ++ ss.map Cell.scheme) (ss ++ Γ) (recEnv h fs.length env) := by
+          rw [recEnv, ← hl]
+          refine G.block ss h.length (fun i hi => ?_) (G.mono hW hG)
+          rw [hH.1, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_map,
+            List.getElem?_eq_getElem hi]
+          rfl
+        -- Each holds its function's closure, of the function's scheme.
+        have hcells : HeapOK k (W ++ ss.map Cell.scheme)
+            (h ++ fs.map (recClosure (recEnv h fs.length env))) := by
+          refine hH.alloc (by simp [hl]) (fun i c v hc hv => ?_)
+          simp only [List.getElem?_map] at hc hv
+          cases hsi : ss[i]? with
+          | none => simp [hsi] at hc
+          | some s =>
+            cases hfi : fs[i]? with
+            | none => simp [hfi] at hv
+            | some f =>
+              simp only [hsi, hfi, Option.map_some, Option.some.injEq] at hc hv
+              subst hc hv
+              have hp : (f, s) ∈ fs.zip ss :=
+                List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hfi, hsi⟩)
+              exact letrec_closure_sound ihb hl hs hf hgen hw' hC hGW hp k
+        exact (ih h₂ hC hGW hcells).weaken (Nat.le_refl k) hW
+
   | let_ mb ann e₁ e₂ ih₁ ih₂ =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | let_ s F hgen hval _ _ h₂ =>
-      -- Type `e₁` at each instance of `s`: open `s` at variables above
-      -- everything in sight, then substitute the instance's types for them.
-      let m := maxPlusOne (F ++ ctxFtv Γ ++ s.ftv ++ C.flatMap Pred.ftv ++
-        (R.map Ty.ftv).getD [])
-      have hm : ∀ a, a ∈ F ∨ a ∈ ctxFtv Γ ∨ a ∈ s.ftv ∨ a ∈ C.flatMap Pred.ftv ∨
-          a ∈ (R.map Ty.ftv).getD [] → a < m :=
-        fun a ha => lt_maxPlusOne a (by rcases ha with h | h | h | h | h <;> simp [h])
-      have hinst : ∀ τs, τs.length = s.arity →
-          HasTypeS Sys.wide L (C ++ s.instPreds τs) Γ R rm (annMode ann) e₁ (s.inst τs) := by
-        intro τs hlen
-        have h := (hgen m (fun a ha => hm a (.inl ha))).subst Sys.wide_substable (Subst.block m τs)
-        have hfresh : ∀ a, a < m → (Subst.block m τs).find a = none := fun a ha =>
-          Subst.find_none (fun p hp e => by have := Subst.block_keys p hp; omega)
-        have hCσ : C.map (·.subst (Subst.block m τs)) = C := by
-          conv => rhs; rw [← List.map_id C]
-          exact List.map_congr_left (fun c hc => Pred.subst_id (fun a ha =>
-            hfresh a (hm a (.inr (.inr (.inr (.inl (List.mem_flatMap.mpr ⟨c, hc, ha⟩))))))))
-        have hRσ : R.map (·.subst (Subst.block m τs)) = R := by
-          cases R with
-          | none => rfl
-          | some τr =>
-            simp only [Option.map_some, Option.some.injEq]
-            exact Ty.subst_id (fun a ha =>
-              hfresh a (hm a (.inr (.inr (.inr (.inr (by simpa using ha)))))))
-        rwa [List.map_append, hCσ, hRσ,
-          Scheme.openPreds_block s (fun a ha => hm a (.inr (.inr (.inl ha)))) hlen,
-          ctx_subst_id (fun a ha => hfresh a (hm a (.inr (.inl ha)))),
-          Scheme.open_block s (fun a ha => hm a (.inr (.inr (.inl ha)))) hlen] at h
-      have hsafe : ∀ τs, τs.length = s.arity → HoldsOrVarW (s.instPreds τs) →
-          Safe (run k env h e₁) k W (s.inst τs) R := fun τs hlen hp =>
-        ih₁ (hinst τs hlen) (hC.append hp) hG hH
-      -- What follows the initialiser: its value in a new cell.
-      have hK : ∀ v c₁ h₁ W₁, c₁ ≤ k → W <+: W₁ → HeapOK c₁ W₁ h₁ → SchemeV c₁ W₁ s v →
-          Safe (run (min c₁ k) (h₁.length :: env) (h₁ ++ [v]) e₂) c₁ W₁ τ₀ R := by
-        intro v c₁ h₁ W₁ hc hW₁ hH₁ hv
-        rw [Nat.min_eq_left hc]
-        have hW₂ : W₁ <+: W₁ ++ [.scheme s] := List.prefix_append _ _
-        have hcell : HeapOK c₁ (W₁ ++ [.scheme s]) (h₁ ++ [v]) :=
-          hH₁.alloc (by simp) (fun i s' v' hs hv' => by
-            match i, hs, hv' with
-            | 0, hs, hv' =>
-              simp at hs hv'; subst hs hv'; exact hv.mono (Nat.le_refl _) hW₂
-            | _ + 1, hs, _ => simp at hs)
-        have hG₂ : G (W₁ ++ [.scheme s]) (s :: Γ) (h₁.length :: env) :=
-          ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
-        exact (ih₂ h₂ hC hG₂ hcell).weaken (Nat.le_refl _) hW₂
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ih₁ := @And.left _ _ ih₁ (by aw)
+      replace ih₂ := @And.left _ _ ih₂ (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
       simp only [run]
-      rcases hval with ⟨ha, hp⟩ | ⟨hv, _⟩
-      · -- One instance: no quantified variables, no constraints.
-        refine Safe.bindC (hsafe [] (by simp [ha]) (by simp [HoldsOrVarS, Scheme.instPreds, hp]))
-          fun v W₁ _ hW₁ hH₁ hv => ?_
-        exact hK v _ _ W₁ (run_clock_le k env h e₁) hW₁ hH₁ (SchemeV.of_arity_zero ha hv)
-      · -- A syntactic value: it allocates nothing, so each instance's world
-        -- is `W` itself.
-        obtain ⟨v, hrun⟩ := IsValue.run_value hv (hgen m (fun a ha => hm a (.inl ha))) hG hH
-        rw [hrun, ok_bindC]
-        refine hK v k h W (Nat.le_refl k) (List.prefix_refl W) hH fun τs hl hp => ?_
-        have hs := hsafe τs hl hp
-        rw [hrun] at hs
-        obtain ⟨_, hs⟩ := hs
-        rcases hs with hs | ⟨W', hW', hH', ⟨v', hv', hvv⟩ | hv' | ⟨_, hv', _⟩⟩
-        · simp at hs
-        · simp at hv'; subst hv'
-          obtain rfl := hW'.eq_of_length (by rw [← hH'.1, hH.1])
-          exact hvv
-        · simp [Result.Abrupt] at hv'
-        · simp at hv'
-    | letPoly a K _ _ _ hr hgen hv _ h₂ =>
-      -- Type `e₁` at each instance of `a`: at rigid type variables named
-      -- apart from everything in sight, which are then instantiated.
-      let k₀ := maxPlusOne (K ++ ctxRkeys Γ ++ C.flatMap Pred.rkeys ++ Ret.rkeys R)
-      have hk₀ : ∀ s, s ∈ K ∨ s ∈ ctxRkeys Γ ∨ s ∈ C.flatMap Pred.rkeys ∨ s ∈ Ret.rkeys R →
-          s ≠ k₀ := fun s hs =>
-        Nat.ne_of_lt (lt_maxPlusOne s (by rcases hs with h | h | h | h <;> simp [h]))
-      have hinst : ∀ τs, τs.length = a.arity →
-          HasTypeS Sys.wide L C Γ R rm .check e₁ (a.inst τs) := by
-        intro τs hlen
-        have h := (hgen k₀ (fun h => hk₀ k₀ (.inl h) rfl)).rsub (Sys.wide_rsubstable (RSubst.at k₀ τs)) [k₀]
-          (fun s i τ hρ => by simp only [RSubst.at] at hρ; split at hρ <;> simp_all)
-        rwa [preds_rsub_off (RSubst.at_off fun h => hk₀ _ (.inr (.inr (.inl h))) rfl),
-          ctx_rsub_off (RSubst.at_off fun h => hk₀ _ (.inr (.inl h)) rfl),
-          ret_rsub_off (RSubst.at_off fun h => hk₀ _ (.inr (.inr (.inr h))) rfl),
-          ← Scheme.inst_rsub, Scheme.rsub_of_rkeys_nil _ hr, ← hlen, rigids_rsub_at] at h
-      simp only [run]
-      -- A syntactic value: it allocates nothing, so each instance's world
-      -- is `W` itself.
-      obtain ⟨v, hrun⟩ := IsValue.run_value hv (hgen k₀ (fun h => hk₀ k₀ (.inl h) rfl)) hG hH
-      rw [hrun, ok_bindC, Nat.min_self]
-      have hv : SchemeV k W a v := fun τs hl _ => by
-        have hs := ih₁ (hinst τs hl) hC hG hH
-        rw [hrun] at hs
-        obtain ⟨_, hs⟩ := hs
-        rcases hs with hs | ⟨W', hW', hH', ⟨v', hv', hvv⟩ | hv' | ⟨_, hv', _⟩⟩
-        · simp at hs
-        · simp at hv'; subst hv'
-          obtain rfl := hW'.eq_of_length (by rw [← hH'.1, hH.1])
-          exact hvv
-        · simp [Result.Abrupt] at hv'
-        · simp at hv'
-      have hW₂ : W <+: W ++ [.scheme a] := List.prefix_append _ _
-      have hcell : HeapOK k (W ++ [.scheme a]) (h ++ [v]) :=
-        hH.alloc (by simp) (fun i s' v' hs hv' => by
-          match i, hs, hv' with
-          | 0, hs, hv' =>
-            simp at hs hv'; subst hs hv'; exact hv.mono (Nat.le_refl _) hW₂
-          | _ + 1, hs, _ => simp at hs)
-      have hG₂ : G (W ++ [.scheme a]) (a :: Γ) (h.length :: env) :=
-        ⟨by rw [hH.1]; simp, G.mono hW₂ hG⟩
-      exact (ih₂ h₂ hC hG₂ hcell).weaken (Nat.le_refl _) hW₂
+      exact let_sound_gen ih₁ ht hC hG hH Safe.postOK (fun c env' h' => run c env' h' e₂)
+        (fun _ _ _ _ _ h₂ hG₂ hH₂ => ih₂ h₂ hC hG₂ hH₂)
+    · replace ih₁ := @And.left _ _ ih₁ (by aw)
+      replace ih₂ := @And.right _ _ ih₂ (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      rw [runA]
+      exact let_sound_gen ih₁ ht hC hG hH SafeA.postOK (fun c env' h' => runA c env' h' e₂)
+        (fun _ _ _ _ _ h₂ hG₂ hH₂ => ih₂ h₂ hC hG₂ hH₂)
+
   | assign i e ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3596,20 +4428,43 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       simp only [hℓ, hlt, ite_true]
       exact Safe.ok (Nat.le_refl _) (List.prefix_refl _)
         (hH₁.set hs₁ (SchemeV.of_arity_zero ha (V.tyEq _ hT.symm hv))) hv
+
   | cond c t e ihc iht ihe =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | cond hc _ htt hte =>
-      simp only [run]
-      refine Safe.bindC (ihc hc hC hG hH) fun v W₁ _ hW₁ hH₁ _ => ?_
-      have hc₁ := run_clock_le k env h c
-      rw [Nat.min_eq_left hc₁]
-      split
-      · exact iht htt hC (G.mono hW₁ hG) hH₁
-      · exact ihe hte hC (G.mono hW₁ hG) hH₁
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ihc := @And.left _ _ ihc (by aw)
+      replace iht := @And.left _ _ iht (by aw)
+      replace ihe := @And.left _ _ ihe (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | cond hc _ htt hte =>
+        simp only [run]
+        refine Safe.bindC (ihc hc hC hG hH) fun v W₁ _ hW₁ hH₁ _ => ?_
+        have hc₁ := run_clock_le k env h c
+        rw [Nat.min_eq_left hc₁]
+        split
+        · exact iht htt hC (G.mono hW₁ hG) hH₁
+        · exact ihe hte hC (G.mono hW₁ hG) hH₁
+    · replace ihc := @And.left _ _ ihc (by aw)
+      replace iht := @And.right _ _ iht (by aw)
+      replace ihe := @And.right _ _ ihe (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | cond hc _ htt hte =>
+        rw [runA]
+        refine Safe.bindPost SafeA.postOK (ihc hc hC hG hH) fun v W₁ _ hW₁ hH₁ _ => ?_
+        have hc₁ := run_clock_le k env h c
+        rw [Nat.min_eq_left hc₁]
+        split
+        · exact iht htt hC (G.mono hW₁ hG) hH₁
+        · exact ihe hte hC (G.mono hW₁ hG) hH₁
+
   | unop op e ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3618,7 +4473,11 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       simp only [run]
       exact Safe.bindC (ih he hC hG hH) fun v W₁ _ _ hH₁ hv =>
         UnOp.eval_sound hop hv (Nat.le_refl _) (List.prefix_refl W₁) hH₁
+
   | binop op e₁ e₂ ih₁ ih₂ =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih₁ := @And.left _ _ ih₁ (by aw)
+    replace ih₂ := @And.left _ _ ih₂ (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3631,7 +4490,10 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       refine Safe.bindC (ih₂ h₂ hC (G.mono hW₁ hG) hH₁) fun v₂ W₂ _ hW₂ hH₂ hv₂ => ?_
       exact BinOp.eval_sound hC hop (V.mono (run_clock_le _ env _ e₂) hW₂ hv₁) hv₂
         (Nat.le_refl _) (List.prefix_refl W₂) hH₂
+
   | ret e ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3640,7 +4502,10 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       simp only [run]
       exact Safe.bindC (ih he hC hG hH) fun v W₁ _ _ hH₁ hv =>
         ⟨Nat.le_refl _, .inr ⟨W₁, List.prefix_refl W₁, hH₁, .inr (.inr ⟨v, rfl, _, rfl, hv⟩)⟩⟩
+
   | throw_ e ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3649,96 +4514,186 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       simp only [run]
       exact Safe.bindC (ih he hC hG hH) fun v W₁ _ _ hH₁ _ =>
         ⟨Nat.le_refl _, .inr ⟨W₁, List.prefix_refl W₁, hH₁, .inr (.inl trivial)⟩⟩
+
   | seq e₁ e₂ ih₁ ih₂ =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | seq h₁ h₂ =>
-      simp only [run]
-      refine Safe.bindC (ih₁ h₁ hC hG hH) fun _ W₁ _ hW₁ hH₁ _ => ?_
-      have hc₁ := run_clock_le k env h e₁
-      rw [Nat.min_eq_left hc₁]
-      exact ih₂ h₂ hC (G.mono hW₁ hG) hH₁
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ih₁ := @And.left _ _ ih₁ (by aw)
+      replace ih₂ := @And.left _ _ ih₂ (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | seq h₁ h₂ =>
+        simp only [run]
+        refine Safe.bindC (ih₁ h₁ hC hG hH) fun _ W₁ _ hW₁ hH₁ _ => ?_
+        have hc₁ := run_clock_le k env h e₁
+        rw [Nat.min_eq_left hc₁]
+        exact ih₂ h₂ hC (G.mono hW₁ hG) hH₁
+    · replace ih₁ := @And.right _ _ ih₁ (by aw)
+      replace ih₂ := @And.right _ _ ih₂ (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | seq h₁ h₂ =>
+        rw [runA]
+        have hs := ih₁ h₁ hC hG hH
+        have hc₁ := runA_clock_le k env h e₁
+        generalize runA k env h e₁ = p at hs hc₁ ⊢
+        obtain ⟨r, c₁, h₁'⟩ := p
+        simp only at hc₁
+        cases r
+        case ok v =>
+          obtain ⟨-, e | ⟨W₁, hW₁, hH₁, -⟩⟩ := hs.cases
+          · cases e
+          · simp only
+            rw [Nat.min_eq_left hc₁]
+            exact (ih₂ h₂ hC (G.mono hW₁ hG) hH₁).weaken hc₁ hW₁
+        case awaiting pv fs =>
+          exact hs.snoc fun W' hW' => ⟨L, C, Γ, rm, _, hC, G.mono hW' hG, by aw, h₂⟩
+        all_goals exact hs.retype (by simp) (by simp)
 
   | while_ c body ihc ihb =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | while_ hc _ hb =>
-      -- By induction on the clock: each iteration takes a tick.
-      induction k using Nat.strongRecOn generalizing W h with
-      | _ k ihk =>
-        rw [run_while]
-        refine Safe.bindC (ihc hc hC hG hH) fun v W₁ _ hW₁ hH₁ _ => ?_
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ihc := @And.left _ _ ihc (by aw)
+      replace ihb := @And.left _ _ ihb (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | while_ hc _ hb =>
+        -- By induction on the clock: each iteration takes a tick.
+        induction k using Nat.strongRecOn generalizing W h with
+        | _ k ihk =>
+          rw [run_while]
+          refine Safe.bindC (ihc hc hC hG hH) fun v W₁ _ hW₁ hH₁ _ => ?_
+          have hc₁ := run_clock_le k env h c
+          rw [Nat.min_eq_left hc₁]
+          split
+          · have hsb := ihb hb hC (G.mono hW₁ hG) hH₁
+            have hc₂ := run_clock_le (run k env h c).2.1 env (run k env h c).2.2 body
+            generalize run (run k env h c).2.1 env (run k env h c).2.2 body = p at hsb hc₂ ⊢
+            obtain ⟨r, c₂, h₂⟩ := p
+            obtain ⟨-, hs⟩ := hsb
+            simp only at hc₂
+            -- The loop again, from where the body left it.
+            have again : ∀ W₂, W₁ <+: W₂ → HeapOK c₂ W₂ h₂ →
+                Safe (match min c₂ k with
+                  | 0 => (.timeout, 0, h₂)
+                  | c' + 1 => run c' env h₂ (.while_ c body))
+                  (run k env h c).2.1 W₁ .undefined R := by
+              intro W₂ hW₂ hH₂
+              rw [Nat.min_eq_left (Nat.le_trans hc₂ hc₁)]
+              cases c₂ with
+              | zero => exact ⟨Nat.zero_le _, .inl rfl⟩
+              | succ c' =>
+                exact (ihk c' (by omega) (G.mono (hW₁.trans hW₂) hG)
+                  (hH₂.mono (by omega))).weaken (by omega) hW₂
+            rcases hs with hs | ⟨W₂, hW₂, hH₂, ⟨v', hv', _⟩ | habr | ⟨v', hv', hret⟩⟩
+            · simp only at hs; subst hs; exact ⟨hc₂, .inl rfl⟩
+            · simp only at hv'; subst hv'; exact again W₂ hW₂ hH₂
+            · simp only at habr
+              cases r
+              case broke => exact Safe.ok hc₂ hW₂ hH₂ (by simp)
+              case continued => exact again W₂ hW₂ hH₂
+              all_goals
+                first
+                  | exact ⟨hc₂, .inr ⟨W₂, hW₂, hH₂, .inr (.inl habr)⟩⟩
+                  | simp [Result.Abrupt] at habr
+            · simp only at hv'; subst hv'
+              exact ⟨hc₂, .inr ⟨W₂, hW₂, hH₂, .inr (.inr ⟨v', rfl, hret⟩)⟩⟩
+          · exact Safe.ok (Nat.le_refl _) (List.prefix_refl _) hH₁ (by simp)
+    · replace ihc := @And.left _ _ ihc (by aw)
+      replace ihb := @And.right _ _ ihb (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | while_ hc hx hb =>
+        induction k using Nat.strongRecOn generalizing W h with
+        | _ k ihk =>
+        rw [runA_while]
+        refine Safe.bindPost SafeA.postOK (ihc hc hC hG hH) fun v W₁ _ hW₁ hH₁ _ => ?_
         have hc₁ := run_clock_le k env h c
         rw [Nat.min_eq_left hc₁]
         split
-        · have hsb := ihb hb hC (G.mono hW₁ hG) hH₁
-          have hc₂ := run_clock_le (run k env h c).2.1 env (run k env h c).2.2 body
-          generalize run (run k env h c).2.1 env (run k env h c).2.2 body = p at hsb hc₂ ⊢
-          obtain ⟨r, c₂, h₂⟩ := p
-          obtain ⟨-, hs⟩ := hsb
-          simp only at hc₂
-          -- The loop again, from where the body left it.
-          have again : ∀ W₂, W₁ <+: W₂ → HeapOK c₂ W₂ h₂ →
-              Safe (match min c₂ k with
-                | 0 => (.timeout, 0, h₂)
-                | c' + 1 => run c' env h₂ (.while_ c body))
-                (run k env h c).2.1 W₁ .undefined R := by
-            intro W₂ hW₂ hH₂
-            rw [Nat.min_eq_left (Nat.le_trans hc₂ hc₁)]
-            cases c₂ with
-            | zero => exact ⟨Nat.zero_le _, .inl rfl⟩
-            | succ c' =>
-              exact (ihk c' (by omega) (G.mono (hW₁.trans hW₂) hG)
-                (hH₂.mono (by omega))).weaken (by omega) hW₂
-          rcases hs with hs | ⟨W₂, hW₂, hH₂, ⟨v', hv', _⟩ | habr | ⟨v', hv', hret⟩⟩
-          · simp only at hs; subst hs; exact ⟨hc₂, .inl rfl⟩
-          · simp only at hv'; subst hv'; exact again W₂ hW₂ hH₂
-          · simp only at habr
-            cases r
-            case broke => exact Safe.ok hc₂ hW₂ hH₂ (by simp)
-            case continued => exact again W₂ hW₂ hH₂
-            all_goals
-              first
-                | exact ⟨hc₂, .inr ⟨W₂, hW₂, hH₂, .inr (.inl habr)⟩⟩
-                | simp [Result.Abrupt] at habr
-          · simp only at hv'; subst hv'
-            exact ⟨hc₂, .inr ⟨W₂, hW₂, hH₂, .inr (.inr ⟨v', rfl, hret⟩)⟩⟩
-        · exact Safe.ok (Nat.le_refl _) (List.prefix_refl _) hH₁ (by simp)
+        · refine loopNextA_sound hc₁ (ihb hb hC (G.mono hW₁ hG) hH₁)
+            (fun c' W' hc' hW' hH' => ?_) (fun W' hW' => ?_)
+          · exact ihk c' (by omega) (G.mono (hW₁.trans hW') hG) hH'
+          · exact ⟨rfl, L, C, Γ, rm, _, hC, G.mono (hW₁.trans hW') hG, hA, .while_ hc hx hb⟩
+        · exact .inl (Safe.ok (Nat.le_refl _) (List.prefix_refl _) hH₁ (by simp))
+
   | forOf m e body ihe ihb =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | forOf he hb =>
-      simp only [run]
-      refine Safe.bindC (ihe he hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
-      rw [Nat.min_eq_left (run_clock_le k env h e)]
-      exact ofLoop_sound ihb hb hC _ W₁ _ 0 (G.mono hW₁ hG) hH₁ hv
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ihe := @And.left _ _ ihe (by aw)
+      replace ihb := @And.left _ _ ihb (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | forOf he hb =>
+        simp only [run]
+        refine Safe.bindC (ihe he hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
+        rw [Nat.min_eq_left (run_clock_le k env h e)]
+        exact ofLoop_sound ihb hb hC _ W₁ _ 0 (G.mono hW₁ hG) hH₁ hv
+    · replace ihe := @And.left _ _ ihe (by aw)
+      replace ihb := @And.right _ _ ihb (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | forOf he hb =>
+        rw [runA]
+        refine Safe.bindPost SafeA.postOK (ihe he hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
+        rw [Nat.min_eq_left (run_clock_le k env h e)]
+        exact ofLoopA_sound ihb hb hC (by aw) _ W₁ _ 0 (G.mono hW₁ hG) hH₁ hv
+
   | letOpt body ihb =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | @letOpt _ σ _ _ _ _ _ hb =>
-      simp only [run]
-      -- The variable, in a new cell holding `undefined`, a value of `σ?`.
-      have hW₁ : W <+: W ++ [Cell.mono (.maybe .undefined σ)] := List.prefix_append _ _
-      have hcell : HeapOK k (W ++ [Cell.mono (.maybe .undefined σ)]) (h ++ [.undefined]) :=
-        hH.alloc (by simp) (fun j s' v' hs hv' => by
-          match j, hs, hv' with
-          | 0, hs, hv' =>
-            simp at hs hv'; subst hs hv'
-            exact SchemeV.mono_iff.mpr (V_maybe.mpr (.inl rfl))
-          | _ + 1, hs, _ => simp at hs)
-      have hG₁ : G (W ++ [Cell.mono (.maybe .undefined σ)]) (.mono (.maybe .undefined σ) :: Γ)
-          (h.length :: env) :=
-        ⟨by rw [hH.1]; simp [Cell.mono], G.mono hW₁ hG⟩
-      exact (ihb hb hC hG₁ hcell).weaken (Nat.le_refl _) hW₁
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ihb := @And.left _ _ ihb (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | @letOpt _ σ _ _ _ _ _ hb =>
+        simp only [run]
+        -- The variable, in a new cell holding `undefined`, a value of `σ?`.
+        have hW₁ : W <+: W ++ [Cell.mono (.maybe .undefined σ)] := List.prefix_append _ _
+        have hcell : HeapOK k (W ++ [Cell.mono (.maybe .undefined σ)]) (h ++ [.undefined]) :=
+          hH.alloc (by simp) (fun j s' v' hs hv' => by
+            match j, hs, hv' with
+            | 0, hs, hv' =>
+              simp at hs hv'; subst hs hv'
+              exact SchemeV.mono_iff.mpr (V_maybe.mpr (.inl rfl))
+            | _ + 1, hs, _ => simp at hs)
+        have hG₁ : G (W ++ [Cell.mono (.maybe .undefined σ)]) (.mono (.maybe .undefined σ) :: Γ)
+            (h.length :: env) :=
+          ⟨by rw [hH.1]; simp [Cell.mono], G.mono hW₁ hG⟩
+        exact (ihb hb hC hG₁ hcell).weaken (Nat.le_refl _) hW₁
+    · replace ihb := @And.right _ _ ihb (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | @letOpt _ σ _ _ _ _ _ hb =>
+        rw [runA]
+        -- The variable, in a new cell holding `undefined`, a value of `σ?`.
+        have hW₁ : W <+: W ++ [Cell.mono (.maybe .undefined σ)] := List.prefix_append _ _
+        have hcell : HeapOK k (W ++ [Cell.mono (.maybe .undefined σ)]) (h ++ [.undefined]) :=
+          hH.alloc (by simp) (fun j s' v' hs hv' => by
+            match j, hs, hv' with
+            | 0, hs, hv' =>
+              simp at hs hv'; subst hs hv'
+              exact SchemeV.mono_iff.mpr (V_maybe.mpr (.inl rfl))
+            | _ + 1, hs, _ => simp at hs)
+        have hG₁ : G (W ++ [Cell.mono (.maybe .undefined σ)]) (.mono (.maybe .undefined σ) :: Γ)
+            (h.length :: env) :=
+          ⟨by rw [hH.1]; simp [Cell.mono], G.mono hW₁ hG⟩
+        exact (ihb hb hC hG₁ hcell).weaken (Nat.le_refl _) hW₁
+
   | assignOpt i e ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3754,7 +4709,10 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       -- A value of `τ` is one of `τ?`, the cell's.
       exact Safe.ok (Nat.le_refl _) (List.prefix_refl _)
         (hH₁.set hs₁ (SchemeV.of_arity_zero ha (V.tyEq _ hT.symm (V_maybe.mpr (.inr hv))))) hv
+
   | getOpt e l ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -3764,209 +4722,254 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       refine Safe.bindC (ih he hC hG hH) fun v W₁ _ _ hH₁ hv => ?_
       rw [Nat.min_eq_left (run_clock_le k env h e)]
       exact readOpt_sound hp hC hv hH₁
+
   | break_ =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
     intro k C Γ R rm md W env h τ _ _ _ hH
     simp only [run]
     exact ⟨Nat.le_refl _, .inr ⟨W, List.prefix_refl W, hH, .inr (.inl trivial)⟩⟩
+
   | continue_ =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
     intro k C Γ R rm md W env h τ _ _ _ hH
     simp only [run]
     exact ⟨Nat.le_refl _, .inr ⟨W, List.prefix_refl W, hH, .inr (.inl trivial)⟩⟩
+
   | tryCatch body handler ihb ihh =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | tryCatch hb hh =>
-      have hsb := ihb hb hC hG hH
-      have hc₁ := run_clock_le k env h body
-      simp only [run]
-      generalize run k env h body = p at hsb hc₁ ⊢
-      obtain ⟨r, c₁, h₁⟩ := p
-      obtain ⟨-, hs⟩ := hsb
-      simp only at hc₁
-      cases r
-      case thrown v =>
-        simp only
-        rcases hs with hs | ⟨W₁, hW₁, hH₁, _⟩
-        · cases hs
-        · -- The caught value, in a new cell of the opaque type.
-          have hW₂ : W₁ <+: W₁ ++ [.mono .unknown] := List.prefix_append _ _
-          have hcell : HeapOK c₁ (W₁ ++ [.mono .unknown]) (h₁ ++ [v]) :=
-            hH₁.alloc (by simp) (fun i s' v' hs' hv' => by
-              match i, hs', hv' with
-              | 0, hs', hv' =>
-                simp at hs' hv'; subst hs' hv'; exact SchemeV.mono_iff.mpr (by simp)
-              | _ + 1, hs', _ => simp at hs')
-          have hG₂ : G (W₁ ++ [.mono .unknown]) (.mono .unknown :: Γ) (h₁.length :: env) :=
-            ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
-          rw [Nat.min_eq_left hc₁]
-          exact (ihh hh hC hG₂ hcell).weaken hc₁ (hW₁.trans hW₂)
-      all_goals exact ⟨hc₁, hs⟩
-  | unwrap e₁ e₂ e₃ ih₁ ih₂ ih₃ =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | @unwrap _ _ _ _ _ _ σ _ _ _ _ h₁ hs h₂ h₃ =>
-      simp only [run]
-      refine Safe.bindC (ih₁ h₁ hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
-      have hc₁ := run_clock_le k env h e₁
-      rw [Nat.min_eq_left hc₁]
-      split
-      · exact ih₂ h₂ hC (G.mono hW₁ hG) hH₁
-      · -- What isn't nothing, in a new cell of the type `Strip` leaves.
-        rename_i hn
-        have hv' := EntailsS.strip hC hs hv (by simpa using hn)
-        have hW₂ : W₁ <+: W₁ ++ [.mono σ] := List.prefix_append _ _
-        have hcell : HeapOK (run k env h e₁).2.1 (W₁ ++ [.mono σ]) ((run k env h e₁).2.2 ++ [v]) :=
-          hH₁.alloc (by simp) (fun i s' v' hs' hv'' => by
-            match i, hs', hv'' with
-            | 0, hs', hv'' =>
-              simp at hs' hv''; subst hs' hv''
-              exact SchemeV.mono_iff.mpr (hv'.mono (Nat.le_refl _) hW₂)
-            | _ + 1, hs', _ => simp at hs')
-        have hG₂ : G (W₁ ++ [.mono σ]) (.mono σ :: Γ) ((run k env h e₁).2.2.length :: env) :=
-          ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
-        exact (ih₃ h₃ hC hG₂ hcell).weaken (Nat.le_refl _) hW₂
-  | caseTag e₁ d t e₂ e₃ ih₁ ih₂ ih₃ =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | @caseTag _ _ _ _ _ τ₁ _ _ σ ρ _ _ _ _ h₁ hc h₂ h₃ =>
-      simp only [run]
-      refine Safe.bindC (ih₁ h₁ hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
-      have hc₁ := run_clock_le k env h e₁
-      rw [Nat.min_eq_left hc₁]
-      -- The value, in a new cell of the type the branch sees it at.
-      have hbranch : ∀ (θ : Ty) (e : Expr) (md' : Mode) (τ' : Ty),
-          V (run k env h e₁).2.1 W₁ θ v →
-          HasTypeS Sys.wide L C (.mono θ :: Γ) R rm md' e τ' → RunSound L e →
-          Safe (run (run k env h e₁).2.1 ((run k env h e₁).2.2.length :: env)
-            ((run k env h e₁).2.2 ++ [v]) e) (run k env h e₁).2.1 W₁ τ' R := by
-        intro θ e md' τ' hθ he ihe
-        have hW₂ : W₁ <+: W₁ ++ [.mono θ] := List.prefix_append _ _
-        have hcell : HeapOK (run k env h e₁).2.1 (W₁ ++ [.mono θ])
-            ((run k env h e₁).2.2 ++ [v]) :=
-          hH₁.alloc (by simp) (fun i s' v' hs' hv'' => by
-            match i, hs', hv'' with
-            | 0, hs', hv'' =>
-              simp at hs' hv''; subst hs' hv''
-              exact SchemeV.mono_iff.mpr (hθ.mono (Nat.le_refl _) hW₂)
-            | _ + 1, hs', _ => simp at hs')
-        have hG₂ : G (W₁ ++ [.mono θ]) (.mono θ :: Γ) ((run k env h e₁).2.2.length :: env) :=
-          ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
-        exact (ihe he hC hG₂ hcell).weaken (Nat.le_refl _) hW₂
-      -- Another case than the tag's: its index among the rest.
-      have hrest : ∀ {ts : List Tag} {Rs : List Ty} {i j : Nat} {Rj : Ty} {tj : Tag},
-          j ≠ i → Rs[j]? = some Rj → ts[j]? = some tj → ∃ j' : Nat, (Rs.eraseIdx i)[j']? = some Rj ∧
-            (ts.eraseIdx i)[j']? = some tj := by
-        intro ts Rs i j Rj tj hji hRj htj
-        rcases Nat.lt_or_gt_of_ne hji with hlt | hgt
-        · exact ⟨j, by rw [List.getElem?_eraseIdx]; simp [hlt, hRj],
-            by rw [List.getElem?_eraseIdx]; simp [hlt, htj]⟩
-        · refine ⟨j - 1, ?_, ?_⟩ <;> rw [List.getElem?_eraseIdx] <;>
-            simp only [show ¬ j - 1 < i by omega, ↓reduceIte,
-              Nat.sub_add_cancel (show 1 ≤ j by omega)]
-          · exact hRj
-          · exact htj
-      rcases hc.instOrVarN hC (by simp) (by simp) (by simp) with ⟨q, hq, hi⟩ | ⟨_, a, _, he, hw⟩
-      · cases hi
-        case caseHit ts i t' Rs Ri d' hnd hti hR =>
-          obtain ⟨hcls, hτ, hσ, hρ⟩ := PredEq.three hq
-          cases hcls
-          cases d with
-          | field l =>
-            -- The value is of one of the cases, whose tag is read.
-            obtain ⟨j, Rj, tj, ls, slots, ℓ, τc, hRj, htj, hRt, hRr, rfl, hℓ, hτc⟩ :=
-              V_variant_def.mp (V.tyEq _ hτ hv)
-            have hvR : V (run k env h e₁).2.1 W₁ Rj (.obj ℓ) :=
-              V.tyEq _ hRr.symm (V_record.mpr ⟨ℓ, τc, rfl, hℓ, hτc⟩)
-            simp only
-            rw [tagOf_read hRt hvR hH₁]
-            simp only [bindC]
-            rw [Nat.min_eq_left hc₁]
-            split
-            · -- The tag read is the case's: it is that case.
-              rename_i htt
-              have htt := Tag.eq_of_value_isTag htt
-              subst htt
-              have hji : j = i := (hnd.getElem?_inj (List.getElem?_eq_some_iff.mp htj).1).mp
-                (by rw [htj, hti])
-              subst hji
-              rw [hR] at hRj; cases hRj
-              exact hbranch σ e₃ _ _ (V.tyEq _ hσ.symm hvR) h₃ ih₃
-            · -- Another case: one of the rest.
-              rename_i htt
-              have hji : j ≠ i := fun e => by
-                subst e; rw [htj] at hti; cases hti; exact htt (Value.isTag_value _)
-              obtain ⟨j', hj', htj'⟩ := hrest hji hRj htj
-              exact hbranch ρ e₂ _ _ (V.tyEq _ hρ.symm (V_variantRest hj' htj' hRt hRr hvR)) h₂ ih₂
-          | typeOf =>
-            -- The value is of one of the cases, whose tag is its `typeof`.
-            obtain ⟨j, Rj, tj, hRj, htj, hs, h0, hvR⟩ := V_tsum_def.mp (V.tyEq _ hτ hv)
-            simp only [bindC]
-            rw [Nat.min_eq_left hc₁]
-            subst hs
-            split
-            · rename_i htt
-              have htt := Tag.eq_of_value_isTag (t' := .str v.typeString) htt
-              subst htt
-              have hji : j = i := (hnd.getElem?_inj (List.getElem?_eq_some_iff.mp htj).1).mp
-                (by rw [htj, hti])
-              subst hji
-              rw [hR] at hRj; cases hRj
-              exact hbranch σ e₃ _ _ (V.tyEq _ hσ.symm (V_whnf.mpr hvR)) h₃ ih₃
-            · rename_i htt
-              have hji : j ≠ i := fun e => by
-                subst e; rw [htj] at hti; cases hti; exact htt (Value.isTag_value (.str _))
-              obtain ⟨j', hj', htj'⟩ := hrest hji hRj htj
-              exact hbranch ρ e₂ _ _ (V.tyEq _ hρ.symm (V_tsumRest hj' htj' rfl h0 hvR)) h₂ ih₂
-        all_goals (obtain ⟨hcls, -, -⟩ := hq; cases hcls)
-      · simp only [List.cons.injEq] at he; exact (V_whnf_var (by rw [he.1]; exact hw) hv).elim
-  | tryFinally body fin ihb ihf =>
-    intro k C Γ R rm md W env h τ ht hC hG hH
-    obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
-    refine Safe.lift hC hτ₀ ?_
-    cases ht with
-    | tryFinally hb hf =>
-      have hsb := ihb hb hC hG hH
-      have hc₁ := run_clock_le k env h body
-      simp only [run]
-      generalize run k env h body = p at hsb hc₁ ⊢
-      obtain ⟨r, c₁, h₁⟩ := p
-      obtain ⟨-, hs⟩ := hsb
-      simp only at hc₁
-      rcases hs with hs | ⟨W₁, hW₁, hH₁, hs⟩
-      · simp only at hs; subst hs; exact ⟨hc₁, .inl rfl⟩
-      · have hne : r ≠ .timeout := by
-          rintro rfl
-          rcases hs with ⟨_, e, _⟩ | e | ⟨_, e, _⟩ <;> simp [Result.Abrupt] at e
-        have hsf := ihf hf hC (G.mono hW₁ hG) hH₁
-        have hc₂ := run_clock_le c₁ env h₁ fin
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ihb := @And.left _ _ ihb (by aw)
+      replace ihh := @And.left _ _ ihh (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | tryCatch hb hh =>
+        have hsb := ihb hb hC hG hH
+        have hc₁ := run_clock_le k env h body
+        simp only [run]
+        generalize run k env h body = p at hsb hc₁ ⊢
+        obtain ⟨r, c₁, h₁⟩ := p
+        obtain ⟨-, hs⟩ := hsb
+        simp only at hc₁
         cases r
-        case timeout => exact absurd rfl hne
-        case stuck s =>
-          exfalso
-          rcases hs with ⟨_, e, _⟩ | e | ⟨_, e, _⟩ <;> simp [Result.Abrupt] at e
-        case fault f => exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, hs⟩⟩
-        all_goals
+        case thrown v =>
           simp only
-          rw [Nat.min_eq_left hc₁]
-          generalize run c₁ env h₁ fin = q at hsf hc₂ ⊢
-          obtain ⟨r', c₂, h₂⟩ := q
-          obtain ⟨-, hq⟩ := hsf
-          simp only at hc₂
-          cases r'
-          case ok v' =>
+          rcases hs with hs | ⟨W₁, hW₁, hH₁, _⟩
+          · cases hs
+          · -- The caught value, in a new cell of the opaque type.
+            have hW₂ : W₁ <+: W₁ ++ [.mono .unknown] := List.prefix_append _ _
+            have hcell : HeapOK c₁ (W₁ ++ [.mono .unknown]) (h₁ ++ [v]) :=
+              hH₁.alloc (by simp) (fun i s' v' hs' hv' => by
+                match i, hs', hv' with
+                | 0, hs', hv' =>
+                  simp at hs' hv'; subst hs' hv'; exact SchemeV.mono_iff.mpr (by simp)
+                | _ + 1, hs', _ => simp at hs')
+            have hG₂ : G (W₁ ++ [.mono .unknown]) (.mono .unknown :: Γ) (h₁.length :: env) :=
+              ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
+            rw [Nat.min_eq_left hc₁]
+            exact (ihh hh hC hG₂ hcell).weaken hc₁ (hW₁.trans hW₂)
+        all_goals exact ⟨hc₁, hs⟩
+    · replace ihb := @And.right _ _ ihb (by aw)
+      replace ihh := @And.right _ _ ihh (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | tryCatch hb hh =>
+        have hsb := ihb hb hC hG hH
+        have hc₁ := runA_clock_le k env h body
+        rw [runA]
+        generalize runA k env h body = p at hsb hc₁ ⊢
+        obtain ⟨r, c₁, h₁⟩ := p
+        simp only at hc₁
+        cases r
+        case thrown v =>
+          obtain ⟨-, e | ⟨W₁, hW₁, hH₁, -⟩⟩ := hsb.cases
+          · cases e
+          · simp only
+            have hW₂ : W₁ <+: W₁ ++ [.mono .unknown] := List.prefix_append _ _
+            have hcell : HeapOK c₁ (W₁ ++ [.mono .unknown]) (h₁ ++ [v]) :=
+              hH₁.alloc (by simp) (fun i s' v' hs' hv' => by
+                match i, hs', hv' with
+                | 0, hs', hv' =>
+                  simp at hs' hv'; subst hs' hv'; exact SchemeV.mono_iff.mpr (by simp)
+                | _ + 1, hs', _ => simp at hs')
+            have hG₂ : G (W₁ ++ [.mono .unknown]) (.mono .unknown :: Γ) (h₁.length :: env) :=
+              ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
+            rw [Nat.min_eq_left hc₁]
+            exact (ihh hh hC hG₂ hcell).weaken hc₁ (hW₁.trans hW₂)
+        case awaiting pv fs =>
+          exact hsb.snoc fun W' hW' => ⟨rfl, L, C, Γ, rm, _, hC, G.mono hW' hG, by aw, hh⟩
+        all_goals exact hsb
+
+  | unwrap e₁ e₂ e₃ ih₁ ih₂ ih₃ =>
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ih₁ := @And.left _ _ ih₁ (by aw)
+      replace ih₂ := @And.left _ _ ih₂ (by aw)
+      replace ih₃ := @And.left _ _ ih₃ (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | @unwrap _ _ _ _ _ _ σ _ _ _ _ h₁ hs h₂ h₃ =>
+        simp only [run]
+        refine Safe.bindC (ih₁ h₁ hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
+        have hc₁ := run_clock_le k env h e₁
+        rw [Nat.min_eq_left hc₁]
+        split
+        · exact ih₂ h₂ hC (G.mono hW₁ hG) hH₁
+        · -- What isn't nothing, in a new cell of the type `Strip` leaves.
+          rename_i hn
+          have hv' := EntailsS.strip hC hs hv (by simpa using hn)
+          have hW₂ : W₁ <+: W₁ ++ [.mono σ] := List.prefix_append _ _
+          have hcell : HeapOK (run k env h e₁).2.1 (W₁ ++ [.mono σ]) ((run k env h e₁).2.2 ++ [v]) :=
+            hH₁.alloc (by simp) (fun i s' v' hs' hv'' => by
+              match i, hs', hv'' with
+              | 0, hs', hv'' =>
+                simp at hs' hv''; subst hs' hv''
+                exact SchemeV.mono_iff.mpr (hv'.mono (Nat.le_refl _) hW₂)
+              | _ + 1, hs', _ => simp at hs')
+          have hG₂ : G (W₁ ++ [.mono σ]) (.mono σ :: Γ) ((run k env h e₁).2.2.length :: env) :=
+            ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
+          exact (ih₃ h₃ hC hG₂ hcell).weaken (Nat.le_refl _) hW₂
+    · replace ih₁ := @And.left _ _ ih₁ (by aw)
+      replace ih₂ := @And.right _ _ ih₂ (by aw)
+      replace ih₃ := @And.right _ _ ih₃ (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | @unwrap _ _ _ _ _ _ σ _ _ _ _ h₁ hs h₂ h₃ =>
+        rw [runA]
+        refine Safe.bindPost SafeA.postOK (ih₁ h₁ hC hG hH) fun v W₁ _ hW₁ hH₁ hv => ?_
+        have hc₁ := run_clock_le k env h e₁
+        rw [Nat.min_eq_left hc₁]
+        split
+        · exact ih₂ h₂ hC (G.mono hW₁ hG) hH₁
+        · -- What isn't nothing, in a new cell of the type `Strip` leaves.
+          rename_i hn
+          have hv' := EntailsS.strip hC hs hv (by simpa using hn)
+          have hW₂ : W₁ <+: W₁ ++ [.mono σ] := List.prefix_append _ _
+          have hcell : HeapOK (run k env h e₁).2.1 (W₁ ++ [.mono σ]) ((run k env h e₁).2.2 ++ [v]) :=
+            hH₁.alloc (by simp) (fun i s' v' hs' hv'' => by
+              match i, hs', hv'' with
+              | 0, hs', hv'' =>
+                simp at hs' hv''; subst hs' hv''
+                exact SchemeV.mono_iff.mpr (hv'.mono (Nat.le_refl _) hW₂)
+              | _ + 1, hs', _ => simp at hs')
+          have hG₂ : G (W₁ ++ [.mono σ]) (.mono σ :: Γ) ((run k env h e₁).2.2.length :: env) :=
+            ⟨by rw [hH₁.1]; simp, G.mono (hW₁.trans hW₂) hG⟩
+          exact (ih₃ h₃ hC hG₂ hcell).weaken (Nat.le_refl _) hW₂
+
+  | caseTag e₁ d t e₂ e₃ ih₁ ih₂ ih₃ =>
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ih₁ := @And.left _ _ ih₁ (by aw)
+      replace ih₂ := @And.left _ _ ih₂ (by aw)
+      replace ih₃ := @And.left _ _ ih₃ (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      simp only [run]
+      exact caseTag_sound_gen ih₁ ht hC hG hH Safe.postOK (fun c env' h' => run c env' h' e₂)
+        (fun c env' h' => run c env' h' e₃) (fun _ _ _ _ _ h₂ hG₂ hH₂ => ih₂ h₂ hC hG₂ hH₂)
+        (fun _ _ _ _ _ h₃ hG₃ hH₃ => ih₃ h₃ hC hG₃ hH₃)
+    · replace ih₁ := @And.left _ _ ih₁ (by aw)
+      replace ih₂ := @And.right _ _ ih₂ (by aw)
+      replace ih₃ := @And.right _ _ ih₃ (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      rw [runA]
+      exact caseTag_sound_gen ih₁ ht hC hG hH SafeA.postOK (fun c env' h' => runA c env' h' e₂)
+        (fun c env' h' => runA c env' h' e₃) (fun _ _ _ _ _ h₂ hG₂ hH₂ => ih₂ h₂ hC hG₂ hH₂)
+        (fun _ _ _ _ _ h₃ hG₃ hH₃ => ih₃ h₃ hC hG₃ hH₃)
+
+  | tryFinally body fin ihb ihf =>
+    refine ⟨fun hA => ?_, fun hA => ?_⟩
+    · replace ihb := @And.left _ _ ihb (by aw)
+      replace ihf := @And.left _ _ ihf (by aw)
+      intro k C Γ R rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine Safe.lift hC hτ₀ ?_
+      cases ht with
+      | tryFinally hb hf =>
+        have hsb := ihb hb hC hG hH
+        have hc₁ := run_clock_le k env h body
+        simp only [run]
+        generalize run k env h body = p at hsb hc₁ ⊢
+        obtain ⟨r, c₁, h₁⟩ := p
+        obtain ⟨-, hs⟩ := hsb
+        simp only at hc₁
+        rcases hs with hs | ⟨W₁, hW₁, hH₁, hs⟩
+        · simp only at hs; subst hs; exact ⟨hc₁, .inl rfl⟩
+        · have hne : r ≠ .timeout := by
+            rintro rfl
+            rcases hs with ⟨_, e, _⟩ | e | ⟨_, e, _⟩ <;> simp [Result.Abrupt] at e
+          have hsf := ihf hf hC (G.mono hW₁ hG) hH₁
+          have hc₂ := run_clock_le c₁ env h₁ fin
+          cases r
+          case timeout => exact absurd rfl hne
+          case stuck s =>
+            exfalso
+            rcases hs with ⟨_, e, _⟩ | e | ⟨_, e, _⟩ <;> simp [Result.Abrupt] at e
+          case fault f => exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁, hs⟩⟩
+          all_goals
             simp only
-            rcases hq with hq | ⟨W₂, hW₂, hH₂, _⟩
-            · cases hq
-            · exact ⟨by simp only; omega, .inr ⟨W₂, hW₁.trans hW₂, hH₂, outcome_mono hs hc₂ hW₂⟩⟩
-          all_goals exact (Safe.retype ⟨hc₂, hq⟩ (by simp)).weaken hc₁ hW₁
+            rw [Nat.min_eq_left hc₁]
+            generalize run c₁ env h₁ fin = q at hsf hc₂ ⊢
+            obtain ⟨r', c₂, h₂⟩ := q
+            obtain ⟨-, hq⟩ := hsf
+            simp only at hc₂
+            cases r'
+            case ok v' =>
+              simp only
+              rcases hq with hq | ⟨W₂, hW₂, hH₂, _⟩
+              · cases hq
+              · exact ⟨by simp only; omega, .inr ⟨W₂, hW₁.trans hW₂, hH₂, outcome_mono hs hc₂ hW₂⟩⟩
+            all_goals exact (Safe.retype ⟨hc₂, hq⟩ (by simp)).weaken hc₁ hW₁
+    · replace ihb := @And.right _ _ ihb (by aw)
+      replace ihf := @And.left _ _ ihf (by aw)
+      intro k C Γ τr rm md W env h τ ht hC hG hH
+      obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
+      refine SafeA.lift hC hτ₀ ?_
+      cases ht with
+      | tryFinally hb hf =>
+        have hsb := ihb hb hC hG hH
+        have hc₁ := runA_clock_le k env h body
+        rw [runA]
+        generalize runA k env h body = p at hsb hc₁ ⊢
+        obtain ⟨r, c₁, h₁⟩ := p
+        simp only at hc₁
+        cases r
+        case timeout => exact hsb
+        case stuck s => exact absurd rfl hsb.not_stuck
+        case fault f => exact hsb
+        case awaiting pv fs =>
+          exact hsb.snoc fun W' hW' => ⟨rfl, L, C, Γ, rm, hC, G.mono hW' hG, by aw, hf⟩
+        all_goals
+          obtain ⟨-, e | ⟨W₁, hW₁, hH₁, hs | ⟨_, _, _, e, -⟩⟩⟩ := hsb.cases
+          · cases e
+          · simp only
+            rw [Nat.min_eq_left hc₁]
+            have hsf := ihf hf hC (G.mono hW₁ hG) hH₁
+            have hc₂ := run_clock_le c₁ env h₁ fin
+            generalize run c₁ env h₁ fin = q at hsf hc₂ ⊢
+            obtain ⟨r', c₂, h₂⟩ := q
+            obtain ⟨-, hq⟩ := hsf
+            simp only at hc₂
+            cases r'
+            case ok v' =>
+              simp only
+              rcases hq with hq | ⟨W₂, hW₂, hH₂, _⟩
+              · cases hq
+              · exact .inl ⟨by simp only; omega,
+                  .inr ⟨W₂, hW₁.trans hW₂, hH₂, outcome_mono hs hc₂ hW₂⟩⟩
+            all_goals exact .inl ((Safe.retype ⟨hc₂, hq⟩ (by simp)).weaken hc₁ hW₁)
+          · cases e
 
   | obj ls es ms ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih : ∀ a ∈ _, RunSound L a := fun a ha => (ih a ha).1 (Expr.awaitsList_mem (by aw) ha)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4010,7 +5013,10 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       · refine V_objCase hc he (V.tyEq _ he.symm ?_)
         rw [V_record, hb]
         exact ⟨_, _, rfl, by simp, TyEq.refl _⟩
+
   | get e l ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4020,7 +5026,11 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       refine Safe.bindC (ih he hC hG hH) fun v W₁ _ _ hH₁ hv => ?_
       rw [Nat.min_eq_left (run_clock_le k env h e)]
       exact read_sound hp hC hv hH₁
+
   | set e l v ihe ihv =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ihe := @And.left _ _ ihe (by aw)
+    replace ihv := @And.left _ _ ihv (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4032,7 +5042,11 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       rw [Nat.min_eq_left hc₁]
       refine Safe.bindC (ihv hv hC (G.mono hW₁ hG) hH₁) fun vv W₂ _ hW₂ hH₂ hvv => ?_
       exact setProp_sound hp hC (hvo.mono (run_clock_le _ _ _ _) hW₂) hvv hH₂
+
   | spread e₁ e₂ ih₁ ih₂ =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih₁ := @And.left _ _ ih₁ (by aw)
+    replace ih₂ := @And.left _ _ ih₂ (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4064,6 +5078,8 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
         exact ⟨_, _, rfl, by simp, TyEq.refl _⟩
 
   | arr es ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih : ∀ a ∈ _, RunSound L a := fun a ha => (ih a ha).1 (Expr.awaitsList_mem (by aw) ha)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4108,7 +5124,11 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
           | _ + 1, hs, _ => simp at hs)
       · rw [V_whnf, hT, V_array, hb]
         exact ⟨_, _, rfl, by simp, TyEq.refl _⟩
+
   | index e i ihe ihi =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ihe := @And.left _ _ ihe (by aw)
+    replace ihi := @And.left _ _ ihi (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4121,7 +5141,12 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       refine Safe.bindC (ihi hi hC (G.mono hW₁ hG) hH₁) fun vi W₂ _ hW₂ hH₂ hvi => ?_
       rw [Nat.min_eq_left (Nat.le_trans (run_clock_le _ _ _ _) hc₁)]
       exact index_sound hp hC (hvo.mono (run_clock_le _ _ _ _) hW₂) hvi hH₂
+
   | setIndex e i v ihe ihi ihv =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ihe := @And.left _ _ ihe (by aw)
+    replace ihi := @And.left _ _ ihi (by aw)
+    replace ihv := @And.left _ _ ihv (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4137,7 +5162,11 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       refine Safe.bindC (ihv hv hC (G.mono (hW₁.trans hW₂) hG) hH₂) fun vv W₃ _ hW₃ hH₃ hvv => ?_
       exact setIndex_sound hp hw hC ((hvo.mono (run_clock_le _ _ _ _) hW₂).mono
         (run_clock_le _ _ _ _) hW₃) (hvi.mono (run_clock_le _ _ _ _) hW₃) hvv hH₃
+
   | mcall e l args ihe iha =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ihe := @And.left _ _ ihe (by aw)
+    replace iha : ∀ a ∈ _, RunSound L a := fun a ha => (iha a ha).1 (Expr.awaitsList_mem (by aw) ha)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4162,7 +5191,10 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
         _ vo vs hvs.length (fun i hi => hH₃.mono (by omega))
         (fun i hi => hvo.mono (by omega) (hW₂.trans hW₃))
         (fun i hi => hvs.mono (by omega) (List.prefix_refl _)))
+
   | cls ls es ks ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih : ∀ a ∈ _, RunSound L a := fun a ha => (ih a ha).1 (Expr.awaitsList_mem (by aw) ha)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4204,7 +5236,10 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
           | _ + 1, hs, _ => simp at hs)
       · rw [V_record, hH₁.1]
         exact ⟨_, _, rfl, by simp, TyEq.refl _⟩
+
   | ctor n body ih =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ih := @And.left _ _ ih (by aw)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4213,7 +5248,11 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
       subst hlen
       simp only [run]
       exact Safe.ok (Nat.le_refl k) (List.prefix_refl W) hH (closure_sound ih hb hC k W hG)
+
   | new_ f args ihf iha =>
+    refine RunSound.both rfl (by simp [Expr.awaits]) fun hA => ?_
+    replace ihf := @And.left _ _ ihf (by aw)
+    replace iha : ∀ a ∈ _, RunSound L a := fun a ha => (iha a ha).1 (Expr.awaitsList_mem (by aw) ha)
     intro k C Γ R rm md W env h τ ht hC hG hH
     obtain ⟨_, τ₀, ht, hτ₀⟩ := ht.top
     refine Safe.lift hC hτ₀ ?_
@@ -4261,18 +5300,27 @@ theorem run_sound (L : List String) (e : Expr) : RunSound L e := by
         cases rc <;> simp only [Result.Abrupt] at habr <;>
           exact ⟨hc₃, .inr ⟨W₄, hW₃.trans hW₄, hH₄ hlt, .inr (.inl trivial)⟩⟩
 
+theorem run_sound (L : List String) (e : Expr) (hA : e.awaits false = true) : RunSound L e :=
+  (run_sound_aux L e).1 hA
+
+theorem runA_sound (L : List String) (e : Expr) (hA : e.awaits true = true) : RunSoundA L e :=
+  (run_sound_aux L e).2 hA
+
 /-- Type soundness, for `eval`: a value of the type, a `return` of a value
-of the return type, a `throw`, or out of clock; never stuck. -/
+of the return type, a `throw`, or out of clock; never stuck. `await` is
+only in `async` bodies (`Expr.awaits`, part of `Expr.scoped`): elsewhere
+it is a syntax error. -/
 theorem eval_soundW (clock : Nat) (ht : HasTypeS Sys.wide L C Γ R rm md e τ) (hC : HoldsOrVarW C)
-    (hG : G W Γ env) (hH : HeapOK clock W h) : Safe (run clock env h e) clock W τ R :=
-  run_sound L e ht hC hG hH
+    (hA : e.awaits false = true) (hG : G W Γ env) (hH : HeapOK clock W h) :
+    Safe (run clock env h e) clock W τ R :=
+  run_sound L e hA ht hC hG hH
 
 /-- A closed program, well typed outside any function, assuming constraints
 each an instance or on a type variable, never gets stuck, whatever the
 clock. -/
 theorem never_stuckW (ht : HasTypeS Sys.wide L C [] none rm md e τ) (hC : HoldsOrVarW C)
-    (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
-  Safe.not_stuck (run_sound L e ht (W := []) hC (by simp [G])
+    (hA : e.awaits false = true) (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
+  Safe.not_stuck (run_sound L e hA ht (W := []) hC (by simp [G])
     ⟨rfl, fun _ _ h => by simp at h⟩)
 
 /-- Soundness of the narrow system, the one inference implements: its
@@ -4280,11 +5328,12 @@ derivations are wide ones (`HasTypeS.toWide`), whose schemes carry their
 injections in the wide form (`Scheme.toW`, the identity on a scheme without
 any). -/
 theorem eval_sound (clock : Nat) (ht : HasType L C Γ R rm md e τ) (hC : HoldsOrVar C)
-    (hG : G W (Γ.map Scheme.toW) env) (hH : HeapOK clock W h) : Safe (run clock env h e) clock W τ R :=
-  eval_soundW clock ht.toWide hC.toW hG hH
+    (hA : e.awaits false = true) (hG : G W (Γ.map Scheme.toW) env) (hH : HeapOK clock W h) :
+    Safe (run clock env h e) clock W τ R :=
+  eval_soundW clock ht.toWide hC.toW hA hG hH
 
-theorem never_stuck (ht : HasType L C [] none rm md e τ) (hC : HoldsOrVar C) (clock : Nat)
-    (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
-  never_stuckW ht.toWide hC.toW clock s
+theorem never_stuck (ht : HasType L C [] none rm md e τ) (hC : HoldsOrVar C)
+    (hA : e.awaits false = true) (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
+  never_stuckW ht.toWide hC.toW hA clock s
 
 end Inty

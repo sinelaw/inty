@@ -383,15 +383,15 @@ theorem builtins_sound (k : Nat) :
 /-- A program well typed in the builtins' context never gets stuck in their
 environment, whatever the clock. -/
 theorem never_stuck_with_builtins (h : HasType L C builtinCtx none rm md e τ) (hC : HoldsOrVar C)
-    (clock : Nat) (s : Stuck) : eval clock builtinEnv builtinHeap e ≠ .stuck s :=
-  Safe.not_stuck (run_sound L e h.toWide hC.toW (builtins_sound clock).1 (builtins_sound clock).2)
+    (hA : e.awaits false = true) (clock : Nat) (s : Stuck) : eval clock builtinEnv builtinHeap e ≠ .stuck s :=
+  Safe.not_stuck (run_sound L e hA h.toWide hC.toW (builtins_sound clock).1 (builtins_sound clock).2)
 
 /-- A program inference accepts with the builtins never gets stuck with them. -/
 theorem inferIn_builtins_never_stuck {L : List String} {e : Expr} {τ : Ty}
     (h : inferIn L builtinCtx e = some τ) (clock : Nat) (s : Stuck) :
     eval clock builtinEnv builtinHeap e ≠ .stuck s := by
   obtain ⟨C, hC, ht⟩ := inferIn_sound rfl h
-  exact never_stuck_with_builtins ht hC clock s
+  exact never_stuck_with_builtins ht hC (inferIn_awaits h) clock s
 
 /-- A program inference accepts with the builtins and declared globals `Δ`
 in scope (typed assumptions: library values the model has no definition
@@ -405,6 +405,6 @@ theorem inferIn_declared_never_stuck {L : List String} {e : Expr} {τ : Ty} {Δ 
     (hG : G W ((builtinCtx ++ Δ).map Scheme.toW) env) (hH : HeapOK clock W heap) (s : Stuck) :
     eval clock env heap e ≠ .stuck s := by
   obtain ⟨C, hC, ht⟩ := inferIn_sound hΔ h
-  exact Safe.not_stuck (run_sound L e ht.toWide hC.toW hG hH)
+  exact Safe.not_stuck (run_sound L e (inferIn_awaits h) ht.toWide hC.toW hG hH)
 
 end Inty

@@ -32,7 +32,7 @@ open Inty
 
 example : ∀ (clock : Nat) {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm md : Mode}
     {W : World} {env : Env} {h : Heap} {e : Expr} {τ : Ty}, HasType L C Γ R rm md e τ → HoldsOrVar C →
-      G W (Γ.map Scheme.toW) env → HeapOK clock W h →
+      e.awaits false = true → G W (Γ.map Scheme.toW) env → HeapOK clock W h →
       (run clock env h e).2.1 ≤ clock ∧
       ((run clock env h e).1 = .timeout ∨ ∃ W', W <+: W' ∧
         HeapOK (run clock env h e).2.1 W' (run clock env h e).2.2 ∧
@@ -40,10 +40,11 @@ example : ∀ (clock : Nat) {L : List String} {C : List Pred} {Γ : Ctx} {R : Op
           (run clock env h e).1.Abrupt ∨
           (∃ v, (run clock env h e).1 = .returned v ∧
             ∃ τr, R = some τr ∧ V (run clock env h e).2.1 W' τr v))) :=
-  fun clock _ _ _ _ _ _ _ _ _ _ _ ht hC hG hH => eval_sound clock ht hC hG hH
+  fun clock _ _ _ _ _ _ _ _ _ _ _ ht hC hA hG hH => eval_sound clock ht hC hA hG hH
 
 example : ∀ {L : List String} {C : List Pred} {rm md : Mode} {e : Expr} {τ : Ty},
-    HasType L C [] none rm md e τ → HoldsOrVar C → ∀ (clock : Nat) (s : Stuck),
+    HasType L C [] none rm md e τ → HoldsOrVar C → e.awaits false = true →
+      ∀ (clock : Nat) (s : Stuck),
       eval clock [] [] e ≠ .stuck s :=
   never_stuck
 
@@ -54,7 +55,7 @@ example : ∀ {e : Expr}, e.noClock = true → ∀ (clock : Nat), eval clock [] 
   eval_noClock
 
 example : ∀ {L : List String} {C : List Pred} {rm md : Mode} {e : Expr} {τ : Ty},
-    HasType L C builtinCtx none rm md e τ → HoldsOrVar C →
+    HasType L C builtinCtx none rm md e τ → HoldsOrVar C → e.awaits false = true →
     ∀ (clock : Nat) (s : Stuck), eval clock builtinEnv builtinHeap e ≠ .stuck s :=
   never_stuck_with_builtins
 
@@ -167,7 +168,8 @@ example : ∀ {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm m
   HasType.toJones
 
 example : ∀ {L : List String} {C : List Pred} {rm md : Mode} {e : Expr} {τ : Ty},
-    HasTypeJ L C [] none rm md e τ → HoldsOrVar C → ∀ (clock : Nat) (s : Stuck),
+    HasTypeJ L C [] none rm md e τ → HoldsOrVar C → e.awaits false = true →
+      ∀ (clock : Nat) (s : Stuck),
       eval clock [] [] e ≠ .stuck s :=
   jones_never_stuck
 
@@ -191,7 +193,8 @@ example : ∀ {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm m
   HasType.toInty
 
 example : ∀ {L : List String} {C : List Pred} {rm md : Mode} {e : Expr} {τ : Ty},
-    HasTypeI L C [] none rm md e τ → HoldsOrVar C → ∀ (clock : Nat) (s : Stuck),
+    HasTypeI L C [] none rm md e τ → HoldsOrVar C → e.awaits false = true →
+      ∀ (clock : Nat) (s : Stuck),
       eval clock [] [] e ≠ .stuck s :=
   inty_never_stuck
 
@@ -1168,6 +1171,20 @@ example : ∀ {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {R : Option
           HasTypeS S L C Γ R rm Mode.check body Ty.unknown →
             HasTypeS S L C Γ R rm Mode.synth (Expr.while_ c body) Ty.undefined :=
   @HasTypeS.while_
+example : ∀ {S : Sys} {L : List String} {n : Nat} {C : List Pred} {Γ : List Scheme} {τb : Ty} {body : Inty.Expr} {ρ θ : Ty}
+      {R : Option Ty} {rm : Mode} {τs : List Ty},
+      List.length τs = n →
+        HasTypeS S L C (List.map Scheme.mono τs ++ Scheme.mono (Ty.fn θ τs (Ty.promise ρ)) :: Scheme.mono θ :: Γ) (some τb)
+            Mode.synth Mode.synth body τb →
+          EntailsS S C { cls := Cls.awaited, args := [τb, ρ] } →
+            EntailsS S C { cls := Cls.notNew, args := [θ] } →
+              HasTypeS S L C Γ R rm Mode.synth (Expr.funcAsync n body) (Ty.fn θ τs (Ty.promise ρ)) :=
+  @HasTypeS.funcAsync
+example : ∀ {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm : Mode} {e : Inty.Expr} {σ : Ty} {md : Mode}
+      {body : Inty.Expr} {τ : Ty},
+      HasTypeS S L C Γ R rm Mode.synth e (Ty.promise σ) →
+        HasTypeS S L C (Scheme.mono σ :: Γ) R rm md body τ → HasTypeS S L C Γ R rm md (Expr.await_ e body) τ :=
+  @HasTypeS.await_
 example : ∀ {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {R : Option Ty} {rm : Mode} {e : Inty.Expr} {σ : Ty}
       {body : Inty.Expr} {m : Bool},
       HasTypeS S L C Γ R rm Mode.synth e (Ty.array σ) →
@@ -1421,6 +1438,8 @@ example : ∀ {n : Nat} {body : Inty.Expr}, Expr.IsValue (Expr.func n body) :=
   @Expr.IsValue.func
 example : ∀ {n : Nat} {body : Inty.Expr}, Expr.IsValue (Expr.ctor n body) :=
   @Expr.IsValue.ctor
+example : ∀ {n : Nat} {body : Inty.Expr}, Expr.IsValue (Expr.funcAsync n body) :=
+  @Expr.IsValue.funcAsync
 example : ∀ (clock : Nat) (env : Env) (heap : Heap) (l : Lit),
       run clock env heap (Inty.Expr.lit l) = (Result.ok (Lit.eval l), clock, heap) :=
   @run.eq_1
@@ -2862,7 +2881,7 @@ example : ∀ (T : Ty) (l : String) (ls : List String),
         | x, x_1 => none :=
   @Ty.dataFields.eq_2
 example : ∀ (mutables : List Bool) (e : Inty.Expr),
-      Expr.scoped mutables e = (Expr.assignsMutable mutables e && Expr.jumpsInLoop false e) :=
+      Expr.scoped mutables e = (Expr.assignsMutable mutables e && Expr.jumpsInLoop false e && Expr.awaits false e) :=
   @Expr.scoped.eq_1
 example : ∀ (mutables : List Bool) (l : Lit), Expr.assignsMutable mutables (Inty.Expr.lit l) = true :=
   @Expr.assignsMutable.eq_1
@@ -3155,12 +3174,12 @@ example : ∀ (a : Nat), Value.truthy (Value.prom a) = true :=
   @Value.truthy.eq_14
 example : ∀ (a : Option (Bool × Value)) (a_1 : List (List (Frame Value) × Nat)), Value.truthy (Value.pcell a a_1) = true :=
   @Value.truthy.eq_15
-#rules HasTypeS 46
+#rules HasTypeS 48
 #rules LitTy 5
 #rules UnOpTy 3
 #rules BinOpTyS 5
 #rules ObjCase 4
-#rules Expr.IsValue 4
+#rules Expr.IsValue 5
 #equations run 38
 #equations call 9
 #equations callClosure 2

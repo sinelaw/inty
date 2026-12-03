@@ -444,6 +444,7 @@ attribute [simp] Con.isRigid
     (Ty.record ls ss).rsub ρ = .record ls (ss.map (·.rsub ρ)) := by
   simp [Ty.record, Ty.rsub, Con.rimgA, Con.rimg]
 @[simp] theorem Ty.rsub_array (ρ : RSubst) (τ : Ty) : (Ty.array τ).rsub ρ = .array (τ.rsub ρ) := rfl
+@[simp] theorem Ty.rsub_promise (ρ : RSubst) (τ : Ty) : (Ty.promise τ).rsub ρ = .promise (τ.rsub ρ) := rfl
 @[simp] theorem Ty.rsub_tuple (ρ : RSubst) (τs : List Ty) :
     (Ty.tuple τs).rsub ρ = .tuple (τs.map (·.rsub ρ)) := by
   simp [Ty.tuple, Ty.rsub, Con.rimgA, Con.rimg]
@@ -1065,6 +1066,11 @@ theorem HasTypeS.rsub {S : Sys} {ρ : RSubst} (hS : S.RSubstable ρ) (D : List N
   | continue_ => exact .continue_
   | tryCatch _ _ ihb ihh => exact .tryCatch ihb (by simpa [Scheme.mono_rsub] using ihh)
   | forOf _ _ ihe ihb => exact .forOf (by simpa using ihe) (by simpa [Scheme.mono_rsub] using ihb)
+  | funcAsync hlen _ ha hn ih =>
+    refine .funcAsync (by simpa using hlen) ?_ (by simpa [Pred.rsub] using ha.rsubS hS)
+      (by simpa [Pred.rsub] using hn.rsubS hS)
+    simpa [List.map_append, Function.comp_def, Scheme.mono_rsub] using ih
+  | await_ _ _ ihe ihb => exact .await_ (by simpa using ihe) (by simpa [Scheme.mono_rsub] using ihb)
   | letOpt _ ihb => exact .letOpt (by simpa [Scheme.mono_rsub] using ihb)
   | @assignOpt _ i s τ _ _ _ _ hi ha hp hT _ ih =>
     refine .assignOpt (s := s.rsub ρ) (by simp [List.getElem?_map, hi]) (by simpa using ha)

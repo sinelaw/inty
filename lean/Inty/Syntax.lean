@@ -243,6 +243,7 @@ inductive Expr.IsValue : Expr → Prop where
   | var : Expr.IsValue (.var i)
   | func : Expr.IsValue (.func n body)
   | ctor : Expr.IsValue (.ctor n body)
+  | funcAsync : Expr.IsValue (.funcAsync n body)
 
 /-- Induction on `Expr`, with a hypothesis for each argument of a call. -/
 theorem Expr.ind {motive : Expr → Prop} (lit : ∀ l, motive (.lit l))
@@ -614,9 +615,10 @@ def Expr.awaitsList : List Expr → Bool
   | e :: es => e.awaits false && Expr.awaitsList es
 end
 
-/-- The checks beside the typing rules, both of scope: assignments only to
-mutable variables, `break` and `continue` only in loops. -/
+/-- The checks beside the typing rules, all of scope: assignments only to
+mutable variables, `break` and `continue` only in loops, `await` only in
+`async` functions' statements. -/
 def Expr.scoped (mutables : List Bool) (e : Expr) : Bool :=
-  e.assignsMutable mutables && e.jumpsInLoop false
+  e.assignsMutable mutables && e.jumpsInLoop false && e.awaits false
 
 end Inty

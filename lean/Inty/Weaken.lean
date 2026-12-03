@@ -240,6 +240,16 @@ theorem CtxGenS.func {S : Sys} {C : List Pred} {n : Nat} {body : Expr} {Γ Γ' :
     (fun i hw => by simp only [Expr.writes] at hw; simpa [hlen, Nat.add_assoc] using hw)
   simpa using this
 
+/-- `CtxGenS.func`, for an `async` function's body. -/
+theorem CtxGenS.funcAsync {S : Sys} {C : List Pred} {n : Nat} {body : Expr} {Γ Γ' : Ctx} {τs : List Ty} {f θ : Ty}
+    (hlen : τs.length = n) (h : CtxGenS S C (.funcAsync n body) Γ Γ') :
+    CtxGenS S C body (τs.map .mono ++ .mono f :: .mono θ :: Γ)
+      (τs.map .mono ++ .mono f :: .mono θ :: Γ') := by
+  have := h.prepend (e' := body) (Δ := τs.map .mono ++ [.mono f, .mono θ])
+    (monos_mono τs [.mono f, .mono θ] (by simp [Scheme.mono]))
+    (fun i hw => by simp only [Expr.writes] at hw; simpa [hlen, Nat.add_assoc] using hw)
+  simpa using this
+
 theorem CtxGenS.ctor {S : Sys} {C : List Pred} {n : Nat} {body : Expr} {Γ Γ' : Ctx} {τs : List Ty} {f θ : Ty}
     (hlen : τs.length = n) (h : CtxGenS S C (.ctor n body) Γ Γ') :
     CtxGenS S C body (τs.map .mono ++ .mono f :: .mono θ :: Γ)
@@ -391,6 +401,15 @@ theorem HasTypeS.weaken {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx} {
     have := hg.prepend (Δ := [.mono σ]) (monos_mono [] [.mono σ] (by simp [Scheme.mono]))
       (fun i hw => by simp only [Expr.writes, Bool.or_eq_false_iff] at hw; simpa using hw.2)
     exact ihb (by simpa using this) hR hRc
+  | funcAsync hlen _ ha hn ih =>
+    intro Γ' R' hg _ _
+    exact .funcAsync hlen (ih (hg.funcAsync hlen) (RetEq.refl _) (fun _ => rfl)) ha hn
+  | @await_ C Γ R rm e σ body md τ _ _ ihe ihb =>
+    intro Γ' R' hg hR hRc
+    refine .await_ (ihe (hg.sub fun i hw => by simp_all [Expr.writes]) hR hRc) ?_
+    have := hg.prepend (Δ := [.mono σ]) (monos_mono [] [.mono σ] (by simp [Scheme.mono]))
+      (fun i hw => by simp only [Expr.writes, Bool.or_eq_false_iff] at hw; simpa using hw.2)
+    exact ihb (by simpa using this) hR hRc
   | break_ => intros; exact .break_
   | continue_ => intros; exact .continue_
   | tryCatch _ _ ihb ihh =>
@@ -536,6 +555,7 @@ theorem HasTypeS.ret_value {S : Sys} {L : List String} {C : List Pred} {Γ : Ctx
   | func hlen hb => exact .func hlen hb
   | funcCheck hT hcl hlen hb => exact .funcCheck hT hcl hlen hb
   | ctor hlen hb => exact .ctor hlen hb
+  | funcAsync hlen hb ha hn => exact .funcAsync hlen hb ha hn
   | litStr hT => exact .litStr hT
   | litBool hT => exact .litBool hT
   | conv _ he ih => exact .conv (ih hv) he
@@ -611,6 +631,10 @@ theorem HasTypeS.checkRet {L : List String} {C : List Pred} {Γ : Ctx} {R : Opti
   | forOf _ _ ihe ihb =>
     intro ρ' ρ hm hR he hρ
     exact .forOf (ihe hm hR he hρ) (ihb hm hR he hρ)
+  | funcAsync hlen hb ha hn _ => intros; exact .funcAsync hlen hb ha hn
+  | await_ _ _ ihe ihb =>
+    intro ρ' ρ hm hR he hρ
+    exact .await_ (ihe hm hR he hρ) (ihb hm hR he hρ)
   | letrec ss a P F hl hs hf _ hw hsimp _ ih₁ ih₂ =>
     intro ρ' ρ hm hR he hρ
     exact .letrec ss a P F hl hs hf (fun m hm' p hp => ih₁ m hm' p hp hm hR he hρ) hw hsimp

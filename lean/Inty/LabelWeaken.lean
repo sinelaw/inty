@@ -164,6 +164,10 @@ theorem Ty.ext_app_nr {L L' : List String} {c : Con} (h : ∀ ls, c ≠ .record 
     (Ty.array τ).ext L L' = .array (τ.ext L L') := by
   simp [Ty.array]
 
+@[simp] theorem Ty.ext_promise (L L' : List String) (τ : Ty) :
+    (Ty.promise τ).ext L L' = .promise (τ.ext L L') := by
+  simp [Ty.promise]
+
 @[simp] theorem Ty.ext_maybe (L L' : List String) (z : Nothing) (τ : Ty) :
     (Ty.maybe z τ).ext L L' = .maybe z (τ.ext L L') := by
   simp [Ty.maybe]
@@ -1257,6 +1261,14 @@ theorem HasTypeS.extLabels {S : Sys} {L L' : List String} (hS : S.LExtable L L')
   | forOf _ _ ihe ihb =>
     simp only [Expr.extAnn]
     exact .forOf (by simpa using ihe) (by simpa [Scheme.mono_ext] using ihb)
+  | funcAsync hlen _ ha hn ih =>
+    simp only [Expr.extAnn]
+    rw [Ty.ext_fn]
+    refine .funcAsync (by simpa using hlen) ?_ (by simpa using ha.extS hS) (by simpa using hn.extS hS)
+    simpa [List.map_append, Function.comp_def, Scheme.mono_ext] using ih
+  | await_ _ _ ihe ihb =>
+    simp only [Expr.extAnn]
+    exact .await_ (by simpa using ihe) (by simpa [Scheme.mono_ext] using ihb)
   | letOpt _ ihb =>
     simp only [Expr.extAnn]
     exact .letOpt (by simpa [Scheme.mono_ext] using ihb)

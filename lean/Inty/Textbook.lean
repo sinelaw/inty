@@ -69,6 +69,8 @@ theorem HasTypeS.mono {S₁ S₂ : Sys} (hle : S₁.Le S₂) {L : List String} {
   | var hi hlen hc => exact .var hi hlen (fun c hc' => (hc c hc').mono hle)
   | func hlen _ ih => exact .func hlen ih
   | funcCheck hT hT₀ hlen _ ih => exact .funcCheck hT (hle.closed hT₀) hlen ih
+  | funcAsync hlen _ ha hn ih => exact .funcAsync hlen ih (ha.mono hle) (hn.mono hle)
+  | await_ _ _ ih₁ ih₂ => exact .await_ ih₁ ih₂
   | app _ hlen _ ihf iha => exact .app ihf hlen iha
   | appOpt _ hr hn h₁ h₂ _ ihf iha => exact .appOpt ihf hr hn h₁ h₂ iha
   | let_ s F _ hv hs ha _ ih₁ ih₂ => exact .let_ s F ih₁ hv (hs.imp hle.anyScheme id) ha ih₂
@@ -138,13 +140,13 @@ theorem HasType.toJones {L : List String} {C : List Pred} {Γ : Ctx} {R : Option
 abruptly, or returns a value of its type, as `eval_sound` says of
 `HasType`. -/
 theorem jones_eval_sound (clock : Nat) (ht : HasTypeJ L C Γ R rm md e τ) (hC : HoldsOrVar C)
-    (hG : G W (Γ.map Scheme.toW) env) (hH : HeapOK clock W h) : Safe (run clock env h e) clock W τ R :=
-  eval_soundW clock (ht.toWideOf Sys.jones_narrowLike) hC.toW hG hH
+    (hA : e.awaits false = true) (hG : G W (Γ.map Scheme.toW) env) (hH : HeapOK clock W h) : Safe (run clock env h e) clock W τ R :=
+  eval_soundW clock (ht.toWideOf Sys.jones_narrowLike) hC.toW hA hG hH
 
 /-- A closed program typed with Jones's rule never gets stuck. -/
-theorem jones_never_stuck (ht : HasTypeJ L C [] none rm md e τ) (hC : HoldsOrVar C) (clock : Nat)
-    (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
-  never_stuckW (ht.toWideOf Sys.jones_narrowLike) hC.toW clock s
+theorem jones_never_stuck (ht : HasTypeJ L C [] none rm md e τ) (hC : HoldsOrVar C)
+    (hA : e.awaits false = true) (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
+  never_stuckW (ht.toWideOf Sys.jones_narrowLike) hC.toW hA clock s
 
 /-! ## The separating program -/
 

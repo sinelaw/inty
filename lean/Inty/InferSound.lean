@@ -998,6 +998,7 @@ theorem infer_pushes {T : Ty} (hT : T.ftv = []) : ∀ {e : Expr} {Γ : Ctx} {R :
     simp only [Option.some.injEq] at h; subst h
     obtain ⟨o₂', h₂', rfl⟩ := Option.map_eq_some_iff.mp h₂
     exact checkEx_ty (ihe h₂')
+  | await_ => intro _ _ _ _ _ h; simp [infer] at h
   | _ => intro _ _ _ _ _ _ hp; simp [Expr.pushes] at hp
 
 /-- Inferring `e` against `ex`, as its caller sees it (`checkEx`): the
@@ -2694,18 +2695,29 @@ theorem inferProgram_sound {e : Expr} {τ : Ty} (h : inferProgram e = some τ) :
     ∃ C, HoldsOrVar C ∧ HasType e.labels.eraseDups C [] none .synth .synth e τ :=
   inferIn_sound rfl h
 
+/-- A program inference accepts has `await` only in `async` statements: the
+scope checks include it. -/
+theorem inferIn_awaits {Γ : Ctx} {e : Expr} {τ : Ty} (h : inferIn L Γ e = some τ) :
+    e.awaits false = true := by
+  simp only [inferIn] at h
+  split at h
+  · rename_i hs
+    simp only [Expr.scoped, Bool.and_eq_true] at hs
+    exact hs.2
+  · cases h
+
 /-- A closed program inference accepts with records over any labels never
 gets stuck, whatever the clock (the wire format's labels are the program's
 and its annotations'). -/
 theorem inferIn_never_stuck {e : Expr} {τ : Ty} (h : inferIn L [] e = some τ)
     (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s := by
   obtain ⟨C, hC, ht⟩ := inferIn_sound rfl h
-  exact never_stuck ht hC clock s
+  exact never_stuck ht hC (inferIn_awaits h) clock s
 
 /-- A program inference accepts never gets stuck, whatever the clock. -/
 theorem inferProgram_never_stuck {e : Expr} {τ : Ty} (h : inferProgram e = some τ)
     (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s := by
   obtain ⟨C, hC, ht⟩ := inferProgram_sound h
-  exact never_stuck ht hC clock s
+  exact never_stuck ht hC (inferIn_awaits h) clock s
 
 end Inty

@@ -365,6 +365,22 @@ inductive HasTypeS (S : Sys) (L : List String) :
   | while_ : HasTypeS S L C Γ R rm .synth c τc → EntailsS S C ⟨.testable, [τc]⟩ →
       HasTypeS S L C Γ R rm .check body .unknown →
       HasTypeS S L C Γ R rm .synth (.while_ c body) .undefined
+  /-- `async function f(…) { body }`: as `func`, the body returns `τb` (by
+  `return`, or as its value), and a call gives a promise of what `τb`
+  resolves to (`Awaited τb ρ`: the promise's value type if `τb` is a
+  promise's, `τb` itself if none of its values is one). It is no
+  constructor (`NotNew θ`): `new` on it throws. -/
+  | funcAsync : τs.length = n →
+      HasTypeS S L C (τs.map .mono ++ .mono (.fn θ τs (.promise ρ)) :: .mono θ :: Γ) (some τb)
+        .synth .synth body τb →
+      EntailsS S C ⟨.awaited, [τb, ρ]⟩ → EntailsS S C ⟨.notNew, [θ]⟩ →
+      HasTypeS S L C Γ R rm .synth (.funcAsync n body) (.fn θ τs (.promise ρ))
+  /-- `const x = await e; body`: `e` is a promise of `σ`, and `x` a `σ` in
+  `body`. (That it is a statement of an `async` function's body is checked
+  apart, by `Expr.awaits`.) -/
+  | await_ : HasTypeS S L C Γ R rm .synth e (.promise σ) →
+      HasTypeS S L C (.mono σ :: Γ) R rm md body τ →
+      HasTypeS S L C Γ R rm md (.await_ e body) τ
   /-- `for (const x of e) body`: `e` is an array, whose elements the body
   sees in turn, its value dropped; the loop completes with `undefined`. -/
   | forOf : HasTypeS S L C Γ R rm .synth e (.array σ) →
@@ -593,6 +609,22 @@ inductive HasTypeTopS (S : Sys) (L : List String) :
   | while_ : HasTypeS S L C Γ R rm .synth c τc → EntailsS S C ⟨.testable, [τc]⟩ →
       HasTypeS S L C Γ R rm .check body .unknown →
       HasTypeTopS S L C Γ R rm .synth (.while_ c body) .undefined
+  /-- `async function f(…) { body }`: as `func`, the body returns `τb` (by
+  `return`, or as its value), and a call gives a promise of what `τb`
+  resolves to (`Awaited τb ρ`: the promise's value type if `τb` is a
+  promise's, `τb` itself if none of its values is one). It is no
+  constructor (`NotNew θ`): `new` on it throws. -/
+  | funcAsync : τs.length = n →
+      HasTypeS S L C (τs.map .mono ++ .mono (.fn θ τs (.promise ρ)) :: .mono θ :: Γ) (some τb)
+        .synth .synth body τb →
+      EntailsS S C ⟨.awaited, [τb, ρ]⟩ → EntailsS S C ⟨.notNew, [θ]⟩ →
+      HasTypeTopS S L C Γ R rm .synth (.funcAsync n body) (.fn θ τs (.promise ρ))
+  /-- `const x = await e; body`: `e` is a promise of `σ`, and `x` a `σ` in
+  `body`. (That it is a statement of an `async` function's body is checked
+  apart, by `Expr.awaits`.) -/
+  | await_ : HasTypeS S L C Γ R rm .synth e (.promise σ) →
+      HasTypeS S L C (.mono σ :: Γ) R rm md body τ →
+      HasTypeTopS S L C Γ R rm md (.await_ e body) τ
   | forOf : HasTypeS S L C Γ R rm .synth e (.array σ) →
       HasTypeS S L C (.mono σ :: Γ) R rm .check body .unknown →
       HasTypeTopS S L C Γ R rm .synth (.forOf m e body) .undefined
@@ -742,6 +774,8 @@ theorem HasTypeS.top {S : Sys} (h : HasTypeS S L C Γ R rm md e τ) :
   | seq h₁ h₂ => exact ⟨_, _, .seq h₁ h₂, .refl⟩
   | while_ hc hx hb => exact ⟨_, _, .while_ hc hx hb, .refl⟩
   | forOf he hb => exact ⟨_, _, .forOf he hb, .refl⟩
+  | funcAsync hl hb ha hn => exact ⟨_, _, .funcAsync hl hb ha hn, .refl⟩
+  | await_ he hb => exact ⟨_, _, .await_ he hb, .refl⟩
   | letOpt hb => exact ⟨_, _, .letOpt hb, .refl⟩
   | assignOpt hi ha hp hT he => exact ⟨_, _, .assignOpt hi ha hp hT he, .refl⟩
   | getOpt he hp => exact ⟨_, _, .getOpt he hp, .refl⟩

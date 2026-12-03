@@ -43,13 +43,13 @@ theorem HasType.toInty {L : List String} {C : List Pred} {Γ : Ctx} {R : Option 
 
 /-- Soundness with inty's assignment rule. -/
 theorem inty_eval_sound (clock : Nat) (ht : HasTypeI L C Γ R rm md e τ) (hC : HoldsOrVar C)
-    (hG : G W (Γ.map Scheme.toW) env) (hH : HeapOK clock W h) : Safe (run clock env h e) clock W τ R :=
-  eval_soundW clock (ht.toWideOf Sys.inty_narrowLike) hC.toW hG hH
+    (hA : e.awaits false = true) (hG : G W (Γ.map Scheme.toW) env) (hH : HeapOK clock W h) : Safe (run clock env h e) clock W τ R :=
+  eval_soundW clock (ht.toWideOf Sys.inty_narrowLike) hC.toW hA hG hH
 
 /-- A closed program typed with inty's assignment rule never gets stuck. -/
-theorem inty_never_stuck (ht : HasTypeI L C [] none rm md e τ) (hC : HoldsOrVar C) (clock : Nat)
-    (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
-  never_stuckW (ht.toWideOf Sys.inty_narrowLike) hC.toW clock s
+theorem inty_never_stuck (ht : HasTypeI L C [] none rm md e τ) (hC : HoldsOrVar C)
+    (hA : e.awaits false = true) (clock : Nat) (s : Stuck) : eval clock [] [] e ≠ .stuck s :=
+  never_stuckW (ht.toWideOf Sys.inty_narrowLike) hC.toW hA clock s
 
 /-! ## The separating program -/
 
