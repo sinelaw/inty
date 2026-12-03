@@ -57,7 +57,7 @@ Commit first, since it edits `Inty/*.lean` in place. Then, from anywhere:
 ```sh
 lean/tools/leanmin/run.sh                 # whole pipeline, below
 lean/tools/leanmin/run.sh --resume        # continue an interrupted run
-lean/tools/leanmin/run.sh --no-dead       # only report unreachable theorems
+lean/tools/leanmin/run.sh --remove-dead   # also delete unreachable theorems (default: report)
 lean/tools/leanmin/run.sh --jobs 8 --no-automation   # any `minimize` flag
 ```
 
@@ -68,7 +68,8 @@ lean/tools/leanmin/run.sh --jobs 8 --no-automation   # any `minimize` flag
 3. Minimizes. Each job saves its edits to `results/` as it finishes, so an
    interrupted run loses only the jobs still running.
 4. Writes the edits into the files and rebuilds.
-5. Removes unreachable theorems and rebuilds.
+5. Reports unreachable theorems (`dead.json`). With `--remove-dead`, it
+   deletes them and rebuilds.
 6. Checks that no statement or definition changed (`compare`). The log is
    `minimize.log`; the edits, before and after, are in `report.json`.
 

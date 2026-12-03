@@ -100,6 +100,11 @@ field's type, so `{}` is a `{x?: T}` for any `T`). -/
 def objSlotsF (L ls : List String) (ss : List Ty) (a : String → Ty) : List Ty :=
   L.map fun l => (Ty.field l ls.reverse ss.reverse).getD (.slot .abs .data (a l))
 
+-- Kept although nothing in the project uses it yet: it states the link between the two definitions:
+-- `objSlots` is `objSlotsF` with every absent label undefined.
+theorem objSlots_eq_F (L ls : List String) (ss : List Ty) :
+    objSlots L ls ss = objSlotsF L ls ss (fun _ => .undefined) := rfl
+
 /-- What a spread copies of a slot its operand doesn't write over: a field
 that holds a value, as it is; a getter, as what it gives; a prototype
 member, nothing; an absent field stays absent. -/
@@ -257,6 +262,11 @@ def Con.promFreeHead : Con → Bool
   | .number | .string | .boolean | .undefined | .null | .strLit _ | .boolLit _ | .record _
   | .array | .fn | .variant (.field _) _ => true
   | _ => false
+
+-- Kept although nothing in the project uses it yet: it states what `promFreeHead` is for: a head
+-- whose values are never a promise is not `promise`.
+theorem Con.promFreeHead_ne_promise {c : Con} (h : c.promFreeHead = true) : c ≠ .promise := by
+  rintro rfl; simp [Con.promFreeHead] at h
 
 theorem Con.isRigid_of_promFreeHead {c : Con} (h : c.promFreeHead = true) : c.isRigid = false := by
   cases c <;> simp_all [Con.promFreeHead, Con.isRigid]

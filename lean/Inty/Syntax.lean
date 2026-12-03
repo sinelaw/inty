@@ -439,6 +439,10 @@ decreasing_by
     | (have := List.sizeOf_lt_of_mem ‹_›; omega)
 
 
+-- Kept although nothing in the project uses it yet: every expression has positive size, the basic
+-- fact a termination proof over `Expr` reaches for.
+theorem Expr.sizeOf_pos (e : Expr) : 0 < sizeOf e := by cases e <;> simp <;> omega
+
 mutual
 /-- Whether `e` assigns to the variable `var i` (in a function in it, too). -/
 def Expr.writes (i : Nat) : Expr → Bool

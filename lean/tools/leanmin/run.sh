@@ -3,20 +3,22 @@
 # unreachable theorems, rebuild, and check that no statement or definition
 # changed. Run from anywhere; edits lean/Inty/*.lean in place (commit first).
 #
-#   tools/leanmin/run.sh [--resume] [--no-dead] [extra `minimize` flags...]
+#   tools/leanmin/run.sh [--resume] [--remove-dead] [extra `minimize` flags...]
 #
-#   --resume   continue an interrupted run (jobs already saved are skipped)
-#   --no-dead  keep unreachable theorems (only report them)
+#   --resume       continue an interrupted run (jobs already saved are skipped)
+#   --remove-dead  delete unreachable theorems (by default they are only
+#                  reported: one a proof doesn't use may still be API worth
+#                  keeping, see RESULTS.md)
 # e.g. tools/leanmin/run.sh --jobs 8 --no-automation
 set -euo pipefail
 cd "$(dirname "$0")/../.."          # lean/
 OUT=.lake/leanmin
 mkdir -p "$OUT"
-RESUME="" DEAD=1 ARGS=()
+RESUME="" DEAD=0 ARGS=()
 for a in "$@"; do
   case "$a" in
     --resume) RESUME=--resume ;;
-    --no-dead) DEAD=0 ;;
+    --remove-dead) DEAD=1 ;;
     *) ARGS+=("$a") ;;
   esac
 done

@@ -306,6 +306,11 @@ theorem Pred.rsub_invol {ρ : RSubst} (hρ : ρ.Invol) (p : Pred) : (p.rsub ρ).
 theorem PPred.rsub_invol {ρ : RSubst} (hρ : ρ.Invol) (p : PPred) : (p.rsub ρ).rsub ρ = p := by
   simp [PPred.rsub, Cls.rsub_invol hρ, Function.comp_def, PTy.rsub_invol hρ]
 
+-- Kept although nothing in the project uses it yet: the scheme case, and the top, of the
+-- `rsub_invol` family (`Ty`, `RTy`, `PTy`, `Pred`, `PPred`); `PPred.rsub_invol` exists for it.
+theorem Scheme.rsub_invol {ρ : RSubst} (hρ : ρ.Invol) (s : Scheme) : (s.rsub ρ).rsub ρ = s := by
+  simp [Scheme.rsub, PTy.rsub_invol hρ, Function.comp_def, PPred.rsub_invol hρ]
+
 /-! ## Renaming commutes with substitution -/
 
 /-- A substitution's images renamed. -/

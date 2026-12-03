@@ -146,6 +146,25 @@ theorem Scheme.rkeys_subst {σ : Subst} {k : Nat} {s : Scheme} (h : k ∈ (s.sub
           simp only [Scheme.ftv, List.mem_append, List.mem_flatMap]
           exact .inr ⟨p, hp, by simp only [PPred.ftv, List.mem_flatMap]; exact ⟨q, hq, hb⟩⟩, h⟩
 
+-- Kept although nothing in the project uses it yet: the context case of the `rkeys_subst` family;
+-- `Scheme.rkeys_subst` exists for it.
+theorem ctxRkeys_subst {σ : Subst} {k : Nat} {Γ : Ctx} (h : k ∈ ctxRkeys (Ctx.subst σ Γ)) :
+    k ∈ ctxRkeys Γ ∨ ∃ b ∈ ctxFtv Γ, k ∈ ((Ty.var b).subst σ).rkeys := by
+  simp only [ctxRkeys, Ctx.subst, List.flatMap_map, List.mem_flatMap] at h
+  obtain ⟨s, hs, h⟩ := h
+  rcases Scheme.rkeys_subst h with h | ⟨b, hb, h⟩
+  · exact .inl (List.mem_flatMap.mpr ⟨s, hs, h⟩)
+  · exact .inr ⟨b, List.mem_flatMap.mpr ⟨s, hs, hb⟩, h⟩
+
+-- Kept although nothing in the project uses it yet: the return type's case of the `rkeys_subst`
+-- family (`Ty`, `Scheme`, `ctxRkeys_subst`); `Ty.rkeys_subst` exists for it.
+theorem Ret.rkeys_subst {σ : Subst} {k : Nat} {R : Option Ty} (h : k ∈ Ret.rkeys (Ret.subst σ R)) :
+    k ∈ Ret.rkeys R ∨ ∃ b ∈ Ret.ftv R, k ∈ ((Ty.var b).subst σ).rkeys := by
+  cases R with
+  | none => simp [Ret.rkeys] at h
+  | some τ =>
+    simpa [Ret.rkeys, Ret.ftv] using Ty.rkeys_subst h
+
 /-! ## Renaming equal schemes -/
 
 theorem SchemeEq.rsub {ρ : RSubst} (hρ : ρ.Invol) {s s' : Scheme} (h : SchemeEq s s') :

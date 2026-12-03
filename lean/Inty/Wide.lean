@@ -263,6 +263,10 @@ theorem HoldsOrVar.toW {C : List Pred} (h : HoldsOrVar C) : HoldsOrVarW (C.map P
   obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
   exact (h q hq).imp InstEq.toW Pred.OnVar.toW
 
+-- Kept although nothing in the project uses it yet: with `Pred.toW_of_cls`, it says what `toW` does
+-- to a class constraint: a `Plus` constraint is left as it is.
+theorem Pred.toW_plus {τ : Ty} : (⟨.plus, [τ]⟩ : Pred).toW = ⟨.plus, [τ]⟩ := rfl
+
 theorem Scheme.toW_open (s : Scheme) (m : Nat) : s.toW.open m = s.open m := rfl
 
 theorem Scheme.toW_openPreds (s : Scheme) (m : Nat) :
