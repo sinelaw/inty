@@ -46,9 +46,11 @@ theorem Subst.find_compose (σ₂ σ₁ : Subst) (a : Nat) :
     cases σ₁.find a <;> rfl
   | self j => rfl
   | app c args ih =>
-    simp_all
+    simp only [RTy.subst_app, List.map_map, RTy.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys ih =>
-    simp_all
+    simp only [RTy.subst_mu, List.map_map, RTy.mu.injEq, true_and]
+    exact List.map_congr_left ih
 
 @[simp] theorem Ty.subst_compose (σ₂ σ₁ : Subst) (τ : Ty) :
     τ.subst (Subst.compose σ₂ σ₁) = (τ.subst σ₁).subst σ₂ := by
@@ -57,9 +59,11 @@ theorem Subst.find_compose (σ₂ σ₁ : Subst) (a : Nat) :
     simp only [Ty.subst, Subst.find_compose]
     cases σ₁.find a <;> rfl
   | app c args ih =>
-    simp_all
+    simp only [Ty.subst_app, List.map_map, Ty.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys =>
-    simp
+    simp only [Ty.subst_mu, List.map_map, Ty.mu.injEq, true_and]
+    exact List.map_congr_left (fun r _ => RTy.subst_compose σ₂ σ₁ r)
 
 @[simp] theorem PTy.subst_compose (σ₂ σ₁ : Subst) (p : PTy) :
     p.subst (Subst.compose σ₂ σ₁) = (p.subst σ₁).subst σ₂ := by
@@ -70,9 +74,11 @@ theorem Subst.find_compose (σ₂ σ₁ : Subst) (a : Nat) :
   | bound i => rfl
   | self j => rfl
   | app c args ih =>
-    simp_all
+    simp only [PTy.subst_app, List.map_map, PTy.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys ih =>
-    simp_all
+    simp only [PTy.subst_mu, List.map_map, PTy.mu.injEq, true_and]
+    exact List.map_congr_left ih
 
 @[simp] theorem Pred.subst_compose (σ₂ σ₁ : Subst) (p : Pred) :
     p.subst (Subst.compose σ₂ σ₁) = (p.subst σ₁).subst σ₂ := by
@@ -327,13 +333,17 @@ theorem RTy.gen_instR (ᾱ : List Nat) (m : Nat) (φ : Subst) (r : RTy) :
     cases h : findIdx ᾱ a with
     | some i =>
       have := findIdx_lt h
-      simp [PTy.subst, PTy.instR, varBlock, this]
+      simp [PTy.subst, PTy.instR, varBlock, List.getD_eq_getElem?_getD, this, Ty.toRTy]
     | none => simp [PTy.subst]
   | self j => rfl
   | app c args ih =>
-    simp_all
+    simp only [RTy.subst_app, RTy.gen_app, PTy.subst_app, PTy.instR_app, List.map_map,
+      RTy.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys ih =>
-    simp_all
+    simp only [RTy.subst_mu, RTy.gen_mu, PTy.subst_mu, PTy.instR_mu, List.map_map,
+      RTy.mu.injEq, true_and]
+    exact List.map_congr_left ih
 
 /-- Renaming the generalised variables to the block at `m` and substituting
 `φ` for the rest is generalising, substituting `φ`, then opening at `m`. -/
@@ -345,10 +355,12 @@ theorem Ty.gen_inst (ᾱ : List Nat) (m : Nat) (φ : Subst) (τ : Ty) :
     cases h : findIdx ᾱ a with
     | some i =>
       have := findIdx_lt h
-      simp [PTy.subst, PTy.inst, varBlock, this]
+      simp [PTy.subst, PTy.inst, varBlock, List.getD_eq_getElem?_getD, this]
     | none => simp [PTy.subst]
   | app c args ih =>
-    simp_all
+    simp only [Ty.subst_app, Ty.gen_app, PTy.subst_app, PTy.inst_app, List.map_map,
+      Ty.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys =>
     simp only [Ty.subst_mu, Ty.gen_mu, PTy.subst_mu, PTy.inst_mu, List.map_map,
       Ty.mu.injEq, true_and]
@@ -372,6 +384,7 @@ theorem renameBlock_append_find {ᾱ : List Nat} {a : Nat} (m : Nat) (φ : Subst
 @[simp] theorem Scheme.mono_open (τ : Ty) (m : Nat) : (Scheme.mono τ).open m = τ := by
   simp [Scheme.open]
 
-@[simp] theorem Scheme.mono_openPreds (τ : Ty) (m : Nat) : (Scheme.mono τ).openPreds m = [] := by rfl
+@[simp] theorem Scheme.mono_openPreds (τ : Ty) (m : Nat) : (Scheme.mono τ).openPreds m = [] := by
+  simp [Scheme.openPreds, Scheme.instPreds, Scheme.mono]
 
 end Inty

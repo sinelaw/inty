@@ -246,7 +246,8 @@ theorem varBlock_below {m k : Nat} : ∀ τ ∈ varBlock m k, τ.Below (m + k) :
   intro τ hτ
   obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hτ
   intro a ha
-  simp_all
+  simp [Ty.ftv] at ha; subst ha
+  obtain ⟨i, hi, rfl⟩ := List.mem_range'.mp hj; omega
 
 theorem Scheme.open_below {n : Nat} {s : Scheme} (hs : ∀ a ∈ s.ftv, a < n) :
     (s.open n).Below (n + s.arity) := fun a ha => by
@@ -876,8 +877,14 @@ theorem fieldSlots_below {m : Nat} {ks : List FieldKind} {es : List Expr} {τs �
             Ty.Below.app.mp hf _ (by simp)⟩
         · exact h₂ s hs
   | case5 x y z h1 h2 h3 h4 =>
+    exfalso
     rw [fieldSlots.eq_def] at h
-    simp_all
+    split at h
+    · exact h1 rfl rfl rfl
+    · exact h2 _ _ _ _ _ rfl rfl rfl
+    · exact h3 _ _ _ _ _ _ _ _ rfl rfl rfl
+    · exact h4 _ _ _ _ _ _ rfl rfl rfl
+    · cases h
 
 theorem memberSlots_below {ks : List ClassKind} {es : List Expr} {τs : List Ty} {n : Nat}
     {θs ss : List Ty} {n' : Nat} (h : memberSlots ks es τs n = some (θs, ss, n'))

@@ -75,13 +75,15 @@ def polyId : Expr :=
 improvement decides, in any context. -/
 theorem polyId_rigidStays (L : List String) : RigidStays L idAnn (.func 1 (.var 0)) := by
   intro Γ R rm n _ _ _ _ _ o₁ σi preds₁ _ _ _ _ _ _ _ _ h₁ himp
+  generalize maxPlusOne (ctxRkeys Γ ++ Ret.rkeys R) = k at h₁ ⊢
   simp [infer, funcTarget, idAnn, Scheme.inst, rigids, PTy.inst, checkEx, Expr.pushes] at h₁
   subst h₁
   simp [improveAll, improveOne, Pred.improve, Pred.improveArgs, Pred.decide, Pred.decide₀,
     Pred.decideInject, Pred.decideInject₀, Ty.isVar] at himp
   split at himp
   · cases himp
-  simp_all
+  · simp only [Option.some.injEq, Prod.mk.injEq] at himp
+    simp [← himp.2]
 
 theorem polyId_polyOK (L : List String) : polyId.PolyOK L := by
   simp only [polyId, Expr.PolyOK, Expr.PolyOKList_eq]
@@ -126,7 +128,9 @@ theorem polyGap_typed : HasType L [] [] none .synth .synth polyGap .number := by
   refine .let_ (.mono F) [] (fun _ _ => ?_) (.inl ⟨rfl, rfl⟩)
     (.inr fun _ h => by simp [Scheme.mono] at h) (fun _ h => by cases h)
     (.ret (.inj (.var_mono rfl) rfl (.inl (Inst.instEq (.injectSelf rfl)))))
-  refine .cond (.lit .boolean) (.of_inst (.testable (by simp))) ?_ ?_
+  simp only [Scheme.open, Scheme.openPreds, Scheme.instPreds, Scheme.mono, Scheme.inst, annMode,
+    List.append_nil, List.map_nil]
+  refine .cond (.lit .boolean) (.of_inst (.testable (by simp [Con.isRigid]))) ?_ ?_
   · refine .func (τs := [P]) rfl (.get (.var_mono rfl) (k := .data) (.inl (Inst.instEq (.hasProp ?_))))
     rfl
   · exact .func (τs := [P]) rfl (.var_mono rfl)

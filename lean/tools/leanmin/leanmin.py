@@ -314,10 +314,13 @@ def candidates(body, automation=True, big=False):
                     new = lines[:a] + [" " * d + "· " + c] + lines[b:]
                     yield key_of("bullet-" + c, a, b), "closer-bullet", "\n".join(new)
     for (a, b, d) in reversed(its):
+        # a `show` states the goal for the reader: never a candidate
+        if re.match(r"(· )?show\b", lines[a].lstrip()):
+            continue
         yield key_of("del", a, b), "delete", "\n".join(lines[:a] + lines[b:])
         s = lines[a].lstrip()
         # `· tac` with children: drop `tac`, pull the first child up
-        if s.startswith("· ") and b - a >= 2:
+        if s.startswith("· ") and b - a >= 2 and not re.match(r"· show\b", s):
             child = lines[a + 1]
             if indent_of(child) == d + 2 and not is_comment(child):
                 new = lines[:a] + [" " * d + "· " + child.strip()] + lines[a + 2:]

@@ -755,7 +755,8 @@ theorem Ty.subst_fn (σ : Subst) (t : Ty) (ps : List Ty) (r : Ty) :
   simp
 
 @[simp] theorem Ty.subst_promise (σ : Subst) (τ : Ty) :
-    (Ty.promise τ).subst σ = .promise (τ.subst σ) := by rfl
+    (Ty.promise τ).subst σ = .promise (τ.subst σ) := by
+  simp [Ty.promise]
 
 mutual
 def PTy.subst (σ : Subst) : PTy → PTy
@@ -807,8 +808,10 @@ def Scheme.subst (σ : Subst) (s : Scheme) : Scheme :=
   induction τ using Ty.ind with
   | var a => rfl
   | app c args ih =>
-    simp_all
+    simp only [Ty.toPTy_app, PTy.instR_app, List.map_map, Ty.toRTy_app, RTy.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys =>
+    simp only [Ty.toPTy_mu, PTy.instR_mu, List.map_map]
     simp [Function.comp_def, Ty.toRTy]
 
 @[simp] theorem Ty.toPTy_inst (τ : Ty) (τs : List Ty) : τ.toPTy.inst τs = τ := by
@@ -824,7 +827,8 @@ def Scheme.subst (σ : Subst) (s : Scheme) : Scheme :=
   induction τ using Ty.ind with
   | var a => rfl
   | app c args ih =>
-    simp_all
+    simp only [Ty.toRTy_app, RTy.toPTy_app, List.map_map, Ty.toPTy_app, PTy.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys => simp [Ty.toRTy]
 
 @[simp] theorem Scheme.mono_inst (τ : Ty) (τs : List Ty) :
@@ -836,7 +840,8 @@ def Scheme.subst (σ : Subst) (s : Scheme) : Scheme :=
   induction τ using Ty.ind with
   | var a => rfl
   | app c args ih =>
-    simp_all
+    simp only [Ty.toRTy_app, RTy.subst_app, Ty.subst_app, List.map_map, RTy.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys => simp [Ty.toRTy]
 
 @[simp] theorem RTy.toPTy_subst (σ : Subst) (r : RTy) :
@@ -845,35 +850,43 @@ def Scheme.subst (σ : Subst) (s : Scheme) : Scheme :=
   | free a => simp [RTy.toPTy, PTy.subst, RTy.subst]
   | self j => rfl
   | app c args ih =>
-    simp_all
+    simp only [RTy.toPTy_app, PTy.subst_app, RTy.subst_app, List.map_map, PTy.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys ih =>
-    simp_all
+    simp only [RTy.toPTy_mu, PTy.subst_mu, RTy.subst_mu, List.map_map, PTy.mu.injEq, true_and]
+    exact List.map_congr_left ih
 
 @[simp] theorem Ty.toPTy_subst (σ : Subst) (τ : Ty) :
     τ.toPTy.subst σ = (τ.subst σ).toPTy := by
   induction τ using Ty.ind with
   | var a => rfl
   | app c args ih =>
-    simp_all
+    simp only [Ty.toPTy_app, PTy.subst_app, Ty.subst_app, List.map_map, PTy.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys =>
-    simp
+    simp only [Ty.toPTy_mu, PTy.subst_mu, Ty.subst_mu, List.map_map, PTy.mu.injEq, true_and]
+    exact List.map_congr_left (fun r _ => RTy.toPTy_subst σ r)
 
 @[simp] theorem RTy.toPTy_bvs (r : RTy) : r.toPTy.bvs = [] := by
   induction r using RTy.ind with
   | free a => rfl
   | self j => rfl
   | app c args ih =>
-    simp_all
+    simp only [RTy.toPTy_app, PTy.bvs_app, List.flatMap_map, List.flatMap_eq_nil_iff]
+    exact ih
   | mu i sys ih =>
-    simp_all
+    simp only [RTy.toPTy_mu, PTy.bvs_mu, List.flatMap_map, List.flatMap_eq_nil_iff]
+    exact ih
 
 @[simp] theorem Ty.toPTy_bvs (τ : Ty) : τ.toPTy.bvs = [] := by
   induction τ using Ty.ind with
   | var a => rfl
   | app c args ih =>
-    simp_all
+    simp only [Ty.toPTy_app, PTy.bvs_app, List.flatMap_map, List.flatMap_eq_nil_iff]
+    exact ih
   | mu i sys =>
-    simp
+    simp only [Ty.toPTy_mu, PTy.bvs_mu, List.flatMap_map, List.flatMap_eq_nil_iff]
+    exact fun r _ => RTy.toPTy_bvs r
 
 /-- Substitution touches only the free variables. -/
 @[simp] theorem PTy.bvs_subst (σ : Subst) (p : PTy) : (p.subst σ).bvs = p.bvs := by
@@ -907,21 +920,25 @@ theorem PTy.instR_subst (σ : Subst) (τs : List Ty) (p : PTy) :
     cases τs[i]? <;> rfl
   | self j => rfl
   | app c args ih =>
-    simp_all
+    simp only [PTy.instR_app, PTy.subst_app, RTy.subst_app, List.map_map, RTy.app.injEq,
+      true_and]
+    exact List.map_congr_left ih
   | mu i sys ih =>
-    simp_all
+    simp only [PTy.instR_mu, PTy.subst_mu, RTy.subst_mu, List.map_map, RTy.mu.injEq, true_and]
+    exact List.map_congr_left ih
 
 /-- Substitution commutes with instantiation. -/
 theorem PTy.inst_subst (σ : Subst) (τs : List Ty) (p : PTy) :
     (p.inst τs).subst σ = (p.subst σ).inst (τs.map (·.subst σ)) := by
   induction p using PTy.ind with
-  | free a => simp [PTy.subst]; rfl
+  | free a => simp [PTy.inst, PTy.subst]; rfl
   | bound i =>
     simp only [PTy.inst, PTy.subst, List.getD_eq_getElem?_getD, List.getElem?_map]
     cases τs[i]? <;> rfl
   | self j => rfl
   | app c args ih =>
-    simp_all
+    simp only [PTy.inst_app, PTy.subst_app, Ty.subst_app, List.map_map, Ty.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys _ =>
     simp only [PTy.inst_mu, PTy.subst_mu, Ty.subst_mu, List.map_map, Ty.mu.injEq, true_and]
     exact List.map_congr_left (fun p _ => PTy.instR_subst σ τs p)

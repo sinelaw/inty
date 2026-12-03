@@ -495,7 +495,12 @@ theorem PredEq.of_pairs {c : Cls} : ∀ {xs ys : List Ty}, xs.length = ys.length
   fun hl h => ⟨rfl, hl, h⟩
 
 theorem zip_tyEq_cons {x y : Ty} {xs ys : List Ty} (h : TyEq x y)
-    (hs : ∀ p ∈ xs.zip ys, TyEq p.1 p.2) : ∀ p ∈ (x :: xs).zip (y :: ys), TyEq p.1 p.2 := by simp_all
+    (hs : ∀ p ∈ xs.zip ys, TyEq p.1 p.2) : ∀ p ∈ (x :: xs).zip (y :: ys), TyEq p.1 p.2 := by
+  intro p hp
+  simp only [List.zip_cons_cons, List.mem_cons] at hp
+  rcases hp with rfl | hp
+  · exact h
+  · exact hs p hp
 
 theorem zip_tyEq_nil : ∀ p ∈ ([] : List Ty).zip [], TyEq p.1 p.2 := by simp
 

@@ -123,7 +123,9 @@ theorem Pred.toW_of_cls {p : Pred} (h : ∀ T, p.cls ≠ .inject T) : p.toW = p 
   obtain ⟨c, args⟩ := p
   unfold Pred.toW
   split
-  · simp_all
+  · rename_i T τ heq
+    simp only [Pred.mk.injEq] at heq
+    exact absurd heq.1 (h T)
   · rfl
 
 theorem PPred.toW_inst (τs : List Ty) (p : PPred) : (p.toW).inst τs = (p.inst τs).toW := by
@@ -219,6 +221,7 @@ theorem Inst.toW {p : Pred} (h : Inst p) : InstEqW p.toW := by
         PredEq.of_pairs (by simp) (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons he zip_tyEq_nil)),
         .injectLitSome⟩
     | injectArm _ hw _ htag hi hR he _ =>
+      simp only [Pred.mk.injEq, Cls.inject.injEq, List.cons.injEq, and_true] at hq
       obtain ⟨rfl, rfl⟩ := hq
       obtain ⟨rfl, rfl⟩ := hcon hx
       obtain ⟨ys, hys, hye⟩ := TyEq.whnf_app he (Ty.whnf_app _ _)
@@ -231,7 +234,9 @@ theorem Inst.toW {p : Pred} (h : Inst p) : InstEqW p.toW := by
         PredEq.of_pairs (by simp) (zip_tyEq_cons (TyEq.refl _) (zip_tyEq_cons (TyEq.of_whnf hw) zip_tyEq_nil)),
         .injectLitArm hR hys hi⟩
     | injectLit _ _ =>
-      grind
+      simp only [Pred.mk.injEq, Cls.inject.injEq, List.cons.injEq, and_true] at hq
+      obtain ⟨-, rfl⟩ := hq
+      exact absurd (hcon hx).1 (by simp)
     | _ => simp_all
   | _ => exact ⟨_, PredEq.refl _, .narrow (by constructor <;> assumption) (by simp [Pred.toW])⟩
 

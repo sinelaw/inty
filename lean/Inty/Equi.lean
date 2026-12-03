@@ -163,7 +163,8 @@ theorem Ty.approx_succ (n : Nat) (τ : Ty) : τ.approx (n + 1) =
     match τ.view with
     | some (.var a) => .var a
     | some (.app c args) => .node c (args.map (Ty.approx n))
-    | _ => .bot := by rfl
+    | _ => .bot := by
+  rw [Ty.approx]
 
 theorem Ty.approx_congr_view {n : Nat} {s t : Ty} (h : s.view = t.view) :
     s.approx n = t.approx n := by
@@ -248,8 +249,10 @@ theorem forall₂_of_map_eq {f g : Nat → Ty → Tree} :
       have := h n; simp only [List.map_cons, List.cons.injEq] at this; exact this.2
     obtain ⟨hl, hz⟩ := forall₂_of_map_eq h'
     refine ⟨by simp [hl], fun p hp n => ?_⟩
-    simp only [List.zip_cons_cons] at hp
-    grind
+    simp only [List.zip_cons_cons, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · have := h n; simp only [List.map_cons, List.cons.injEq] at this; exact this.1
+    · exact hz p hp n
 
 theorem map_eq_of_forall₂ {f g : Ty → Tree} :
     ∀ {ts ts' : List Ty}, ts.length = ts'.length → (∀ p ∈ ts.zip ts', f p.1 = g p.2) →
@@ -339,7 +342,8 @@ theorem RTy.open_subst (σ : Subst) (env : Nat → Ty) (r : RTy) :
   | free a => simp [RTy.subst, RTy.open, Ty.subst]
   | self j => rfl
   | app c args ih =>
-    simp_all
+    simp only [RTy.subst_app, RTy.open_app, List.map_map, Ty.subst_app, Ty.app.injEq, true_and]
+    exact List.map_congr_left ih
   | mu i sys _ => simp [RTy.open]
 
 theorem muEnv_subst (σ : Subst) (sys : List RTy) :

@@ -178,14 +178,18 @@ theorem iterLoop_sound {k : IterKind} {a b : Ty} {f : Value} :
           refine ⟨hc₁, .inr ⟨W₁, hW₁, hH₁ hlt, .inl ⟨[v], rfl, fun x hx => ?_⟩⟩⟩
           simp at hx; subst hx
           rw [IterKind.elemTy_of_stops hs]; exact hv₁
-        · obtain ⟨hle, ih⟩ := iterLoop_sound vs ((k.keep v w).reverse ++ acc) c₁ W₁ h₁ (hH₁ hlt)
+        · simp only [Nat.min_eq_left hc₁]
+          obtain ⟨hle, ih⟩ := iterLoop_sound vs ((k.keep v w).reverse ++ acc) c₁ W₁ h₁ (hH₁ hlt)
             (hf.mono (Nat.le_of_lt hlt) hW₁)
             (fun x hx => (hvs x (by simp [hx])).mono (Nat.le_of_lt hlt) hW₁)
             (fun x hx => by
               rcases List.mem_append.mp hx with hx | hx
               · exact k.keep_sound hv₁ (hw hlt) x (List.mem_reverse.mp hx)
               · exact (hacc x hx).mono (Nat.le_of_lt hlt) hW₁)
-          grind
+          refine ⟨Nat.le_trans hle hc₁, ?_⟩
+          rcases ih with h' | ⟨W₂, hW₂, rest⟩
+          · exact .inl h'
+          · exact .inr ⟨W₂, hW₁.trans hW₂, rest⟩
       · cases r
         case ok => simp [Result.Abrupt] at hab
         all_goals exact ⟨hc₁, .inr ⟨W₁, hW₁, hH₁ hlt, .inr ⟨_, rfl, hab⟩⟩⟩

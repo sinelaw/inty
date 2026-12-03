@@ -163,9 +163,12 @@ def jonesScheme : Scheme :=
 theorem jonesExample_typed : HasTypeJ L [] [] none .synth .synth jonesExample .number := by
   refine .let_ jonesScheme [] (fun m _ => ?_) (.inr ⟨.func, rfl⟩) (.inl rfl) (fun _ h => by cases h)
     (.lit .number)
+  show HasTypeJ L ([] ++ jonesScheme.openPreds m) [] none .synth .synth
+    (.func 1 (.binop .plus (.lit (.boolean true)) (.lit (.boolean true))))
+    (.fn (.var m) [.var (m + 1)] (.app .boolean []))
   refine .func (τs := [.var (m + 1)]) rfl
     (.binop (.plus (.of_mem ?_)) (.lit (.boolean (b := true))) (.lit (.boolean (b := true))))
-  simp [jonesScheme, Scheme.openPreds, Scheme.instPreds, PPred.inst]
+  simp [jonesScheme, Scheme.openPreds, Scheme.instPreds, PPred.inst, PTy.inst, varBlock]
 
 theorem jonesExample_untyped : ¬ HasType L [] [] none .synth .synth jonesExample τ := by
   intro h
@@ -209,7 +212,7 @@ theorem jonesExample_untyped : ¬ HasType L [] [] none .synth .synth jonesExampl
                 rw [hvar] at hv
                 exact TyEq.var_app (e₁.trans hv).symm
               · obtain ⟨hcls, -, -⟩ := hpq
-                simp only [hmerge] at hcls
+                simp only [PPred.inst, hmerge] at hcls
                 cases hcls
 
 /-- Jones's rule types more than `HasType`: a binding whose scheme's

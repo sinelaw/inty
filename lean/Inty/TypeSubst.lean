@@ -167,7 +167,9 @@ theorem Ty.dataField_subst {T : Ty} {l : String} {τ : Ty} (h : T.dataField l = 
         · rename_i hpk
           obtain ⟨hp, hk⟩ := hpk
           rw [Ty.whnf_subst_of_app hp σ, Ty.whnf_subst_of_app hk σ]
-          simp_all
+          simp only [List.map_nil, and_self, ↓reduceIte]
+          simp only [Option.some.injEq] at h ⊢
+          rw [h]
         · cases h
       · cases h
     · cases h
@@ -406,6 +408,7 @@ theorem HasTypeS.subst {S : Sys} (hS : S.Substable) (σ : Subst) (h : HasTypeS S
 theorem Sys.narrow_substable : Sys.narrow.Substable where
   inst σ := fun h => InstEq.subst σ h
   closed σ := fun {T} hT => by
+    show (T.subst σ).ftv = []
     rw [Ty.closed_subst hT]; exact hT
   injPred σ τ := fun {T} hT => by
     show Pred.subst σ ⟨.inject T, [τ]⟩ = ⟨.inject (T.subst σ), [τ.subst σ]⟩

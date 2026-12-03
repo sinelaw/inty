@@ -142,7 +142,8 @@ theorem Expr.writesCls_false : ∀ {i d : Nat} {es : List Expr} {ks : List Class
       | arrow | method | getter =>
         simp only [Expr.writesCls, Bool.or_eq_false_iff] at h
         have := Expr.writesCls_false h.2 j e k he hk
-        simp_all
+        refine ⟨fun hd => ?_, this.2⟩
+        simpa [List.take_succ_cons, List.filter_cons] using this.1 hd
 
 /-- The fields a class's member sees, counted from its kinds alone. -/
 theorem memberCtx_prefix_length : ∀ {ks : List ClassKind} {τs : List Ty}, ks.length = τs.length →

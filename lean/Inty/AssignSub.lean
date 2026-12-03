@@ -71,16 +71,18 @@ theorem assignSubExample_typed :
     (.seq (.drop (.assignCheck rfl rfl rfl rfl (TyEq.refl _) hT
       (.inj (.lit .number) hT (.inl (Inst.instEq (.injectSome (TyEq.refl _) hT rfl
         (by decide) (by decide))))))) hv)
+  show HasTypeI L [] [] none .synth .check (.lit .null) (.maybe .null .number)
   exact .inj (.lit .null) hT (.inl (Inst.instEq (.injectNothing (TyEq.refl _) hT)))
 
 /-- Inference rejects it, as written: the front end's rewrite is what it
 accepts. -/
-theorem assignSubExample_rejected : inferProgram assignSubExample = none := by rfl
+theorem assignSubExample_rejected : inferProgram assignSubExample = none := by decide +kernel
 
 /-- So `HasType` doesn't type it: inference is complete for it. -/
 theorem assignSubExample_untyped : ¬ HasType [] [] [] none .synth .synth assignSubExample τ := fun h => by
   obtain ⟨_, hτ, -⟩ := inferProgram_complete (e := assignSubExample) (by decide +kernel)
     (by decide +kernel) h
+  rw [assignSubExample_rejected] at hτ
   cases hτ
 
 /-- inty's assignment rule types strictly more than `HasType`. -/

@@ -444,12 +444,20 @@ theorem roots_merge {n : Nat} {lab : List Nat} {p q : Nat} (h : Canon n lab) (hp
     (hq : q < n) (hne : labOf lab p ≠ labOf lab q) : roots n (merge lab p q) + 1 = roots n lab := by
   obtain ⟨hl, hc⟩ := h
   obtain ⟨hql, hqc⟩ := hc q hq
+  obtain ⟨hpl, hpc⟩ := hc p hp
+  unfold roots
   refine (countP_one_less (b := labOf lab q) List.nodup_range (List.mem_range.mpr hql)
     (by simp [hqc]) ?_ (fun x hx hxb => ?_)).symm
   · rw [labOf_merge (hl ▸ hql), hqc]; simp [hne]
   · have hx' := List.mem_range.mp hx
     rw [labOf_merge (hl ▸ hx')]
-    grind
+    split
+    · rename_i h
+      obtain ⟨-, hxc⟩ := hc x hx'
+      have h1 : labOf lab x ≠ x := fun e => hxb (by rw [← e, h])
+      have h2 : labOf lab p ≠ x := fun e => hne (by rw [← h, ← e, hpc])
+      rw [beq_eq_false_iff_ne.mpr h1, beq_eq_false_iff_ne.mpr h2]
+    · rfl
 
 /-! ## Nodes -/
 
@@ -468,7 +476,8 @@ theorem firstApp_some {ns : List Ty} {lab : List Nat} {ℓ f : Nat} (h : firstAp
     f < ns.length ∧ labOf lab f = ℓ ∧ (node ns f).isApp = true := by
   have hm := List.mem_of_find?_eq_some h
   have hp := List.find?_some h
-  simp_all
+  simp only [Bool.and_eq_true, beq_iff_eq] at hp
+  exact ⟨List.mem_range.mp hm, hp.1, hp.2⟩
 
 theorem firstApp_none {ns : List Ty} {lab : List Nat} {ℓ : Nat} (h : firstApp ns lab ℓ = none)
     {f : Nat} (hf : f < ns.length) (hl : labOf lab f = ℓ) : (node ns f).isApp = false := by
@@ -544,7 +553,8 @@ theorem pending_some {ns : List Ty} {gens : List (Nat × Nat)} {lab : List Nat} 
     (p, q) ∈ gens ++ congPairs ns lab ∧ labOf lab p ≠ labOf lab q := by
   have hm := List.mem_of_find?_eq_some h
   have hp := List.find?_some h
-  simp_all
+  simp only [bne_iff_ne, ne_eq] at hp
+  exact ⟨hm, hp⟩
 
 theorem pending_none {ns : List Ty} {gens : List (Nat × Nat)} {lab : List Nat}
     (h : pending ns gens lab = none) : ∀ p ∈ gens ++ congPairs ns lab, labOf lab p.1 = labOf lab p.2 := by
@@ -674,7 +684,8 @@ theorem pending_resp {ψ : Subst} {ns : List Ty} (hk : KidsClosed ns) {i₁ i₂
             simp only [Prod.map]
             rw [node_nodeIdx hxn, node_nodeIdx hyn]
             refine hz (x.subst ψ, y.subst ψ) ?_
-            grind
+            rw [List.zip_map]
+            exact List.mem_map_of_mem hxy
       · cases hpq
     · cases hpq
 
@@ -833,7 +844,8 @@ theorem consistent_at {ns : List Ty} {lab : List Nat} (h : consistent ns lab = t
   rw [hf] at this
   constructor
   · intro c args hn
-    simp_all
+    rw [hn] at this
+    simpa using this
   · intro hna
     generalize hn : node ns i = t at this hna
     cases t with
@@ -890,7 +902,9 @@ theorem extract_sound {ns : List Ty} {i₁ i₂ : Nat} {lab : List Nat} (hk : Ki
     obtain ⟨⟨a, y⟩, hay, rfl⟩ := List.mem_map.mp hp
     have hlab := Stable.cong hs hi hf hnf hni hl (y, a) (mem_zip_swap hay)
     have ha : a ∈ ns := hk _ hx a (by simp [Ty.kids, (List.of_mem_zip hay).1])
-    grind
+    refine ⟨a, ha, rfl, ?_⟩
+    simp only [Prod.map]
+    rw [hlab]
   refine fun x hx => TyEq.of_bisim R (fun s t hr => ?_) _ _ ⟨x, hx, rfl, rfl⟩
   obtain ⟨x, hx, rfl, rfl⟩ := hr
   cases x with
@@ -935,7 +949,8 @@ theorem classVar_spec {ns : List Ty} {lab : List Nat} {ℓ i : Nat} (hi : i < ns
   unfold classVar
   cases h : (List.range ns.length).reverse.find? (fun i => labOf lab i == ℓ && (node ns i).isVar) with
   | none =>
-    simp_all
+    have := List.find?_eq_none.mp h i (List.mem_reverse.mpr (List.mem_range.mpr hi))
+    simp [hl, hv] at this
   | some j =>
     have hm := List.mem_range.mp (List.mem_reverse.mp (List.mem_of_find?_eq_some h))
     have hp := List.find?_some h
@@ -1035,7 +1050,10 @@ theorem unify_eq {τ₁ τ₂ : Ty} {σ : Subst} (h : unify τ₁ τ₂ = some �
   simp only at h
   split at h
   · cases h
-  simp_all
+  · rename_i lab hl
+    split at h
+    · cases h; exact ⟨lab, hl, ‹_›, rfl⟩
+    · cases h
 
 /-- The loop's result, with the invariants it keeps. -/
 theorem closeLoop_canon {τ₁ τ₂ : Ty} {lab : List Nat}

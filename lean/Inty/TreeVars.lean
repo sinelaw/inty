@@ -310,7 +310,9 @@ theorem reachLoop_closed {U : List Ty} (hU : KidsClosed U) : ∀ (k : Nat) (S : 
   | k + 1, S, hnd, hsub, hlen, x, hx, y, hy => by
     simp only [reachLoop] at hx ⊢
     split at hx
-    · grind
+    · rename_i hnone
+      have := List.find?_eq_none.mp hnone y (List.mem_flatMap.mpr ⟨x, hx, hy⟩)
+      simpa using this
     · rename_i z hz
       have hzS : z ∉ S := by simpa using List.find?_some hz
       obtain ⟨w, hw, hzw⟩ := List.mem_flatMap.mp (List.mem_of_find?_eq_some hz)
@@ -787,7 +789,8 @@ theorem Scheme.subst_congr_tv {σ σ' : Subst} {s : Scheme}
             obtain ⟨_, ⟨i, hi, rfl⟩, rfl⟩ := hτ
             simp only [Ty.ftv_var, List.mem_singleton, Nat.one_mul] at hp hB; subst hp
             have := Subst.block_find M τs i
-            simp_all
+            rw [hB, eq_comm, List.getElem?_eq_none_iff] at this
+            omega
         rcases ht with ht | ⟨q, hq, ht⟩
         · simp only [List.mem_singleton] at ht; subst ht
           exact List.mem_append_left _ (hin _ haf)

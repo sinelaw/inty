@@ -45,6 +45,9 @@ theorem spreadMerge_typed :
     HasType ["a"] [] [] none .synth .synth spreadMerge (.record ["a"] [.absSlot]) := by
   refine .let_ spreadScheme [] (fun m _ => ?_) (.inr ⟨.func, rfl⟩) (.inr ?_) (fun _ h => by cases h) ?_
   · -- The function, at the scheme opened at `m`.
+    show HasType ["a"] ([] ++ spreadScheme.openPreds m) [] none .synth .synth spreadFn
+      (.fn (.var m) [.record ["a"] [.slot (.var (m + 1)) (.var (m + 2)) (.var (m + 3))]]
+        (.record ["a"] [.var (m + 4)]))
     refine .func rfl (.spread (ps := [.var (m + 1)]) (ks := [.var (m + 2)]) (τs := [.var (m + 3)])
       (ss := [.absSlot]) (rs := [.var (m + 4)]) rfl rfl rfl rfl rfl
       (.obj (τs := []) (ss := []) (a := fun _ => .undefined) rfl rfl rfl rfl (by simp) (by simp) (by simp)) (.var_mono rfl)
@@ -123,10 +126,12 @@ theorem call_pres {s : Scheme} {m : Nat} (hs : ∀ a ∈ s.ftv, a < m) {θ x ρ 
         exact (PTy.open_block s.body (fun a ha => hs a (by simp [Scheme.ftv, ha]))).symm
       rw [hinst] at ef
       have e₁ := ef.symm.trans (TyEq.subst (Subst.block m τs) e₀).symm
+      simp only [Ty.subst_app, List.map_cons, List.map_nil] at e₁
       obtain ⟨a, rfl, ha⟩ := tyEq_fn_param e₁
       have harg' := hargs (arg, a) (by simp)
       obtain ⟨k₀, τ₀', he⟩ := harg _ harg'
       have hx' := TyEq.subst (Subst.block m τs) hx
+      simp only [Ty.subst_app, List.map_cons, List.map_nil] at hx'
       exact ⟨Subst.block m τs, tyEq_rec1_pres (he.trans (ha.trans hx'))⟩
 
 /-- `f`'s scheme has a `Merge` constraint, in every typing of the program. -/
@@ -196,6 +201,7 @@ theorem spreadMerge_needed {s : Scheme} {F : List Nat} {τ₂ : Ty}
               | [], [], _, _ => exact ⟨_, _, by simpa [objSlotsF, Ty.field] using ea⟩) hu₂ hx
           have hp₁ := h₁.trans (TyEq.subst φ₁ hp).symm
           have hp₂ := h₂.trans (TyEq.subst φ₂ hp).symm
+          simp only [Ty.subst_app, List.map_nil] at hp₁ hp₂
           have := (TyEq.con hp₁).trans (TyEq.con hp₂).symm
           cases this
 

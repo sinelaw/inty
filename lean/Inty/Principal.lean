@@ -149,7 +149,9 @@ theorem inferIn_eq_inferInC (L : List String) (Γ : Ctx) (e : Expr) :
       cases improveAll true o.preds.length o.preds with
       | none => rfl
       | some r =>
-        simp
+        obtain ⟨σi, preds⟩ := r
+        simp only
+        split <;> rfl
   · rfl
 
 /-- Inference's constrained type is a typing: the program has its type
@@ -230,7 +232,10 @@ theorem inferInC_principal_polyOK {L : List String} {Γ : Ctx} {e : Expr} {τ : 
   constructor
   · intro ht
     obtain ⟨τ₀, P₀, h₀, hφ⟩ := inferInC_complete_polyOK hΓ hC hm hpoly ht
-    simp_all
+    rw [h] at h₀
+    simp only [Option.some.injEq, Prod.mk.injEq] at h₀
+    obtain ⟨rfl, rfl⟩ := h₀
+    exact hφ
   · rintro ⟨φ, hτ, hsat⟩
     exact .conv (inferInC_instance hΓ h φ hsat) hτ
 
