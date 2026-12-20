@@ -10,13 +10,17 @@
   {…}`, and a branch of `c ? s : {…}`. Its `null` now fits a `String |
   Null` field, and the result is the record (it was a union with a
   `{from: Null, …}` record, which a later `m.set(k, st)` rejected). A
-  literal of another shape is synthesised and joined as before.
+  literal of another shape, one that doesn't fit the record (`s ?? {kind:
+  "b", v: 0}` beside a `{kind: "a", …}`), and one whose values aren't
+  simple (literals, names, member reads, literals of these) are
+  synthesised and joined as before.
 - The last arm of an `if … else if (t)` chain with no `else` isn't
-  reported as always true when `t` compares with a literal
-  (`else if (news.kind === "b")`, naming the case left): it says which
-  case it is, and still does when a case is added. An always-false arm,
-  an arm followed by an `else`, and an arm that isn't the last still
-  warn.
+  reported as always true when `t` and the arm before it compare the same
+  name or member path with a literal (`else if (news.kind === "b")`,
+  naming the case left): it says which case it is, and still does when a
+  case is added. An always-false arm, an arm followed by an `else`, an arm
+  that isn't the last, one after an always-true arm, and a `typeof` test
+  still warn.
 - A record literal with a key the expected record lacks is rejected for
   that key (`Field 'bogus' is present in … but missing from …`, at the
   key); its other fields are still checked against their slots, where

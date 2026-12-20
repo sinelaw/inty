@@ -155,6 +155,34 @@ export function f(s) {
     );
 }
 
+// A literal of the record's shape that doesn't fit it is synthesised and
+// joined, as before the rule: a union, accepted where nothing needs more.
+#[test]
+fn a_record_literal_of_the_shape_that_doesnt_fit_makes_a_union() {
+    for src in [
+        r#"
+/** type S = {sel: Number, from: String | Null} */
+/** function f(x: S | Null) => Number | String */
+export function f(x) { const st = x ?? { sel: "zero", from: null }; return st.sel; }
+"#,
+        r#"
+/** type S = {sel: Number, from: String | Null} */
+/** function f(x: S | Null) => Number | String */
+export function f(x) { const st = x || { sel: "zero", from: null }; return st.sel; }
+"#,
+        r#"
+/** function f(s: {kind: "a", v: Number} | Null) => String */
+export function f(s) { const r = s ?? { kind: "b", v: 0 }; return r.kind; }
+"#,
+        r#"
+/** function f<T>(x: {a: T} | Null) => Boolean */
+export function f(x) { const r = x ?? { a: 1 }; return r !== null; }
+"#,
+    ] {
+        clean(src);
+    }
+}
+
 // Case 2. A store through a union of records stores to each member's field
 // (fixed since 6d0b393): every member has `sel: Number`.
 #[test]
@@ -272,6 +300,47 @@ export function f(news) {
     );
 }
 
+// Not spared: a `typeof` test, a last arm comparing another operand than
+// the arm before it, and a last arm after an arm that was always true
+// (it can't run).
+#[test]
+fn only_the_last_case_of_one_operand_is_spared() {
+    for src in [
+        r#"
+/** function f(x: String) => Number */
+export function f(x) {
+  if (x === "a") { return 1; }
+  else if (typeof x === "string") { return 2; }
+  return 3;
+}
+"#,
+        r#"
+/** function f(y: Boolean, x: "a") => Number */
+export function f(y, x) {
+  if (y) { return 1; }
+  else if (x === "a") { return 2; }
+  return 3;
+}
+"#,
+    ] {
+        assert_eq!(warnings(src), 1, "{src}");
+    }
+    assert_eq!(
+        warnings(
+            r#"
+/** function f(x: "a" | "b") => Number */
+export function f(x) {
+  if (x === "a") { return 1; }
+  else if (x === "b") { return 2; }
+  else if (x === "b") { return 4; }
+  return 3;
+}
+"#
+        ),
+        2
+    );
+}
+
 // Case 4. `fetch`'s init takes `keepalive` (and the rest of `RequestInit`
 // inty declares) — fixed since 6d0b393. Fresh's `rpc.js` `leave()`.
 #[test]
@@ -312,6 +381,20 @@ take({ method: "POST", zz: true, headers: { "Content-Type": "application/json" }
     assert!(!e.contains("headers`"), "{e}");
     let e = err("/** const s: {a: Number} */ const s = {a: 1, b: 2};");
     assert!(e.contains("'b'"), "{e}");
+    // The unknown key's value is checked once, though the literal then
+    // goes to synthesis (for the missing `c`): its warning is given once.
+    let src = r#"
+/** function f(o: {a: Number, c: Number}) => Number */
+function f(o) { return o.a; }
+/** function g(n: Number) => Number */
+export function g(n) {
+  return f({bogus: (() => { if (n === "x") { return 1; } return 2; })(), a: 1});
+}
+"#;
+    let program = parse(src).unwrap();
+    let (env, mut state) = initial_env_with_stdlib().unwrap();
+    let _ = state.infer_program_with_env(&env, &program);
+    assert_eq!(state.warnings.len(), 1, "{:?}", state.warnings);
     // A field that doesn't fit is still reported for itself.
     let e = err("/** const s: {a: Number} */ const s = {a: \"x\", b: 2};");
     assert!(e.contains("Number"), "{e}");

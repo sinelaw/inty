@@ -123,16 +123,15 @@ impl InferState {
         // that of `||` only when it is falsy: `node !== null && node.ok`.
         let right_type = match op {
             // `a || {…}`, the literal of the shape of the record `a` holds
-            // when truthy: checked against it, and that record is the
-            // result (as for `??`, see `object_literal_of_record_shape`).
+            // when truthy and fitting it: that record is the result (as
+            // for `??`, see `check_record_literal`).
             BinOp::Or if matches!(right, Expr::Object { .. }) => {
                 let right_env = self.env_given(env, left, false);
                 let part = self.zonk_arms(&left_type.widen_fresh_literals());
-                if let Some(part) = logical_part(&part, true)
-                    .filter(|part| self.object_literal_of_record_shape(right, part))
-                {
-                    self.check_expr(&right_env, right, &part)?;
-                    return Ok(self.zonk_head_into(part));
+                if let Some(part) = logical_part(&part, true) {
+                    if let Some(ty) = self.check_record_literal(&right_env, right, &part) {
+                        return Ok(ty);
+                    }
                 }
                 self.infer_expr(&right_env, right)?
             }

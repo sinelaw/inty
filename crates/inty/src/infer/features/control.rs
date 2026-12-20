@@ -77,10 +77,10 @@ fn apply_facts(
     out
 }
 
-/// Whether `test` names one case of a value: an equality comparison
-/// (`===`, `==`) of an operand with a literal (`news.kind === "b"`,
-/// `x == null`).
-fn names_a_case(test: &Expr) -> bool {
+/// What `test` names a case of, when it is an equality comparison
+/// (`===`, `==`) of a name or a member path with a literal
+/// (`news.kind === "b"`, `x == null`): the path, by its names.
+fn case_operand(test: &Expr) -> Option<Vec<String>> {
     let Expr::Binary {
         op: BinOp::EqEqEq | BinOp::EqEq,
         left,
@@ -88,13 +88,30 @@ fn names_a_case(test: &Expr) -> bool {
         ..
     } = test
     else {
-        return false;
+        return None;
     };
     let literal = |e: &Expr| {
         matches!(e, Expr::Lit { .. })
             || matches!(e, Expr::Ident { name, .. } if name == "undefined")
     };
-    literal(left) || literal(right)
+    let operand = match (literal(left), literal(right)) {
+        (false, true) => left,
+        (true, false) => right,
+        _ => return None,
+    };
+    fn names(path: &Path, out: &mut Vec<String>) {
+        match path {
+            Path::Ident(name, _) => out.push(name.clone()),
+            Path::Member(parent, prop) => {
+                names(parent, out);
+                out.push(prop.0.clone());
+            }
+        }
+    }
+    let path = path_from_expr(operand)?;
+    let mut out = Vec::new();
+    names(&path, &mut out);
+    Some(out)
 }
 
 /// Whether `body` (a loop's) contains a `break` that can leave the loop:
@@ -404,9 +421,10 @@ impl InferState {
         // The last arm of an `else if` chain naming the one case left
         // (`else if (news.kind === "b")`, the others handled above) says
         // which case it is, and keeps saying so when a case is added: it
-        // isn't reported as always true. (One always false still is: that
-        // arm can't run.)
-        let named_last_case = self.last_else_if_test == Some(span) && names_a_case(test);
+        // isn't reported as always true (see `infer_stmt_if`). One always
+        // false still is: that arm can't run.
+        let named_last_case = self.last_else_if_test == Some(span);
+        let warned = self.warnings.len();
         let alt_env = apply_facts(
             self,
             env,
@@ -416,6 +434,7 @@ impl InferState {
                 span,
             )),
         );
+        self.last_test_always_true = self.warnings.len() > warned;
         Ok((cons_env, alt_env, facts))
     }
 
@@ -534,15 +553,13 @@ impl InferState {
         let (cons_env, alt_env) = self.infer_branching_test(env, test)?;
 
         // A branch that is an object literal of the shape of the record
-        // the other branch is: checked against it, and that record is the
-        // result (`c ? s : {sel: 0, from: null}`, see
-        // `object_literal_of_record_shape`).
+        // the other branch is, fitting it: that record is the result
+        // (`c ? s : {sel: 0, from: null}`, see `check_record_literal`).
         let literal = |e: &Expr| matches!(e, Expr::Object { .. });
         if literal(alternate) && !literal(consequent) {
             let cons_type = self.infer_expr(&cons_env, consequent)?;
-            if self.object_literal_of_record_shape(alternate, &cons_type) {
-                self.check_expr(&alt_env, alternate, &cons_type)?;
-                return Ok(self.zonk_head_into(cons_type));
+            if let Some(ty) = self.check_record_literal(&alt_env, alternate, &cons_type) {
+                return Ok(ty);
             }
             let alt_type = self.infer_expr(&alt_env, alternate)?;
             return self
@@ -550,9 +567,8 @@ impl InferState {
         }
         if literal(consequent) && !literal(alternate) {
             let alt_type = self.infer_expr(&alt_env, alternate)?;
-            if self.object_literal_of_record_shape(consequent, &alt_type) {
-                self.check_expr(&cons_env, consequent, &alt_type)?;
-                return Ok(self.zonk_head_into(alt_type));
+            if let Some(ty) = self.check_record_literal(&cons_env, consequent, &alt_type) {
+                return Ok(ty);
             }
             let cons_type = self.infer_expr(&cons_env, consequent)?;
             return self
@@ -734,17 +750,25 @@ impl InferState {
         span: Span,
     ) -> InferResult<(Type, TypeEnv)> {
         let (cons_env, alt_env, facts) = self.infer_branching_test_facts(env, test)?;
+        let test_always_true = self.last_test_always_true;
 
         let (cons_type, _) = self.infer_stmt(&cons_env, consequent)?;
 
-        // The alternate is the last arm of the chain: `else if (t) …` with
-        // no `else` after it (see `infer_branching_test_facts`).
+        // The alternate is the last arm of the chain, `else if (t) …` with
+        // no `else` after it, naming a case of what this test compares
+        // (see `infer_branching_test_facts`). Not if this test was always
+        // true: then that arm can't run.
         let last_arm_test = match alternate.as_deref() {
             Some(Stmt::If {
-                test,
+                test: last,
                 alternate: None,
                 ..
-            }) => Some(test.span()),
+            }) if !test_always_true
+                && case_operand(last).is_some()
+                && case_operand(last) == case_operand(test) =>
+            {
+                Some(last.span())
+            }
             _ => None,
         };
         let outer_last_arm = std::mem::replace(&mut self.last_else_if_test, last_arm_test);

@@ -10,7 +10,7 @@
 //! branches of a conditional, or, if they don't join and both are known,
 //! `σ | B` (what can come out, as `||`'s result is). A `b` that is an
 //! object literal of the shape of the record `σ` (each field it must have,
-//! no other) is checked against `σ` instead, and the result is `σ`: so
+//! no other) and fits `σ` is a `σ`, and so is the result: so
 //! `m.get(k) ?? {sel: 0, from: null}` is an `S` with `from: String | Null`.
 //! A `τ` still unknown poses
 //! the `Strip` and waits; an `a` that is always nothing (`Null`,
@@ -41,11 +41,10 @@ impl InferState {
     ) -> InferResult<Type> {
         let left_ty = self.infer_expr(env, left)?;
         let value = self.strip_sum(left.span(), &left_ty)?;
-        // A record literal of `a`'s value's shape is a value of that
-        // type (see `object_literal_of_record_shape`).
-        if self.object_literal_of_record_shape(right, &value) {
-            self.check_expr(env, right, &value)?;
-            return Ok(self.zonk_head_into(value));
+        // A record literal of `a`'s value's shape that fits it is a value
+        // of that type (see `check_record_literal`).
+        if let Some(ty) = self.check_record_literal(env, right, &value) {
+            return Ok(ty);
         }
         let right_ty = self.infer_expr(env, right)?;
         // The two joined, as the branches of a conditional are; if they

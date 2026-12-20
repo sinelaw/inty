@@ -482,8 +482,9 @@ fn write_error_with<W: Write>(
                 ),
                 *span,
                 Some(format!(
-                    "a record type lists every field its values have; to allow '{field}' \
-                     to be left out, declare it optional (`{field}?: T`)"
+                    "a record type lists every field its values have, and no other; to \
+                     allow a value with or without '{field}', declare it optional \
+                     (`{field}?: T`)"
                 )),
             ),
             TypeError::ConstraintNotSatisfied { class, ty, span } => (
