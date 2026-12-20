@@ -1901,6 +1901,17 @@ impl InferState {
         if is_never(&h2) {
             return Ok(h1);
         }
+        // A sum joined with its own nothing is the sum: `null` and `Null |
+        // b` (`c ? x : null` with `x` not yet known, a second `return`)
+        // join to `Null | b`. Unifying them, as below, would make `b`
+        // `Null` (see `unify`), which `x` then can't be.
+        for (sum, other) in [(&h1, &h2), (&h2, &h1)] {
+            if let Type::Maybe(z, _) = sum {
+                if *other == z.ty() {
+                    return Ok(sum.clone());
+                }
+            }
+        }
         // Where widening leaves both alike (it only reaches into a
         // literal, a sum, a tuple or a union of literals, not a record,
         // array or function), the widened attempt below is this one.
@@ -2064,6 +2075,16 @@ impl InferState {
         // `Base ≤ Lit` is intentionally absent.
         if let Type::Literal(lit) = &sub {
             if lit.base_type() == *sup {
+                return Ok(());
+            }
+        }
+
+        // S-InjectNothing: a sum's nothing is one of its values, whatever
+        // its value's type: `null` fits `T | Null` and leaves `T` as it is.
+        // (Unified, `Null` and `Null | a` would make `a` `Null`, see
+        // `unify`: then `listOf(c ? null : s)` couldn't take `s`.)
+        if let Type::Maybe(z, _) = &sup {
+            if *sub == z.ty() {
                 return Ok(());
             }
         }

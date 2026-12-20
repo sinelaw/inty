@@ -16,14 +16,24 @@
 //!   function-valued `let` / `const` / `var`, or an immediately-invoked
 //!   function expression — runs its body at that point, in the scope chain
 //!   where the function was defined, so `f(); const x = 1; function f() {
-//!   return x; }` is caught.
+//!   return x; }` is caught. Its parameters are bound to the known
+//!   functions passed to them, so a parameter it calls runs that argument
+//!   (`run(() => x)` with `function run(f) { return f(); }`). So does a
+//!   callback given to an array method that calls it before returning, on
+//!   an array literal (`[1].forEach(() => x)`, `SYNC_ARRAY_METHODS`).
 //! * A function that *escapes* — read as a value rather than called
 //!   (stored, passed as a callback, aliased), a function expression used as
 //!   a value, an object literal's methods — may be called by code the pass
 //!   doesn't follow, at any time from then on, at once included
-//!   (`[1].map(g)`, `o.run()` after `{ run: f }`): its body runs at that
-//!   point. Bindings only become initialised, so that is the strictest
-//!   point, and it covers every later call too.
+//!   (`o.run()` after `{ run: f }`): its body is walked at that point, as
+//!   one that *may* run (`Walker::maybe`). Bindings only become
+//!   initialised, so that is the strictest point, and it covers every
+//!   later call too. A read there that may be of `undefined` is typed so
+//!   (below), but a read in the dead zone isn't reported: nothing shows
+//!   that it runs before the declaration, and the usual case is parts
+//!   wired together with callbacks before the `const` they read
+//!   (`new Gallery({ list: () => app.list })` before `const app = …`),
+//!   which throws only if something calls the callback first.
 //! * A callback given to a host function that only ever calls it from the
 //!   event loop (`setTimeout`, `ASYNC_HOSTS`) runs after the script: it is
 //!   deferred, as below.
@@ -159,6 +169,10 @@ struct Frame<'a> {
     is_function: bool,
 }
 
+/// A function's body walked with its parameters bound to these functions'
+/// ids (`Walker::call_with`).
+type WalkKey = (usize, Vec<Option<usize>>);
+
 #[derive(Default)]
 struct Walker<'a> {
     /// Whether the bodies being walked are of functions only referenced,
@@ -172,10 +186,16 @@ struct Walker<'a> {
     frames: Vec<Frame<'a>>,
     violations: Vec<TdzViolation>,
     seen: HashSet<(usize, usize)>,
+    /// How many of the bodies being walked are of functions that may not
+    /// run at all here: ones that escaped (see `escape`). A read in the dead
+    /// zone there isn't reported, as nothing shows that it runs.
+    maybe: u32,
     /// Bumped whenever a binding becomes initialised.
     epoch: u64,
-    /// Epoch at which each function body was last walked.
-    walked_at: HashMap<usize, u64>,
+    /// Epoch at which each function body was last walked, with the
+    /// functions its parameters were bound to (see `call`), and whether
+    /// that walk was of a call that surely runs.
+    walked_at: HashMap<WalkKey, (u64, bool)>,
     /// Functions whose body is being walked (recursion guard).
     active: HashSet<usize>,
     /// Functions walked at least once.
@@ -195,6 +215,22 @@ const ASYNC_HOSTS: [&str; 5] = [
     "requestAnimationFrame",
     "requestIdleCallback",
     "queueMicrotask",
+];
+
+/// `Array` methods that call their callback before they return: a
+/// callback given to one, on an array literal, runs there.
+const SYNC_ARRAY_METHODS: [&str; 11] = [
+    "forEach",
+    "map",
+    "filter",
+    "find",
+    "findIndex",
+    "some",
+    "every",
+    "reduce",
+    "reduceRight",
+    "flatMap",
+    "sort",
 ];
 
 fn func_id(body: &Stmt) -> usize {
@@ -266,6 +302,11 @@ impl<'a> Walker<'a> {
     }
 
     fn violation(&mut self, name: &str, span: Span, kind: VarKind) {
+        // Only a read the pass shows runs: not one in a function that
+        // escaped, which may never be called before the binding is set.
+        if self.maybe > 0 {
+            return;
+        }
         if self.seen.insert((span.start, span.end)) {
             self.violations.push(TdzViolation {
                 name: name.to_string(),
@@ -316,10 +357,29 @@ impl<'a> Walker<'a> {
 
     /// Run a function's body now.
     fn call(&mut self, f: &FuncRef<'a>) {
-        if self.active.contains(&f.id) || self.walked_at.get(&f.id) == Some(&self.epoch) {
+        self.call_with(f, &[]);
+    }
+
+    /// Run a function's body now, its parameters bound to the functions
+    /// given as its arguments (`None` for an argument that isn't a known
+    /// function): a parameter called in the body runs that function
+    /// (`function make(f) { return f(); }`).
+    fn call_with(&mut self, f: &FuncRef<'a>, args: &[Option<FuncRef<'a>>]) {
+        let sure = self.maybe == 0;
+        let args = &args[..args.len().min(f.params.len())];
+        let key = (
+            f.id,
+            args.iter().map(|a| a.as_ref().map(|a| a.id)).collect(),
+        );
+        // A walk at this epoch covers this one, unless that walk may not
+        // have run and this one surely does.
+        if self.active.contains(&f.id)
+            || matches!(self.walked_at.get(&key), Some(&(at, was_sure))
+                if at == self.epoch && (was_sure || !sure))
+        {
             return;
         }
-        self.walked_at.insert(f.id, self.epoch);
+        self.walked_at.insert(key, (self.epoch, sure));
         self.ever.insert(f.id);
         self.active.insert(f.id);
         let frame = self.new_frame(true);
@@ -328,8 +388,9 @@ impl<'a> Walker<'a> {
         if let Some(name) = f.name {
             self.bind(frame, name, State::Always, Some(f.clone()));
         }
-        for p in f.params {
-            self.bind(frame, &p.name, State::Always, None);
+        for (i, p) in f.params.iter().enumerate() {
+            let func = args.get(i).cloned().flatten();
+            self.bind(frame, &p.name, State::Always, func);
         }
         for p in f.params {
             if let Some(d) = &p.default {
@@ -355,9 +416,49 @@ impl<'a> Walker<'a> {
     }
 
     /// A function escapes: code the pass doesn't follow may call it from
-    /// now on, now included, so its body runs here (see the module docs).
+    /// now on, now included, so its body is walked here, as one that may
+    /// run (see the module docs): its reads may be of `undefined`, but a
+    /// read in the dead zone isn't reported, as nothing shows it runs.
     fn escape(&mut self, f: &FuncRef<'a>) {
+        self.maybe += 1;
         self.call(f);
+        self.maybe -= 1;
+    }
+
+    /// The known function an argument is, if any: a function literal, or
+    /// a name bound to one (read here).
+    fn argument_function(&mut self, a: &'a Expr, chain: &[usize]) -> Option<FuncRef<'a>> {
+        match a {
+            Expr::Function {
+                name, params, body, ..
+            } => Some(self.func_ref(name.as_deref(), params, body, chain)),
+            Expr::Ident { name, .. } => {
+                let frame = self.lookup(chain, name)?;
+                let b = &self.frames[frame].bindings[name.as_str()];
+                match b.state {
+                    State::Always | State::Init => b.func.clone(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The functions a call's arguments are, by position, up to the first
+    /// spread (after it, positions are unknown).
+    fn argument_functions(
+        &mut self,
+        args: &'a [Expr],
+        chain: &[usize],
+    ) -> Vec<Option<FuncRef<'a>>> {
+        let mut out = Vec::new();
+        for a in args {
+            if matches!(a, Expr::Spread { .. }) {
+                break;
+            }
+            out.push(self.argument_function(a, chain));
+        }
+        out
     }
 
     /// The functions `name`'s value holds (see `Binding::stored`).
@@ -791,6 +892,14 @@ impl<'a> Walker<'a> {
                         return;
                     }
                 }
+                // An array method that calls its callback before it
+                // returns, on an array literal (so surely `Array`'s).
+                let sync_callback = matches!(
+                    callee.as_ref(),
+                    Expr::Member { object, property, .. }
+                        if matches!(object.as_ref(), Expr::Array { .. })
+                            && SYNC_ARRAY_METHODS.contains(&property.as_str())
+                );
                 let target = match callee.as_ref() {
                     Expr::Ident { name, span } => self.read(chain, name, *span),
                     // An immediately-invoked function expression.
@@ -802,6 +911,9 @@ impl<'a> Walker<'a> {
                         None
                     }
                 };
+                // The arguments escape (they may be called), and a known
+                // callee runs with its parameters bound to them, so a
+                // parameter it calls runs that argument.
                 for a in arguments {
                     self.walk_expr(a, chain);
                 }
@@ -809,7 +921,14 @@ impl<'a> Walker<'a> {
                     self.walk_expr(a, chain);
                 }
                 if let Some(f) = target {
-                    self.call(&f);
+                    let args = self.argument_functions(arguments, chain);
+                    self.call_with(&f, &args);
+                } else if sync_callback {
+                    if let Some(Some(f)) =
+                        arguments.first().map(|a| self.argument_function(a, chain))
+                    {
+                        self.call(&f);
+                    }
                 }
             }
             Expr::New {
@@ -826,7 +945,8 @@ impl<'a> Walker<'a> {
                     self.walk_expr(a, chain);
                 }
                 if let Some(f) = target {
-                    self.call(&f);
+                    let args = self.argument_functions(arguments, chain);
+                    self.call_with(&f, &args);
                 }
             }
             Expr::Unary { op, argument, .. } => {
@@ -947,9 +1067,12 @@ mod tests {
     }
 
     /// A function that escapes may be called at once by what it escapes
-    /// to: its body is checked where it escapes. These passed, and threw:
-    /// a callback run synchronously (`map`), a function stored in an object
-    /// and called through it, an alias called.
+    /// to: its body is walked where it escapes, as one that may run. These
+    /// passed, and threw: a callback run synchronously (`map`), a function
+    /// stored in an object and called through it, an alias called. A read
+    /// in the dead zone there is reported only where the pass sees the
+    /// call: an array method on a literal, a known function calling its
+    /// parameter.
     #[test]
     fn an_escaping_function_may_run_where_it_escapes() {
         // (A `let x;` read too early is of `undefined`: typed so, not an
@@ -964,8 +1087,20 @@ mod tests {
         for src in [
             "[1].forEach(() => x);\nconst x = 1;",
             "const m = make(() => m);\nfunction make(f) { return f(); }",
+            "const m = via(() => m);\nfunction via(f) { return make(f); }\nfunction make(g) { return g(); }",
+            "const g = () => x;\nkeep(g);\ng();\nconst x = 1;",
         ] {
             assert!(!violations(src).is_empty(), "{src}");
+        }
+        // Escaping isn't being called: stored, passed to a function the
+        // pass doesn't see call it, handed to a constructor.
+        for src in [
+            "const g = make({ current: () => app.n });\nconst app = { n: 1 };",
+            "const g = keep(() => app.n);\nconst app = { n: 1 };\nfunction keep(f) { return f; }",
+            "const gallery = new Gallery({ list: () => app.list });\nconst app = { list: [] };",
+            "const held = [() => app.n];\nconst app = { n: 1 };",
+        ] {
+            assert!(violations(src).is_empty(), "{src}");
         }
         // Escaping after what it reads is set: fine. A literal's functions
         // escape where the binding is used, not where it is made.

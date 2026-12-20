@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+### Regressions in 0.1.3 on the Fresh editor's web client
+
+The web client, clean on 0.1.2, had 277 errors on 0.1.3; it is clean
+again. Each case is in `tests/fresh_web_client_regressions.rs`.
+
+- A use-before-declaration (temporal dead zone) error is reported only
+  for a use the pass shows runs first: a direct use, a call of the
+  closure it sees, an immediately-invoked function, a known function
+  calling the parameter it is passed (`run(() => app.n)` with `function
+  run(f) { return f(); }`), and an array method that calls its callback,
+  on an array literal (`[1].forEach(…)`). A closure stored in an object,
+  passed to a function that doesn't call it, or handed to a constructor
+  isn't called by that, and was reported as throwing (`new Gallery({ list:
+  () => app.list })` before `const app = …`). Such a closure's reads of a
+  `let x;` that may be unassigned are still typed `T | Undefined`.
+- `null` (`undefined`) fits `T | Null` (`T | Undefined`) without making `T`
+  `Null`: `listOf(c ? null : s)` with `listOf<T>(x: T | Null)` took `T =
+  Null` from the `null` branch, then rejected `s`. The same through a
+  value injected into the sum later (`listOf(await open(…))`, `open`
+  unannotated, ending `?? null`).
+- A `null` return beside a `Null | b` one (`b` not yet known) joins to
+  `Null | b`; it made `b` `Null` (`if (!x) return null; return a.length ?
+  a[0] : null;`).
+- A value converted to a string (`${k}`, an array's `join`) and read as a
+  string (`k.toLowerCase()`), whose type nothing else fixes, isn't made a
+  record of the fields read at the end of the module, which then had no
+  `toString()` and failed `Stringable` (reported at 1:1 of an importing
+  module). Its reads stay on the variable, as a `+` operand's do.
+
 ### Gaps found checking the Fresh editor's web client
 
 - An object literal of the shape of the record beside it (each field the

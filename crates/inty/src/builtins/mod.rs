@@ -963,10 +963,14 @@ impl InferState {
                     .collect();
                 // A receiver that `+` also constrains is a number or a
                 // string, never an object: its reads stay on the variable,
-                // as the Lean model leaves them.
+                // as the Lean model leaves them. So do those of one that
+                // is converted to a string (`Stringable`: `${k}`, an
+                // array's `join`): made a record of the fields read, it
+                // has no `toString()` and wouldn't convert, though nothing
+                // says it isn't a string (`k.toLowerCase()`).
                 let operands: Vec<Type> = deferred
                     .iter()
-                    .filter(|c| c.pred.class == ClassName::Plus)
+                    .filter(|c| matches!(c.pred.class, ClassName::Plus | ClassName::Stringable))
                     .flat_map(|c| c.pred.types.clone())
                     .collect();
                 let operands: Vec<Type> = operands.iter().map(|t| self.zonk_head(t)).collect();
