@@ -8,7 +8,11 @@
 //! sum `σ | Null` or `σ | Undefined`, or `τ` itself when it isn't a sum
 //! — and the result is `σ` and the type `B` of `b` joined like the
 //! branches of a conditional, or, if they don't join and both are known,
-//! `σ | B` (what can come out, as `||`'s result is). A `τ` still unknown poses
+//! `σ | B` (what can come out, as `||`'s result is). A `b` that is an
+//! object literal of the shape of the record `σ` (each field it must have,
+//! no other) and fits `σ` is a `σ`, and so is the result: so
+//! `m.get(k) ?? {sel: 0, from: null}` is an `S` with `from: String | Null`.
+//! A `τ` still unknown poses
 //! the `Strip` and waits; an `a` that is always nothing (`Null`,
 //! `Undefined`) is an error.
 //!
@@ -37,6 +41,11 @@ impl InferState {
     ) -> InferResult<Type> {
         let left_ty = self.infer_expr(env, left)?;
         let value = self.strip_sum(left.span(), &left_ty)?;
+        // A record literal of `a`'s value's shape that fits it is a value
+        // of that type (see `check_record_literal`).
+        if let Some(ty) = self.check_record_literal(env, right, &value) {
+            return Ok(ty);
+        }
         let right_ty = self.infer_expr(env, right)?;
         // The two joined, as the branches of a conditional are; if they
         // don't join and both are known, what can come out: `a`'s value

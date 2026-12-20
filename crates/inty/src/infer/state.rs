@@ -307,6 +307,15 @@ pub struct InferState {
     /// The rigid variables `catch (e)` gives a caught exception, for the
     /// diagnostic when one is used at a concrete type.
     pub(crate) caught_exceptions: crate::fxhash::HashSet<crate::types::TVarId>,
+    /// The span of the test of the last arm of an `if (p) … else if (t) …`
+    /// chain, one with no `else` of its own, while it is checked, when `t`
+    /// and `p` compare one operand with a literal and `p` wasn't always
+    /// true: `t` then names the one case left (`kind === "b"`), and isn't
+    /// reported as always true (see `infer_stmt_if`).
+    pub(crate) last_else_if_test: Option<Span>,
+    /// Whether the last test `infer_branching_test_facts` checked was
+    /// reported as always true.
+    pub(crate) last_test_always_true: bool,
     /// The program's reads that may be of `undefined` (a `let x;` or a
     /// `var` read before it may be assigned, `ast::tdz::TdzReport`), by
     /// span: of the binding's type or `undefined`.
@@ -953,6 +962,8 @@ impl InferState {
             last_index_container: None,
             last_member_receiver: None,
             caught_exceptions: crate::fxhash::HashSet::default(),
+            last_else_if_test: None,
+            last_test_always_true: false,
             maybe_unassigned: crate::fxhash::HashSet::default(),
             optional_reads: crate::fxhash::HashSet::default(),
             thrown: None,

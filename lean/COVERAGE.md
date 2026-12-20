@@ -41,7 +41,7 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.tryCatch` | `infer_stmt_try` |
 | `HasTypeS.tryFinally` | `infer_stmt_try` |
 | `HasTypeS.obj` | `infer_object`, `infer_object_members`, `infer_object_member` (a label the literal hasn't is absent at any type, as inty ignores an absent field's type, so an empty literal has every optional field's type) |
-| `HasTypeS.objCheck` | `try_check_object`, `infer_object_expecting` |
+| `HasTypeS.objCheck` | `try_check_object`, `infer_object_expecting`, `check_record_literal` (an object literal beside a value of a record type, in `a ?? {…}`, `a \|\| {…}` or a branch of `c ? a : {…}`, checked against that type: the other side then has the literal's type, and the two join as themselves) |
 | `HasTypeS.cls` | `infer_function` (a class lowers to a factory function) |
 | `HasTypeS.ctor` | `infer_function` |
 | `HasTypeS.new_` | `infer_new` |

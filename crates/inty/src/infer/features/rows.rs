@@ -75,6 +75,35 @@ fn collect_typeof_names(content: &str) -> Vec<String> {
     out
 }
 
+/// Whether `e` is a simple value: a literal, a name, a sign or `!` of
+/// one, a member read off a name, or an array or object literal (plain
+/// fields) of simple values. Checking one calls nothing and makes no
+/// function (see `InferState::check_record_literal`).
+fn simple_literal_value(e: &Expr) -> bool {
+    match e {
+        Expr::Lit { .. } | Expr::Ident { .. } => true,
+        Expr::Unary { argument, .. } => {
+            matches!(argument.as_ref(), Expr::Lit { .. } | Expr::Ident { .. })
+        }
+        Expr::Member { object, .. } => matches!(object.as_ref(), Expr::Ident { .. }),
+        Expr::Array { elements, .. } => elements.iter().all(|e| {
+            e.as_ref()
+                .is_some_and(|e| !matches!(e, Expr::Spread { .. }) && simple_literal_value(e))
+        }),
+        Expr::Object { properties, .. } => properties.iter().all(|p| match p {
+            PropDef::Property {
+                key: PropKey::Ident(_) | PropKey::String(_),
+                value,
+                type_annotation: None,
+                type_ast: None,
+                ..
+            } => simple_literal_value(value),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
 impl InferState {
     /// Pre-instantiate every `typeof X` reference found in `content`
     /// into a lookup table the type parser consults at parse time.
@@ -1122,6 +1151,86 @@ impl InferState {
         row
     }
 
+    /// Whether `expr` is an object literal of the shape of the record
+    /// `ty` (a closed record, or an alias of one): it writes each field
+    /// the record must have, and no other. Such a literal beside a value
+    /// of type `ty` (the default in `m.get(k) ?? {sel: 0, from: null}`,
+    /// a branch of `c ? s : {…}`) is meant as one, so it is checked
+    /// against `ty`, as if annotated, rather than synthesised and joined:
+    /// synthesised, its `null` is a `Null` field, and a record with a
+    /// `String | Null` field doesn't join one (fields are invariant). A
+    /// literal of another shape is synthesised and joined as before
+    /// (giving a union of the two records, say).
+    pub(in crate::infer) fn object_literal_of_record_shape(
+        &mut self,
+        expr: &Expr,
+        ty: &Type,
+    ) -> bool {
+        if self.language != crate::ast::SourceLanguage::JavaScript {
+            return false;
+        }
+        let Expr::Object { properties, .. } = expr else {
+            return false;
+        };
+        // (Plain `key: value` fields only.)
+        let Some(keys) = Self::written_keys(properties) else {
+            return false;
+        };
+        let mut resolved = self.zonk_head(ty);
+        if let Type::Named(id, args) = &resolved {
+            if self.is_nominal_type(*id) {
+                return false;
+            }
+            match self.unroll_named(*id, args) {
+                Some(unrolled) => resolved = unrolled,
+                None => return false,
+            }
+        }
+        let Type::Row(row) = resolved else {
+            return false;
+        };
+        if !row.is_closed() {
+            return false;
+        }
+        keys.iter()
+            .all(|k| row.props.contains_key(&PropName(k.clone())))
+            && row.props.iter().all(|(k, e)| {
+                keys.contains(&k.0)
+                    || !matches!(self.main_subst.resolve_presence(&e.presence), Presence::Pre)
+            })
+    }
+
+    /// `expr`, an object literal of the shape of the record `ty` (see
+    /// [`Self::object_literal_of_record_shape`]) whose values are simple,
+    /// checked against `ty`: `Some(ty)` if it fits. If it doesn't (`{kind:
+    /// "b", v: 0}` beside a `{kind: "a", v: Number}`), the attempt is
+    /// undone and `None` returned, and the caller synthesises and joins
+    /// the literal as before (making a union, say). Only a literal of
+    /// simple values (see `simple_literal_value`) is tried: checking one
+    /// generalises nothing and reads no function, so undoing it is
+    /// whole; another is synthesised.
+    pub(in crate::infer) fn check_record_literal(
+        &mut self,
+        env: &TypeEnv,
+        expr: &Expr,
+        ty: &Type,
+    ) -> Option<Type> {
+        if !simple_literal_value(expr) || !self.object_literal_of_record_shape(expr, ty) {
+            return None;
+        }
+        let snap = self.snapshot_inference();
+        let (errors, warnings) = (self.errors.len(), self.warnings.len());
+        match self.quietly(|s| s.check_expr(env, expr, ty)) {
+            Ok(_) if self.errors.len() == errors => Some(self.zonk_head(ty)),
+            _ => {
+                self.restore_snapshot(snap);
+                self.errors.truncate(errors);
+                self.warnings.truncate(warnings);
+                None
+            }
+        }
+    }
+
     /// Bidirectional checking for an object literal against an
     /// expected row (or union of rows). Returns `Ok(Some(ty))` when
     /// the contextual rule applies, `Ok(None)` when the caller
@@ -1256,6 +1365,7 @@ impl InferState {
             }
             _ => None,
         };
+        let declared = expected;
         let expected = filled.as_ref().unwrap_or(expected);
         let expected_row = match expected {
             Type::Row(r) if r.is_closed() => r,
@@ -1263,6 +1373,13 @@ impl InferState {
         };
 
         let mut props: BTreeMap<PropName, Type> = BTreeMap::new();
+        // The first key the expected record doesn't have, and where it is
+        // written. The literal is then not of the expected type whatever
+        // its other fields are, but those are still checked against their
+        // slots, so the error names that key rather than another field
+        // whose value synthesis types differently (`headers: {…}` where a
+        // `Dict<String>` is expected, beside an unknown `keepalive`).
+        let mut extra: Vec<(PropName, &Expr, Span)> = Vec::new();
         for prop in properties {
             match prop {
                 PropDef::Property {
@@ -1270,7 +1387,7 @@ impl InferState {
                     value,
                     type_annotation,
                     type_ast,
-                    ..
+                    span: prop_span,
                 } => {
                     // An IR-channel field annotation (Python `field: T`)
                     // isn't modelled on this bidirectional path; defer to
@@ -1284,10 +1401,18 @@ impl InferState {
                     let Some(expected_prop_ty) =
                         expected_row.props.get(&prop_name).map(|e| e.ty.clone())
                     else {
-                        // Extra key not in expected row — let
-                        // synthesis fall through and produce its own
-                        // closed-row mismatch error.
-                        return Ok(None);
+                        // A key not in the expected record: the literal is
+                        // rejected below, once nothing else sends it to
+                        // synthesis (which would infer the value again).
+                        // With a spread, synthesis decides.
+                        if properties
+                            .iter()
+                            .any(|p| matches!(p, PropDef::Spread { .. }))
+                        {
+                            return Ok(None);
+                        }
+                        extra.push((prop_name, value, *prop_span));
+                        continue;
                     };
                     if let Some(ann) = type_annotation {
                         // An inline annotation overrides the
@@ -1417,7 +1542,25 @@ impl InferState {
             return Ok(None); // synthesis will produce the right error
         }
 
+        // The keys the expected record lacks: their values synthesised (for
+        // the message), the first reported.
+        let first_extra = extra.first().map(|(name, _, at)| (name.clone(), *at));
+        for (name, value, at) in extra {
+            let value_type = self.infer_expr(env, value)?;
+            let value_type = self.widen(at, &value_type);
+            props.insert(name, value_type);
+        }
         let result = Type::Row(crate::types::RowType::closed(props));
+        if let Some((field, at)) = first_extra {
+            return Err(crate::error::TypeError::FieldPresenceMismatch {
+                field: field.0,
+                with: crate::error::ShownType::ty(&result),
+                without: crate::error::ShownType::ty(declared),
+                member: None,
+                span: at,
+            }
+            .into());
+        }
         // Final sanity check against the expected row — any
         // outstanding constraints (e.g. from row-tail variables)
         // resolve here.

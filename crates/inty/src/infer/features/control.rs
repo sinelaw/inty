@@ -77,6 +77,43 @@ fn apply_facts(
     out
 }
 
+/// What `test` names a case of, when it is an equality comparison
+/// (`===`, `==`) of a name or a member path with a literal
+/// (`news.kind === "b"`, `x == null`): the path, by its names.
+fn case_operand(test: &Expr) -> Option<Vec<String>> {
+    let Expr::Binary {
+        op: BinOp::EqEqEq | BinOp::EqEq,
+        left,
+        right,
+        ..
+    } = test
+    else {
+        return None;
+    };
+    let literal = |e: &Expr| {
+        matches!(e, Expr::Lit { .. })
+            || matches!(e, Expr::Ident { name, .. } if name == "undefined")
+    };
+    let operand = match (literal(left), literal(right)) {
+        (false, true) => left,
+        (true, false) => right,
+        _ => return None,
+    };
+    fn names(path: &Path, out: &mut Vec<String>) {
+        match path {
+            Path::Ident(name, _) => out.push(name.clone()),
+            Path::Member(parent, prop) => {
+                names(parent, out);
+                out.push(prop.0.clone());
+            }
+        }
+    }
+    let path = path_from_expr(operand)?;
+    let mut out = Vec::new();
+    names(&path, &mut out);
+    Some(out)
+}
+
 /// Whether `body` (a loop's) contains a `break` that can leave the loop:
 /// an unlabeled one outside any nested loop or `switch`, or any labeled
 /// one (conservatively). Nested functions are not searched.
@@ -381,15 +418,23 @@ impl InferState {
                 span,
             )),
         );
+        // The last arm of an `else if` chain naming the one case left
+        // (`else if (news.kind === "b")`, the others handled above) says
+        // which case it is, and keeps saying so when a case is added: it
+        // isn't reported as always true (see `infer_stmt_if`). One always
+        // false still is: that arm can't run.
+        let named_last_case = self.last_else_if_test == Some(span);
+        let warned = self.warnings.len();
         let alt_env = apply_facts(
             self,
             env,
             &facts.when_false,
-            Some((
+            (!named_last_case).then_some((
                 "this comparison is always true: the type of the operand cannot violate it",
                 span,
             )),
         );
+        self.last_test_always_true = self.warnings.len() > warned;
         Ok((cons_env, alt_env, facts))
     }
 
@@ -507,9 +552,42 @@ impl InferState {
     ) -> InferResult<Type> {
         let (cons_env, alt_env) = self.infer_branching_test(env, test)?;
 
+        // A branch that is an object literal of the shape of the record
+        // the other branch is, fitting it: that record is the result
+        // (`c ? s : {sel: 0, from: null}`, see `check_record_literal`).
+        let literal = |e: &Expr| matches!(e, Expr::Object { .. });
+        if literal(alternate) && !literal(consequent) {
+            let cons_type = self.infer_expr(&cons_env, consequent)?;
+            if let Some(ty) = self.check_record_literal(&alt_env, alternate, &cons_type) {
+                return Ok(ty);
+            }
+            let alt_type = self.infer_expr(&alt_env, alternate)?;
+            return self
+                .join_conditional_branches(consequent, alternate, cons_type, alt_type, span);
+        }
+        if literal(consequent) && !literal(alternate) {
+            let alt_type = self.infer_expr(&alt_env, alternate)?;
+            if let Some(ty) = self.check_record_literal(&cons_env, consequent, &alt_type) {
+                return Ok(ty);
+            }
+            let cons_type = self.infer_expr(&cons_env, consequent)?;
+            return self
+                .join_conditional_branches(consequent, alternate, cons_type, alt_type, span);
+        }
         let cons_type = self.infer_expr(&cons_env, consequent)?;
         let alt_type = self.infer_expr(&alt_env, alternate)?;
+        self.join_conditional_branches(consequent, alternate, cons_type, alt_type, span)
+    }
 
+    /// The type of a conditional whose branches have these types.
+    fn join_conditional_branches(
+        &mut self,
+        consequent: &Expr,
+        alternate: &Expr,
+        cons_type: Type,
+        alt_type: Type,
+        span: Span,
+    ) -> InferResult<Type> {
         // A branch that is exactly `undefined` (`null`) makes an optional
         // (`T | Undefined`, `T | Null`) of the other branch's `T`, as an
         // annotation would: `c ? x : undefined`. Each branch is injected
@@ -672,15 +750,40 @@ impl InferState {
         span: Span,
     ) -> InferResult<(Type, TypeEnv)> {
         let (cons_env, alt_env, facts) = self.infer_branching_test_facts(env, test)?;
+        let test_always_true = self.last_test_always_true;
 
         let (cons_type, _) = self.infer_stmt(&cons_env, consequent)?;
+
+        // The alternate is the last arm of the chain, `else if (t) …` with
+        // no `else` after it, naming a case of what this test compares
+        // (see `infer_branching_test_facts`). Not if this test was always
+        // true: then that arm can't run.
+        let last_arm_test = match alternate.as_deref() {
+            Some(Stmt::If {
+                test: last,
+                alternate: None,
+                ..
+            }) if !test_always_true
+                && case_operand(last).is_some()
+                && case_operand(last) == case_operand(test) =>
+            {
+                Some(last.span())
+            }
+            _ => None,
+        };
+        let outer_last_arm = std::mem::replace(&mut self.last_else_if_test, last_arm_test);
+        let alt_result = alternate
+            .as_deref()
+            .map(|alt| self.infer_stmt(&alt_env, alt))
+            .transpose();
+        self.last_else_if_test = outer_last_arm;
+        let alt_type = alt_result?.map(|(t, _)| t);
 
         // A statement's value isn't joined: only whether it completes
         // matters (`never` when neither branch does).
         let _ = span;
         let is_never = |t: &Type| matches!(t, Type::Union(m) if m.is_empty());
-        let result = if let Some(alt) = alternate {
-            let (alt_type, _) = self.infer_stmt(&alt_env, alt)?;
+        let result = if let Some(alt_type) = alt_type {
             if is_never(&self.zonk_head(&cons_type)) && is_never(&self.zonk_head(&alt_type)) {
                 Type::never()
             } else {
