@@ -1122,6 +1122,55 @@ impl InferState {
         row
     }
 
+    /// Whether `expr` is an object literal of the shape of the record
+    /// `ty` (a closed record, or an alias of one): it writes each field
+    /// the record must have, and no other. Such a literal beside a value
+    /// of type `ty` (the default in `m.get(k) ?? {sel: 0, from: null}`,
+    /// a branch of `c ? s : {…}`) is meant as one, so it is checked
+    /// against `ty`, as if annotated, rather than synthesised and joined:
+    /// synthesised, its `null` is a `Null` field, and a record with a
+    /// `String | Null` field doesn't join one (fields are invariant). A
+    /// literal of another shape is synthesised and joined as before
+    /// (giving a union of the two records, say).
+    pub(in crate::infer) fn object_literal_of_record_shape(
+        &mut self,
+        expr: &Expr,
+        ty: &Type,
+    ) -> bool {
+        if self.language != crate::ast::SourceLanguage::JavaScript {
+            return false;
+        }
+        let Expr::Object { properties, .. } = expr else {
+            return false;
+        };
+        // (Plain `key: value` fields only.)
+        let Some(keys) = Self::written_keys(properties) else {
+            return false;
+        };
+        let mut resolved = self.zonk_head(ty);
+        if let Type::Named(id, args) = &resolved {
+            if self.is_nominal_type(*id) {
+                return false;
+            }
+            match self.unroll_named(*id, args) {
+                Some(unrolled) => resolved = unrolled,
+                None => return false,
+            }
+        }
+        let Type::Row(row) = resolved else {
+            return false;
+        };
+        if !row.is_closed() {
+            return false;
+        }
+        keys.iter()
+            .all(|k| row.props.contains_key(&PropName(k.clone())))
+            && row.props.iter().all(|(k, e)| {
+                keys.contains(&k.0)
+                    || !matches!(self.main_subst.resolve_presence(&e.presence), Presence::Pre)
+            })
+    }
+
     /// Bidirectional checking for an object literal against an
     /// expected row (or union of rows). Returns `Ok(Some(ty))` when
     /// the contextual rule applies, `Ok(None)` when the caller
@@ -1256,6 +1305,7 @@ impl InferState {
             }
             _ => None,
         };
+        let declared = expected;
         let expected = filled.as_ref().unwrap_or(expected);
         let expected_row = match expected {
             Type::Row(r) if r.is_closed() => r,
@@ -1263,6 +1313,13 @@ impl InferState {
         };
 
         let mut props: BTreeMap<PropName, Type> = BTreeMap::new();
+        // The first key the expected record doesn't have, and where it is
+        // written. The literal is then not of the expected type whatever
+        // its other fields are, but those are still checked against their
+        // slots, so the error names that key rather than another field
+        // whose value synthesis types differently (`headers: {…}` where a
+        // `Dict<String>` is expected, beside an unknown `keepalive`).
+        let mut extra: Option<(PropName, Span)> = None;
         for prop in properties {
             match prop {
                 PropDef::Property {
@@ -1270,7 +1327,7 @@ impl InferState {
                     value,
                     type_annotation,
                     type_ast,
-                    ..
+                    span: prop_span,
                 } => {
                     // An IR-channel field annotation (Python `field: T`)
                     // isn't modelled on this bidirectional path; defer to
@@ -1284,10 +1341,20 @@ impl InferState {
                     let Some(expected_prop_ty) =
                         expected_row.props.get(&prop_name).map(|e| e.ty.clone())
                     else {
-                        // Extra key not in expected row — let
-                        // synthesis fall through and produce its own
-                        // closed-row mismatch error.
-                        return Ok(None);
+                        // A key not in the expected record: its value is
+                        // synthesised (for the message), and the literal
+                        // rejected below. With a spread, synthesis decides.
+                        if properties
+                            .iter()
+                            .any(|p| matches!(p, PropDef::Spread { .. }))
+                        {
+                            return Ok(None);
+                        }
+                        let value_type = self.infer_expr(env, value)?;
+                        let value_type = self.widen(*prop_span, &value_type);
+                        extra.get_or_insert((prop_name.clone(), *prop_span));
+                        props.insert(prop_name, value_type);
+                        continue;
                     };
                     if let Some(ann) = type_annotation {
                         // An inline annotation overrides the
@@ -1418,6 +1485,16 @@ impl InferState {
         }
 
         let result = Type::Row(crate::types::RowType::closed(props));
+        if let Some((field, at)) = extra {
+            return Err(crate::error::TypeError::FieldPresenceMismatch {
+                field: field.0,
+                with: crate::error::ShownType::ty(&result),
+                without: crate::error::ShownType::ty(declared),
+                member: None,
+                span: at,
+            }
+            .into());
+        }
         // Final sanity check against the expected row — any
         // outstanding constraints (e.g. from row-tail variables)
         // resolve here.
