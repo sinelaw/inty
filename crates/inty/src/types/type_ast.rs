@@ -61,6 +61,16 @@ pub enum TypeAst {
     /// Python or Starlark annotation or type comment. Lowers to a closed
     /// row, as an object literal's type is.
     Record(Vec<(String, TypeAst)>),
+    /// A type written in JavaScript's annotation syntax, parsed when it is
+    /// lowered, against the type aliases and classes known then: a
+    /// parameter type of a class constructor's annotation
+    /// (`/** method constructor(x: T) => Undefined */`), which may name a
+    /// class declared after it. `start` is the text's offset in the
+    /// source, for errors, when it is the source's own text.
+    Annotation {
+        text: String,
+        start: Option<usize>,
+    },
 }
 
 impl TypeAst {
@@ -90,6 +100,7 @@ impl TypeAst {
             | TypeAst::Boolean
             | TypeAst::Null
             | TypeAst::Opaque
+            | TypeAst::Annotation { .. }
             | TypeAst::Var(_)
             | TypeAst::Lit(_) => {}
         }

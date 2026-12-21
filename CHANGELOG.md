@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### A class constructor's annotation types its parameters
+
+`/** method constructor(rt: Runtime, id: Number) => Undefined */` was
+skipped: the parser read a method's annotation above every method but
+the constructor, so the parameters stayed generic, whatever it said.
+Now it types them (it may name a class declared later), and one that
+doesn't fit the constructor (another count or name, a return other than
+`Undefined`, `x?:`) is an error. The Fresh editor's web client has 25 of
+them. With its `PluginPanel`'s `runtime: WidgetRuntime` unread,
+`this.runtime.host.picture(h)` typed the host's `picture` as a method of
+the host, and the host built in `main.js` with an arrow for it was
+rejected ("expected a function that doesn't use `this` … found one that
+reads `this`"). Tests in `tests/constructor_annotation.rs`.
+
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
 The web client, clean on 0.1.2, had 277 errors on 0.1.3; it is clean

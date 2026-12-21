@@ -3132,13 +3132,20 @@ fn class_instance(body: &Stmt, span: Span) -> Option<&[crate::ast::PropDef]> {
 }
 
 /// The names an annotation of a function mentions (its own, and a
-/// class's: its fields', methods' and constructor lines'), as words.
+/// class's: its constructor's parameters', fields', methods' and
+/// constructor lines'), as words.
 fn annotation_names(
     annotation: &Option<TypeAnnotation>,
+    params: &[Param],
     body: &Stmt,
     span: Span,
 ) -> crate::fxhash::HashSet<String> {
     let mut texts: Vec<&str> = annotation.iter().map(|a| a.content.as_str()).collect();
+    // A class constructor's annotation's parameter types.
+    texts.extend(params.iter().filter_map(|p| match &p.type_ast {
+        Some(crate::types::TypeAst::Annotation { text, .. }) => Some(text.as_str()),
+        _ => None,
+    }));
     if let Some(properties) = class_instance(body, span) {
         for p in properties {
             match p {
@@ -3238,7 +3245,7 @@ pub(in crate::infer) fn compute_scc_groups(
             // a field's `/** this.pane: Pane */`) is inferred first: its
             // type is then defined where the annotation is read, and a
             // member of a value of it can be read.
-            free.extend(annotation_names(annotation, body, span));
+            free.extend(annotation_names(annotation, params, body, span));
             let node_idx = nodes.len();
             nodes.push(HoistableNode {
                 stmt_index: i,
