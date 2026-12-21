@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### The use-before-declaration pass ran out of memory
+
+- The use-before-initialisation pass re-walked a function's body each time
+  it escaped (was passed or stored) after *any* binding anywhere had been
+  initialised, a walked function's own `const`s included, so each walk
+  made the next one new: a chain of functions each passing the next one
+  twice was walked 2^n times. The Fresh editor's web client (`app.js`)
+  ran inty out of memory (above 13 GB; 0.1.2 checked it in 2.9 s). A
+  body is now walked again only when a binding of a scope it was made in
+  (or one an argument function was made in) has been initialised since.
+  Regressed in 0.1.3 (4354c93); `tests/tdz_scaling.rs`.
+
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
 The web client, clean on 0.1.2, had 277 errors on 0.1.3; it is clean
