@@ -269,8 +269,6 @@ impl InferState {
         // the detached ones (see `generalize_seeded`).
         self.settle_receivers(None);
         self.settle_detached(None);
-        // The `async` returns whose value's type is still unknown.
-        self.settle_async_returns(None);
         // Optional parameters calls left open: fine either way, once the
         // whole program is checked. A module's importers can still decide
         // them (read the field off a value it exports), so an imported

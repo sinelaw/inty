@@ -384,6 +384,15 @@ impl<'a> TypeParser<'a> {
             self.preds.push(TypePred::stringable(t));
             return Ok(());
         }
+        if keyword("Await") {
+            self.pos += "Await".len();
+            self.skip_whitespace();
+            let ty = self.parse_simple_type()?;
+            self.skip_whitespace();
+            let sigma = self.parse_simple_type()?;
+            self.preds.push(TypePred::await_value(ty, sigma));
+            return Ok(());
+        }
         if keyword("Iterable") {
             self.pos += "Iterable".len();
             self.skip_whitespace();

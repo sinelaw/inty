@@ -858,7 +858,7 @@ impl InferState {
         if let (Expr::Ident { name, .. }, [value]) = (callee, arguments) {
             if name == crate::types::ASYNC_RETURN {
                 let ty = self.infer_expr(env, value)?;
-                return Ok(self.async_return(ty, span));
+                return self.async_return(ty, span);
             }
         }
         // `then` / `catch` callbacks this call's callee records (see
@@ -1986,19 +1986,12 @@ impl InferState {
     }
 
     /// What an `async` body's `return e` gives its promise, for `e` of
-    /// type `ty` (see [`crate::types::ASYNC_RETURN`]): a promise's value,
-    /// or `e`'s own, as `then`'s callback does. A type not known yet
-    /// waits (`settle_async_returns`).
-    fn async_return(&mut self, ty: Type, span: Span) -> Type {
-        match self.zonk_head(&ty) {
-            Type::Promise(value) => *value,
-            Type::Var(TVarName::Flex(_)) => {
-                let value = self.fresh_type_var();
-                self.pending_async_returns.push((ty, value.clone(), span));
-                value
-            }
-            _ => ty,
-        }
+    /// type `ty` (see [`crate::types::ASYNC_RETURN`]): what awaiting `e`
+    /// gives (`Await`), as for `then`'s callback.
+    fn async_return(&mut self, ty: Type, span: Span) -> InferResult<Type> {
+        let value = self.fresh_type_var();
+        self.resolve_await(&ty, &value, span)?;
+        Ok(self.zonk_head_into(value))
     }
 
     /// A call without a receiver (`f()`, not `o.f()`): the callee gets
@@ -2146,6 +2139,24 @@ impl InferState {
                 (self.zonk_head(&result_type), self.zonk_head(expected))
             {
                 self.unify(span, &made, &wanted)?;
+                // The executor's `resolve` takes what awaits to the `T`
+                // (`Await R T`); checked against a known `T`, it takes the
+                // `T` itself (`Await T T`, a promise's value being no
+                // promise), so that each call is checked against it rather
+                // than the first deciding `R`.
+                if !matches!(self.zonk_head(&wanted), Type::Var(_)) {
+                    if let Some(resolved) = params.first().and_then(|executor| {
+                        let executor = self.zonk_head(executor);
+                        let (_, ps, _) = extract_callable(&executor)?;
+                        let resolve = self.zonk_head(&ps.first()?.ty);
+                        let (_, ps, _) = extract_callable(&resolve)?;
+                        Some(ps.first()?.ty.clone())
+                    }) {
+                        if matches!(self.zonk_head(&resolved), Type::Var(TVarName::Flex(_))) {
+                            self.unify(span, &resolved, &wanted)?;
+                        }
+                    }
+                }
             }
         }
 

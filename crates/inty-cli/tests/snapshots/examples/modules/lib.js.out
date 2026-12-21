@@ -10,9 +10,9 @@ All checks passed: examples/modules/lib.js (0 symbols) in <time>
 $ inty declarations examples/modules/lib.js
 exit: 0
 --- stdout
-/** const double: <u12> where Plus u12 => (u12) => u12 */
+/** const double: <y12> where Plus y12 => (y12) => y12 */
 const double;
-/** const triplicate: <y12> where Plus y12 => (y12) => y12 */
+/** const triplicate: <c13> where Plus c13 => (c13) => c13 */
 const triplicate;
 /** const default: () => String */
 const default;

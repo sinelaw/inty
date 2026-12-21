@@ -73,16 +73,19 @@ fn what_a_thenable_resolves_to_is_checked() {
     assert!(e.contains("code"), "{e}");
 }
 
-// A record whose `then` isn't a function of a callback is no thenable.
+// Awaiting any other value gives it, as JavaScript does: a record whose
+// `then` isn't a function of a callback is no thenable, and is the value.
 #[test]
-fn a_record_without_such_a_then_is_not_awaitable() {
-    err("async function f() { return await { then: 1 }; }\n");
-    err("async function f() { return await { done: true }; }\n");
-    // A promise still is.
+fn awaiting_any_other_value_gives_it() {
     clean(
-        "/** async function f() => Promise<Number> */\n\
-         async function f() { return (await Promise.resolve(1)) + 1; }\n",
+        "/** async function f() => Promise<Number> */\nasync function f() { return (await 5) + 1; }\n\
+         /** async function g() => Promise<Boolean> */\nasync function g() { return (await { done: true }).done; }\n\
+         /** async function h() => Promise<Number> */\nasync function h() { return (await { then: 1 }).then; }\n\
+         /** async function k() => Promise<Number> */\n\
+         async function k() { return (await Promise.resolve(1)) + 1; }\n",
     );
+    let e = err("async function f() { return (await 5).length; }\n");
+    assert!(e.contains("length"), "{e}");
 }
 
 // A thenable resolving to a promise or another thenable is awaited
@@ -90,7 +93,8 @@ fn a_record_without_such_a_then_is_not_awaitable() {
 // a promise of it (which a `.then(…)` on it would then take for one).
 #[test]
 fn a_thenable_of_a_promise_gives_what_the_promise_holds() {
-    let of_promise = "/** type H = {then: (f: (r: Promise<Number>) => Undefined) => Undefined} */\n\
+    let of_promise =
+        "/** type H = {then: (f: (r: Promise<Number>) => Undefined) => Undefined} */\n\
          /** const h: H */\nconst h = { then: (f) => { f(Promise.resolve(1)); } };\n";
     clean(&format!(
         "{of_promise}/** async function g() => Promise<Number> */\n\
@@ -152,5 +156,63 @@ fn an_awaited_value_used_as_a_promise_is_an_error() {
          async function g(p) { const v = await p; return v + 1; }\n\
          async function h(p) { const v = await p; return v; }\n\
          /** async function k() => Promise<Number> */\nasync function k() { return h(Promise.resolve(1)); }\n",
+    );
+}
+
+// A `then` or `catch` callback's result is awaited as `await` awaits:
+// the promise the call returns holds the value, whether the callback
+// returns it, a promise of it or a thenable of it.
+#[test]
+fn a_callback_result_is_awaited() {
+    clean(&format!(
+        "{HANDLE}const p = Promise.resolve(1);\n\
+         /** const a: Promise<Number> */\nconst a = p.then((n) => n + 1);\n\
+         /** const b: Promise<String> */\nconst b = p.then((n) => Promise.resolve(`${{n}}`));\n\
+         /** const c: Promise<String> */\nconst c = p.then(() => spawnProcess(\"ls\", [])).then((r) => r.stdout);\n\
+         /** const d: Promise<Number> */\nconst d = p.catch(() => Promise.resolve(0));\n\
+         /** const e: Promise<Number> */\nconst e = p.then((n) => n, () => Promise.resolve(0));\n"
+    ));
+    let e = err("const p = Promise.resolve(1);\n\
+         const q = p.then((n) => Promise.resolve(n)).then((v) => v.then((m) => m));\n");
+    assert!(
+        e.contains("'then' not found") && e.contains("Number"),
+        "{e}"
+    );
+}
+
+// A function generic in what it awaits carries `Await` in its type, and
+// each call decides it: a promise passed in gives what it holds, any other
+// value itself.
+#[test]
+fn awaiting_a_parameter_is_decided_at_each_call() {
+    clean(
+        "async function g(p) { return await p; }\n\
+         /** async function a() => Promise<Number> */\nasync function a() { return (await g(Promise.resolve(1))) + 1; }\n\
+         /** async function b() => Promise<Number> */\nasync function b() { return (await g(\"s\")).length; }\n\
+         function then(p, k) { return p.then(k); }\n\
+         /** async function c() => Promise<Number> */\n\
+         async function c() { return (await then(Promise.resolve(1), (n) => Promise.resolve(`${n}`))).length; }\n",
+    );
+    let e = err("async function g(p) { return await p; }\n\
+         async function a() { return (await g(Promise.resolve(1))).then((n) => n); }\n");
+    assert!(
+        e.contains("'then' not found") && e.contains("Number"),
+        "{e}"
+    );
+}
+
+// `Await` can be written: a declared function awaits as it says.
+#[test]
+fn await_in_an_annotation() {
+    clean(
+        "/** const settle: <A, T> where Await A T => (A) => Promise<T> */\n\
+         const settle = (a) => Promise.resolve(a);\n\
+         /** const n: Promise<Number> */\nconst n = settle(Promise.resolve(1));\n\
+         /** const s: Promise<String> */\nconst s = settle(\"s\");\n",
+    );
+    err(
+        "/** const settle: <A, T> where Await A T => (A) => Promise<T> */\n\
+         const settle = (a) => Promise.resolve(a);\n\
+         /** const n: Promise<String> */\nconst n = settle(Promise.resolve(1));\n",
     );
 }

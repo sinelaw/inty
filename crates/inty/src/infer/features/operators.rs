@@ -95,25 +95,11 @@ impl InferState {
             }
 
             UnaryOp::Await => {
-                // A thenable, a record whose `then` takes a callback of a
-                // `T` (`{then: (f: (r: T) => U) => …, kill: …}`), gives the
-                // `T`: `await` calls its `then` with a callback that takes
-                // what it resolves to.
-                if let Some(value) = self.thenable_value(&arg_type) {
-                    let value = self.awaited_value(value);
-                    return Ok(self.note_awaited(value, span));
-                }
-                // `await e` unwraps `Promise<T>` to `T`. A fresh inner type
-                // variable lets the unification succeed even when the
-                // argument's type is still a bare variable at this point;
-                // the shape `Promise<T>` pins it down either way.
-                let inner = self.fresh_type_var();
-                self.unify(span, &arg_type, &Type::promise(inner.clone()))?;
-                let value = self.zonk_head(&Type::promise(inner));
-                let Type::Promise(value) = value else {
-                    unreachable!("the head of a promise is a promise")
-                };
-                Ok(self.note_awaited(*value, span))
+                // `await e` is what awaiting `e` gives (`Await`): a
+                // promise's value, a thenable's, or `e` itself.
+                let value = self.fresh_type_var();
+                self.resolve_await(&arg_type, &value, span)?;
+                Ok(self.zonk_head_into(value))
             }
         }
     }
@@ -121,9 +107,9 @@ impl InferState {
     /// What awaiting a value of type `ty` gives when it is a thenable: a
     /// record (not a promise) with a `then` that is there and is a
     /// function whose first parameter is a function of a `T`, as
-    /// `PromiseLike<T>`'s is. `None` for anything else, a type not known
-    /// yet included (awaited, it is taken to be a promise).
-    pub(in crate::infer) fn thenable_value(&mut self, ty: &Type) -> Option<Type> {
+    /// `PromiseLike<T>`'s is (see `resolve_await`). `None` for anything
+    /// else, a type not known yet included.
+    pub(crate) fn thenable_value(&mut self, ty: &Type) -> Option<Type> {
         let row = match self.zonk_head(ty) {
             Type::Row(row) => row,
             Type::Named(id, args) if !self.is_nominal_type(id) => {
@@ -146,36 +132,6 @@ impl InferState {
         let on_fulfilled = self.zonk_head(&params.first()?.ty);
         let (_, params, _) = crate::infer::features::functions::extract_callable(&on_fulfilled)?;
         Some(self.zonk_head(&params.first()?.ty))
-    }
-
-    /// What a thenable resolving to a `ty` gives when awaited: JavaScript
-    /// awaits a promise or a thenable it resolves to as well, so
-    /// `Promise<T>` is `T`, and a thenable is what it resolves to, until
-    /// the value is neither. (A thenable resolving to itself never
-    /// settles; after a few rounds the value is left as it is.)
-    fn awaited_value(&mut self, ty: Type) -> Type {
-        let mut ty = self.zonk_head(&ty);
-        for _ in 0..16 {
-            ty = match ty {
-                Type::Promise(inner) => self.zonk_head(&inner),
-                other => match self.thenable_value(&other) {
-                    Some(value) => value,
-                    None => return other,
-                },
-            };
-        }
-        ty
-    }
-
-    /// `value`, what an `await` at `span` gives, noted for the check that
-    /// it never turns out to be a promise when it isn't known yet
-    /// (`check_awaited_values`).
-    fn note_awaited(&mut self, value: Type, span: Span) -> Type {
-        let value = self.zonk_head_into(value);
-        if matches!(value, Type::Var(_)) {
-            self.awaited_values.push((value.clone(), span));
-        }
-        value
     }
 
     /// Infer the type of a binary expression.
