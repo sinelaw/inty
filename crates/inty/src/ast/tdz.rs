@@ -48,9 +48,9 @@
 //! as the binding's type or `undefined` (`TdzReport::maybe_unassigned`), so
 //! a use that needs a value is rejected there, and a test first passes.
 //!
-//! Recursion is cut, and each function body is re-walked only when some
-//! binding was initialised since its last walk, so the pass is linear in
-//! practice.
+//! Recursion is cut, and each function body is re-walked only when a
+//! binding of a scope it was made in was initialised since its last walk
+//! (`Walker::stamp`), so the pass is linear in practice.
 
 use crate::fxhash::{HashMap, HashSet};
 use std::rc::Rc;
@@ -106,10 +106,20 @@ pub struct TdzReport {
 
 /// [`check_program`], with the reads that may be of `undefined`.
 pub fn analyse(stmts: &[Stmt]) -> TdzReport {
+    let w = run(stmts);
+    TdzReport {
+        violations: w.violations,
+        maybe_unassigned: w.maybe_unassigned,
+    }
+}
+
+/// The walk of a program, to its end.
+fn run(stmts: &[Stmt]) -> Walker<'_> {
     let mut w = Walker::default();
     w.frames.push(Frame {
         bindings: HashMap::default(),
         is_function: true,
+        version: 0,
     });
     w.walk_stmts(stmts, &[0], false);
     // Functions that were only referenced run "later": check their bodies
@@ -121,10 +131,7 @@ pub fn analyse(stmts: &[Stmt]) -> TdzReport {
             w.call(&f);
         }
     }
-    TdzReport {
-        violations: w.violations,
-        maybe_unassigned: w.maybe_unassigned,
-    }
+    w
 }
 
 #[derive(Clone)]
@@ -167,11 +174,17 @@ struct Frame<'a> {
     bindings: HashMap<String, Binding<'a>>,
     /// `var` declarations bind in the nearest function frame.
     is_function: bool,
+    /// Bumped whenever one of its bindings becomes initialised.
+    version: u64,
 }
 
-/// A function's body walked with its parameters bound to these functions'
-/// ids (`Walker::call_with`).
-type WalkKey = (usize, Vec<Option<usize>>);
+/// A function instance: its body, and the frame of the scope it was made
+/// in (a closure made by each call of its parent is a different one).
+type Instance = (usize, Option<usize>);
+
+/// A function's body walked with its parameters bound to these functions
+/// (`Walker::call_with`).
+type WalkKey = (Instance, Vec<Option<Instance>>);
 
 #[derive(Default)]
 struct Walker<'a> {
@@ -190,11 +203,10 @@ struct Walker<'a> {
     /// run at all here: ones that escaped (see `escape`). A read in the dead
     /// zone there isn't reported, as nothing shows that it runs.
     maybe: u32,
-    /// Bumped whenever a binding becomes initialised.
-    epoch: u64,
-    /// Epoch at which each function body was last walked, with the
-    /// functions its parameters were bound to (see `call`), and whether
-    /// that walk was of a call that surely runs.
+    /// When each function body was last walked, with the functions its
+    /// parameters were bound to (see `call`): the version of what the walk
+    /// read (`Walker::stamp`), and whether that walk was of a call that
+    /// surely runs.
     walked_at: HashMap<WalkKey, (u64, bool)>,
     /// Functions whose body is being walked (recursion guard).
     active: HashSet<usize>,
@@ -232,6 +244,11 @@ const SYNC_ARRAY_METHODS: [&str; 11] = [
     "flatMap",
     "sort",
 ];
+
+/// A function instance's identity (see `Instance`).
+fn instance(f: &FuncRef<'_>) -> Instance {
+    (f.id, f.def_chain.last().copied())
+}
 
 fn func_id(body: &Stmt) -> usize {
     body as *const Stmt as usize
@@ -281,6 +298,7 @@ impl<'a> Walker<'a> {
         self.frames.push(Frame {
             bindings: HashMap::default(),
             is_function,
+            version: 0,
         });
         self.frames.len() - 1
     }
@@ -348,12 +366,33 @@ impl<'a> Walker<'a> {
             let b = self.frames[frame].bindings.get_mut(name).expect("bound");
             if matches!(b.state, State::Uninit(_) | State::Unassigned) {
                 b.state = State::Init;
-                self.epoch += 1;
+                self.frames[frame].version += 1;
             }
         }
     }
 
     // ---- functions ----------------------------------------------------
+
+    /// What a walk of `f`'s body, its parameters bound to `args`, reads
+    /// from outside it: the bindings of the scopes `f` and the arguments
+    /// were made in. A walk makes frames of its own for the rest, fresh
+    /// each time. The functions it reaches by name were made in those
+    /// scopes too, so theirs are among them. Their versions only grow, so
+    /// their sum is the same exactly when none of them changed. (It was
+    /// one count of every initialisation anywhere, a function's own
+    /// locals included: each walk then made every later one new, and a
+    /// chain of functions each passing the next twice was walked
+    /// 2^n times.)
+    fn stamp(&self, f: &FuncRef<'a>, args: &[Option<FuncRef<'a>>]) -> u64 {
+        let chain_version =
+            |chain: &[usize]| -> u64 { chain.iter().map(|&i| self.frames[i].version).sum() };
+        chain_version(&f.def_chain)
+            + args
+                .iter()
+                .flatten()
+                .map(|a| chain_version(&a.def_chain))
+                .sum::<u64>()
+    }
 
     /// Run a function's body now.
     fn call(&mut self, f: &FuncRef<'a>) {
@@ -368,18 +407,19 @@ impl<'a> Walker<'a> {
         let sure = self.maybe == 0;
         let args = &args[..args.len().min(f.params.len())];
         let key = (
-            f.id,
-            args.iter().map(|a| a.as_ref().map(|a| a.id)).collect(),
+            instance(f),
+            args.iter().map(|a| a.as_ref().map(instance)).collect(),
         );
-        // A walk at this epoch covers this one, unless that walk may not
-        // have run and this one surely does.
+        let stamp = self.stamp(f, args);
+        // A walk that read the same covers this one, unless that walk may
+        // not have run and this one surely does.
         if self.active.contains(&f.id)
             || matches!(self.walked_at.get(&key), Some(&(at, was_sure))
-                if at == self.epoch && (was_sure || !sure))
+                if at == stamp && (was_sure || !sure))
         {
             return;
         }
-        self.walked_at.insert(key, (self.epoch, sure));
+        self.walked_at.insert(key, (stamp, sure));
         self.ever.insert(f.id);
         self.active.insert(f.id);
         let frame = self.new_frame(true);
@@ -1109,6 +1149,49 @@ mod tests {
             "function helper() { return lib.foo; }\nconst lib = { foo: 1, run: helper };\nlib.run();",
         ] {
             assert!(violations(src).is_empty() && maybe(src).is_empty(), "{src}");
+        }
+    }
+
+    /// A chain of `n` functions, each with a local `const` and passing the
+    /// next one as a value twice (`use(f1); use(f1);`), as `n` arrows.
+    fn escaping_chain(n: usize, arrows: bool) -> String {
+        let mut src = String::from("function use(f) { return 0; }\n");
+        for i in 0..n {
+            let next = if i + 1 < n {
+                format!("f{}", i + 1)
+            } else {
+                "use".into()
+            };
+            let body = format!("{{ const a{i} = 1; use({next}); use({next}); return a{i}; }}");
+            if arrows {
+                src += &format!("const f{i} = () => {body};\n");
+            } else {
+                src += &format!("function f{i}() {body}\n");
+            }
+        }
+        src + "export const r = f0();\n"
+    }
+
+    /// Each body is walked again only when a binding of a scope it was
+    /// made in has been initialised since. Counting every initialisation
+    /// anywhere (a walked function's own `const`s too) re-walked each
+    /// function at each of its escapes, so the chain above was walked 2^n
+    /// times: the Fresh editor's web client (`app.js`) ran inty out of
+    /// memory. The walks (frames made) now grow linearly.
+    #[test]
+    fn escaping_functions_are_walked_a_linear_number_of_times() {
+        for arrows in [false, true] {
+            let frames = |n: usize| {
+                let src = escaping_chain(n, arrows);
+                let program = crate::frontends::javascript::parse_source(&src).unwrap();
+                run(&program.statements).frames.len()
+            };
+            // (Small enough that the old 2^n walks fail fast: 2^16.)
+            let (small, big) = (frames(8), frames(16));
+            assert!(
+                big <= 2 * small + 16,
+                "arrows: {arrows}: {small} frames for 8 functions, {big} for 16"
+            );
         }
     }
 
