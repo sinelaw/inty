@@ -63,6 +63,17 @@ assignments decide, as an unannotated `let x;` does. It was `Null`, so
 every value stored was an error ("expected 'Null', found 'String'"). A
 `const`, or a `let` nothing assigns, is still its initialiser's type.
 Tests in `tests/let_null.rs`.
+### A literal where a union with one array or `Dict` arm is expected
+
+`["a"]` where a `Json` (`Null | Boolean | Number | String | Json[] |
+Dict<Json>`) is expected is a `Json[]`, its elements checked against
+`Json`. So is a copy (`[...names]`), and an object literal is the
+`Dict<Json>` when no record arm could be it. Synthesised first, it was a
+`String[]`, which fits no arm. A `String[]` variable still isn't a `Json`:
+a function taking the `Json` could push a number into it. Its error now
+has the note an array mismatch gets ("an array can be written to …"),
+and a `Dict` mismatch has one of its own. Tests in
+`tests/literal_union_arm.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
