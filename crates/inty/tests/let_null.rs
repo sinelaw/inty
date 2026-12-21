@@ -52,7 +52,7 @@ const RPC: &str = "/** function rpc(m: String) => Promise<{text: String}> */\n\
 #[test]
 fn a_let_starting_null_takes_what_a_try_stores() {
     clean(&format!(
-        "{RPC}/** async function read() => Promise<String | Null> */\n\
+        "{RPC}/** function read() => Promise<String | Null> */\n\
          async function read() {{\n\
            let text = null;\n\
            try {{ text = (await rpcIn(1, \"fs.read\")).text; }} catch (_e) {{ }}\n\

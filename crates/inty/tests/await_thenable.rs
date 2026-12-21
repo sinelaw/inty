@@ -45,7 +45,7 @@ const HANDLE: &str = "/** type ProcessHandle<T> = {then: <U>(f: (r: T) => U, g?:
 #[test]
 fn awaiting_a_thenable_gives_what_it_resolves_to() {
     clean(&format!(
-        "{HANDLE}/** async function out() => Promise<String> */\n\
+        "{HANDLE}/** function out() => Promise<String> */\n\
          async function out() {{\n\
            const h = spawnProcess(\"git\", [\"status\"]);\n\
            const id = h.processId;\n\
@@ -53,13 +53,13 @@ fn awaiting_a_thenable_gives_what_it_resolves_to() {
            const r = await h;\n\
            return `${{id}}: ${{r.stdout}}`;\n\
          }}\n\
-         /** async function code() => Promise<Number> */\n\
+         /** function code() => Promise<Number> */\n\
          async function code() {{ return (await spawnProcess(\"ls\", [])).exit_code; }}\n"
     ));
     // Written out, not through an alias.
     clean(
         "/** function h() => {then: (f: (n: Number) => Number) => Promise<Number>} */\nfunction h() { return h(); }\n\
-         /** async function f() => Promise<Number> */\nasync function f() { return (await h()) + 1; }\n",
+         /** function f() => Promise<Number> */\nasync function f() { return (await h()) + 1; }\n",
     );
 }
 
@@ -67,7 +67,7 @@ fn awaiting_a_thenable_gives_what_it_resolves_to() {
 #[test]
 fn what_a_thenable_resolves_to_is_checked() {
     let e = err(&format!(
-        "{HANDLE}/** async function bad() => Promise<String> */\n\
+        "{HANDLE}/** function bad() => Promise<String> */\n\
          async function bad() {{ const r = await spawnProcess(\"git\", []); return r.code; }}\n"
     ));
     assert!(e.contains("code"), "{e}");
@@ -78,10 +78,10 @@ fn what_a_thenable_resolves_to_is_checked() {
 #[test]
 fn awaiting_any_other_value_gives_it() {
     clean(
-        "/** async function f() => Promise<Number> */\nasync function f() { return (await 5) + 1; }\n\
-         /** async function g() => Promise<Boolean> */\nasync function g() { return (await { done: true }).done; }\n\
-         /** async function h() => Promise<Number> */\nasync function h() { return (await { then: 1 }).then; }\n\
-         /** async function k() => Promise<Number> */\n\
+        "/** function f() => Promise<Number> */\nasync function f() { return (await 5) + 1; }\n\
+         /** function g() => Promise<Boolean> */\nasync function g() { return (await { done: true }).done; }\n\
+         /** function h() => Promise<Number> */\nasync function h() { return (await { then: 1 }).then; }\n\
+         /** function k() => Promise<Number> */\n\
          async function k() { return (await Promise.resolve(1)) + 1; }\n",
     );
     let e = err("async function f() { return (await 5).length; }\n");
@@ -97,7 +97,7 @@ fn a_thenable_of_a_promise_gives_what_the_promise_holds() {
         "/** type H = {then: (f: (r: Promise<Number>) => Undefined) => Undefined} */\n\
          /** const h: H */\nconst h = { then: (f) => { f(Promise.resolve(1)); } };\n";
     clean(&format!(
-        "{of_promise}/** async function g() => Promise<Number> */\n\
+        "{of_promise}/** function g() => Promise<Number> */\n\
          async function g() {{ const v = await h; return v + 1; }}\n"
     ));
     err(&format!(
@@ -107,7 +107,7 @@ fn a_thenable_of_a_promise_gives_what_the_promise_holds() {
         "/** type In = {then: (f: (r: String) => Undefined) => Undefined} */\n\
          /** type Out = {then: (f: (r: In) => Undefined) => Undefined} */\n\
          /** function out() => Out */\nfunction out() { return out(); }\n\
-         /** async function g() => Promise<Number> */\n\
+         /** function g() => Promise<Number> */\n\
          async function g() { const s = await out(); return s.length; }\n",
     );
 }
@@ -132,12 +132,12 @@ fn a_promise_of_a_promise_is_the_promise() {
     }
     clean(
         "const p = Promise.resolve(Promise.resolve(1));\n\
-         /** async function g() => Promise<Number> */\nasync function g() { return (await p) + 1; }\n\
+         /** function g() => Promise<Number> */\nasync function g() { return (await p) + 1; }\n\
          const q = new Promise((ok) => ok(Promise.resolve(\"s\")));\n\
-         /** async function h() => Promise<Number> */\nasync function h() { return (await q).length; }\n\
+         /** function h() => Promise<Number> */\nasync function h() { return (await q).length; }\n\
          /** const pp: Promise<Promise<Number>> */\nconst pp = Promise.resolve(3);\n\
-         /** async function k() => Promise<Number> */\nasync function k() { return (await pp) + 1; }\n\
-         /** async function w() => Promise<Number> */\n\
+         /** function k() => Promise<Number> */\nasync function k() { return (await pp) + 1; }\n\
+         /** function w() => Promise<Number> */\n\
          async function w() { return Promise.resolve(Promise.resolve(2)); }\n",
     );
 }
@@ -152,10 +152,10 @@ fn an_awaited_value_used_as_a_promise_is_an_error() {
     assert!(e.contains("never a promise"), "{e}");
     // Used as a value, it is fine.
     clean(
-        "/** async function g(p: Promise<Number>) => Promise<Number> */\n\
+        "/** function g(p: Promise<Number>) => Promise<Number> */\n\
          async function g(p) { const v = await p; return v + 1; }\n\
          async function h(p) { const v = await p; return v; }\n\
-         /** async function k() => Promise<Number> */\nasync function k() { return h(Promise.resolve(1)); }\n",
+         /** function k() => Promise<Number> */\nasync function k() { return h(Promise.resolve(1)); }\n",
     );
 }
 
@@ -187,10 +187,10 @@ fn a_callback_result_is_awaited() {
 fn awaiting_a_parameter_is_decided_at_each_call() {
     clean(
         "async function g(p) { return await p; }\n\
-         /** async function a() => Promise<Number> */\nasync function a() { return (await g(Promise.resolve(1))) + 1; }\n\
-         /** async function b() => Promise<Number> */\nasync function b() { return (await g(\"s\")).length; }\n\
+         /** function a() => Promise<Number> */\nasync function a() { return (await g(Promise.resolve(1))) + 1; }\n\
+         /** function b() => Promise<Number> */\nasync function b() { return (await g(\"s\")).length; }\n\
          function then(p, k) { return p.then(k); }\n\
-         /** async function c() => Promise<Number> */\n\
+         /** function c() => Promise<Number> */\n\
          async function c() { return (await then(Promise.resolve(1), (n) => Promise.resolve(`${n}`))).length; }\n",
     );
     let e = err("async function g(p) { return await p; }\n\
@@ -217,11 +217,12 @@ fn await_in_an_annotation() {
     );
 }
 
-// A function generic in a type parameter awaits it as a value. The
-// `Await`s that a use of one `Promise` member brings with the others' (the
-// executor's, `then`'s `onRejected` left out) are decided by nothing, and
-// reach none of its types: they made each of these "not polymorphic
-// enough". (Fresh's `asCommand`, `inOrder`, `pickAmong`.)
+// A promise made of a type parameter's value (`return x`, `Promise.resolve(x)`,
+// a callback's result) is a `Promise<R>`, which holds the same whether or not
+// `R` is a promise. The `Await`s that a use of one `Promise` member brings
+// with the others' (the executor's, `then`'s `onRejected` left out) are
+// decided by nothing, and reach none of its types: they made each of these
+// "not polymorphic enough". (Fresh's `asCommand`, `inOrder`, `pickAmong`.)
 #[test]
 fn a_type_parameter_is_awaited_as_a_value() {
     clean(
@@ -233,6 +234,70 @@ fn a_type_parameter_is_awaited_as_a_value() {
          /** function d<R>() => Promise<R> */\nfunction d() { return Promise.reject(new Error(\"x\")); }\n\
          /** function e<R>(x: R) => Promise<R> */\nfunction e(x) { return new Promise((ok) => ok(x)); }\n\
          /** function f<R>(x: R) => Promise<R[]> */\nfunction f(x) { return Promise.all([Promise.resolve(x)]); }\n\
-         /** async function g<R>(x: R) => Promise<R> */\nasync function g(x) { return await x; }\n",
+         /** function g<R>(x: R) => Promise<R> */\nasync function g(x) { return x; }\n\
+         /** function h<R>(p: Promise<R>) => Promise<R[]> */\nasync function h(p) { return [await p]; }\n",
     );
+}
+
+// But `await` of a type parameter's value is an error: the parameter may
+// stand for a promise, and `await` would give its value in the parameter's
+// place (`[await x]` an `R[]`, holding numbers for an `R` of
+// `Promise<Number>`).
+#[test]
+fn awaiting_a_type_parameter_is_an_error() {
+    for src in [
+        "/** function f<R>(x: R) => Promise<R[]> */\nasync function f(x) { return [await x]; }\n",
+        "/** function g<R>(x: R) => Promise<R> */\nasync function g(x) { return await x; }\n",
+        "/** const k: <R>(x: R | Null) => Promise<Boolean> */\nconst k = async (x) => (await x) === null;\n",
+    ] {
+        let e = err(src);
+        assert!(e.contains("type parameter may stand for a promise"), "{e}\n--- source ---\n{src}");
+    }
+}
+
+// What a promise holds is never a promise: a type parameter a `Promise<R>`
+// holds can't be made one at a call (`Await R R`), where it would hold,
+// at run time, that promise's value in the `R`'s place. A substitution
+// doesn't flatten a promise of a promise (only a written one is).
+#[test]
+fn a_promised_type_parameter_is_no_promise() {
+    let e = err(
+        "/** function wrap<R>(x: R) => Promise<R> */\nfunction wrap(x) { return Promise.resolve(x); }\n\
+         const w = wrap(Promise.resolve(1));\n",
+    );
+    assert!(e.contains("never a promise"), "{e}");
+    err(
+        "/** function h<R>(r: R, p: Promise<R>) => R */\nfunction h(r, p) { return r; }\n\
+         const q = Promise.resolve(1);\nh(q, q);\n",
+    );
+    clean(
+        "/** function wrap<R>(x: R) => Promise<R> */\nfunction wrap(x) { return Promise.resolve(x); }\n\
+         /** const n: Promise<Number> */\nconst n = wrap(1);\n\
+         /** const all: Promise<Number[]> */\nconst all = Promise.all([wrap(1), Promise.resolve(2)]);\n",
+    );
+}
+
+// A class's instance with a `then` method is a thenable; a record whose
+// `then` may be left out, or isn't known, can't be told from one.
+#[test]
+fn a_class_with_then_is_a_thenable() {
+    clean(
+        "class Later { then(resolve) { resolve(42); } }\n\
+         /** function f() => Promise<Number> */\n\
+         async function f() { const v = await new Later(); return v + 1; }\n",
+    );
+    let e = err("class Later { then(resolve) { resolve(42); } }\n\
+         async function f() { const v = await new Later(); return v.then((x) => x); }\n");
+    assert!(
+        e.contains("'then' not found") && e.contains("Number"),
+        "{e}"
+    );
+    for src in [
+        "async function g(t) { return await {then: t}; }\n",
+        "/** function g(o: {then?: (f: (n: Number) => Undefined) => Undefined}) => Promise<Number> */\n\
+         async function g(o) { return await o; }\n",
+    ] {
+        let e = err(src);
+        assert!(e.contains("can't be told"), "{e}\n--- source ---\n{src}");
+    }
 }

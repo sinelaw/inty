@@ -13,6 +13,7 @@
   body is now walked again only when a binding of a scope it was made in
   (or one an argument function was made in) has been initialised since.
   Regressed in 0.1.3 (4354c93); `tests/tdz_scaling.rs`.
+
 ### A sum of both nothings (`T | Null | Undefined`)
 
 An optional parameter or field of a nullable type (`i?: Number | Null`)
@@ -23,6 +24,7 @@ is read as `Number | Null | Undefined`, with its `Undefined` outside.
   `T` a `String | Null`.
 
 Tests in `tests/nested_sums.rs`.
+
 ### An object literal where a union of records with optional fields is expected
 
 A literal leaving out an arm's optional field is of that arm: `{kind:
@@ -32,6 +34,7 @@ exact match of the literal's keys, so no arm matched, and synthesis
 widened the tag to `String` ("expected 'R', found '{kind: String}'").
 Where several arms fit, the tag chooses, and with no tag the arm with
 exactly the literal's keys. Tests in `tests/union_optional_fields.rs`.
+
 ### `undefined` written in an optional field
 
 `x?: T` is a field that may be left out, not one that may hold
@@ -42,6 +45,7 @@ error. The error now says so, and names the type to declare instead:
 `undefined`: leave `x` out, or declare it `x?: Number | Undefined`".
 Documented under "Optional fields" in `docs/type-system.md`. Tests in
 `tests/optional_field_undefined.rs`.
+
 ### A call where an array is expected
 
 A call checked against `E[]` (a function annotated `=> E[]` returning it,
@@ -54,6 +58,7 @@ the callback's narrower record (`{backend: String | Undefined}`) made the
 array, which then didn't fit. An array bound first (`const xs =
 names.map(…); return xs;`) is still of its own type. Tests in
 `tests/call_expected_array.rs`.
+
 ### A `let` that starts out `null` and is assigned later
 
 `let text = null; try { text = (await rpc(…)).text; } catch (_e) {}`
@@ -63,6 +68,7 @@ assignments decide, as an unannotated `let x;` does. It was `Null`, so
 every value stored was an error ("expected 'Null', found 'String'"). A
 `const`, or a `let` nothing assigns, is still its initialiser's type.
 Tests in `tests/let_null.rs`.
+
 ### A literal where a union with one array or `Dict` arm is expected
 
 `["a"]` where a `Json` (`Null | Boolean | Number | String | Json[] |
@@ -74,11 +80,13 @@ a function taking the `Json` could push a number into it. Its error now
 has the note an array mismatch gets ("an array can be written to …"),
 and a `Dict` mismatch has one of its own. Tests in
 `tests/literal_union_arm.rs`.
+
 ### `Object.is`, `Number.isSafeInteger`
 
 Declared in the core library: `Object.is: (a, a) => Boolean` and
 `Number.isSafeInteger: (Number) => Boolean`. Tests in
 `tests/stdlib_statics.rs`.
+
 ### Rest parameters
 
 - A call passing more than a rest parameter's eight arguments says so:
@@ -94,6 +102,7 @@ Declared in the core library: `Object.is: (a, a) => Boolean` and
   can say.
 
 Tests in `tests/rest_params.rs`.
+
 ### `await` of a thenable; awaiting is one rule
 
 `await h`, with `h` a record whose `then` takes a callback of a `T` (as
@@ -113,14 +122,29 @@ it in its type (`<a, b> where Await a b => (a) => Promise<b>`), and each
 call decides it: `g(Promise.resolve(1))` awaits to a `Number`, `g("s")` to
 a `String`. It can be written in an annotation. `await` of a value that is
 no promise (`await 5`, `await {done: true}`) gives the value, as in
-JavaScript; it was an error.
+JavaScript; it was an error. A class's instance with a `then` method is
+a thenable too. An object whose `then` may be left out (`then?:`), or
+isn't known yet, is an error: whether awaiting it calls `then` can't be
+told. `await` of an annotation's type parameter's value is an error, as
+it was: the parameter may stand for a promise, whose value `await` would
+give in its place. (`return x` or `Promise.resolve(x)` of one is a
+`Promise<R>`, which holds the same either way.) `then`'s callback is
+passed the promise's value awaited, and `Promise.all` awaits each element
+(a value, a promise or a thenable).
 
 What a promise holds is never a promise: JavaScript resolves a promise
 with a promise by waiting for it. A `Promise<Promise<T>>` was a type of
 its own, which `Promise.resolve(Promise.resolve(1))` and `new
 Promise((ok) => ok(p))` made, so `(await p).then(…)` checked and failed at
-run time on the number. It is now `Promise<T>`, and an awaited value that
-turns out to be a promise is an error. Tests in `tests/await_thenable.rs`.
+run time on the number. Each of them now awaits what it is given, a
+written `Promise<Promise<T>>` is `Promise<T>`, and an awaited value that
+turns out to be a promise is an error. A type variable a `Promise<R>`
+holds can't be made a promise at a call (`Await R R`): `wrap(p)` with
+`wrap<R>(x: R) => Promise<R>` and `p` a promise is an error, since the
+body takes the value the promise holds to be an `R` (declare it
+`<A, R> where Await A R => (x: A) => Promise<R>`). Tests in
+`tests/await_thenable.rs`.
+
 ### A default parameter takes the declared type
 
 - A function literal with a default, checked against a type that
@@ -135,6 +159,7 @@ turns out to be a promise is an error. Tests in `tests/await_thenable.rs`.
   value `o` holds, so a later `o = {a: 2}` failed.
 
 Tests in `tests/default_param_expected.rs`.
+
 ### A class constructor's annotation types its parameters
 
 `/** method constructor(rt: Runtime, id: Number) => Undefined */` was

@@ -817,9 +817,15 @@ pub fn python_list_method_type(state: &mut InferState, elem: &Type, method: &str
 /// (`(T) => U | Promise<U>`); the promise the call returns is flattened
 /// either way. The callback's result is a fresh variable `r`, recorded in
 /// `promise_results` with the `U` it determines; `infer_call` poses
-/// `Await r U` for the pair at the call (`settle_promise_results`).
-pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -> Option<Type> {
-    Some(match method {
+/// `Await r U` for the pair at the call (`settle_promise_results`). What
+/// `then`'s callback is passed is the promise's `T`, awaited (`Await`).
+pub fn promise_method_type(
+    state: &mut InferState,
+    inner: &Type,
+    method: &str,
+    span: Span,
+) -> Result<Option<Type>, IntyError> {
+    Ok(Some(match method {
         // `then(onFulfilled, onRejected?)`: either callback's result
         // (a value or a promise) is the new promise's.
         "then" => {
@@ -828,7 +834,20 @@ pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -
             state
                 .promise_results
                 .push((r_var.clone(), u_var.clone(), 0));
-            let cb = state.callable_row_open(None, vec![inner.clone()], r_var);
+            // `onFulfilled` is passed what the promise holds, awaited: a
+            // `Promise<R>` of a generic function, with `R` a promise (or a
+            // thenable), holds what that one resolves to. A content not
+            // known yet waits, posed at the call.
+            let value = state.fresh_type_var();
+            if matches!(state.zonk_head(inner), Type::Var(TVarName::Flex(_))) {
+                state
+                    .promise_results
+                    .push((inner.clone(), value.clone(), 0));
+            } else {
+                state.resolve_await(inner, &value, span)?;
+            }
+            let value = state.zonk_head_into(value);
+            let cb = state.callable_row_open(None, vec![value], r_var);
             let rejected_var = state.fresh_type_var();
             state
                 .promise_results
@@ -863,8 +882,8 @@ pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -
                 Type::promise(inner.clone()),
             )
         }
-        _ => return None,
-    })
+        _ => return Ok(None),
+    }))
 }
 
 impl InferState {
@@ -1161,19 +1180,33 @@ impl InferState {
                 )
             })
             .collect();
-        let gives: Vec<&Type> = heads
-            .iter()
-            .map(|(_, _, g)| g)
-            .filter(|g| matches!(g, Type::Var(TVarName::Flex(_))))
-            .collect();
+        // (A map: this runs after every call, over every pending `Await`.)
+        // Which constraints give each variable.
+        let mut gives: crate::fxhash::HashMap<&TVarName, Vec<usize>> = Default::default();
+        for (k, (_, _, given)) in heads.iter().enumerate() {
+            if let Type::Var(v @ TVarName::Flex(_)) = given {
+                gives.entry(v).or_default().push(k);
+            }
+        }
+        // One whose awaited variable another (not merged away) gives is
+        // merged: an `Await β β` beside an `Await α β` included.
+        let mut merged = vec![false; heads.len()];
+        for (k, (_, awaited, _)) in heads.iter().enumerate() {
+            let Type::Var(v @ TVarName::Flex(_)) = awaited else {
+                continue;
+            };
+            if gives
+                .get(v)
+                .is_some_and(|ks| ks.iter().any(|&j| j != k && !merged[j]))
+            {
+                merged[k] = true;
+            }
+        }
         let again: Vec<usize> = heads
             .iter()
-            .filter(|(_, awaited, given)| {
-                matches!(awaited, Type::Var(TVarName::Flex(_)))
-                    && awaited != given
-                    && gives.contains(&awaited)
-            })
-            .map(|(i, _, _)| *i)
+            .zip(&merged)
+            .filter(|(_, m)| **m)
+            .map(|((i, _, _), _)| *i)
             .collect();
         for &i in again.iter().rev() {
             let c = self.pending_constraints.remove(i);
@@ -1836,9 +1869,17 @@ impl InferState {
                 let awaited: Vec<Type> = awaited.iter().map(|v| self.zonk(v)).collect();
                 self.unify(span, sigma, &Type::union(awaited))
             }
-            head => match self.thenable_value(&head) {
-                Some(value) => at(self, &value, sigma),
-                None => self.unify(span, sigma, ty),
+            head => match self.thenable(&head) {
+                crate::infer::Thenable::Value(value) => at(self, &value, sigma),
+                crate::infer::Thenable::No => self.unify(span, sigma, ty),
+                crate::infer::Thenable::Unknown => Err(TypeError::ConstraintNotSatisfied {
+                    class: "Await (whether awaiting it calls its `then` can't be told: \
+                                `then` may be left out, or its type isn't known; declare it)"
+                        .to_string(),
+                    ty: self.zonk(ty).to_string(),
+                    span,
+                }
+                .into()),
             },
         }
     }

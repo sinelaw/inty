@@ -204,11 +204,12 @@ const Boolean;
 // `resolve` is one function, so all its calls pass one type.) Each member
 // has variables of its own: a use of one instantiates the others' `Await`
 // too, which nothing decides, and which must reach none of its types.
-/** const Promise: <T, E, R, A, U, V, W> where Stringable E, Await R T, Await A U => {
+// `Promise.all` awaits each element (a value, a promise or a thenable).
+/** const Promise: <T, E, R, A, U, V, B, W> where Stringable E, Await R T, Await A U, Await B W => {
         ((resolve: (R) => Undefined, reject: (E) => Undefined) => Undefined) => Promise<T>,
         resolve: (A) => Promise<U>,
         reject: (E) => Promise<V>,
-        all: (Promise<W>[]) => Promise<W[]>
+        all: (B[]) => Promise<W[]>
     } */
 const Promise;
 

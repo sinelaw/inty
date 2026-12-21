@@ -97,6 +97,24 @@ impl InferState {
             UnaryOp::Await => {
                 // `await e` is what awaiting `e` gives (`Await`): a
                 // promise's value, a thenable's, or `e` itself.
+                //
+                // But not of a type parameter's value: the parameter may
+                // stand for a promise, and `await` would then give its
+                // value in the parameter's place (`[await x]` an `R[]`,
+                // holding numbers for an `R` of `Promise<Number>`). A
+                // promise made of one (`return x`, `Promise.resolve(x)`)
+                // is a `Promise<R>`, which holds the same either way.
+                if self.is_type_parameter_value(&arg_type) {
+                    return Err(crate::error::TypeError::ConstraintNotSatisfied {
+                        class: "Await (a type parameter may stand for a promise, whose value \
+                                `await` would give in its place: declare it `Promise<T>`, \
+                                or await it where its type is known)"
+                            .to_string(),
+                        ty: self.zonk(&arg_type).to_string(),
+                        span,
+                    }
+                    .into());
+                }
                 let value = self.fresh_type_var();
                 self.resolve_await(&arg_type, &value, span)?;
                 Ok(self.zonk_head_into(value))
@@ -104,34 +122,67 @@ impl InferState {
         }
     }
 
-    /// What awaiting a value of type `ty` gives when it is a thenable: a
-    /// record (not a promise) with a `then` that is there and is a
-    /// function whose first parameter is a function of a `T`, as
-    /// `PromiseLike<T>`'s is (see `resolve_await`). `None` for anything
-    /// else, a type not known yet included.
-    pub(crate) fn thenable_value(&mut self, ty: &Type) -> Option<Type> {
+    /// Whether `ty` is an annotation's type parameter (a skolem), or a sum
+    /// or a union with one among its arms.
+    fn is_type_parameter_value(&mut self, ty: &Type) -> bool {
+        match self.zonk_head(ty) {
+            Type::Var(crate::types::TVarName::Skolem(_)) => true,
+            Type::Maybe(_, value) => self.is_type_parameter_value(&value),
+            Type::Union(arms) => arms.iter().any(|a| self.is_type_parameter_value(a)),
+            _ => false,
+        }
+    }
+
+    /// Whether awaiting a value of type `ty` calls its `then` (see
+    /// `resolve_await`): it does for an object (a record, or a class's
+    /// instance) whose `then` is a function whose first parameter is a
+    /// function, as `PromiseLike<T>`'s is, and awaiting gives what that
+    /// callback is passed (`undefined` for a callback taking nothing). An
+    /// object whose `then` may be left out, or whose `then` (or its
+    /// callback) isn't known yet, can't be told; anything else is no
+    /// thenable (a `then` that is no function included: awaiting gives the
+    /// object).
+    pub(crate) fn thenable(&mut self, ty: &Type) -> Thenable {
         let row = match self.zonk_head(ty) {
             Type::Row(row) => row,
-            Type::Named(id, args) if !self.is_nominal_type(id) => {
-                match self.unroll_named(id, &args)? {
-                    Type::Row(row) => row,
-                    _ => return None,
-                }
-            }
-            _ => return None,
+            Type::Named(id, args) => match self.unroll_named(id, &args) {
+                Some(Type::Row(row)) => row,
+                _ => return Thenable::No,
+            },
+            _ => return Thenable::No,
         };
-        let then = row.props.get(&crate::types::PropName("then".to_string()))?;
-        if !matches!(
-            self.main_subst.resolve_presence(&then.presence),
-            crate::types::Presence::Pre
-        ) {
-            return None;
+        let Some(then) = row.props.get(&crate::types::PropName("then".to_string())) else {
+            return Thenable::No;
+        };
+        match self.main_subst.resolve_presence(&then.presence) {
+            crate::types::Presence::Pre => {}
+            crate::types::Presence::Abs => return Thenable::No,
+            crate::types::Presence::Var(_) => return Thenable::Unknown,
         }
         let then = self.zonk_head(&then.ty);
-        let (_, params, _) = crate::infer::features::functions::extract_callable(&then)?;
-        let on_fulfilled = self.zonk_head(&params.first()?.ty);
-        let (_, params, _) = crate::infer::features::functions::extract_callable(&on_fulfilled)?;
-        Some(self.zonk_head(&params.first()?.ty))
+        if matches!(then, Type::Var(crate::types::TVarName::Flex(_))) {
+            return Thenable::Unknown;
+        }
+        let Some((_, params, _)) = crate::infer::features::functions::extract_callable(&then)
+        else {
+            return Thenable::No;
+        };
+        let Some(first) = params.first() else {
+            return Thenable::No;
+        };
+        let on_fulfilled = self.zonk_head(&first.ty);
+        if matches!(on_fulfilled, Type::Var(crate::types::TVarName::Flex(_))) {
+            return Thenable::Unknown;
+        }
+        let Some((_, params, _)) =
+            crate::infer::features::functions::extract_callable(&on_fulfilled)
+        else {
+            return Thenable::No;
+        };
+        Thenable::Value(match params.first() {
+            Some(p) => self.zonk_head(&p.ty),
+            None => Type::Undefined,
+        })
     }
 
     /// Infer the type of a binary expression.
@@ -419,4 +470,15 @@ fn logical_part(ty: &Type, truthy: bool) -> Option<Type> {
         1 => kept.pop().expect("one"),
         _ => InferState::normalise_union_members(kept),
     })
+}
+
+/// What awaiting a value does with its `then` ([`InferState::thenable`]).
+pub enum Thenable {
+    /// It is a thenable: awaiting gives what it resolves to, this.
+    Value(Type),
+    /// It is no thenable: awaiting gives it.
+    No,
+    /// It can't be told yet, or at all: its `then` may be left out, or
+    /// isn't known.
+    Unknown,
 }

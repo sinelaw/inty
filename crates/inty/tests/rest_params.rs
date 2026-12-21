@@ -69,6 +69,9 @@ fn too_many_arguments_name_the_rest_parameter_and_its_limit() {
     assert!(e.contains("(1 and 8 for `...parts`)"), "{e}");
     assert!(e.contains("inty has no variadic calls"), "{e}");
     assert!(!e.contains("name?: T"), "{e}");
+    // Too few is about the fixed ones: no word of the rest parameter.
+    let e = err("function f(a, b, ...xs) { return a + b + xs.length; }\nf(1);\n");
+    assert!(!e.contains("...xs") && !e.contains("variadic"), "{e}");
 }
 
 #[test]

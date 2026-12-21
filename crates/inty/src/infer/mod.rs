@@ -13,6 +13,7 @@ mod env;
 mod features;
 mod generic;
 pub(crate) use features::functions::extract_callable;
+pub(crate) use features::operators::Thenable;
 mod levels;
 mod lower;
 mod narrow;

@@ -1965,7 +1965,9 @@ impl InferState {
                 }
             }
             Type::Promise(inner_ty) => {
-                if let Some(ty) = crate::builtins::promise_method_type(self, inner_ty, property) {
+                if let Some(ty) =
+                    crate::builtins::promise_method_type(self, inner_ty, property, span)?
+                {
                     return Ok(self.declared_callbacks_detached(&ty));
                 }
             }

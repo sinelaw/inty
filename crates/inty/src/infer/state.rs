@@ -3189,6 +3189,27 @@ impl InferState {
             self.pending_constraints
                 .push(PendingConstraint::new(pred, span));
         }
+        // What a promise holds is never a promise (nor a thenable): a
+        // variable of the scheme that a `Promise<R>` holds is instantiated
+        // to what awaiting gives back (`Await R R`). Else a `Promise<R>`
+        // with `R` a promise would hold, at run time, that one's value
+        // where the scheme's body takes it to be an `R`.
+        if !instantiation.is_empty() {
+            let mut promised = Vec::new();
+            scheme.body.ty.for_each_promised_var(&mut |v| {
+                if !promised.contains(v) {
+                    promised.push(v.clone());
+                }
+            });
+            for v in promised {
+                if let Some((_, fresh)) = instantiation.iter().find(|(q, _)| *q == v) {
+                    self.pending_constraints.push(PendingConstraint::new(
+                        TypePred::await_value(fresh.clone(), fresh.clone()),
+                        span,
+                    ));
+                }
+            }
+        }
         (ty, instantiation)
     }
 

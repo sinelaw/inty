@@ -571,14 +571,14 @@ impl InferState {
                         }
                     }
                     // A JavaScript one with a default (`(opts = {}) => …`
-                    // where an `opts?: O` is expected) is the expected one
-                    // but for `undefined`, which the default replaces: an
-                    // `O` in the body. Its default, lowered to an
-                    // assignment at the body's start, is checked against
-                    // it there (`infer_assign`).
+                    // where an `opts?: O` is expected) is the expected one,
+                    // an `O`. Its default, lowered to an assignment at the
+                    // body's start, is checked against it there
+                    // (`infer_assign`). (The expected type is kept whole,
+                    // an `Undefined` in it included: parameters are
+                    // invariant, so the literal fits its slot only so.)
                     Some(ty) if self.language == crate::ast::SourceLanguage::JavaScript => {
-                        let value = self.without_undefined(&ep.ty);
-                        self.unify(params[i].span, ty, &value)?;
+                        self.unify(params[i].span, ty, &ep.ty)?;
                         self.unify_presence(
                             params[i].span,
                             &func_params[i].presence,
@@ -1939,26 +1939,19 @@ impl InferState {
             let last = params.last()?.name.as_deref()?;
             crate::types::rest_param_of(last).map(|(_, name)| name.to_string())
         });
-        if let Some(crate::error::TypeError::ArityMismatch { rest, .. }) = e.as_type_mut() {
-            if rest.is_none() {
+        // (Only too many: a call passing too few is told the fixed ones.)
+        if let Some(crate::error::TypeError::ArityMismatch {
+            rest,
+            expected,
+            found,
+            ..
+        }) = e.as_type_mut()
+        {
+            if rest.is_none() && *found > *expected {
                 *rest = name;
             }
         }
         e
-    }
-
-    /// `ty` without its `Undefined` (`T | Undefined` is `T`, `T | Null |
-    /// Undefined` is `T | Null`): what a parameter with a default holds.
-    fn without_undefined(&mut self, ty: &Type) -> Type {
-        use crate::types::Nothing;
-        match self.zonk_head(ty) {
-            Type::Maybe(Nothing::Undefined, value) => self.zonk_head(&value),
-            Type::Maybe(Nothing::Null, value) => match self.zonk_head(&value) {
-                Type::Maybe(Nothing::Undefined, inner) => Type::Maybe(Nothing::Null, inner),
-                _ => Type::Maybe(Nothing::Null, value),
-            },
-            other => other,
-        }
     }
 
     /// `expected` (a record, or a union with records among its arms) as

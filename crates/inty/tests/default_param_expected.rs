@@ -89,3 +89,19 @@ fn assigning_a_literal_to_a_declared_record() {
     err("/** let o: {a?: Number} */\nlet o = {};\no = {a: \"s\"};\n");
     err("/** let o: {a?: Number, b: String} */\nlet o = {b: \"x\"};\no = {a: 1};\n");
 }
+
+// Where the slot's type has `Undefined` in it, a parameter with a default
+// (or a rest parameter) takes that type whole: parameters are invariant,
+// so the literal fits its slot only so. (Taking the type without its
+// `Undefined` rejected these.)
+#[test]
+fn a_default_where_undefined_is_expected() {
+    clean(
+        "/** function run(f: (n: Number | Undefined) => String) => String */\n\
+         function run(f) { return f(undefined); }\n\
+         run((n = 0) => String(n));\n\
+         /** function count(f: (x: Number | Undefined) => Number) => Number */\n\
+         function count(f) { return f(1); }\n\
+         count((...xs) => xs.length);\n",
+    );
+}

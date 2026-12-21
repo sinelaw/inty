@@ -1401,6 +1401,47 @@ impl Type {
 }
 
 impl Type {
+    /// Call `f` with each type variable `self` mentions as what a promise
+    /// holds (the `R` of a `Promise<R>`, with repeats).
+    pub fn for_each_promised_var(&self, f: &mut dyn FnMut(&TVarName)) {
+        match self {
+            Type::Promise(t) => {
+                if let Type::Var(v) = t.as_ref() {
+                    f(v);
+                }
+                t.for_each_promised_var(f)
+            }
+            Type::Func {
+                this_type,
+                params,
+                ret,
+            } => {
+                if let Some(t) = this_type {
+                    t.for_each_promised_var(f);
+                }
+                for p in params {
+                    p.ty.for_each_promised_var(f);
+                }
+                ret.for_each_promised_var(f);
+            }
+            Type::Row(row) => {
+                for e in row.props.values() {
+                    e.ty.for_each_promised_var(f);
+                }
+                if let RowTail::Recursive(_, args) = &row.tail {
+                    args.iter().for_each(|a| a.for_each_promised_var(f));
+                }
+            }
+            Type::Array(t) | Type::Maybe(_, t) | Type::Map(t) => t.for_each_promised_var(f),
+            Type::Tuple(ts) | Type::Union(ts) | Type::Named(_, ts) => {
+                ts.iter().for_each(|t| t.for_each_promised_var(f))
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Type {
     /// Whether the type is made of other types (a record, a function, an
     /// array, …), not a primitive, a literal or a variable.
     pub fn has_parts(&self) -> bool {
@@ -1651,8 +1692,12 @@ impl Type {
 
     /// Create a promise type. A promise of a promise is that promise:
     /// JavaScript resolves a promise with a promise by waiting for it, so
-    /// what a promise holds is never a promise (`Promise<Promise<T>>` is
-    /// `Promise<T>`).
+    /// what a promise holds is never a promise (a written
+    /// `Promise<Promise<T>>` is `Promise<T>`). Only where the type is
+    /// made: a substitution doesn't flatten (a `Promise<R>` whose `R` is
+    /// bound to a promise is an error, `Await R R`, at the instantiation
+    /// that binds it), and every operation that makes a promise awaits
+    /// what it is given (`Await`).
     pub fn promise(inner: Type) -> Self {
         match inner {
             Type::Promise(value) => Type::Promise(value),
