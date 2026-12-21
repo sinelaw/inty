@@ -54,12 +54,12 @@ Error: Arity mismatch: the function takes 3 arguments, but 1 is passed
     │ 
     │ Help: a parameter declared `name?: T` may be left out; a callback may take fewer parameters than it is passed
 ────╯
-Error: Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
     ╭─[ crates/inty/tests/test_loop.js:88:5 ]
     │
  88 │     Object.setPrototypeOf(a, b);
     │     ──────────┬──────────  
-    │               ╰──────────── Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+    │               ╰──────────── Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ────╯
 
 Error: Type mismatch: expected '{1: Number, x: Number, y: Number}', found '{1: Number, y: Number}'
@@ -74,12 +74,12 @@ Error: Type mismatch: expected '{1: Number, x: Number, y: Number}', found '{1: N
     │ Note: Cannot unify expected '{1: Number, x: Number, y: Number}' with found '{1: Number, y: Number}'
 ────╯
 
-Error: Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
     ╭─[ crates/inty/tests/test_loop.js:98:5 ]
     │
  98 │     Object.defineProperty(a, "x", { value: 1 });
     │     ──────────┬──────────  
-    │               ╰──────────── Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+    │               ╰──────────── Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ────╯
 
 Error: Type mismatch: expected '{4: Number}', found '{x: Number}'
@@ -94,12 +94,12 @@ Error: Type mismatch: expected '{4: Number}', found '{x: Number}'
     │ Note: Cannot unify expected '{4: Number}' with found '{x: Number}'
 ────╯
 
-Error: Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
      ╭─[ crates/inty/tests/test_loop.js:100:5 ]
      │
  100 │     Object.setPrototypeOf(a, b);
      │     ──────────┬──────────  
-     │               ╰──────────── Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+     │               ╰──────────── Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
 
 Error: Type mismatch: expected '{1: Number, x: Number, y: Number}', found 'a[]'

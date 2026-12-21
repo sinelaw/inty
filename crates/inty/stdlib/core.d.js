@@ -53,7 +53,8 @@ const JSON;
         entries: (Dict<v>) => [String, v][],
         fromEntries: ([String, v][]) => Dict<v>,
         assign: (a, b) => a,
-        freeze: (a) => a
+        freeze: (a) => a,
+        is: (a, a) => Boolean
     } */
 const Object;
 
@@ -175,6 +176,7 @@ const String;
 /** const Number: <T> where Stringable T => {
         (T) => Number,
         isInteger: (Number) => Boolean,
+        isSafeInteger: (Number) => Boolean,
         isFinite: (Number) => Boolean,
         isNaN: (Number) => Boolean,
         MAX_SAFE_INTEGER: Number,

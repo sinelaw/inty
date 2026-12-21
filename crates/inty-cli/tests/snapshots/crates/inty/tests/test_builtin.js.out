@@ -111,40 +111,40 @@ Error: Arity mismatch: the function takes 1 argument, but 0 are passed
      │ 
      │ Help: a parameter declared `name?: T` may be left out; a callback may take fewer parameters than it is passed
 ─────╯
-Error: Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
      ╭─[ crates/inty/tests/test_builtin.js:115:9 ]
      │
  115 │     a = new Object();
      │         ──────┬─────  
-     │               ╰─────── Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+     │               ╰─────── Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
-Error: Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
      ╭─[ crates/inty/tests/test_builtin.js:121:5 ]
      │
  121 │     Object.defineProperty(a, "y", { value: 3, writable: true, configurable: true, enumerable: true });
      │     ──────────┬──────────  
-     │               ╰──────────── Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+     │               ╰──────────── Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
-Error: Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
      ╭─[ crates/inty/tests/test_builtin.js:124:5 ]
      │
  124 │     Object.defineProperty(a, "z", { get: function () { return 4; }, set: function(val) { this.z_val = val; }, configurable: true, enumerable: true });
      │     ──────────┬──────────  
-     │               ╰──────────── Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+     │               ╰──────────── Property 'defineProperty' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
-Error: Property 'create' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'create' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
      ╭─[ crates/inty/tests/test_builtin.js:135:9 ]
      │
  135 │     b = Object.create(a);
      │         ──────┬──────  
-     │               ╰──────── Property 'create' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+     │               ╰──────── Property 'create' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
-Error: Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
      ╭─[ crates/inty/tests/test_builtin.js:138:5 ]
      │
  138 │     Object.setPrototypeOf(a, c);
      │     ──────────┬──────────  
-     │               ╰──────────── Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+     │               ╰──────────── Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
 
 Error: Type mismatch: expected '{}', found '{x: Number}'

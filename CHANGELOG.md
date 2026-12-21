@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### `Object.is`, `Number.isSafeInteger`
+
+Declared in the core library: `Object.is: (a, a) => Boolean` and
+`Number.isSafeInteger: (Number) => Boolean`. Tests in
+`tests/stdlib_statics.rs`.
+
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
 The web client, clean on 0.1.2, had 277 errors on 0.1.3; it is clean
