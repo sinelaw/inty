@@ -826,6 +826,8 @@ impl InferState {
         keywords: &[(String, Expr)],
         span: Span,
     ) -> InferResult<Type> {
+        // Only this call's: not one in its callee or its arguments.
+        let expected_result = self.call_expected.take();
         if let Some(result) = self.infer_array_from(env, callee, arguments, keywords) {
             return result;
         }
@@ -1031,6 +1033,9 @@ impl InferState {
         // polymorphic callee — those resolve as we check the args).
         let callee_type = self.fill_optional_params(&callee_type, arguments.len(), span);
         self.unify(span, &callee_type, &expected_func)?;
+        if let Some(expected) = &expected_result {
+            self.expect_array_result(span, &ret_type, expected);
+        }
         // A method call of a callee not known yet leaves its `this`
         // waiting (below); a call of the same callee in its arguments
         // (`this.g(this.g(v))`) sees it waiting already.
@@ -1870,6 +1875,36 @@ impl InferState {
                 Type::Row(row)
             }
             _ => head,
+        }
+    }
+
+    /// A call expected to give an array, `E[]` (`return xs.map(…)` in a
+    /// function annotated `=> E[]`), whose result is an array, `U[]`:
+    /// arrays are invariant, so the call checks only if `U` is `E`, and
+    /// that is decided before its arguments are checked. A callback's
+    /// result is then checked against `E`, as a value flowing into the
+    /// new array: `xs.map((n) => ({b: n === "" ? undefined : n}))` makes
+    /// a `{b: String | Null | Undefined}[]`, where synthesising the
+    /// callback first made `U` the narrower `{b: String | Undefined}`,
+    /// which the array then didn't fit. When `U` can't be `E`, nothing is
+    /// decided, and the call is synthesised and its result compared as
+    /// before (the error is the same).
+    pub(in crate::infer) fn expect_array_result(
+        &mut self,
+        span: Span,
+        ret: &Type,
+        expected: &Type,
+    ) {
+        let (Type::Array(u), Type::Array(e)) = (self.zonk_head(ret), self.zonk_head(expected))
+        else {
+            return;
+        };
+        let snap = self.snapshot_inference();
+        let (errors, warnings) = (self.errors.len(), self.warnings.len());
+        if self.quietly(|s| s.unify(span, &u, &e)).is_err() || self.errors.len() != errors {
+            self.restore_snapshot(snap);
+            self.errors.truncate(errors);
+            self.warnings.truncate(warnings);
         }
     }
 

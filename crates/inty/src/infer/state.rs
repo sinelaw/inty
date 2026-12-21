@@ -531,6 +531,10 @@ pub struct InferState {
     /// optional parameter, the index of `xs.map`'s, says only that the
     /// callback may take fewer, so this is set for record fields only.)
     pub(crate) record_field_function: bool,
+    /// The array type a call being checked is expected to give (`E[]`),
+    /// for `infer_call` to take before it checks the arguments (see
+    /// `InferState::expect_array_result`).
+    pub(crate) call_expected: Option<Type>,
     /// Set just before a method with an annotation is inferred, and taken
     /// by it: the annotation's type is called with the method's own
     /// `this` unless it says (`this: T`), as a TypeScript method
@@ -1007,6 +1011,7 @@ impl InferState {
             exhaustive_switches: crate::fxhash::HashSet::default(),
             member_function: false,
             record_field_function: false,
+            call_expected: None,
             annotated_method: false,
             class_decls: crate::fxhash::HashSet::default(),
             reserved_class_ids: HashMap::default(),

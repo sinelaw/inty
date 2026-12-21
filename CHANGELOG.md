@@ -42,6 +42,18 @@ error. The error now says so, and names the type to declare instead:
 `undefined`: leave `x` out, or declare it `x?: Number | Undefined`".
 Documented under "Optional fields" in `docs/type-system.md`. Tests in
 `tests/optional_field_undefined.rs`.
+### A call where an array is expected
+
+A call checked against `E[]` (a function annotated `=> E[]` returning it,
+an annotated binding, an argument), whose result is an array `U[]`,
+decides `U` as `E` before its arguments are checked. An array is
+invariant, so `U` had to be `E` anyway. A callback's result is then
+checked against `E`: `names.map((n) => ({backend: n === "" ? undefined :
+n}))` is an `Info[]` with `backend: String | Null | Undefined`. Before,
+the callback's narrower record (`{backend: String | Undefined}`) made the
+array, which then didn't fit. An array bound first (`const xs =
+names.map(…); return xs;`) is still of its own type. Tests in
+`tests/call_expected_array.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
