@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### `await` of a thenable
+
+`await h`, with `h` a record whose `then` takes a callback of a `T` (as
+TypeScript's `PromiseLike<T>`'s does), gives the `T`. Fresh's
+`ProcessHandle<T>` is `{then: <U>(f: (r: T) => U) => Promise<U>, kill:
+…, processId: Number}`. It was an error ("expected '{then: …}', found
+'Promise<a>'"). A record without such a `then`, and a value not known
+yet, are still awaited as a promise. Tests in `tests/await_thenable.rs`.
+
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
 The web client, clean on 0.1.2, had 277 errors on 0.1.3; it is clean

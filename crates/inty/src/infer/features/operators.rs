@@ -95,6 +95,13 @@ impl InferState {
             }
 
             UnaryOp::Await => {
+                // A thenable, a record whose `then` takes a callback of a
+                // `T` (`{then: (f: (r: T) => U) => …, kill: …}`), gives the
+                // `T`: `await` calls its `then` with a callback that takes
+                // what it resolves to.
+                if let Some(value) = self.thenable_value(&arg_type) {
+                    return Ok(value);
+                }
                 // `await e` unwraps `Promise<T>` to `T`. A fresh inner type
                 // variable lets the unification succeed even when the
                 // argument's type is still a bare variable at this point;
@@ -104,6 +111,36 @@ impl InferState {
                 Ok(self.zonk_head_into(inner))
             }
         }
+    }
+
+    /// What awaiting a value of type `ty` gives when it is a thenable: a
+    /// record (not a promise) with a `then` that is there and is a
+    /// function whose first parameter is a function of a `T`, as
+    /// `PromiseLike<T>`'s is. `None` for anything else, a type not known
+    /// yet included (awaited, it is taken to be a promise).
+    pub(in crate::infer) fn thenable_value(&mut self, ty: &Type) -> Option<Type> {
+        let row = match self.zonk_head(ty) {
+            Type::Row(row) => row,
+            Type::Named(id, args) if !self.is_nominal_type(id) => {
+                match self.unroll_named(id, &args)? {
+                    Type::Row(row) => row,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let then = row.props.get(&crate::types::PropName("then".to_string()))?;
+        if !matches!(
+            self.main_subst.resolve_presence(&then.presence),
+            crate::types::Presence::Pre
+        ) {
+            return None;
+        }
+        let then = self.zonk_head(&then.ty);
+        let (_, params, _) = crate::infer::features::functions::extract_callable(&then)?;
+        let on_fulfilled = self.zonk_head(&params.first()?.ty);
+        let (_, params, _) = crate::infer::features::functions::extract_callable(&on_fulfilled)?;
+        Some(self.zonk_head(&params.first()?.ty))
     }
 
     /// Infer the type of a binary expression.
