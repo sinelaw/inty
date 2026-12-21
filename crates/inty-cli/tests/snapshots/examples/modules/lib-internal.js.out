@@ -17,9 +17,9 @@ All checks passed: examples/modules/lib-internal.js (5 symbols) in <time>
 $ inty declarations examples/modules/lib-internal.js
 exit: 0
 --- stdout
-/** const double: <y12> where Plus y12 => (y12) => y12 */
+/** const double: <e13> where Plus e13 => (e13) => e13 */
 const double;
-/** const triple: <c13> where Plus c13 => (c13) => c13 */
+/** const triple: <i13> where Plus i13 => (i13) => i13 */
 const triple;
 /** const TAG: String */
 const TAG;

@@ -11,7 +11,7 @@ All checks passed: examples/modules/identity.js (2 symbols) in <time>
 $ inty declarations examples/modules/identity.js
 exit: 0
 --- stdout
-/** const id: <y12>(y12) => y12 */
+/** const id: <e13>(e13) => e13 */
 const id;
 /** const PI: Number */
 const PI;
