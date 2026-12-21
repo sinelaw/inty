@@ -199,12 +199,14 @@ const Boolean;
 // Resolving with a promise (or a thenable) waits for it, so what is
 // resolved is an `R` (an executor's) or an `A` (`Promise.resolve`'s),
 // and the promise holds what awaiting it gives (`Await`). (The executor's
-// `resolve` is one function, so all its calls pass one type.)
-/** const Promise: <T, E, R, A> where Stringable E, Await R T, Await A T => {
+// `resolve` is one function, so all its calls pass one type.) Each member
+// has variables of its own: a use of one instantiates the others' `Await`
+// too, which nothing decides, and which must reach none of its types.
+/** const Promise: <T, E, R, A, U, V, W> where Stringable E, Await R T, Await A U => {
         ((resolve: (R) => Undefined, reject: (E) => Undefined) => Undefined) => Promise<T>,
-        resolve: (A) => Promise<T>,
-        reject: (E) => Promise<T>,
-        all: (Promise<T>[]) => Promise<T[]>
+        resolve: (A) => Promise<U>,
+        reject: (E) => Promise<V>,
+        all: (Promise<W>[]) => Promise<W[]>
     } */
 const Promise;
 

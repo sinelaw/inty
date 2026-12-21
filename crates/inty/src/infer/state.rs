@@ -565,9 +565,9 @@ pub struct InferState {
     /// for branding the class (`brand_class_factory`).
     pub(in crate::infer) class_records: HashMap<TypeId, Type>,
     /// `then` / `catch` callback results waiting for their call to
-    /// settle them: `(callback result, promised value)`. See
-    /// `builtins::promise_method_type`.
-    pub(crate) promise_results: Vec<(Type, Type)>,
+    /// settle them: `(callback result, promised value, which argument
+    /// the callback is)`. See `builtins::promise_method_type`.
+    pub(crate) promise_results: Vec<(Type, Type, usize)>,
     /// The `this` of a callee called detached (`f()`) that wasn't known
     /// at the call, with the call's span and the callee's name: settled
     /// when it is (`settle_detached`), at the latest as `Undefined`.

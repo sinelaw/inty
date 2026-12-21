@@ -825,12 +825,14 @@ pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -
         "then" => {
             let u_var = state.fresh_type_var();
             let r_var = state.fresh_type_var();
-            state.promise_results.push((r_var.clone(), u_var.clone()));
+            state
+                .promise_results
+                .push((r_var.clone(), u_var.clone(), 0));
             let cb = state.callable_row_open(None, vec![inner.clone()], r_var);
             let rejected_var = state.fresh_type_var();
             state
                 .promise_results
-                .push((rejected_var.clone(), u_var.clone()));
+                .push((rejected_var.clone(), u_var.clone(), 1));
             let thrown = state.thrown_type();
             let on_rejected = state.callable_row_open(None, vec![thrown], rejected_var);
             let p = state.fresh_pvar();
@@ -847,7 +849,9 @@ pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -
             // as a `catch (e)` clause's (see `thrown_type`).
             let err_var = state.thrown_type();
             let r_var = state.fresh_type_var();
-            state.promise_results.push((r_var.clone(), inner.clone()));
+            state
+                .promise_results
+                .push((r_var.clone(), inner.clone(), 0));
             let cb = state.callable_row_open(None, vec![err_var], r_var);
             Type::simple_func(vec![cb], Type::promise(inner.clone()))
         }
@@ -865,18 +869,22 @@ pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -
 
 impl InferState {
     /// Settle the `then` / `catch` callback results recorded since
-    /// `mark` (see [`promise_method_type`]), at the call: the new
-    /// promise holds what awaiting a callback's result gives (`Await`).
+    /// `mark` (see [`promise_method_type`]), at a call passing `passed`
+    /// arguments: the new promise holds what awaiting a callback's result
+    /// gives (`Await`). A callback the call doesn't pass (`then`'s
+    /// `onRejected`) gives nothing, and its result, which nothing decides,
+    /// is no constraint.
     pub(crate) fn settle_promise_results(
         &mut self,
         mark: usize,
+        passed: usize,
         span: Span,
     ) -> Result<(), IntyError> {
         if self.promise_results.len() <= mark {
             return Ok(());
         }
-        let pairs: Vec<(Type, Type)> = self.promise_results.drain(mark..).collect();
-        for (r, u) in pairs {
+        let pairs: Vec<(Type, Type, usize)> = self.promise_results.drain(mark..).collect();
+        for (r, u, _) in pairs.into_iter().filter(|(_, _, i)| *i < passed) {
             self.resolve_await(&r, &u, span)?;
         }
         Ok(())
@@ -1431,8 +1439,16 @@ impl InferState {
                 }
             }
         }
-        // A deferred `p.then(cb)`: the call was checked already.
-        self.settle_promise_results(promise_mark, span)?;
+        // A deferred `p.then(cb)`: the call was checked already (a read
+        // that is no call may be passed any of the callbacks later).
+        let passed = match this {
+            Some(_) => {
+                let site = self.zonk_head(result);
+                crate::infer::extract_callable(&site).map_or(usize::MAX, |(_, ps, _)| ps.len())
+            }
+            None => usize::MAX,
+        };
+        self.settle_promise_results(promise_mark, passed, span)?;
         Ok(())
     }
 

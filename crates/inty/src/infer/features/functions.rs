@@ -1176,7 +1176,7 @@ impl InferState {
             self.detached_this(span, &this_type, Some(callee))?;
         }
 
-        self.settle_promise_results(promise_mark, span)?;
+        self.settle_promise_results(promise_mark, arguments.len(), span)?;
 
         // The call may have pinned down receivers of pending property
         // reads — the callee's instantiated predicates, or a method's

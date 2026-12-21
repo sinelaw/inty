@@ -216,3 +216,23 @@ fn await_in_an_annotation() {
          /** const n: Promise<String> */\nconst n = settle(Promise.resolve(1));\n",
     );
 }
+
+// A function generic in a type parameter awaits it as a value. The
+// `Await`s that a use of one `Promise` member brings with the others' (the
+// executor's, `then`'s `onRejected` left out) are decided by nothing, and
+// reach none of its types: they made each of these "not polymorphic
+// enough". (Fresh's `asCommand`, `inOrder`, `pickAmong`.)
+#[test]
+fn a_type_parameter_is_awaited_as_a_value() {
+    clean(
+        "/** function a<R>(x: R) => Promise<R> */\nfunction a(x) { return Promise.resolve(x); }\n\
+         /** function b<R>(f: () => R) => (Number) => Promise<Undefined> */\n\
+         function b(f) { return (_n) => Promise.resolve(f()).then((_r) => undefined); }\n\
+         /** function c<R>(f: () => Promise<R>) => Promise<R> */\n\
+         function c(f) { return Promise.resolve(1).then(f); }\n\
+         /** function d<R>() => Promise<R> */\nfunction d() { return Promise.reject(new Error(\"x\")); }\n\
+         /** function e<R>(x: R) => Promise<R> */\nfunction e(x) { return new Promise((ok) => ok(x)); }\n\
+         /** function f<R>(x: R) => Promise<R[]> */\nfunction f(x) { return Promise.all([Promise.resolve(x)]); }\n\
+         /** async function g<R>(x: R) => Promise<R> */\nasync function g(x) { return await x; }\n",
+    );
+}
