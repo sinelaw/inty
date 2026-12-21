@@ -570,6 +570,21 @@ impl InferState {
                             )?;
                         }
                     }
+                    // A JavaScript one with a default (`(opts = {}) => …`
+                    // where an `opts?: O` is expected) is the expected one
+                    // but for `undefined`, which the default replaces: an
+                    // `O` in the body. Its default, lowered to an
+                    // assignment at the body's start, is checked against
+                    // it there (`infer_assign`).
+                    Some(ty) if self.language == crate::ast::SourceLanguage::JavaScript => {
+                        let value = self.without_undefined(&ep.ty);
+                        self.unify(params[i].span, ty, &value)?;
+                        self.unify_presence(
+                            params[i].span,
+                            &func_params[i].presence,
+                            &ep.presence,
+                        )?;
+                    }
                     Some(_) => {}
                     // A required argument the literal ignores. (An
                     // optional one is simply absent from its type.)
@@ -1930,6 +1945,20 @@ impl InferState {
             }
         }
         e
+    }
+
+    /// `ty` without its `Undefined` (`T | Undefined` is `T`, `T | Null |
+    /// Undefined` is `T | Null`): what a parameter with a default holds.
+    fn without_undefined(&mut self, ty: &Type) -> Type {
+        use crate::types::Nothing;
+        match self.zonk_head(ty) {
+            Type::Maybe(Nothing::Undefined, value) => self.zonk_head(&value),
+            Type::Maybe(Nothing::Null, value) => match self.zonk_head(&value) {
+                Type::Maybe(Nothing::Undefined, inner) => Type::Maybe(Nothing::Null, inner),
+                _ => Type::Maybe(Nothing::Null, value),
+            },
+            other => other,
+        }
     }
 
     /// `expected` (a record, or a union with records among its arms) as

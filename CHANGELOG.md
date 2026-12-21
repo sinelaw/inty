@@ -121,6 +121,20 @@ its own, which `Promise.resolve(Promise.resolve(1))` and `new
 Promise((ok) => ok(p))` made, so `(await p).then(…)` checked and failed at
 run time on the number. It is now `Promise<T>`, and an awaited value that
 turns out to be a promise is an error. Tests in `tests/await_thenable.rs`.
+### A default parameter takes the declared type
+
+- A function literal with a default, checked against a type that
+  declares the parameter optional, takes the parameter's type from it:
+  `(opts = {}) => opts.windowId ?? 1` against `(opts?: {windowId?:
+  Number}) => Number` reads `opts` as a `{windowId?: Number}`. It took
+  the default's own type, `{}`, and reading `windowId` failed. The default
+  is still checked against the declared type.
+- An object literal assigned to a variable of a declared record (or sum,
+  `Dict`, class) type is checked against that type, as the declaration's
+  value is. `o = {}` to a `{a?: Number}` fixed `a` as absent in every
+  value `o` holds, so a later `o = {a: 2}` failed.
+
+Tests in `tests/default_param_expected.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 

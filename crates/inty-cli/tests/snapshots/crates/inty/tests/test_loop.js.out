@@ -63,11 +63,11 @@ Error: Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries
 ────╯
 
 Error: Type mismatch: expected '{1: Number, x: Number, y: Number}', found '{1: Number, y: Number}'
-    ╭─[ crates/inty/tests/test_loop.js:97:5 ]
+    ╭─[ crates/inty/tests/test_loop.js:97:9 ]
     │
  97 │     a = {y: 2, "1": 3};
-    │     ─────────┬────────  
-    │              ╰────────── Type mismatch: expected '{1: Number, x: Number, y: Number}', found '{1: Number, y: Number}'
+    │         ───────┬──────  
+    │                ╰──────── Type mismatch: expected '{1: Number, x: Number, y: Number}', found '{1: Number, y: Number}'
     │ 
     │ Help: missing field 'x'
     │ 
@@ -83,11 +83,11 @@ Error: Property 'defineProperty' not found in type {assign: (a, b) => a, entries
 ────╯
 
 Error: Type mismatch: expected '{4: Number}', found '{x: Number}'
-    ╭─[ crates/inty/tests/test_loop.js:99:5 ]
+    ╭─[ crates/inty/tests/test_loop.js:99:9 ]
     │
  99 │     b = {"x" : 3 };
-    │     ───────┬──────  
-    │            ╰──────── Type mismatch: expected '{4: Number}', found '{x: Number}'
+    │         ─────┬────  
+    │              ╰────── Type mismatch: expected '{4: Number}', found '{x: Number}'
     │ 
     │ Help: missing field '4'; unexpected field 'x'
     │ 
@@ -125,11 +125,11 @@ Error: Type mismatch: expected 'String', found '0'
 
 
 Error: Type mismatch: expected '{1: Number, x: Number, y: Number}', found '{x: Number}'
-     ╭─[ crates/inty/tests/test_loop.js:119:5 ]
+     ╭─[ crates/inty/tests/test_loop.js:119:7 ]
      │
  119 │     a={x:0};
-     │     ───┬───  
-     │        ╰───── Type mismatch: expected '{1: Number, x: Number, y: Number}', found '{x: Number}'
+     │       ──┬──  
+     │         ╰──── Type mismatch: expected '{1: Number, x: Number, y: Number}', found '{x: Number}'
      │ 
      │ Help: missing fields '1', 'y'
      │ 

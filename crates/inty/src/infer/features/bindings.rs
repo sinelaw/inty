@@ -385,6 +385,35 @@ impl InferState {
         // Check for assignment to immutable bindings
         self.check_assignment_target(env, left, span)?;
 
+        // An object literal assigned to a variable of a known type (a
+        // record, a union of records, a `Dict`) is checked against it, as
+        // where the variable is initialised: `o = {}` where `o` is an `{a?:
+        // Number}` leaves `a` out of this value only. (Subsumed, it decided
+        // that no value of the type has `a`.) So is a parameter's default,
+        // which is such an assignment (`(opts = {}) => …`).
+        if let (AssignOp::Assign, Expr::Object { .. }, Expr::Ident { name, span: at }) =
+            (op, right, left)
+        {
+            let known = store_env
+                .lookup_key(&self.key_of(*at, name))
+                .filter(|b| b.scheme.is_mono())
+                .map(|b| b.scheme.ty().clone());
+            if let Some(left_type) = known {
+                if matches!(
+                    self.zonk_head(&left_type),
+                    Type::Row(_)
+                        | Type::Union(_)
+                        | Type::Maybe(..)
+                        | Type::Map(_)
+                        | Type::Named(..)
+                ) {
+                    let ty = self.check_expr(env, right, &left_type)?;
+                    self.record_assigned_value(op, left, &ty);
+                    return Ok(self.zonk_head_into(left_type));
+                }
+            }
+        }
+
         // A function assigned to a slot of a known function type (an event
         // handler: `ws.onmessage = (m) => …`) is checked against it, as a
         // callback argument is: its parameters get the slot's types.
