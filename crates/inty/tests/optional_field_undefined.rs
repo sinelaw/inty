@@ -87,3 +87,15 @@ fn other_mismatches_have_no_such_help() {
     let wrong = err(&format!("{F}f({{ x: \"s\" }});\n"));
     assert!(!wrong.contains("may be left out"), "{wrong}");
 }
+
+// A value that isn't simple (a call) isn't checked again for the help:
+// checking a call solves constraints, which a check that is undone
+// mustn't (a debug build's `restore_snapshot` asserts it). The error is
+// reported as before.
+#[test]
+fn a_call_in_an_optional_field_is_not_checked_again() {
+    let e = err(&format!("{F}f({{ x: String(1) }});\n"));
+    assert!(!e.contains("may be left out"), "{e}");
+    let e = err(&format!("{F}f({{ x: [1].map((n) => `${{n}}`) }});\n"));
+    assert!(!e.contains("may be left out"), "{e}");
+}

@@ -91,23 +91,29 @@ fn the_annotation_types_the_parameters() {
          f(new Counter(0, \"b\"));\n"
     ));
     // And the body is held to it.
-    err("class K {\n  /** method constructor(s: String) => Undefined */\n  \
-         constructor(s) { this.n = s * 2; }\n}\n");
+    err(
+        "class K {\n  /** method constructor(s: String) => Undefined */\n  \
+         constructor(s) { this.n = s * 2; }\n}\n",
+    );
 }
 
 /// One that may be left out (`n?: T`) is an error: `new` passes a
 /// class's constructor all its parameters.
 #[test]
 fn a_parameter_that_may_be_left_out_is_an_error() {
-    let e = err("class K {\n  /** method constructor(n?: Number) => Undefined */\n  \
-                 constructor(n) { this.n = n ?? 0; }\n}\n");
+    let e = err(
+        "class K {\n  /** method constructor(n?: Number) => Undefined */\n  \
+                 constructor(n) { this.n = n ?? 0; }\n}\n",
+    );
     assert!(e.contains("declare it `n: Number | Undefined`"), "{e}");
     clean(
         "class K {\n  /** method constructor(n: Number | Undefined) => Undefined */\n  \
          constructor(n) { this.n = n ?? 0; }\n}\nnew K(undefined);\nnew K(2);\n",
     );
-    err("class K {\n  /** method constructor(n: Number | Undefined) => Undefined */\n  \
-         constructor(n) { this.n = n + 1; }\n}\n");
+    err(
+        "class K {\n  /** method constructor(n: Number | Undefined) => Undefined */\n  \
+         constructor(n) { this.n = n + 1; }\n}\n",
+    );
 }
 
 /// The Fresh case: a class naming another, declared after it, as its

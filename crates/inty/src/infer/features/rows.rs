@@ -1284,7 +1284,11 @@ impl InferState {
         field: &Type,
         err: &mut crate::error::IntyError,
     ) {
-        if self.quiet > 0 {
+        // Only a simple value is checked again, and undone: checking one
+        // generalises nothing and solves no constraint (see
+        // `check_record_literal`), where a call's would, which a
+        // speculative check mustn't (`restore_snapshot`).
+        if self.quiet > 0 || !simple_literal_value(value) {
             return;
         }
         let snap = self.snapshot_inference();
