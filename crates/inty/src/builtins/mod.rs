@@ -1679,7 +1679,12 @@ impl InferState {
                 self.add_constraint(TypePred::strip(ty.clone(), sigma.clone()), span);
                 Ok(())
             }
-            Type::Maybe(_, inner) => self.unify(span, sigma, &inner),
+            // A sum of both nothings is stripped of both, as `??` takes
+            // either: `(Null | (Undefined | T)) ?? d` is a `T` or a `d`.
+            Type::Maybe(_, inner) => match self.zonk_head(&inner) {
+                inner @ Type::Maybe(..) => self.resolve_strip(&inner, sigma, span),
+                _ => self.unify(span, sigma, &inner),
+            },
             Type::Named(id, args) if !self.is_nominal_type(id) => {
                 match self.unroll_named(id, &args) {
                     Some(unrolled) => self.resolve_strip(&unrolled, sigma, span),

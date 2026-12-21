@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A sum of both nothings (`T | Null | Undefined`)
+
+An optional parameter or field of a nullable type (`i?: Number | Null`)
+is read as `Number | Null | Undefined`, with its `Undefined` outside.
+- `??` strips both: `selectedIndex ?? 0` was a `Number | Null`.
+- The sum matches one written in the other order: `orNull(dir)`, with
+  `orNull<T>(x: T | Null | Undefined)` and `dir?: String | Null`, made
+  `T` a `String | Null`.
+
+Tests in `tests/nested_sums.rs`.
+
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
 The web client, clean on 0.1.2, had 277 errors on 0.1.3; it is clean
