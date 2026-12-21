@@ -84,3 +84,26 @@ fn a_record_without_such_a_then_is_not_awaitable() {
          async function f() { return (await Promise.resolve(1)) + 1; }\n",
     );
 }
+
+// A thenable resolving to a promise or another thenable is awaited
+// through it, as JavaScript does: `await` gives the innermost value, not
+// a promise of it (which a `.then(…)` on it would then take for one).
+#[test]
+fn a_thenable_of_a_promise_gives_what_the_promise_holds() {
+    let of_promise = "/** type H = {then: (f: (r: Promise<Number>) => Undefined) => Undefined} */\n\
+         /** const h: H */\nconst h = { then: (f) => { f(Promise.resolve(1)); } };\n";
+    clean(&format!(
+        "{of_promise}/** async function g() => Promise<Number> */\n\
+         async function g() {{ const v = await h; return v + 1; }}\n"
+    ));
+    err(&format!(
+        "{of_promise}async function g() {{ const v = await h; return v.then((n) => n + 1); }}\n"
+    ));
+    clean(
+        "/** type In = {then: (f: (r: String) => Undefined) => Undefined} */\n\
+         /** type Out = {then: (f: (r: In) => Undefined) => Undefined} */\n\
+         /** function out() => Out */\nfunction out() { return out(); }\n\
+         /** async function g() => Promise<Number> */\n\
+         async function g() { const s = await out(); return s.length; }\n",
+    );
+}

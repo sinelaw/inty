@@ -100,7 +100,7 @@ impl InferState {
                 // `T`: `await` calls its `then` with a callback that takes
                 // what it resolves to.
                 if let Some(value) = self.thenable_value(&arg_type) {
-                    return Ok(value);
+                    return Ok(self.awaited_value(value));
                 }
                 // `await e` unwraps `Promise<T>` to `T`. A fresh inner type
                 // variable lets the unification succeed even when the
@@ -141,6 +141,25 @@ impl InferState {
         let on_fulfilled = self.zonk_head(&params.first()?.ty);
         let (_, params, _) = crate::infer::features::functions::extract_callable(&on_fulfilled)?;
         Some(self.zonk_head(&params.first()?.ty))
+    }
+
+    /// What a thenable resolving to a `ty` gives when awaited: JavaScript
+    /// awaits a promise or a thenable it resolves to as well, so
+    /// `Promise<T>` is `T`, and a thenable is what it resolves to, until
+    /// the value is neither. (A thenable resolving to itself never
+    /// settles; after a few rounds the value is left as it is.)
+    fn awaited_value(&mut self, ty: Type) -> Type {
+        let mut ty = self.zonk_head(&ty);
+        for _ in 0..16 {
+            ty = match ty {
+                Type::Promise(inner) => self.zonk_head(&inner),
+                other => match self.thenable_value(&other) {
+                    Some(value) => value,
+                    None => return other,
+                },
+            };
+        }
+        ty
     }
 
     /// Infer the type of a binary expression.
