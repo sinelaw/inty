@@ -146,6 +146,7 @@ A field declared `f?: T` in an annotation may be there or not: its presence is a
 
 - **Reading** `o.f` gives `T | Undefined`, as a `Dict`'s entry does, and decides nothing: a function that reads `k.at` can still be called with a `k` that has no `at`. Test it (`const at = k.at; if (at !== undefined) …`) or give it a default (`k.at ?? 0`).
 - **Storing** `o.f = v` decides that the field is there, and takes a `T` (not `undefined`). (It can't leave the field optional: a function storing to its parameter's optional field is instantiated afresh at each call, so a caller could pass a closed record without the field and read it later at another type.)
+- **Writing `undefined`** in it (`{id: "c", at: undefined}`) is an error: the field is there, and holds no `T`. That is TypeScript's `exactOptionalPropertyTypes`. It has to be, because a field that is there overrides: `{at: 0, ...k}` is typed `{at: Number}`, which `k`'s `at: undefined` would make `undefined` at run time. A field that may hold `undefined` says so: `at?: Number | Undefined` (left out, a `Number`, or `undefined`), or `at: Number | Undefined` (always written).
 - When a use does decide it (passing the value where `f: T` is required, or where the record has no `f`), every value that wrote the field, or left it out, is checked against that decision, and a mismatch names the field: "expected 'a record with the field 'tag' (decided elsewhere)', found 'one without 'tag''".
 
 ### Unions: declared, not guessed

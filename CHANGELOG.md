@@ -32,6 +32,16 @@ exact match of the literal's keys, so no arm matched, and synthesis
 widened the tag to `String` ("expected 'R', found '{kind: String}'").
 Where several arms fit, the tag chooses, and with no tag the arm with
 exactly the literal's keys. Tests in `tests/union_optional_fields.rs`.
+### `undefined` written in an optional field
+
+`x?: T` is a field that may be left out, not one that may hold
+`undefined`, as with TypeScript's `exactOptionalPropertyTypes`. It has to
+be: `{x: 0, ...o}` is typed `{x: T}`. Writing `{x: undefined}` stays an
+error. The error now says so, and names the type to declare instead:
+"`x?: Number` is a field that may be left out, not one that may be
+`undefined`: leave `x` out, or declare it `x?: Number | Undefined`".
+Documented under "Optional fields" in `docs/type-system.md`. Tests in
+`tests/optional_field_undefined.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
