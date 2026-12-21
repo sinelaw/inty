@@ -13,6 +13,16 @@
   body is now walked again only when a binding of a scope it was made in
   (or one an argument function was made in) has been initialised since.
   Regressed in 0.1.3 (4354c93); `tests/tdz_scaling.rs`.
+### A sum of both nothings (`T | Null | Undefined`)
+
+An optional parameter or field of a nullable type (`i?: Number | Null`)
+is read as `Number | Null | Undefined`, with its `Undefined` outside.
+- `??` strips both: `selectedIndex ?? 0` was a `Number | Null`.
+- The sum matches one written in the other order: `orNull(dir)`, with
+  `orNull<T>(x: T | Null | Undefined)` and `dir?: String | Null`, made
+  `T` a `String | Null`.
+
+Tests in `tests/nested_sums.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
