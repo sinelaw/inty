@@ -1256,7 +1256,9 @@ impl InferState {
         expected: &Type,
     ) -> InferResult<Option<Type>> {
         // Distribute over a union: pick the unique arm whose row
-        // shape (key set) matches the literal's keys exactly.
+        // shape (key set) the literal's keys fit: each key the literal
+        // writes is the arm's, and each of the arm's it leaves out is
+        // optional (`l?: T`), as the single-row case below takes it.
         if let Type::Union(members) = expected {
             let lit_keys: std::collections::BTreeSet<PropName> = properties
                 .iter()
@@ -1269,6 +1271,10 @@ impl InferState {
                 })
                 .collect();
             let mut shaped: Vec<Type> = Vec::new();
+            // Of those, the arms whose keys are exactly the literal's: one
+            // of them is the arm when the tag doesn't decide (`{a}` is
+            // `{a} | {a, b?}`'s first arm).
+            let mut exact: Vec<Type> = Vec::new();
             for m in members {
                 let mut m_resolved = self.zonk_head(m);
                 // A recursive alias arm (`B | Null`) is its unrolling.
@@ -1280,16 +1286,30 @@ impl InferState {
                     }
                 }
                 if let Type::Row(row) = &m_resolved {
-                    if row.is_closed()
-                        && row
-                            .props
-                            .keys()
-                            .cloned()
-                            .collect::<std::collections::BTreeSet<_>>()
-                            == lit_keys
-                    {
-                        shaped.push(m_resolved.clone());
+                    if !row.is_closed() {
+                        continue;
                     }
+                    // A field is required, optional (undecided), or absent
+                    // (an optional one a call's argument leaves out, filled
+                    // in before it is checked).
+                    use crate::types::Presence;
+                    let mut fits = lit_keys.iter().all(|k| row.props.contains_key(k));
+                    let mut present = 0;
+                    for (k, e) in row.props.iter() {
+                        let p = self.main_subst.resolve_presence(&e.presence);
+                        match (lit_keys.contains(k), p) {
+                            (true, Presence::Abs) | (false, Presence::Pre) => fits = false,
+                            (_, Presence::Abs) => {}
+                            _ => present += 1,
+                        }
+                    }
+                    if !fits {
+                        continue;
+                    }
+                    if present == lit_keys.len() {
+                        exact.push(m_resolved.clone());
+                    }
+                    shaped.push(m_resolved.clone());
                 }
             }
             if shaped.len() == 1 {
@@ -1347,6 +1367,9 @@ impl InferState {
                     }
                     None => Ok(None),
                 };
+            }
+            if exact.len() == 1 {
+                return self.try_check_object(env, properties, span, &exact[0]);
             }
             // Otherwise defer to synthesis, where S-UnionR with the
             // exactly-one disambiguator can sort it out (or fail loudly).
