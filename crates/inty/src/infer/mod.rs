@@ -1675,6 +1675,38 @@ impl InferState {
         }
     }
 
+    /// Of a union's arms, the one an array literal (`array`), or an
+    /// object literal, can only be: the one array (`E[]`) among them with
+    /// no tuple, or the one dictionary (`Dict<V>`) with no record or
+    /// class. (Records are an object literal's arms of their own, chosen
+    /// by its keys: `try_check_object`.)
+    fn literal_arm(&mut self, arms: &[Type], array: bool) -> Option<Type> {
+        let mut found: Option<Type> = None;
+        for arm in arms {
+            let mut arm = self.zonk_head(arm);
+            if let Type::Named(id, args) = &arm {
+                if !self.is_nominal_type(*id) {
+                    if let Some(unrolled) = self.unroll_named(*id, args) {
+                        arm = unrolled;
+                    }
+                }
+            }
+            let candidate = match (&arm, array) {
+                (Type::Array(_), true) | (Type::Map(_), false) => true,
+                (Type::Tuple(_), true) | (Type::Row(_) | Type::Named(..), false) => return None,
+                (Type::Var(_), _) => return None,
+                _ => false,
+            };
+            if candidate {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(arm);
+            }
+        }
+        found
+    }
+
     pub fn check_expr(&mut self, env: &TypeEnv, expr: &Expr, expected: &Type) -> InferResult<Type> {
         let ty = self.check_expr_inner(env, expr, expected)?;
         // Recorded as `infer_expr` records what it synthesises (and that,
@@ -1792,6 +1824,16 @@ impl InferState {
         ) = (&expected, expr)
         {
             return self.check_expr(env, expr, inner);
+        }
+        // An array (object) literal where a union is expected whose one
+        // array (dictionary) arm is the only one it can be is that arm:
+        // `["a"]` where a `Json` is expected is a `Json[]`, its elements
+        // checked against `Json`. (Synthesised, it was a `String[]`, which
+        // fits no arm: an array is invariant.)
+        if let (Type::Union(arms), Expr::Object { .. } | Expr::Array { .. }) = (&expected, expr) {
+            if let Some(arm) = self.literal_arm(arms, matches!(expr, Expr::Array { .. })) {
+                return self.check_expr(env, expr, &arm);
+            }
         }
         // A function literal against a known function type takes its
         // parameter and result types from it (see

@@ -2329,13 +2329,21 @@ impl InferState {
         let snap = self.snapshot_inference();
         let fits = self.quietly(|s| s.fits_covariantly(span, sub, sup));
         self.restore_snapshot(snap);
-        match (fits, self.main_subst.flatten_bounded(sup, 4_000)) {
+        match (fits, self.main_subst.flatten_bounded(sub, 4_000)) {
             (true, Type::Array(_)) => Some(
                 "an array can be written to, so its element type must match exactly \
                  (a push through the expected type could add an element this array \
                  doesn't allow). If it's a function parameter that's only read, make it \
                  generic: `function f<a>(xs: a[]) => …`. Otherwise pass a copy, `[...xs]`, \
                  or declare the array with the wider type"
+                    .to_string(),
+            ),
+            (true, Type::Map(_)) => Some(
+                "a `Dict` can be written to, so its value type must match exactly (a \
+                 store through the expected type could add a value this `Dict` doesn't \
+                 allow). If it's a function parameter that's only read, make it generic: \
+                 `function f<a>(d: Dict<a>) => …`. Otherwise declare the `Dict` with the \
+                 wider type"
                     .to_string(),
             ),
             (true, _) => Some(
@@ -2361,6 +2369,23 @@ impl InferState {
             self.main_subst.flatten_bounded(sup, 4_000),
         ) {
             (Type::Array(a), Type::Array(b)) | (Type::Map(a), Type::Map(b)) => inner(self, &a, &b),
+            // A union's (a sum's) arm of the same kind: `String[]` where a
+            // `Json` is expected would fit its `Json[]`.
+            (sub @ (Type::Array(_) | Type::Map(_) | Type::Row(_)), Type::Maybe(_, value)) => {
+                self.fits_covariantly(span, &sub, &value)
+            }
+            (sub @ (Type::Array(_) | Type::Map(_) | Type::Row(_)), Type::Union(arms)) => {
+                arms.iter().any(|arm| {
+                    let arm = match self.zonk_head(arm) {
+                        Type::Named(id, args) if !self.is_nominal_type(id) => self
+                            .unroll_named(id, &args)
+                            .unwrap_or(Type::Named(id, args)),
+                        arm => arm,
+                    };
+                    std::mem::discriminant(&arm) == std::mem::discriminant(&sub)
+                        && self.fits_covariantly(span, &sub, &arm)
+                })
+            }
             (Type::Row(r1), Type::Row(r2))
                 if r1.is_closed() && r2.is_closed() && r1.props.keys().eq(r2.props.keys()) =>
             {
