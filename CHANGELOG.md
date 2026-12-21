@@ -74,6 +74,11 @@ a function taking the `Json` could push a number into it. Its error now
 has the note an array mismatch gets ("an array can be written to …"),
 and a `Dict` mismatch has one of its own. Tests in
 `tests/literal_union_arm.rs`.
+### `Object.is`, `Number.isSafeInteger`
+
+Declared in the core library: `Object.is: (a, a) => Boolean` and
+`Number.isSafeInteger: (Number) => Boolean`. Tests in
+`tests/stdlib_statics.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 

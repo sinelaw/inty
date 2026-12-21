@@ -192,12 +192,12 @@ Error: Type 'Number' is not an instance of Indexable
      │     ──┬─  
      │       ╰─── Type 'Number' is not an instance of Indexable
 ─────╯
-Error: Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
      ╭─[ crates/inty/tests/test_language.js:244:9 ]
      │
  244 │     a = new Object;
      │         ─────┬────  
-     │              ╰────── Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+     │              ╰────── Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
 Error: Type mismatch: expected 'a constructor returning an object (`new` gives back the object it made in place of a primitive result)', found 'a function returning `Undefined`'
      ╭─[ crates/inty/tests/test_language.js:247:9 ]
