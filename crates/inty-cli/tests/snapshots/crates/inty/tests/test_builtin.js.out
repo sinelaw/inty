@@ -146,19 +146,15 @@ Error: Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries
      │     ──────────┬──────────  
      │               ╰──────────── Property 'setPrototypeOf' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
-
-Error: Type mismatch: expected '{}', found '{x: Number}'
-     ╭─[ crates/inty/tests/test_builtin.js:160:5 ]
+Error: Field 'x' is present in '{x: Number}' but missing from '{}'
+     ╭─[ crates/inty/tests/test_builtin.js:160:10 ]
      │
  160 │     a = {x: 1};
-     │     ─────┬────  
-     │          ╰────── Type mismatch: expected '{}', found '{x: Number}'
+     │          ──┬─  
+     │            ╰─── Field 'x' is present in '{x: Number}' but missing from '{}'
      │ 
-     │ Help: unexpected field 'x' (the expected record type is closed)
-     │ 
-     │ Note: Cannot unify expected '{}' with found '{x: Number}'
+     │ Help: a record type lists every field its values have, and no other; to allow a value with or without 'x', declare it optional (`x?: T`)
 ─────╯
-
 
 Error: Type mismatch: expected '{}', found 'Number[]'
      ╭─[ crates/inty/tests/test_builtin.js:163:5 ]
