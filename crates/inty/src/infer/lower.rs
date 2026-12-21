@@ -229,6 +229,33 @@ impl InferState {
                     .collect();
                 Type::Row(crate::types::RowType::closed(props))
             }
+            TypeAst::Annotation { text, start } => self.lower_annotation_text(text, *start),
+        }
+    }
+
+    /// A type in JavaScript's annotation syntax ([`TypeAst::Annotation`]),
+    /// as a checked annotation gives it: a function type in it is called
+    /// detached (`annotation_this`). One that doesn't parse is reported,
+    /// and is then unknown.
+    fn lower_annotation_text(&mut self, text: &str, start: Option<usize>) -> Type {
+        let span = self.current_annotation_span.unwrap_or(Span::new(0, 0));
+        let parsed = crate::infer::type_parser::parse_type_annotation_with_pvars(
+            text,
+            span,
+            start,
+            self.next_var_id(),
+            self.next_pvar_id(),
+            &self.type_aliases,
+        );
+        match self.annotation_or_report(parsed) {
+            Some((ty, var_map, next_pvar)) => {
+                if let Some(&max) = var_map.values().max() {
+                    self.bump_var_id_to(max + 1);
+                }
+                self.bump_pvar_id_to(next_pvar);
+                annotation_this(&ty, &Type::ArrowThis)
+            }
+            None => self.fresh_type_var(),
         }
     }
 }
