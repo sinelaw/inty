@@ -23,6 +23,15 @@ is read as `Number | Null | Undefined`, with its `Undefined` outside.
   `T` a `String | Null`.
 
 Tests in `tests/nested_sums.rs`.
+### An object literal where a union of records with optional fields is expected
+
+A literal leaving out an arm's optional field is of that arm: `{kind:
+"a"}` where `{kind: "a", l?: String} | {kind: "b", l?: String}` is
+expected, with the arms written out or named. The arm was chosen by an
+exact match of the literal's keys, so no arm matched, and synthesis
+widened the tag to `String` ("expected 'R', found '{kind: String}'").
+Where several arms fit, the tag chooses, and with no tag the arm with
+exactly the literal's keys. Tests in `tests/union_optional_fields.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
