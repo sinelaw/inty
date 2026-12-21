@@ -1248,6 +1248,71 @@ impl InferState {
     /// Methods, getters, setters, and spreads bail to the synthesis
     /// fallback — if the user wants those, they'll go through the
     /// synthesis-mode widening rule.
+    /// Whether `name` is an optional field (`name?: T`) of `declared`, the
+    /// record an object literal at `span` is checked against: undecided
+    /// there, or decided present for this literal by a call that filled
+    /// in its argument's optional fields (`fill_optional_fields`).
+    fn is_optional_field(&mut self, declared: &Type, name: &PropName, span: Span) -> bool {
+        if let Type::Row(row) = declared {
+            if let Some(e) = row.props.get(name) {
+                if matches!(
+                    self.main_subst.resolve_presence(&e.presence),
+                    crate::types::Presence::Var(_)
+                ) {
+                    return true;
+                }
+            }
+        }
+        self.pending_optional_params
+            .iter()
+            .any(|(_, present, at, slot)| {
+                *present
+                    && *at == span
+                    && matches!(slot, crate::infer::OptionalSlot::Field(k) if *k == name.0)
+            })
+    }
+
+    /// `err` is a value that doesn't fit the optional field `name?: T`:
+    /// when it would fit `T | Undefined`, the `Undefined` is why, and the
+    /// note says what `?` means. A field written `undefined` is there, so
+    /// `{x: 0, ...o}` would be `undefined` too, and inty types it `T`.
+    fn note_undefined_in_optional_field(
+        &mut self,
+        env: &TypeEnv,
+        value: &Expr,
+        name: &PropName,
+        field: &Type,
+        err: &mut crate::error::IntyError,
+    ) {
+        if self.quiet > 0 {
+            return;
+        }
+        let snap = self.snapshot_inference();
+        let (errors, warnings) = (self.errors.len(), self.warnings.len());
+        let with_undefined = Type::maybe(crate::types::Nothing::Undefined, field.clone());
+        let fits = self
+            .quietly(|s| s.check_expr(env, value, &with_undefined))
+            .is_ok()
+            && self.errors.len() == errors;
+        self.restore_snapshot(snap);
+        self.errors.truncate(errors);
+        self.warnings.truncate(warnings);
+        if !fits {
+            return;
+        }
+        let (name, ty) = (&name.0, self.display_type(field));
+        let note = format!(
+            "`{name}?: {ty}` is a field that may be left out, not one that may be \
+             `undefined`: leave `{name}` out, or declare it `{name}?: {ty} | Undefined`"
+        );
+        if let Some(crate::error::TypeError::UnificationError { context, .. }) = err.as_type_mut() {
+            *context = Some(match context.take() {
+                Some(c) => format!("{c}; {note}"),
+                None => note,
+            });
+        }
+    }
+
     pub(in crate::infer) fn try_check_object(
         &mut self,
         env: &TypeEnv,
@@ -1472,7 +1537,18 @@ impl InferState {
                         self.record_field_function = matches!(value, Expr::Function { .. });
                         let checked = self.check_expr(env, value, &expected_prop_ty);
                         self.record_field_function = false;
-                        checked?;
+                        if let Err(mut e) = checked {
+                            if self.is_optional_field(declared, &prop_name, span) {
+                                self.note_undefined_in_optional_field(
+                                    env,
+                                    value,
+                                    &prop_name,
+                                    &expected_prop_ty,
+                                    &mut e,
+                                );
+                            }
+                            return Err(e);
+                        }
                         let slot = self.zonk_head(&expected_prop_ty);
                         props.insert(prop_name, slot);
                     }
