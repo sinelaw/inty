@@ -1630,9 +1630,15 @@ impl Type {
         Type::Tuple(elems)
     }
 
-    /// Create a promise type.
+    /// Create a promise type. A promise of a promise is that promise:
+    /// JavaScript resolves a promise with a promise by waiting for it, so
+    /// what a promise holds is never a promise (`Promise<Promise<T>>` is
+    /// `Promise<T>`).
     pub fn promise(inner: Type) -> Self {
-        Type::Promise(Box::new(inner))
+        match inner {
+            Type::Promise(value) => Type::Promise(value),
+            inner => Type::Promise(Box::new(inner)),
+        }
     }
 
     /// Create a map type.

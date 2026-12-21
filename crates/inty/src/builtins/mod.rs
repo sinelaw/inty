@@ -894,6 +894,32 @@ impl InferState {
 }
 
 impl InferState {
+    /// The values `await` gave that weren't known then (`awaited_values`):
+    /// one that is a promise by now is an error. (Those still unknown are
+    /// kept for a later check.)
+    pub(crate) fn check_awaited_values(&mut self) -> Result<(), IntyError> {
+        let values = std::mem::take(&mut self.awaited_values);
+        for (i, (value, span)) in values.iter().enumerate() {
+            match self.zonk_head(value) {
+                Type::Promise(_) => {
+                    let found = self.zonk(value);
+                    self.awaited_values = values[i + 1..].to_vec();
+                    return Err(crate::error::TypeError::TypeMismatch {
+                        expected: "the value the promise holds, which is never a promise \
+                                   (a promise resolved with a promise waits for it)"
+                            .to_string(),
+                        found: found.to_string(),
+                        span: *span,
+                    }
+                    .into());
+                }
+                Type::Var(_) => self.awaited_values.push((value.clone(), *span)),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Resolve pending type class constraints.
     /// This should be called after inference to check that all constraints are satisfiable.
     pub fn resolve_constraints(&mut self) -> Result<(), IntyError> {
@@ -917,6 +943,7 @@ impl InferState {
         &mut self,
         keep: &crate::fxhash::HashSet<TVarName>,
     ) -> Result<(), IntyError> {
+        self.check_awaited_values()?;
         self.constraint_removals += 1;
         // Resolving one constraint can make another's container concrete
         // (an `Indexable` whose container is still a variable is deferred),

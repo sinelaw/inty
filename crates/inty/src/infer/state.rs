@@ -568,6 +568,12 @@ pub struct InferState {
     /// settle them: `(callback result, promised value)`. See
     /// `builtins::promise_method_type`.
     pub(crate) promise_results: Vec<(Type, Type)>,
+    /// What each `await` gave, where it wasn't known yet: a promise's
+    /// value, which is never a promise (a promise resolved with one waits
+    /// for it). One that turns out to be a promise is an error
+    /// (`check_awaited_values`), since the code then uses as a promise
+    /// what is, at run time, the value it holds.
+    pub(crate) awaited_values: Vec<(Type, Span)>,
     /// The `this` of a callee called detached (`f()`) that wasn't known
     /// at the call, with the call's span and the callee's name: settled
     /// when it is (`settle_detached`), at the latest as `Undefined`.
@@ -1016,6 +1022,7 @@ impl InferState {
             class_params: HashMap::default(),
             class_records: HashMap::default(),
             promise_results: Vec::new(),
+            awaited_values: Vec::new(),
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),
             method_this_vars: Vec::new(),

@@ -107,3 +107,50 @@ fn a_thenable_of_a_promise_gives_what_the_promise_holds() {
          async function g() { const s = await out(); return s.length; }\n",
     );
 }
+
+// What a promise holds is never a promise: JavaScript resolves a promise
+// with a promise by waiting for it. So a promise of a promise is the
+// promise, and `await` of it gives the innermost value. (A
+// `Promise<Promise<Number>>` was a type of its own: `(await p).then(…)`
+// checked, and failed at run time on the number.)
+#[test]
+fn a_promise_of_a_promise_is_the_promise() {
+    for src in [
+        "const p = Promise.resolve(Promise.resolve(1));\n\
+         async function g() { const v = await p; return v.then((n) => n + 1); }\n",
+        "const p = new Promise((ok) => ok(Promise.resolve(1)));\n\
+         async function g() { const v = await p; return v.then((n) => n + 1); }\n",
+        "/** const p: Promise<Promise<Number>> */\nconst p = Promise.resolve(Promise.resolve(1));\n\
+         async function g() { const v = await p; return v.then((n) => n + 1); }\n",
+    ] {
+        let e = err(src);
+        assert!(e.contains("'then' not found") && e.contains("Number"), "{e}\n--- source ---\n{src}");
+    }
+    clean(
+        "const p = Promise.resolve(Promise.resolve(1));\n\
+         /** async function g() => Promise<Number> */\nasync function g() { return (await p) + 1; }\n\
+         const q = new Promise((ok) => ok(Promise.resolve(\"s\")));\n\
+         /** async function h() => Promise<Number> */\nasync function h() { return (await q).length; }\n\
+         /** const pp: Promise<Promise<Number>> */\nconst pp = Promise.resolve(3);\n\
+         /** async function k() => Promise<Number> */\nasync function k() { return (await pp) + 1; }\n\
+         /** async function w() => Promise<Number> */\n\
+         async function w() { return Promise.resolve(Promise.resolve(2)); }\n",
+    );
+}
+
+// What an `await` gives, used as a promise where its type wasn't known
+// at the `await`, is an error there.
+#[test]
+fn an_awaited_value_used_as_a_promise_is_an_error() {
+    let e = err(
+        "async function g(p) {\n  const v = await p;\n  /** const q: Promise<Number> */\n  const q = v;\n  return q;\n}\n",
+    );
+    assert!(e.contains("never a promise"), "{e}");
+    // Used as a value, it is fine.
+    clean(
+        "/** async function g(p: Promise<Number>) => Promise<Number> */\n\
+         async function g(p) { const v = await p; return v + 1; }\n\
+         async function h(p) { const v = await p; return v; }\n\
+         /** async function k() => Promise<Number> */\nasync function k() { return h(Promise.resolve(1)); }\n",
+    );
+}

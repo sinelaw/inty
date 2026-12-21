@@ -72,7 +72,32 @@ pub fn zonk(table: &mut VarTable, subst: &Subst, ty: &Type) -> Type {
 /// A type whose head is already resolved (not a variable) is borrowed,
 /// not copied.
 /// What a variable is bound to is shared with the table, not copied.
+///
+/// A promise of a promise is the promise (`Type::promise`): JavaScript
+/// resolves a promise with a promise by waiting for that one, so the
+/// value a promise holds is never a promise. A head `Promise<a>` whose
+/// `a` is bound to `Promise<X>` is `Promise<X>`.
 pub fn zonk_head_cow<'a>(table: &mut VarTable, ty: &'a Type) -> Head<'a> {
+    let head = zonk_head_raw(table, ty);
+    let Type::Promise(inner) = &*head else {
+        return head;
+    };
+    let mut value = match &*zonk_head_raw(table, inner) {
+        Type::Promise(v) => (**v).clone(),
+        _ => return head,
+    };
+    for _ in 0..64 {
+        let next = match &*zonk_head_raw(table, &value) {
+            Type::Promise(v) => (**v).clone(),
+            _ => break,
+        };
+        value = next;
+    }
+    Head::Owned(Type::Promise(Box::new(value)))
+}
+
+/// [`zonk_head_cow`] without flattening a promise of a promise.
+fn zonk_head_raw<'a>(table: &mut VarTable, ty: &'a Type) -> Head<'a> {
     let Type::Var(TVarName::Flex(mut id)) = ty else {
         return Head::Borrowed(ty);
     };
@@ -269,9 +294,7 @@ fn zonk_with_visited(
         // A sum whose value turned out to be its own nothing is that
         // nothing (`Type::maybe`).
         Type::Maybe(z, inner) => Type::maybe(*z, zonk_with_visited(table, subst, inner, visited)),
-        Type::Promise(inner) => {
-            Type::Promise(Box::new(zonk_with_visited(table, subst, inner, visited)))
-        }
+        Type::Promise(inner) => Type::promise(zonk_with_visited(table, subst, inner, visited)),
         Type::Map(value) => Type::Map(Box::new(zonk_with_visited(table, subst, value, visited))),
         Type::Tuple(elems) => Type::Tuple(
             elems
@@ -480,9 +503,7 @@ fn zonk_filtered(table: &mut VarTable, subst: &Subst, ty: &Type, quantified: &[T
         Type::Row(row) => Type::Row(zonk_row_filtered(table, subst, row, quantified)),
         Type::Array(elem) => Type::Array(Box::new(zonk_filtered(table, subst, elem, quantified))),
         Type::Maybe(z, inner) => Type::maybe(*z, zonk_filtered(table, subst, inner, quantified)),
-        Type::Promise(inner) => {
-            Type::Promise(Box::new(zonk_filtered(table, subst, inner, quantified)))
-        }
+        Type::Promise(inner) => Type::promise(zonk_filtered(table, subst, inner, quantified)),
         Type::Map(value) => Type::Map(Box::new(zonk_filtered(table, subst, value, quantified))),
         Type::Tuple(elems) => Type::Tuple(
             elems

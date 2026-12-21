@@ -9,7 +9,16 @@ TypeScript's `PromiseLike<T>`'s does), gives the `T`. Fresh's
 `ProcessHandle<T>` is `{then: <U>(f: (r: T) => U) => Promise<U>, kill:
 …, processId: Number}`. It was an error ("expected '{then: …}', found
 'Promise<a>'"). A record without such a `then`, and a value not known
-yet, are still awaited as a promise. Tests in `tests/await_thenable.rs`.
+yet, are still awaited as a promise. A thenable resolving to a promise
+or another thenable is awaited through it, as JavaScript does.
+
+What a promise holds is never a promise: JavaScript resolves a promise
+with a promise by waiting for it. A `Promise<Promise<T>>` was a type of
+its own, which `Promise.resolve(Promise.resolve(1))` and `new
+Promise((ok) => ok(p))` made, so `(await p).then(…)` checked and failed at
+run time on the number. It is now `Promise<T>`. A value an `await` gave
+before its type was known, used later as a promise, is an error at the
+`await`. Tests in `tests/await_thenable.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
