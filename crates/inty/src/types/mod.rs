@@ -50,9 +50,8 @@ pub fn is_callable_key(name: &PropName) -> bool {
 pub const ITER_KEY: &str = "\x03iter\x03";
 
 /// The function an `async` body's `return e` is lowered to call
-/// (`return ASYNC_RETURN(e)`): what the returned promise resolves to,
-/// `e`'s value, or the value of the promise `e` is. JavaScript source
-/// can't name it.
+/// (`return ASYNC_RETURN(e)`): the returned promise holds what awaiting
+/// `e` gives (`Await`). JavaScript source can't name it.
 pub const ASYNC_RETURN: &str = "\x04async_return\x04";
 
 /// `super(args)` in the constructor of a class that extends an external

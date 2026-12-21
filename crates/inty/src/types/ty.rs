@@ -308,6 +308,15 @@ pub enum ClassName {
     /// still a variable, and resolved once it is known (the model's
     /// `Strip`). `τ` determines `σ`.
     Strip,
+    /// `Await τ σ`: `σ` is what awaiting a `τ` gives, as JavaScript
+    /// resolves it: what a promise holds (`Promise<σ>`), what a thenable
+    /// resolves to, each awaited again while it is one, and any other
+    /// value itself. So `σ` is never a promise. Posed by `await e`, an
+    /// `async` body's `return e`, a `then` or `catch` callback's result,
+    /// and `Promise.resolve(e)` and an executor's `resolve(e)` (their
+    /// declarations say `where Await a T`); resolved once `τ` is known,
+    /// and generalised with the function otherwise. `τ` determines `σ`.
+    Await,
     /// `Spread operand so_far result`: an object literal spreading an
     /// `operand` over the row `so_far` of the fields before it is a
     /// `result`. Posed when the operand's type is still a variable, and
@@ -366,6 +375,7 @@ impl ClassName {
             | ClassName::Indexable
             | ClassName::Iterable
             | ClassName::Strip
+            | ClassName::Await
             | ClassName::Inject
             | ClassName::Plus
             | ClassName::Testable
@@ -492,6 +502,15 @@ impl TypePred {
     pub fn strip(ty: Type, sigma: Type) -> Self {
         TypePred {
             class: ClassName::Strip,
+            types: vec![ty, sigma],
+            origin: None,
+        }
+    }
+
+    /// `Await ty sigma`: `sigma` is what awaiting a `ty` gives.
+    pub fn await_value(ty: Type, sigma: Type) -> Self {
+        TypePred {
+            class: ClassName::Await,
             types: vec![ty, sigma],
             origin: None,
         }
@@ -1382,6 +1401,47 @@ impl Type {
 }
 
 impl Type {
+    /// Call `f` with each type variable `self` mentions as what a promise
+    /// holds (the `R` of a `Promise<R>`, with repeats).
+    pub fn for_each_promised_var(&self, f: &mut dyn FnMut(&TVarName)) {
+        match self {
+            Type::Promise(t) => {
+                if let Type::Var(v) = t.as_ref() {
+                    f(v);
+                }
+                t.for_each_promised_var(f)
+            }
+            Type::Func {
+                this_type,
+                params,
+                ret,
+            } => {
+                if let Some(t) = this_type {
+                    t.for_each_promised_var(f);
+                }
+                for p in params {
+                    p.ty.for_each_promised_var(f);
+                }
+                ret.for_each_promised_var(f);
+            }
+            Type::Row(row) => {
+                for e in row.props.values() {
+                    e.ty.for_each_promised_var(f);
+                }
+                if let RowTail::Recursive(_, args) = &row.tail {
+                    args.iter().for_each(|a| a.for_each_promised_var(f));
+                }
+            }
+            Type::Array(t) | Type::Maybe(_, t) | Type::Map(t) => t.for_each_promised_var(f),
+            Type::Tuple(ts) | Type::Union(ts) | Type::Named(_, ts) => {
+                ts.iter().for_each(|t| t.for_each_promised_var(f))
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Type {
     /// Whether the type is made of other types (a record, a function, an
     /// array, …), not a primitive, a literal or a variable.
     pub fn has_parts(&self) -> bool {
@@ -1630,9 +1690,19 @@ impl Type {
         Type::Tuple(elems)
     }
 
-    /// Create a promise type.
+    /// Create a promise type. A promise of a promise is that promise:
+    /// JavaScript resolves a promise with a promise by waiting for it, so
+    /// what a promise holds is never a promise (a written
+    /// `Promise<Promise<T>>` is `Promise<T>`). Only where the type is
+    /// made: a substitution doesn't flatten (a `Promise<R>` whose `R` is
+    /// bound to a promise is an error, `Await R R`, at the instantiation
+    /// that binds it), and every operation that makes a promise awaits
+    /// what it is given (`Await`).
     pub fn promise(inner: Type) -> Self {
-        Type::Promise(Box::new(inner))
+        match inner {
+            Type::Promise(value) => Type::Promise(value),
+            inner => Type::Promise(Box::new(inner)),
+        }
     }
 
     /// Create a map type.

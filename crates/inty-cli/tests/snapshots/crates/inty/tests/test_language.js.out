@@ -192,12 +192,12 @@ Error: Type 'Number' is not an instance of Indexable
      │     ──┬─  
      │       ╰─── Type 'Number' is not an instance of Indexable
 ─────╯
-Error: Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+Error: Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
      ╭─[ crates/inty/tests/test_language.js:244:9 ]
      │
  244 │     a = new Object;
      │         ─────┬────  
-     │              ╰────── Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, keys: (a) => String[], values: (Dict<c>) => c[]}
+     │              ╰────── Property 'call' not found in type {assign: (a, b) => a, entries: (Dict<c>) => [String, c][], freeze: (a) => a, fromEntries: ([String, c][]) => Dict<c>, is: (a, a) => Boolean, keys: (a) => String[], values: (Dict<c>) => c[]}
 ─────╯
 Error: Type mismatch: expected 'a constructor returning an object (`new` gives back the object it made in place of a primitive result)', found 'a function returning `Undefined`'
      ╭─[ crates/inty/tests/test_language.js:247:9 ]
@@ -208,30 +208,26 @@ Error: Type mismatch: expected 'a constructor returning an object (`new` gives b
 ─────╯
 
 Error: Type mismatch: expected '{x: Number}', found '{}'
-     ╭─[ crates/inty/tests/test_language.js:255:5 ]
+     ╭─[ crates/inty/tests/test_language.js:255:9 ]
      │
  255 │     a = {};
-     │     ───┬──  
-     │        ╰──── Type mismatch: expected '{x: Number}', found '{}'
+     │         ─┬  
+     │          ╰── Type mismatch: expected '{x: Number}', found '{}'
      │ 
      │ Help: missing field 'x'
      │ 
      │ Note: Cannot unify expected '{x: Number}' with found '{}'
 ─────╯
 
-
-Error: Type mismatch: expected '{x: Number}', found '{x: Number, y: Number}'
-     ╭─[ crates/inty/tests/test_language.js:264:5 ]
+Error: Field 'y' is present in '{x: Number, y: Number}' but missing from '{x: Number}'
+     ╭─[ crates/inty/tests/test_language.js:264:16 ]
      │
  264 │     a = {x: 1, y: 1};
-     │     ────────┬───────  
-     │             ╰───────── Type mismatch: expected '{x: Number}', found '{x: Number, y: Number}'
+     │                ──┬─  
+     │                  ╰─── Field 'y' is present in '{x: Number, y: Number}' but missing from '{x: Number}'
      │ 
-     │ Help: unexpected field 'y' (the expected record type is closed)
-     │ 
-     │ Note: Cannot unify expected '{x: Number}' with found '{x: Number, y: Number}'
+     │ Help: a record type lists every field its values have, and no other; to allow a value with or without 'y', declare it optional (`y?: T`)
 ─────╯
-
 Error: delete is not supported — construct a new object literal omitting the field instead, e.g. `const { a: _drop, ...rest } = o;`
      ╭─[ crates/inty/tests/test_language.js:265:13 ]
      │
@@ -239,32 +235,24 @@ Error: delete is not supported — construct a new object literal omitting the f
      │             ─────┬────  
      │                  ╰────── delete is not supported — construct a new object literal omitting the field instead, e.g. `const { a: _drop, ...rest } = o;`
 ─────╯
-
-Error: Type mismatch: expected '{x: Number}', found '{if: Number, x: Number}'
-     ╭─[ crates/inty/tests/test_language.js:268:5 ]
+Error: Field 'if' is present in '{if: Number, x: Number}' but missing from '{x: Number}'
+     ╭─[ crates/inty/tests/test_language.js:268:16 ]
      │
  268 │     a = {x: 1, if: 2};
-     │     ────────┬────────  
-     │             ╰────────── Type mismatch: expected '{x: Number}', found '{if: Number, x: Number}'
+     │                ──┬──  
+     │                  ╰──── Field 'if' is present in '{if: Number, x: Number}' but missing from '{x: Number}'
      │ 
-     │ Help: unexpected field 'if' (the expected record type is closed)
-     │ 
-     │ Note: Cannot unify expected '{x: Number}' with found '{if: Number, x: Number}'
+     │ Help: a record type lists every field its values have, and no other; to allow a value with or without 'if', declare it optional (`if?: T`)
 ─────╯
-
-
-Error: Type mismatch: expected '{x: Number}', found '{__proto__: {z: Number}, x: Number, y: Number}'
-     ╭─[ crates/inty/tests/test_language.js:271:5 ]
+Error: Field 'y' is present in '{__proto__: {z: Number}, x: Number, y: Number}' but missing from '{x: Number}'
+     ╭─[ crates/inty/tests/test_language.js:271:16 ]
      │
  271 │     a = {x: 1, y: 2, __proto__: { z: 3 }};
-     │     ──────────────────┬──────────────────  
-     │                       ╰──────────────────── Type mismatch: expected '{x: Number}', found '{__proto__: {z: Number}, x: Number, y: Number}'
+     │                ──┬─  
+     │                  ╰─── Field 'y' is present in '{__proto__: {z: Number}, x: Number, y: Number}' but missing from '{x: Number}'
      │ 
-     │ Help: unexpected fields '__proto__', 'y' (the expected record type is closed)
-     │ 
-     │ Note: Cannot unify expected '{x: Number}' with found '{__proto__: {z: Number}, x: Number, y: Number}'
+     │ Help: a record type lists every field its values have, and no other; to allow a value with or without 'y', declare it optional (`y?: T`)
 ─────╯
-
 Error: a setter (`set x(…)`) is not supported: inty doesn't model accessors that run on a store
      ╭─[ crates/inty/tests/test_language.js:278:33 ]
      │
@@ -274,11 +262,11 @@ Error: a setter (`set x(…)`) is not supported: inty doesn't model accessors th
 ─────╯
 
 Error: Type mismatch: expected '{x: Number}', found '{get: () => Number, set: () => Number}'
-     ╭─[ crates/inty/tests/test_language.js:287:5 ]
+     ╭─[ crates/inty/tests/test_language.js:287:9 ]
      │
  287 │     a = { set() { return 1; }, get() { return 2; }}
-     │     ───────────────────────┬───────────────────────  
-     │                            ╰───────────────────────── Type mismatch: expected '{x: Number}', found '{get: () => Number, set: () => Number}'
+     │         ─────────────────────┬─────────────────────  
+     │                              ╰─────────────────────── Type mismatch: expected '{x: Number}', found '{get: () => Number, set: () => Number}'
      │ 
      │ Help: missing field 'x'; unexpected fields 'get', 'set'
      │ 

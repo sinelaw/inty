@@ -680,7 +680,8 @@ mod tests {
                 // An unknown reference lowers to a fresh variable (no alias
                 // table in this test), just like opaque.
                 TypeAst::Ref(_, _) => prop_assert!(matches!(t, Type::Var(_))),
-                TypeAst::Opaque | TypeAst::Union(_) => {}
+                // (Not generated: only JavaScript's constructor annotations.)
+                TypeAst::Opaque | TypeAst::Union(_) | TypeAst::Annotation { .. } => {}
             }
         }
     }

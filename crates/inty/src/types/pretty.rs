@@ -578,6 +578,14 @@ impl PrettyContext {
             if i > 0 {
                 write!(w, ", ")?;
             }
+            // The parameters a rest parameter lowers to (see
+            // `crate::types::REST_ARGS`), last, of one type: `...xs: T[]`,
+            // as an annotation writes it.
+            if let Some(name) = rest_run(&params[i..]) {
+                write!(w, "...{name}: ")?;
+                self.write_type(w, &Type::array(param.ty.clone()), false)?;
+                break;
+            }
             if let Some(name) = param.name.as_ref().filter(|_| self.param_names) {
                 // `name?: T` for an optional one, as an annotation says.
                 let optional = if matches!(param.presence, Presence::Pre) {
@@ -798,7 +806,11 @@ impl PrettyContext {
                 write!(w, " ")?;
                 self.write_type(w, &pred.types[2], true)?;
             }
-            ClassName::Inject | ClassName::Strip | ClassName::Spread | ClassName::Iterable => {
+            ClassName::Inject
+            | ClassName::Strip
+            | ClassName::Await
+            | ClassName::Spread
+            | ClassName::Iterable => {
                 write!(w, "{}", pred.class)?;
                 for t in &pred.types {
                     write!(w, " ")?;
@@ -960,6 +972,7 @@ impl Display for ClassName {
             ClassName::HasProp => write!(f, "HasProp"),
             ClassName::Inject => write!(f, "Inject"),
             ClassName::Strip => write!(f, "Strip"),
+            ClassName::Await => write!(f, "Await"),
             ClassName::Spread => write!(f, "Spread"),
         }
     }
@@ -1153,4 +1166,21 @@ mod tests {
         assert!(s.contains("where Plus"), "missing predicate in {}", s);
         assert!(s.contains("(a, a) => a"), "missing body in {}", s);
     }
+}
+
+/// The rest parameter's name when `params` are exactly the parameters
+/// one lowers to: [`crate::types::REST_PARAMS`] of them, named for it in
+/// order, of one type.
+fn rest_run(params: &[crate::types::FuncParam]) -> Option<&str> {
+    let first = params.first()?;
+    let (0, name) = crate::types::rest_param_of(first.name.as_deref()?)? else {
+        return None;
+    };
+    let whole = params.len() == crate::types::REST_PARAMS
+        && params.iter().enumerate().all(|(i, p)| {
+            p.ty == first.ty
+                && !matches!(p.presence, Presence::Pre)
+                && p.name.as_deref().and_then(crate::types::rest_param_of) == Some((i, name))
+        });
+    whole.then_some(name)
 }

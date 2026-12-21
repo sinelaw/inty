@@ -816,21 +816,42 @@ pub fn python_list_method_type(state: &mut InferState, elem: &Type, method: &str
 /// A `then` / `catch` callback may return a value or a promise of one
 /// (`(T) => U | Promise<U>`); the promise the call returns is flattened
 /// either way. The callback's result is a fresh variable `r`, recorded in
-/// `promise_results` with the `U` it determines; `infer_call` settles
-/// the pair once the callback has been checked (`settle_promise_results`).
-pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -> Option<Type> {
-    Some(match method {
+/// `promise_results` with the `U` it determines; `infer_call` poses
+/// `Await r U` for the pair at the call (`settle_promise_results`). What
+/// `then`'s callback is passed is the promise's `T`, awaited (`Await`).
+pub fn promise_method_type(
+    state: &mut InferState,
+    inner: &Type,
+    method: &str,
+    span: Span,
+) -> Result<Option<Type>, IntyError> {
+    Ok(Some(match method {
         // `then(onFulfilled, onRejected?)`: either callback's result
         // (a value or a promise) is the new promise's.
         "then" => {
             let u_var = state.fresh_type_var();
             let r_var = state.fresh_type_var();
-            state.promise_results.push((r_var.clone(), u_var.clone()));
-            let cb = state.callable_row_open(None, vec![inner.clone()], r_var);
+            state
+                .promise_results
+                .push((r_var.clone(), u_var.clone(), 0));
+            // `onFulfilled` is passed what the promise holds, awaited: a
+            // `Promise<R>` of a generic function, with `R` a promise (or a
+            // thenable), holds what that one resolves to. A content not
+            // known yet waits, posed at the call.
+            let value = state.fresh_type_var();
+            if matches!(state.zonk_head(inner), Type::Var(TVarName::Flex(_))) {
+                state
+                    .promise_results
+                    .push((inner.clone(), value.clone(), 0));
+            } else {
+                state.resolve_await(inner, &value, span)?;
+            }
+            let value = state.zonk_head_into(value);
+            let cb = state.callable_row_open(None, vec![value], r_var);
             let rejected_var = state.fresh_type_var();
             state
                 .promise_results
-                .push((rejected_var.clone(), u_var.clone()));
+                .push((rejected_var.clone(), u_var.clone(), 1));
             let thrown = state.thrown_type();
             let on_rejected = state.callable_row_open(None, vec![thrown], rejected_var);
             let p = state.fresh_pvar();
@@ -847,7 +868,9 @@ pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -
             // as a `catch (e)` clause's (see `thrown_type`).
             let err_var = state.thrown_type();
             let r_var = state.fresh_type_var();
-            state.promise_results.push((r_var.clone(), inner.clone()));
+            state
+                .promise_results
+                .push((r_var.clone(), inner.clone(), 0));
             let cb = state.callable_row_open(None, vec![err_var], r_var);
             Type::simple_func(vec![cb], Type::promise(inner.clone()))
         }
@@ -859,35 +882,29 @@ pub fn promise_method_type(state: &mut InferState, inner: &Type, method: &str) -
                 Type::promise(inner.clone()),
             )
         }
-        _ => return None,
-    })
+        _ => return Ok(None),
+    }))
 }
 
 impl InferState {
     /// Settle the `then` / `catch` callback results recorded since
-    /// `mark` (see [`promise_method_type`]): a callback returning
-    /// `Promise<V>` makes the call's promise a `Promise<V>`; one
-    /// returning a plain `V`, a `Promise<V>` too. A result still unknown
-    /// (and not a number) is taken to be a promise, as before callbacks
-    /// could return values.
+    /// `mark` (see [`promise_method_type`]), at a call passing `passed`
+    /// arguments: the new promise holds what awaiting a callback's result
+    /// gives (`Await`). A callback the call doesn't pass (`then`'s
+    /// `onRejected`) gives nothing, and its result, which nothing decides,
+    /// is no constraint.
     pub(crate) fn settle_promise_results(
         &mut self,
         mark: usize,
+        passed: usize,
         span: Span,
     ) -> Result<(), IntyError> {
         if self.promise_results.len() <= mark {
             return Ok(());
         }
-        let pairs: Vec<(Type, Type)> = self.promise_results.drain(mark..).collect();
-        for (r, u) in pairs {
-            match self.zonk_head(&r) {
-                Type::Promise(v) => self.unify(span, &u, &v)?,
-                // Unknown: the conservative choice — a later non-promise
-                // is a type error rather than a mistyped flattening.
-                Type::Var(TVarName::Flex(_)) => self.unify(span, &r, &Type::promise(u))?,
-                Type::Error => {}
-                other => self.subsume(span, &other, &u)?,
-            }
+        let pairs: Vec<(Type, Type, usize)> = self.promise_results.drain(mark..).collect();
+        for (r, u, _) in pairs.into_iter().filter(|(_, _, i)| *i < passed) {
+            self.resolve_await(&r, &u, span)?;
         }
         Ok(())
     }
@@ -1071,6 +1088,7 @@ impl InferState {
     pub(crate) fn simplify_has_props(&mut self) -> Result<(), IntyError> {
         self.constraint_removals += 1;
         loop {
+            self.merge_awaits()?;
             // A constraint whose head was found waiting on a free root
             // still waits while that root is free: it changes only by
             // being bound or joined to another class (which makes it no
@@ -1080,6 +1098,17 @@ impl InferState {
             if self.var_table.restored_below(mark) {
                 generation += 1;
             }
+            // An `Await` whose result turned out a promise is wrong
+            // already, whatever it awaits: it waits no more.
+            let await_wrong: Vec<bool> = (0..self.pending_constraints.len())
+                .map(|i| {
+                    let pred = &self.pending_constraints[i].pred;
+                    pred.class == ClassName::Await && {
+                        let gives = pred.types[1].clone();
+                        matches!(self.zonk_head(&gives), Type::Promise(_))
+                    }
+                })
+                .collect();
             let waits = |c: &crate::infer::PendingConstraint| -> bool {
                 if let Some((root, g)) = c.waits.get() {
                     if g == generation && self.var_table.is_free_root(root) {
@@ -1107,10 +1136,11 @@ impl InferState {
                             | ClassName::Iterable
                             | ClassName::Inject
                             | ClassName::Strip
+                            | ClassName::Await
                             | ClassName::Spread
                             | ClassName::Plus
                             | ClassName::Stringable
-                    ) && !waits(c)
+                    ) && (await_wrong[i] || !waits(c))
                 })
                 .collect();
             self.waiting = (generation, self.var_table.watch_mark());
@@ -1125,6 +1155,64 @@ impl InferState {
                 self.resolve_constraint(&c.pred, c.span)?;
             }
         }
+    }
+
+    /// Awaiting is idempotent: what one await gives, a second gives back
+    /// unchanged (it is no promise, and no thenable). So a pending
+    /// `Await β γ` whose `β` another pending `Await α β` gives is
+    /// `γ = β`, and goes: a scheme carries one `Await` a chain of
+    /// awaits, not one a step.
+    fn merge_awaits(&mut self) -> Result<(), IntyError> {
+        let awaits: Vec<usize> = (0..self.pending_constraints.len())
+            .filter(|&i| self.pending_constraints[i].pred.class == ClassName::Await)
+            .collect();
+        if awaits.len() < 2 {
+            return Ok(());
+        }
+        let heads: Vec<(usize, Type, Type)> = awaits
+            .into_iter()
+            .map(|i| {
+                let pred = self.pending_constraints[i].pred.clone();
+                (
+                    i,
+                    self.zonk_head(&pred.types[0]),
+                    self.zonk_head(&pred.types[1]),
+                )
+            })
+            .collect();
+        // (A map: this runs after every call, over every pending `Await`.)
+        // Which constraints give each variable.
+        let mut gives: crate::fxhash::HashMap<&TVarName, Vec<usize>> = Default::default();
+        for (k, (_, _, given)) in heads.iter().enumerate() {
+            if let Type::Var(v @ TVarName::Flex(_)) = given {
+                gives.entry(v).or_default().push(k);
+            }
+        }
+        // One whose awaited variable another (not merged away) gives is
+        // merged: an `Await β β` beside an `Await α β` included.
+        let mut merged = vec![false; heads.len()];
+        for (k, (_, awaited, _)) in heads.iter().enumerate() {
+            let Type::Var(v @ TVarName::Flex(_)) = awaited else {
+                continue;
+            };
+            if gives
+                .get(v)
+                .is_some_and(|ks| ks.iter().any(|&j| j != k && !merged[j]))
+            {
+                merged[k] = true;
+            }
+        }
+        let again: Vec<usize> = heads
+            .iter()
+            .zip(&merged)
+            .filter(|(_, m)| **m)
+            .map(|((i, _, _), _)| *i)
+            .collect();
+        for &i in again.iter().rev() {
+            let c = self.pending_constraints.remove(i);
+            self.unify(c.span, &c.pred.types[1], &c.pred.types[0])?;
+        }
+        Ok(())
     }
 
     /// Decide every pending `Plus` whose type is known by now, so a
@@ -1237,6 +1325,7 @@ impl InferState {
                 | ClassName::HasProp
                 | ClassName::Inject
                 | ClassName::Strip
+                | ClassName::Await
                 | ClassName::Spread
                 | ClassName::Plus
                 // A store, or a test, on a variable waits for it too:
@@ -1383,8 +1472,16 @@ impl InferState {
                 }
             }
         }
-        // A deferred `p.then(cb)`: the call was checked already.
-        self.settle_promise_results(promise_mark, span)?;
+        // A deferred `p.then(cb)`: the call was checked already (a read
+        // that is no call may be passed any of the callbacks later).
+        let passed = match this {
+            Some(_) => {
+                let site = self.zonk_head(result);
+                crate::infer::extract_callable(&site).map_or(usize::MAX, |(_, ps, _)| ps.len())
+            }
+            None => usize::MAX,
+        };
+        self.settle_promise_results(promise_mark, passed, span)?;
         Ok(())
     }
 
@@ -1531,6 +1628,7 @@ impl InferState {
             // constraint again if the type is still a variable.
             ClassName::Inject => self.subsume(span, &pred.types[0], &pred.types[1]),
             ClassName::Strip => self.resolve_strip(&pred.types[0], &pred.types[1], span),
+            ClassName::Await => self.resolve_await(&pred.types[0], &pred.types[1], span),
             ClassName::Spread => {
                 self.resolve_spread(&pred.types[0], &pred.types[1], &pred.types[2], span)
             }
@@ -1679,7 +1777,12 @@ impl InferState {
                 self.add_constraint(TypePred::strip(ty.clone(), sigma.clone()), span);
                 Ok(())
             }
-            Type::Maybe(_, inner) => self.unify(span, sigma, &inner),
+            // A sum of both nothings is stripped of both, as `??` takes
+            // either: `(Null | (Undefined | T)) ?? d` is a `T` or a `d`.
+            Type::Maybe(_, inner) => match self.zonk_head(&inner) {
+                inner @ Type::Maybe(..) => self.resolve_strip(&inner, sigma, span),
+                _ => self.unify(span, sigma, &inner),
+            },
             Type::Named(id, args) if !self.is_nominal_type(id) => {
                 match self.unroll_named(id, &args) {
                     Some(unrolled) => self.resolve_strip(&unrolled, sigma, span),
@@ -1693,6 +1796,91 @@ impl InferState {
             }
             .into()),
             _ => self.unify(span, sigma, ty),
+        }
+    }
+
+    /// Resolve `Await τ σ` (see [`ClassName::Await`]): `σ` is what
+    /// awaiting a `τ` gives, as JavaScript resolves it. A promise gives
+    /// what awaiting its value gives, and so does a thenable (a record
+    /// whose `then` takes a callback of a value); a sum or a union, its
+    /// nothing or each arm as awaited; any other type itself (a type
+    /// parameter too: it is taken not to be a promise). A variable waits.
+    /// What awaiting gives is never a promise, so a `σ` that is one is an
+    /// error.
+    pub(crate) fn resolve_await(
+        &mut self,
+        ty: &Type,
+        sigma: &Type,
+        span: Span,
+    ) -> Result<(), IntyError> {
+        self.resolve_await_at(ty, sigma, span, 0)
+    }
+
+    fn resolve_await_at(
+        &mut self,
+        ty: &Type,
+        sigma: &Type,
+        span: Span,
+        depth: usize,
+    ) -> Result<(), IntyError> {
+        if matches!(self.zonk_head(sigma), Type::Promise(_)) {
+            return Err(TypeError::ConstraintNotSatisfied {
+                class: "Await (what a promise holds is never a promise: a promise resolved \
+                        with a promise waits for it)"
+                    .to_string(),
+                ty: self.zonk(sigma).to_string(),
+                span,
+            }
+            .into());
+        }
+        // A thenable resolving to itself never settles: after a few
+        // rounds it is taken as it is.
+        if depth > 16 {
+            return self.unify(span, sigma, ty);
+        }
+        let at = |this: &mut Self, ty: &Type, sigma: &Type| {
+            this.resolve_await_at(ty, sigma, span, depth + 1)
+        };
+        match self.zonk_head(ty) {
+            Type::Var(TVarName::Flex(_)) => {
+                self.add_constraint(TypePred::await_value(ty.clone(), sigma.clone()), span);
+                Ok(())
+            }
+            Type::Error => Ok(()),
+            Type::Promise(value) => at(self, &value, sigma),
+            Type::Named(id, args) if !self.is_nominal_type(id) => {
+                match self.unroll_named(id, &args) {
+                    Some(unrolled) => at(self, &unrolled, sigma),
+                    None => self.unify(span, sigma, ty),
+                }
+            }
+            Type::Maybe(z, value) => {
+                let awaited = self.fresh_type_var();
+                at(self, &value, &awaited)?;
+                self.unify(span, sigma, &Type::maybe(z, awaited))
+            }
+            Type::Union(arms) => {
+                let mut awaited = Vec::with_capacity(arms.len());
+                for arm in arms.iter() {
+                    let value = self.fresh_type_var();
+                    at(self, arm, &value)?;
+                    awaited.push(value);
+                }
+                let awaited: Vec<Type> = awaited.iter().map(|v| self.zonk(v)).collect();
+                self.unify(span, sigma, &Type::union(awaited))
+            }
+            head => match self.thenable(&head) {
+                crate::infer::Thenable::Value(value) => at(self, &value, sigma),
+                crate::infer::Thenable::No => self.unify(span, sigma, ty),
+                crate::infer::Thenable::Unknown => Err(TypeError::ConstraintNotSatisfied {
+                    class: "Await (whether awaiting it calls its `then` can't be told: \
+                                `then` may be left out, or its type isn't known; declare it)"
+                        .to_string(),
+                    ty: self.zonk(ty).to_string(),
+                    span,
+                }
+                .into()),
+            },
         }
     }
 

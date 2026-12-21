@@ -531,6 +531,10 @@ pub struct InferState {
     /// optional parameter, the index of `xs.map`'s, says only that the
     /// callback may take fewer, so this is set for record fields only.)
     pub(crate) record_field_function: bool,
+    /// The array type a call being checked is expected to give (`E[]`),
+    /// for `infer_call` to take before it checks the arguments (see
+    /// `InferState::expect_array_result`).
+    pub(crate) call_expected: Option<Type>,
     /// Set just before a method with an annotation is inferred, and taken
     /// by it: the annotation's type is called with the method's own
     /// `this` unless it says (`this: T`), as a TypeScript method
@@ -565,9 +569,9 @@ pub struct InferState {
     /// for branding the class (`brand_class_factory`).
     pub(in crate::infer) class_records: HashMap<TypeId, Type>,
     /// `then` / `catch` callback results waiting for their call to
-    /// settle them: `(callback result, promised value)`. See
-    /// `builtins::promise_method_type`.
-    pub(crate) promise_results: Vec<(Type, Type)>,
+    /// settle them: `(callback result, promised value, which argument
+    /// the callback is)`. See `builtins::promise_method_type`.
+    pub(crate) promise_results: Vec<(Type, Type, usize)>,
     /// The `this` of a callee called detached (`f()`) that wasn't known
     /// at the call, with the call's span and the callee's name: settled
     /// when it is (`settle_detached`), at the latest as `Undefined`.
@@ -581,11 +585,6 @@ pub struct InferState {
     /// (methods, by the rule that a body says whether a function is
     /// one): see `settle_receivers`.
     pub(crate) method_this_vars: Vec<crate::types::TVarId>,
-    /// An `async` body's `return e` whose type wasn't known at the
-    /// `return`, and what it gives the promise: settled when it is
-    /// (`settle_async_returns`), at the latest as a value that isn't a
-    /// promise.
-    pub(crate) pending_async_returns: Vec<(Type, Type, Span)>,
     /// Parameters with an undecided presence (declared optional) that a
     /// call filled (`true`) or skipped (`false`) without deciding them
     /// (`fill_optional_params`): settled by `settle_optional_params`.
@@ -1007,6 +1006,7 @@ impl InferState {
             exhaustive_switches: crate::fxhash::HashSet::default(),
             member_function: false,
             record_field_function: false,
+            call_expected: None,
             annotated_method: false,
             class_decls: crate::fxhash::HashSet::default(),
             reserved_class_ids: HashMap::default(),
@@ -1019,7 +1019,6 @@ impl InferState {
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),
             method_this_vars: Vec::new(),
-            pending_async_returns: Vec::new(),
             pending_optional_params: Vec::new(),
             resolution: Default::default(),
             local_types: HashMap::default(),
@@ -2329,13 +2328,21 @@ impl InferState {
         let snap = self.snapshot_inference();
         let fits = self.quietly(|s| s.fits_covariantly(span, sub, sup));
         self.restore_snapshot(snap);
-        match (fits, self.main_subst.flatten_bounded(sup, 4_000)) {
+        match (fits, self.main_subst.flatten_bounded(sub, 4_000)) {
             (true, Type::Array(_)) => Some(
                 "an array can be written to, so its element type must match exactly \
                  (a push through the expected type could add an element this array \
                  doesn't allow). If it's a function parameter that's only read, make it \
                  generic: `function f<a>(xs: a[]) => …`. Otherwise pass a copy, `[...xs]`, \
                  or declare the array with the wider type"
+                    .to_string(),
+            ),
+            (true, Type::Map(_)) => Some(
+                "a `Dict` can be written to, so its value type must match exactly (a \
+                 store through the expected type could add a value this `Dict` doesn't \
+                 allow). If it's a function parameter that's only read, make it generic: \
+                 `function f<a>(d: Dict<a>) => …`. Otherwise declare the `Dict` with the \
+                 wider type"
                     .to_string(),
             ),
             (true, _) => Some(
@@ -2361,6 +2368,23 @@ impl InferState {
             self.main_subst.flatten_bounded(sup, 4_000),
         ) {
             (Type::Array(a), Type::Array(b)) | (Type::Map(a), Type::Map(b)) => inner(self, &a, &b),
+            // A union's (a sum's) arm of the same kind: `String[]` where a
+            // `Json` is expected would fit its `Json[]`.
+            (sub @ (Type::Array(_) | Type::Map(_) | Type::Row(_)), Type::Maybe(_, value)) => {
+                self.fits_covariantly(span, &sub, &value)
+            }
+            (sub @ (Type::Array(_) | Type::Map(_) | Type::Row(_)), Type::Union(arms)) => {
+                arms.iter().any(|arm| {
+                    let arm = match self.zonk_head(arm) {
+                        Type::Named(id, args) if !self.is_nominal_type(id) => self
+                            .unroll_named(id, &args)
+                            .unwrap_or(Type::Named(id, args)),
+                        arm => arm,
+                    };
+                    std::mem::discriminant(&arm) == std::mem::discriminant(&sub)
+                        && self.fits_covariantly(span, &sub, &arm)
+                })
+            }
             (Type::Row(r1), Type::Row(r2))
                 if r1.is_closed() && r2.is_closed() && r1.props.keys().eq(r2.props.keys()) =>
             {
@@ -3165,6 +3189,27 @@ impl InferState {
             self.pending_constraints
                 .push(PendingConstraint::new(pred, span));
         }
+        // What a promise holds is never a promise (nor a thenable): a
+        // variable of the scheme that a `Promise<R>` holds is instantiated
+        // to what awaiting gives back (`Await R R`). Else a `Promise<R>`
+        // with `R` a promise would hold, at run time, that one's value
+        // where the scheme's body takes it to be an `R`.
+        if !instantiation.is_empty() {
+            let mut promised = Vec::new();
+            scheme.body.ty.for_each_promised_var(&mut |v| {
+                if !promised.contains(v) {
+                    promised.push(v.clone());
+                }
+            });
+            for v in promised {
+                if let Some((_, fresh)) = instantiation.iter().find(|(q, _)| *q == v) {
+                    self.pending_constraints.push(PendingConstraint::new(
+                        TypePred::await_value(fresh.clone(), fresh.clone()),
+                        span,
+                    ));
+                }
+            }
+        }
         (ty, instantiation)
     }
 
@@ -3298,33 +3343,6 @@ impl InferState {
         decided
     }
 
-    /// Settle the `return`s of `async` bodies whose value's type wasn't
-    /// known (`pending_async_returns`): a promise gives its value, any
-    /// other type itself. One still unknown stays while the environment
-    /// fixes it (`fixed`), and otherwise (always when `fixed` is `None`)
-    /// is taken to be a value, as before `return`s of promises were
-    /// told apart. Whether anything was decided.
-    pub(crate) fn settle_async_returns(&mut self, fixed: Option<&super::levels::GenFixed>) -> bool {
-        let mut decided = false;
-        let mut keep = Vec::new();
-        for (ty, value, span) in std::mem::take(&mut self.pending_async_returns) {
-            let result = match self.zonk_head(&ty) {
-                Type::Promise(inner) => self.unify(span, &value, &inner),
-                Type::Var(v) if v.is_flex() && fixed.is_some_and(|f| f.var(self, &v)) => {
-                    keep.push((ty, value, span));
-                    continue;
-                }
-                _ => self.unify(span, &value, &ty),
-            };
-            decided = true;
-            if let Err(e) = result {
-                self.push_error(e);
-            }
-        }
-        self.pending_async_returns.extend(keep);
-        decided
-    }
-
     /// Check the parameters (and fields) calls filled or skipped without
     /// deciding them (`pending_optional_params`). One decided since must
     /// agree with the call: a call can't skip one the function requires,
@@ -3406,9 +3424,6 @@ impl InferState {
         if !self.pending_detached.is_empty() {
             self.settle_detached(Some(fixed));
         }
-        if !self.pending_async_returns.is_empty() {
-            self.settle_async_returns(Some(fixed));
-        }
     }
 
     /// Generalize a type at the current level: over the type and presence
@@ -3465,12 +3480,6 @@ impl InferState {
         // type's bindings hold one, instantiating completes it).
         let ty = self.zonk_head(ty);
         let ty = self.complete_class_args(&ty);
-        // What a `return` still waiting gives its promise is decided when
-        // the returned type is: it isn't generalised meanwhile (an
-        // instance would keep a variable the settling never reaches).
-        for (_, value, _) in self.pending_async_returns.clone() {
-            self.lower_fixed_levels(&value, level);
-        }
         // A parameter or field a call filled or skipped without deciding
         // isn't generalised while it is undecided: a generalised
         // function's callers would decide it apart from the call (one
@@ -4765,8 +4774,8 @@ pub(in crate::infer) fn fd_determined(
                 vec![]
             }
         }
-        // the type → what it holds besides nothing
-        (ClassName::Strip, [ty, sigma]) => {
+        // the type → what it holds besides nothing; what awaiting it gives
+        (ClassName::Strip | ClassName::Await, [ty, sigma]) => {
             if fixed(ty) {
                 vec![sigma]
             } else {

@@ -570,6 +570,21 @@ impl InferState {
                             )?;
                         }
                     }
+                    // A JavaScript one with a default (`(opts = {}) => …`
+                    // where an `opts?: O` is expected) is the expected one,
+                    // an `O`. Its default, lowered to an assignment at the
+                    // body's start, is checked against it there
+                    // (`infer_assign`). (The expected type is kept whole,
+                    // an `Undefined` in it included: parameters are
+                    // invariant, so the literal fits its slot only so.)
+                    Some(ty) if self.language == crate::ast::SourceLanguage::JavaScript => {
+                        self.unify(params[i].span, ty, &ep.ty)?;
+                        self.unify_presence(
+                            params[i].span,
+                            &func_params[i].presence,
+                            &ep.presence,
+                        )?;
+                    }
                     Some(_) => {}
                     // A required argument the literal ignores. (An
                     // optional one is simply absent from its type.)
@@ -826,6 +841,8 @@ impl InferState {
         keywords: &[(String, Expr)],
         span: Span,
     ) -> InferResult<Type> {
+        // Only this call's: not one in its callee or its arguments.
+        let expected_result = self.call_expected.take();
         if let Some(result) = self.infer_array_from(env, callee, arguments, keywords) {
             return result;
         }
@@ -858,7 +875,7 @@ impl InferState {
         if let (Expr::Ident { name, .. }, [value]) = (callee, arguments) {
             if name == crate::types::ASYNC_RETURN {
                 let ty = self.infer_expr(env, value)?;
-                return Ok(self.async_return(ty, span));
+                return self.async_return(ty, span);
             }
         }
         // `then` / `catch` callbacks this call's callee records (see
@@ -1030,7 +1047,11 @@ impl InferState {
         // type (which may itself contain unresolved variables for a
         // polymorphic callee — those resolve as we check the args).
         let callee_type = self.fill_optional_params(&callee_type, arguments.len(), span);
-        self.unify(span, &callee_type, &expected_func)?;
+        self.unify(span, &callee_type, &expected_func)
+            .map_err(|e| self.rest_arity(e, &callee_type))?;
+        if let Some(expected) = &expected_result {
+            self.expect_array_result(span, &ret_type, expected);
+        }
         // A method call of a callee not known yet leaves its `this`
         // waiting (below); a call of the same callee in its arguments
         // (`this.g(this.g(v))`) sees it waiting already.
@@ -1176,7 +1197,7 @@ impl InferState {
             self.detached_this(span, &this_type, Some(callee))?;
         }
 
-        self.settle_promise_results(promise_mark, span)?;
+        self.settle_promise_results(promise_mark, arguments.len(), span)?;
 
         // The call may have pinned down receivers of pending property
         // reads — the callee's instantiated predicates, or a method's
@@ -1729,6 +1750,7 @@ impl InferState {
             return Err(crate::error::TypeError::ArityMismatch {
                 expected: n,
                 found: arguments.len() + keywords.len(),
+                rest: None,
                 span,
             }
             .into());
@@ -1873,6 +1895,65 @@ impl InferState {
         }
     }
 
+    /// A call expected to give an array, `E[]` (`return xs.map(…)` in a
+    /// function annotated `=> E[]`), whose result is an array, `U[]`:
+    /// arrays are invariant, so the call checks only if `U` is `E`, and
+    /// that is decided before its arguments are checked. A callback's
+    /// result is then checked against `E`, as a value flowing into the
+    /// new array: `xs.map((n) => ({b: n === "" ? undefined : n}))` makes
+    /// a `{b: String | Null | Undefined}[]`, where synthesising the
+    /// callback first made `U` the narrower `{b: String | Undefined}`,
+    /// which the array then didn't fit. When `U` can't be `E`, nothing is
+    /// decided, and the call is synthesised and its result compared as
+    /// before (the error is the same).
+    pub(in crate::infer) fn expect_array_result(
+        &mut self,
+        span: Span,
+        ret: &Type,
+        expected: &Type,
+    ) {
+        let (Type::Array(u), Type::Array(e)) = (self.zonk_head(ret), self.zonk_head(expected))
+        else {
+            return;
+        };
+        let snap = self.snapshot_inference();
+        let (errors, warnings) = (self.errors.len(), self.warnings.len());
+        if self.quietly(|s| s.unify(span, &u, &e)).is_err() || self.errors.len() != errors {
+            self.restore_snapshot(snap);
+            self.errors.truncate(errors);
+            self.warnings.truncate(warnings);
+        }
+    }
+
+    /// A call passing more arguments than `callee` takes, when its last
+    /// parameter is a rest parameter's (`...parts`, lowered to
+    /// [`crate::types::REST_PARAMS`] optional ones): the error names it,
+    /// and says why there is a limit.
+    fn rest_arity(
+        &mut self,
+        mut e: crate::error::IntyError,
+        callee: &Type,
+    ) -> crate::error::IntyError {
+        let callee = self.zonk_head(callee);
+        let name = extract_callable(&callee).and_then(|(_, params, _)| {
+            let last = params.last()?.name.as_deref()?;
+            crate::types::rest_param_of(last).map(|(_, name)| name.to_string())
+        });
+        // (Only too many: a call passing too few is told the fixed ones.)
+        if let Some(crate::error::TypeError::ArityMismatch {
+            rest,
+            expected,
+            found,
+            ..
+        }) = e.as_type_mut()
+        {
+            if rest.is_none() && *found > *expected {
+                *rest = name;
+            }
+        }
+        e
+    }
+
     /// `expected` (a record, or a union with records among its arms) as
     /// an object writing the fields `written` sees it: a field of undecided
     /// presence (declared optional, `x?: T`) is present when the literal
@@ -1986,19 +2067,12 @@ impl InferState {
     }
 
     /// What an `async` body's `return e` gives its promise, for `e` of
-    /// type `ty` (see [`crate::types::ASYNC_RETURN`]): a promise's value,
-    /// or `e`'s own, as `then`'s callback does. A type not known yet
-    /// waits (`settle_async_returns`).
-    fn async_return(&mut self, ty: Type, span: Span) -> Type {
-        match self.zonk_head(&ty) {
-            Type::Promise(value) => *value,
-            Type::Var(TVarName::Flex(_)) => {
-                let value = self.fresh_type_var();
-                self.pending_async_returns.push((ty, value.clone(), span));
-                value
-            }
-            _ => ty,
-        }
+    /// type `ty` (see [`crate::types::ASYNC_RETURN`]): what awaiting `e`
+    /// gives (`Await`), as for `then`'s callback.
+    fn async_return(&mut self, ty: Type, span: Span) -> InferResult<Type> {
+        let value = self.fresh_type_var();
+        self.resolve_await(&ty, &value, span)?;
+        Ok(self.zonk_head_into(value))
     }
 
     /// A call without a receiver (`f()`, not `o.f()`): the callee gets
@@ -2146,6 +2220,24 @@ impl InferState {
                 (self.zonk_head(&result_type), self.zonk_head(expected))
             {
                 self.unify(span, &made, &wanted)?;
+                // The executor's `resolve` takes what awaits to the `T`
+                // (`Await R T`); checked against a known `T`, it takes the
+                // `T` itself (`Await T T`, a promise's value being no
+                // promise), so that each call is checked against it rather
+                // than the first deciding `R`.
+                if !matches!(self.zonk_head(&wanted), Type::Var(_)) {
+                    if let Some(resolved) = params.first().and_then(|executor| {
+                        let executor = self.zonk_head(executor);
+                        let (_, ps, _) = extract_callable(&executor)?;
+                        let resolve = self.zonk_head(&ps.first()?.ty);
+                        let (_, ps, _) = extract_callable(&resolve)?;
+                        Some(ps.first()?.ty.clone())
+                    }) {
+                        if matches!(self.zonk_head(&resolved), Type::Var(TVarName::Flex(_))) {
+                            self.unify(span, &resolved, &wanted)?;
+                        }
+                    }
+                }
             }
         }
 
@@ -3132,13 +3224,20 @@ fn class_instance(body: &Stmt, span: Span) -> Option<&[crate::ast::PropDef]> {
 }
 
 /// The names an annotation of a function mentions (its own, and a
-/// class's: its fields', methods' and constructor lines'), as words.
+/// class's: its constructor's parameters', fields', methods' and
+/// constructor lines'), as words.
 fn annotation_names(
     annotation: &Option<TypeAnnotation>,
+    params: &[Param],
     body: &Stmt,
     span: Span,
 ) -> crate::fxhash::HashSet<String> {
     let mut texts: Vec<&str> = annotation.iter().map(|a| a.content.as_str()).collect();
+    // A class constructor's annotation's parameter types.
+    texts.extend(params.iter().filter_map(|p| match &p.type_ast {
+        Some(crate::types::TypeAst::Annotation { text, .. }) => Some(text.as_str()),
+        _ => None,
+    }));
     if let Some(properties) = class_instance(body, span) {
         for p in properties {
             match p {
@@ -3238,7 +3337,7 @@ pub(in crate::infer) fn compute_scc_groups(
             // a field's `/** this.pane: Pane */`) is inferred first: its
             // type is then defined where the annotation is read, and a
             // member of a value of it can be read.
-            free.extend(annotation_names(annotation, body, span));
+            free.extend(annotation_names(annotation, params, body, span));
             let node_idx = nodes.len();
             nodes.push(HoistableNode {
                 stmt_index: i,

@@ -102,6 +102,24 @@ fn lhs_polytype(state: &InferState, env: &TypeEnv, lhs: &Expr) -> Option<TypeSch
 ///
 /// Syntactic values can be safely generalized because they don't perform
 /// any computation that could create mutable state with polymorphic type.
+/// The nothing an initialiser is, when it is `null` or `undefined`.
+fn nothing_literal(expr: &Expr) -> Option<crate::types::Nothing> {
+    use crate::ast::Literal;
+    use crate::types::Nothing;
+    match expr {
+        Expr::Lit {
+            value: Literal::Null,
+            ..
+        } => Some(Nothing::Null),
+        Expr::Lit {
+            value: Literal::Undefined,
+            ..
+        } => Some(Nothing::Undefined),
+        Expr::Ident { name, .. } if name == "undefined" => Some(Nothing::Undefined),
+        _ => None,
+    }
+}
+
 fn is_syntactic_value(expr: &Expr) -> bool {
     match expr {
         // Literals are values
@@ -367,6 +385,35 @@ impl InferState {
         // Check for assignment to immutable bindings
         self.check_assignment_target(env, left, span)?;
 
+        // An object literal assigned to a variable of a known type (a
+        // record, a union of records, a `Dict`) is checked against it, as
+        // where the variable is initialised: `o = {}` where `o` is an `{a?:
+        // Number}` leaves `a` out of this value only. (Subsumed, it decided
+        // that no value of the type has `a`.) So is a parameter's default,
+        // which is such an assignment (`(opts = {}) => …`).
+        if let (AssignOp::Assign, Expr::Object { .. }, Expr::Ident { name, span: at }) =
+            (op, right, left)
+        {
+            let known = store_env
+                .lookup_key(&self.key_of(*at, name))
+                .filter(|b| b.scheme.is_mono())
+                .map(|b| b.scheme.ty().clone());
+            if let Some(left_type) = known {
+                if matches!(
+                    self.zonk_head(&left_type),
+                    Type::Row(_)
+                        | Type::Union(_)
+                        | Type::Maybe(..)
+                        | Type::Map(_)
+                        | Type::Named(..)
+                ) {
+                    let ty = self.check_expr(env, right, &left_type)?;
+                    self.record_assigned_value(op, left, &ty);
+                    return Ok(self.zonk_head_into(left_type));
+                }
+            }
+        }
+
         // A function assigned to a slot of a known function type (an event
         // handler: `ws.onmessage = (m) => …`) is checked against it, as a
         // callback argument is: its parameters get the slot's types.
@@ -466,15 +513,21 @@ impl InferState {
                 // assignment is effectively the binding's first
                 // initialisation. Widen the RHS so the variable lands
                 // on its base type, matching what `var x = 42` would
-                // give.
+                // give. So, too, when it is a sum whose value is such a
+                // variable (`let x = null;` then `x = "a"`): `x` is then
+                // a `String | Null`, not a `"a" | Null`.
                 //
                 // The short-circuit ops (`??=`, `&&=`, `||=`) share
                 // this rule: at the type level they look identical to
                 // `=`, the runtime test only decides whether the
                 // assignment actually fires.
                 let lhs_resolved = self.zonk_head(&left_type);
+                let lhs_value = match &lhs_resolved {
+                    Type::Maybe(_, value) => self.zonk_head(value),
+                    other => other.clone(),
+                };
                 let rhs_for_assign =
-                    if matches!(lhs_resolved, Type::Var(crate::types::TVarName::Flex(_))) {
+                    if matches!(lhs_value, Type::Var(crate::types::TVarName::Flex(_))) {
                         self.widen(span, &right_type)
                     } else {
                         right_type.clone()
@@ -548,6 +601,23 @@ impl InferState {
             let annotated_type = match annotated_type {
                 Some((ty, span)) if annotated_let => {
                     Some((Type::union(vec![ty, Type::Undefined]), span))
+                }
+                // A `let` that starts out `null` (`undefined`) and is
+                // assigned later: `let text = null; try { text = … }`. It
+                // holds nothing or a value the assignments decide, `Null |
+                // a`, as an unannotated `let x;` holds what they store.
+                // (Typed by its `null`, it was `Null`, and any value
+                // stored was an error.)
+                None if kind != VarKind::Const
+                    && self.resolution.written_at(decl.span, &decl.name) =>
+                {
+                    match decl.init.as_ref().and_then(nothing_literal) {
+                        Some(z) => {
+                            let value = self.deeper(|this| this.fresh_type_var());
+                            Some((Type::Maybe(z, Box::new(value)), decl.span))
+                        }
+                        None => None,
+                    }
                 }
                 other => other,
             };

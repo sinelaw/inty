@@ -1689,11 +1689,9 @@ impl Parser {
 
             // A method's annotation, `/** function m(x: T) => R */`,
             // written above it.
-            let method_annotation = if key_name == "constructor" {
-                None
-            } else {
-                self.try_get_type_annotation(self.current_span(), &key_name)
-            };
+            // A constructor's, `/** method constructor(x: T) => Undefined */`,
+            // types its parameters (see `annotate_constructor_params`).
+            let method_annotation = self.try_get_type_annotation(self.current_span(), &key_name);
             if let Some(ann) = &method_annotation {
                 check_method_annotation(ann, &key_name)?;
             }
@@ -1725,6 +1723,10 @@ impl Parser {
             if key_name == "constructor" {
                 has_ctor = true;
                 ctor_fields_start = field_sets.len();
+                let mut params = params;
+                if let Some(ann) = &method_annotation {
+                    annotate_constructor_params(ann, &mut params)?;
+                }
                 ctor_params = params;
                 // Extract field initialisations from the constructor body.
                 let stmts = match &body_stmt {
@@ -4938,6 +4940,160 @@ fn check_method_annotation(ann: &TypeAnnotation, method: &str) -> Result<()> {
         span: ann.span,
     }
     .into())
+}
+
+/// What a constructor's annotation, `/** method constructor(x: T, y: U)
+/// => Undefined */`, says of its parameters: each one's type
+/// (`Param::type_ast`, a [`crate::types::TypeAst::Annotation`], read when
+/// the class is inferred, so it may name a class declared after this
+/// one). The class's factory takes the constructor's parameters but has
+/// no annotation of its own, since its instance's type is the class's.
+/// The parameters are the constructor's, in order, named as it names
+/// them.
+fn annotate_constructor_params(ann: &TypeAnnotation, params: &mut [Param]) -> Result<()> {
+    let fail = |feature: String| -> crate::error::IntyError {
+        ParseError::Unsupported {
+            feature,
+            span: ann.span,
+        }
+        .into()
+    };
+    let content = ann.content.as_str();
+    let (pieces, ret) = split_function_annotation(content).ok_or_else(|| {
+        fail(
+            "a constructor's annotation that isn't a function type: write \
+             `/** method constructor(x: T) => Undefined */`"
+                .to_string(),
+        )
+    })?;
+    if ret.trim() != "Undefined" {
+        return Err(fail(format!(
+            "a constructor's annotation returning `{}`: a constructor returns `Undefined` \
+             (`new` gives the instance)",
+            ret.trim()
+        )));
+    }
+    if pieces.len() != params.len() {
+        return Err(fail(format!(
+            "a constructor's annotation with {} parameters, for a constructor taking {}",
+            pieces.len(),
+            params.len()
+        )));
+    }
+    for ((start, piece), param) in pieces.into_iter().zip(params.iter_mut()) {
+        let (name, optional, ty_at) = match annotation_param_name(piece) {
+            Some((name, optional, at)) => (Some(name), optional, at),
+            None => (None, false, 0),
+        };
+        if let Some(name) = &name {
+            if name.starts_with("...") {
+                return Err(fail(format!(
+                    "a rest parameter, `{name}`, in a constructor's annotation"
+                )));
+            }
+            if *name != param.name && !param.name.starts_with("$destr$") {
+                return Err(fail(format!(
+                    "a constructor's annotation naming the parameter `{}` where the \
+                     constructor has `{}`",
+                    name, param.name
+                )));
+            }
+        }
+        let ty_text = &piece[ty_at..];
+        let lead = ty_text.len() - ty_text.trim_start().len();
+        let ty_text = ty_text.trim();
+        if optional {
+            return Err(fail(format!(
+                "a parameter that may be left out, `{0}?:`, in a constructor's annotation: \
+                 `new` passes a class's constructor all its parameters (declare it \
+                 `{0}: {1} | Undefined`, and pass `undefined`)",
+                param.name, ty_text
+            )));
+        }
+        param.type_ast = Some(crate::types::TypeAst::Annotation {
+            text: ty_text.to_string(),
+            start: ann.content_start.map(|c| c + start + ty_at + lead),
+        });
+    }
+    Ok(())
+}
+
+/// The parameters of a function type's text, `(x: T, y: U) => R`: each
+/// with its offset in `text`, and the text after the top-level `=>`.
+/// Brackets and string literals nest; `None` when it isn't of that form.
+fn split_function_annotation(text: &str) -> Option<(Vec<(usize, &str)>, &str)> {
+    let open = text.len() - text.trim_start().len();
+    if !text[open..].starts_with('(') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut pieces = Vec::new();
+    let mut piece_start = open + 1;
+    let mut i = open;
+    let close = loop {
+        let c = *bytes.get(i)?;
+        if let Some(q) = quote {
+            if c == b'\\' {
+                i += 1;
+            } else if c == q {
+                quote = None;
+            }
+        } else {
+            match c {
+                b'"' | b'\'' | b'`' => quote = Some(c),
+                b'(' | b'[' | b'{' | b'<' => depth += 1,
+                b'>' if i > 0 && bytes[i - 1] == b'=' => {}
+                b')' | b']' | b'}' | b'>' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        break i;
+                    }
+                }
+                b',' if depth == 1 => {
+                    pieces.push((piece_start, &text[piece_start..i]));
+                    piece_start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    };
+    let last = &text[piece_start..close];
+    if !last.trim().is_empty() {
+        pieces.push((piece_start, last));
+    } else if !pieces.is_empty() {
+        // A trailing comma.
+    }
+    let after = text[close + 1..].trim_start();
+    let ret = after.strip_prefix("=>")?;
+    Some((pieces, ret))
+}
+
+/// The name of a parameter in a function type's text (`x: T`, `x?: T`,
+/// `...xs: T[]`): the name (with its `...`), whether it is optional, and
+/// where its type starts. `None` for a bare type.
+fn annotation_param_name(piece: &str) -> Option<(String, bool, usize)> {
+    let lead = piece.len() - piece.trim_start().len();
+    let rest = &piece[lead..];
+    let dots = if rest.starts_with("...") { 3 } else { 0 };
+    let ident_len = rest[dots..]
+        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .unwrap_or(rest.len() - dots);
+    if ident_len == 0 {
+        return None;
+    }
+    let name_end = dots + ident_len;
+    let after = &rest[name_end..];
+    let trimmed = after.trim_start();
+    let (optional, trimmed) = match trimmed.strip_prefix('?') {
+        Some(t) => (true, t.trim_start()),
+        None => (false, trimmed),
+    };
+    let colon_rest = trimmed.strip_prefix(':')?;
+    let ty_at = lead + rest.len() - colon_rest.len();
+    Some((rest[..name_end].to_string(), optional, ty_at))
 }
 
 /// Parse source code into an AST
