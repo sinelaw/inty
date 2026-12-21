@@ -54,6 +54,15 @@ the callback's narrower record (`{backend: String | Undefined}`) made the
 array, which then didn't fit. An array bound first (`const xs =
 names.map(…); return xs;`) is still of its own type. Tests in
 `tests/call_expected_array.rs`.
+### A `let` that starts out `null` and is assigned later
+
+`let text = null; try { text = (await rpc(…)).text; } catch (_e) {}`
+types `text` as `String | Null`: a `let` (or `var`) initialised with `null`
+(`undefined`) and assigned later holds nothing or a value the
+assignments decide, as an unannotated `let x;` does. It was `Null`, so
+every value stored was an error ("expected 'Null', found 'String'"). A
+`const`, or a `let` nothing assigns, is still its initialiser's type.
+Tests in `tests/let_null.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
