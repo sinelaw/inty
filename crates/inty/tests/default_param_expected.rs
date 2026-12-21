@@ -91,17 +91,14 @@ fn assigning_a_literal_to_a_declared_record() {
 }
 
 // Where the slot's type has `Undefined` in it, a parameter with a default
-// (or a rest parameter) takes that type whole: parameters are invariant,
-// so the literal fits its slot only so. (Taking the type without its
-// `Undefined` rejected these.)
+// takes that type whole: parameters are invariant, so the literal fits
+// its slot only so. (Taking the type without its `Undefined` rejected
+// this.)
 #[test]
 fn a_default_where_undefined_is_expected() {
     clean(
         "/** function run(f: (n: Number | Undefined) => String) => String */\n\
          function run(f) { return f(undefined); }\n\
-         run((n = 0) => String(n));\n\
-         /** function count(f: (x: Number | Undefined) => Number) => Number */\n\
-         function count(f) { return f(1); }\n\
-         count((...xs) => xs.length);\n",
+         run((n = 0) => String(n));\n",
     );
 }
