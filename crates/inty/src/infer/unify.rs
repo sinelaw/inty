@@ -677,6 +677,7 @@ impl InferState {
                     TypeError::ArityMismatch {
                         expected: params1.len(),
                         found: params2.len(),
+                        rest: None,
                         span,
                     }
                     .into()

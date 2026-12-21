@@ -578,6 +578,14 @@ impl PrettyContext {
             if i > 0 {
                 write!(w, ", ")?;
             }
+            // The parameters a rest parameter lowers to (see
+            // `crate::types::REST_ARGS`), last, of one type: `...xs: T[]`,
+            // as an annotation writes it.
+            if let Some(name) = rest_run(&params[i..]) {
+                write!(w, "...{name}: ")?;
+                self.write_type(w, &Type::array(param.ty.clone()), false)?;
+                break;
+            }
             if let Some(name) = param.name.as_ref().filter(|_| self.param_names) {
                 // `name?: T` for an optional one, as an annotation says.
                 let optional = if matches!(param.presence, Presence::Pre) {
@@ -1153,4 +1161,21 @@ mod tests {
         assert!(s.contains("where Plus"), "missing predicate in {}", s);
         assert!(s.contains("(a, a) => a"), "missing body in {}", s);
     }
+}
+
+/// The rest parameter's name when `params` are exactly the parameters
+/// one lowers to: [`crate::types::REST_PARAMS`] of them, named for it in
+/// order, of one type.
+fn rest_run(params: &[crate::types::FuncParam]) -> Option<&str> {
+    let first = params.first()?;
+    let (0, name) = crate::types::rest_param_of(first.name.as_deref()?)? else {
+        return None;
+    };
+    let whole = params.len() == crate::types::REST_PARAMS
+        && params.iter().enumerate().all(|(i, p)| {
+            p.ty == first.ty
+                && !matches!(p.presence, Presence::Pre)
+                && p.name.as_deref().and_then(crate::types::rest_param_of) == Some((i, name))
+        });
+    whole.then_some(name)
 }

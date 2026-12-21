@@ -450,7 +450,30 @@ fn write_error_with<W: Write>(
             TypeError::ArityMismatch {
                 expected,
                 found,
+                rest: Some(rest),
                 span,
+            } => {
+                let fixed = expected.saturating_sub(crate::types::REST_PARAMS);
+                (
+                    format!(
+                        "Arity mismatch: the function takes at most {expected} arguments \
+                         ({fixed} and {} for `...{rest}`), but {found} are passed",
+                        crate::types::REST_PARAMS
+                    ),
+                    *span,
+                    Some(format!(
+                        "a rest parameter takes up to {} arguments, all of one type: inty \
+                         has no variadic calls. Pass an array instead (`...{rest}` becomes \
+                         `{rest}`, called with `[a, b, …]`)",
+                        crate::types::REST_PARAMS
+                    )),
+                )
+            }
+            TypeError::ArityMismatch {
+                expected,
+                found,
+                span,
+                ..
             } => (
                 format!(
                     "Arity mismatch: the function takes {} argument{}, but {} {} passed",
