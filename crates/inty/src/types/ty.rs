@@ -308,6 +308,15 @@ pub enum ClassName {
     /// still a variable, and resolved once it is known (the model's
     /// `Strip`). `τ` determines `σ`.
     Strip,
+    /// `Await τ σ`: `σ` is what awaiting a `τ` gives, as JavaScript
+    /// resolves it: what a promise holds (`Promise<σ>`), what a thenable
+    /// resolves to, each awaited again while it is one, and any other
+    /// value itself. So `σ` is never a promise. Posed by `await e`, an
+    /// `async` body's `return e`, a `then` or `catch` callback's result,
+    /// and `Promise.resolve(e)` and an executor's `resolve(e)` (their
+    /// declarations say `where Await a T`); resolved once `τ` is known,
+    /// and generalised with the function otherwise. `τ` determines `σ`.
+    Await,
     /// `Spread operand so_far result`: an object literal spreading an
     /// `operand` over the row `so_far` of the fields before it is a
     /// `result`. Posed when the operand's type is still a variable, and
@@ -366,6 +375,7 @@ impl ClassName {
             | ClassName::Indexable
             | ClassName::Iterable
             | ClassName::Strip
+            | ClassName::Await
             | ClassName::Inject
             | ClassName::Plus
             | ClassName::Testable
@@ -492,6 +502,15 @@ impl TypePred {
     pub fn strip(ty: Type, sigma: Type) -> Self {
         TypePred {
             class: ClassName::Strip,
+            types: vec![ty, sigma],
+            origin: None,
+        }
+    }
+
+    /// `Await ty sigma`: `sigma` is what awaiting a `ty` gives.
+    pub fn await_value(ty: Type, sigma: Type) -> Self {
+        TypePred {
+            class: ClassName::Await,
             types: vec![ty, sigma],
             origin: None,
         }
@@ -1630,9 +1649,15 @@ impl Type {
         Type::Tuple(elems)
     }
 
-    /// Create a promise type.
+    /// Create a promise type. A promise of a promise is that promise:
+    /// JavaScript resolves a promise with a promise by waiting for it, so
+    /// what a promise holds is never a promise (`Promise<Promise<T>>` is
+    /// `Promise<T>`).
     pub fn promise(inner: Type) -> Self {
-        Type::Promise(Box::new(inner))
+        match inner {
+            Type::Promise(value) => Type::Promise(value),
+            inner => Type::Promise(Box::new(inner)),
+        }
     }
 
     /// Create a map type.

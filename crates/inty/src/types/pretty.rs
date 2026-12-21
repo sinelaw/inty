@@ -806,7 +806,11 @@ impl PrettyContext {
                 write!(w, " ")?;
                 self.write_type(w, &pred.types[2], true)?;
             }
-            ClassName::Inject | ClassName::Strip | ClassName::Spread | ClassName::Iterable => {
+            ClassName::Inject
+            | ClassName::Strip
+            | ClassName::Await
+            | ClassName::Spread
+            | ClassName::Iterable => {
                 write!(w, "{}", pred.class)?;
                 for t in &pred.types {
                     write!(w, " ")?;
@@ -968,6 +972,7 @@ impl Display for ClassName {
             ClassName::HasProp => write!(f, "HasProp"),
             ClassName::Inject => write!(f, "Inject"),
             ClassName::Strip => write!(f, "Strip"),
+            ClassName::Await => write!(f, "Await"),
             ClassName::Spread => write!(f, "Spread"),
         }
     }

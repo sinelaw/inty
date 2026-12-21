@@ -569,9 +569,9 @@ pub struct InferState {
     /// for branding the class (`brand_class_factory`).
     pub(in crate::infer) class_records: HashMap<TypeId, Type>,
     /// `then` / `catch` callback results waiting for their call to
-    /// settle them: `(callback result, promised value)`. See
-    /// `builtins::promise_method_type`.
-    pub(crate) promise_results: Vec<(Type, Type)>,
+    /// settle them: `(callback result, promised value, which argument
+    /// the callback is)`. See `builtins::promise_method_type`.
+    pub(crate) promise_results: Vec<(Type, Type, usize)>,
     /// The `this` of a callee called detached (`f()`) that wasn't known
     /// at the call, with the call's span and the callee's name: settled
     /// when it is (`settle_detached`), at the latest as `Undefined`.
@@ -585,11 +585,6 @@ pub struct InferState {
     /// (methods, by the rule that a body says whether a function is
     /// one): see `settle_receivers`.
     pub(crate) method_this_vars: Vec<crate::types::TVarId>,
-    /// An `async` body's `return e` whose type wasn't known at the
-    /// `return`, and what it gives the promise: settled when it is
-    /// (`settle_async_returns`), at the latest as a value that isn't a
-    /// promise.
-    pub(crate) pending_async_returns: Vec<(Type, Type, Span)>,
     /// Parameters with an undecided presence (declared optional) that a
     /// call filled (`true`) or skipped (`false`) without deciding them
     /// (`fill_optional_params`): settled by `settle_optional_params`.
@@ -1024,7 +1019,6 @@ impl InferState {
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),
             method_this_vars: Vec::new(),
-            pending_async_returns: Vec::new(),
             pending_optional_params: Vec::new(),
             resolution: Default::default(),
             local_types: HashMap::default(),
@@ -3328,33 +3322,6 @@ impl InferState {
         decided
     }
 
-    /// Settle the `return`s of `async` bodies whose value's type wasn't
-    /// known (`pending_async_returns`): a promise gives its value, any
-    /// other type itself. One still unknown stays while the environment
-    /// fixes it (`fixed`), and otherwise (always when `fixed` is `None`)
-    /// is taken to be a value, as before `return`s of promises were
-    /// told apart. Whether anything was decided.
-    pub(crate) fn settle_async_returns(&mut self, fixed: Option<&super::levels::GenFixed>) -> bool {
-        let mut decided = false;
-        let mut keep = Vec::new();
-        for (ty, value, span) in std::mem::take(&mut self.pending_async_returns) {
-            let result = match self.zonk_head(&ty) {
-                Type::Promise(inner) => self.unify(span, &value, &inner),
-                Type::Var(v) if v.is_flex() && fixed.is_some_and(|f| f.var(self, &v)) => {
-                    keep.push((ty, value, span));
-                    continue;
-                }
-                _ => self.unify(span, &value, &ty),
-            };
-            decided = true;
-            if let Err(e) = result {
-                self.push_error(e);
-            }
-        }
-        self.pending_async_returns.extend(keep);
-        decided
-    }
-
     /// Check the parameters (and fields) calls filled or skipped without
     /// deciding them (`pending_optional_params`). One decided since must
     /// agree with the call: a call can't skip one the function requires,
@@ -3436,9 +3403,6 @@ impl InferState {
         if !self.pending_detached.is_empty() {
             self.settle_detached(Some(fixed));
         }
-        if !self.pending_async_returns.is_empty() {
-            self.settle_async_returns(Some(fixed));
-        }
     }
 
     /// Generalize a type at the current level: over the type and presence
@@ -3495,12 +3459,6 @@ impl InferState {
         // type's bindings hold one, instantiating completes it).
         let ty = self.zonk_head(ty);
         let ty = self.complete_class_args(&ty);
-        // What a `return` still waiting gives its promise is decided when
-        // the returned type is: it isn't generalised meanwhile (an
-        // instance would keep a variable the settling never reaches).
-        for (_, value, _) in self.pending_async_returns.clone() {
-            self.lower_fixed_levels(&value, level);
-        }
         // A parameter or field a call filled or skipped without deciding
         // isn't generalised while it is undecided: a generalised
         // function's callers would decide it apart from the call (one
@@ -4795,8 +4753,8 @@ pub(in crate::infer) fn fd_determined(
                 vec![]
             }
         }
-        // the type → what it holds besides nothing
-        (ClassName::Strip, [ty, sigma]) => {
+        // the type → what it holds besides nothing; what awaiting it gives
+        (ClassName::Strip | ClassName::Await, [ty, sigma]) => {
             if fixed(ty) {
                 vec![sigma]
             } else {

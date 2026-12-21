@@ -94,6 +94,33 @@ Declared in the core library: `Object.is: (a, a) => Boolean` and
   can say.
 
 Tests in `tests/rest_params.rs`.
+### `await` of a thenable; awaiting is one rule
+
+`await h`, with `h` a record whose `then` takes a callback of a `T` (as
+TypeScript's `PromiseLike<T>`'s does), gives the `T`. Fresh's
+`ProcessHandle<T>` is `{then: <U>(f: (r: T) => U) => Promise<U>, kill:
+…, processId: Number}`. It was an error ("expected '{then: …}', found
+'Promise<a>'").
+
+Awaiting is now one constraint, `Await τ σ`: `σ` is what awaiting a `τ`
+gives, as JavaScript resolves it (TypeScript's `Awaited<T>`). A promise
+or a thenable gives what awaiting its value gives, a sum or a union its
+nothing or each arm awaited, any other value itself, and a variable
+waits. `await`, an `async` function's `return`, a `then` / `catch`
+callback's result, an executor's `resolve` and `Promise.resolve` all pose
+it, in place of a rule each. A function generic in what it awaits carries
+it in its type (`<a, b> where Await a b => (a) => Promise<b>`), and each
+call decides it: `g(Promise.resolve(1))` awaits to a `Number`, `g("s")` to
+a `String`. It can be written in an annotation. `await` of a value that is
+no promise (`await 5`, `await {done: true}`) gives the value, as in
+JavaScript; it was an error.
+
+What a promise holds is never a promise: JavaScript resolves a promise
+with a promise by waiting for it. A `Promise<Promise<T>>` was a type of
+its own, which `Promise.resolve(Promise.resolve(1))` and `new
+Promise((ok) => ok(p))` made, so `(await p).then(…)` checked and failed at
+run time on the number. It is now `Promise<T>`, and an awaited value that
+turns out to be a promise is an error. Tests in `tests/await_thenable.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
