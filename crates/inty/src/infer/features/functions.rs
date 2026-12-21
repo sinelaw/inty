@@ -1032,7 +1032,8 @@ impl InferState {
         // type (which may itself contain unresolved variables for a
         // polymorphic callee — those resolve as we check the args).
         let callee_type = self.fill_optional_params(&callee_type, arguments.len(), span);
-        self.unify(span, &callee_type, &expected_func)?;
+        self.unify(span, &callee_type, &expected_func)
+            .map_err(|e| self.rest_arity(e, &callee_type))?;
         if let Some(expected) = &expected_result {
             self.expect_array_result(span, &ret_type, expected);
         }
@@ -1734,6 +1735,7 @@ impl InferState {
             return Err(crate::error::TypeError::ArityMismatch {
                 expected: n,
                 found: arguments.len() + keywords.len(),
+                rest: None,
                 span,
             }
             .into());
@@ -1906,6 +1908,28 @@ impl InferState {
             self.errors.truncate(errors);
             self.warnings.truncate(warnings);
         }
+    }
+
+    /// A call passing more arguments than `callee` takes, when its last
+    /// parameter is a rest parameter's (`...parts`, lowered to
+    /// [`crate::types::REST_PARAMS`] optional ones): the error names it,
+    /// and says why there is a limit.
+    fn rest_arity(
+        &mut self,
+        mut e: crate::error::IntyError,
+        callee: &Type,
+    ) -> crate::error::IntyError {
+        let callee = self.zonk_head(callee);
+        let name = extract_callable(&callee).and_then(|(_, params, _)| {
+            let last = params.last()?.name.as_deref()?;
+            crate::types::rest_param_of(last).map(|(_, name)| name.to_string())
+        });
+        if let Some(crate::error::TypeError::ArityMismatch { rest, .. }) = e.as_type_mut() {
+            if rest.is_none() {
+                *rest = name;
+            }
+        }
+        e
     }
 
     /// `expected` (a record, or a union with records among its arms) as

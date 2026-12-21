@@ -619,6 +619,49 @@ impl<'a> TypeParser<'a> {
                 self.skip_whitespace();
                 let param_start = self.pos;
 
+                // A rest parameter, `...name: T[]`, last: what a function
+                // with one is (`function f(a, ...xs)`, see
+                // `crate::types::REST_ARGS`), `REST_PARAMS` optional
+                // parameters of type `T`.
+                if self.input[self.pos..].starts_with("...") {
+                    self.pos += 3;
+                    let name = self.parse_ident()?;
+                    self.skip_whitespace();
+                    self.expect_char(':')?;
+                    self.skip_whitespace();
+                    let element = match self.parse_type()? {
+                        Type::Array(element) => *element,
+                        _ => {
+                            return Err(Box::new(TypeError::TypeAnnotationParse {
+                                message: format!(
+                                    "a rest parameter's type is an array: `...{name}: T[]`"
+                                ),
+                                span: self.span_of((param_start, self.pos)),
+                            }))
+                        }
+                    };
+                    for i in 0..crate::types::REST_PARAMS {
+                        let pvar = self.fresh_pvar();
+                        params.push(
+                            crate::types::FuncParam::optional(pvar, element.clone())
+                                .with_name(crate::types::rest_param_name(&name, i)),
+                        );
+                        param_at.push((param_start, self.pos));
+                    }
+                    self.skip_whitespace();
+                    if self.peek_char() == Some(',') {
+                        self.pos += 1;
+                        self.skip_whitespace();
+                    }
+                    if self.peek_char() != Some(')') {
+                        return Err(Box::new(TypeError::TypeAnnotationParse {
+                            message: format!("a rest parameter, `...{name}`, is the last"),
+                            span: self.span_of((param_start, self.pos)),
+                        }));
+                    }
+                    break;
+                }
+
                 // Parse parameter. Three forms are accepted:
                 //   `Type`           — anonymous, required
                 //   `name: Type`     — named, required

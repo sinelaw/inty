@@ -543,10 +543,13 @@ pub enum TypeError {
     #[error("Type {ty} is not a function")]
     NotAFunction { ty: String, span: Span },
 
+    /// `rest`: the name of the callee's rest parameter (`...parts`),
+    /// when it has one, whose arguments the call passes too many of.
     #[error("Wrong number of arguments: expected {expected}, found {found}")]
     ArityMismatch {
         expected: usize,
         found: usize,
+        rest: Option<String>,
         span: Span,
     },
 

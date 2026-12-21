@@ -79,6 +79,21 @@ and a `Dict` mismatch has one of its own. Tests in
 Declared in the core library: `Object.is: (a, a) => Boolean` and
 `Number.isSafeInteger: (Number) => Boolean`. Tests in
 `tests/stdlib_statics.rs`.
+### Rest parameters
+
+- A call passing more than a rest parameter's eight arguments says so:
+  "the function takes at most 9 arguments (1 and 8 for `...parts`), but
+  10 are passed". The help says that inty has no variadic calls, and to
+  pass an array. It was "the function takes 9 arguments", with a help
+  about `name?: T`.
+- An annotation writes a rest parameter, last, as an array:
+  `/** function t(key: String, ...args: String[]) => String */`. It was
+  a parse error.
+- A type with one prints `(Number, ...more: Number[]) => Number`, not
+  its eight optional parameters. Read back, it was under names no source
+  can say.
+
+Tests in `tests/rest_params.rs`.
 
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
