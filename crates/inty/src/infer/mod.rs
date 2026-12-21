@@ -2097,7 +2097,15 @@ impl InferState {
         // because `Lit(2) ≰ Lit(1)`. Widen here so the binding
         // lands on the base type, matching what `var x = 1` would
         // produce at a synthesis site.
-        let synth = self.infer_expr(env, expr)?;
+        // A call expected to give an array: `infer_call` takes it.
+        if matches!(expr, Expr::Call { .. }) {
+            if let Type::Array(_) = self.zonk_head(expected) {
+                self.call_expected = Some(expected.clone());
+            }
+        }
+        let synth = self.infer_expr(env, expr);
+        self.call_expected = None;
+        let synth = synth?;
         let widened = if self.head_is(expected, |t| {
             matches!(t, Type::Var(crate::types::TVarName::Flex(_)))
         }) {

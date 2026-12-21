@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### A call where an array is expected
+
+A call checked against `E[]` (a function annotated `=> E[]` returning it,
+an annotated binding, an argument), whose result is an array `U[]`,
+decides `U` as `E` before its arguments are checked. An array is
+invariant, so `U` had to be `E` anyway. A callback's result is then
+checked against `E`: `names.map((n) => ({backend: n === "" ? undefined :
+n}))` is an `Info[]` with `backend: String | Null | Undefined`. Before,
+the callback's narrower record (`{backend: String | Undefined}`) made the
+array, which then didn't fit. An array bound first (`const xs =
+names.map(…); return xs;`) is still of its own type. Tests in
+`tests/call_expected_array.rs`.
+
 ### Regressions in 0.1.3 on the Fresh editor's web client
 
 The web client, clean on 0.1.2, had 277 errors on 0.1.3; it is clean
