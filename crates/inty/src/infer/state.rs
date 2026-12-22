@@ -946,6 +946,16 @@ pub struct AliasDef {
     pub visibility: AliasVisibility,
 }
 
+impl AliasDef {
+    /// Make it an unknown type, `Error`, whatever its arguments.
+    pub(crate) fn unknown(&mut self) {
+        self.body = Type::Error;
+        (self.nominal_id, self.rec_id) = (None, None);
+        self.open_arity = true;
+        self.visibility = AliasVisibility::Known;
+    }
+}
+
 /// How a type name (an alias's, a class's) came to be in a JavaScript
 /// module's scope (see `modules::TypeScopes`).
 #[derive(Debug, Clone, Default)]

@@ -264,7 +264,11 @@ impl InferState {
         let outer_ambient = std::mem::take(&mut self.ambient);
         self.ambient = outer_ambient
             .iter()
-            .filter(|k| matches!(k, env::Key::Name(_)))
+            // (Not a name an import binds to something else.)
+            .filter(|k| {
+                matches!(k, env::Key::Name(name)
+                    if env.lookup_binding(name).is_some_and(|b| b.ambient))
+            })
             .cloned()
             .collect();
         let result = self.infer_stmt_list(&env, &program.statements);
@@ -776,10 +780,14 @@ impl InferState {
                     .insert((span.start, span.end), name.clone());
             }
         }
+        let top_level = crate::modules::top_level_classes(program);
         for name in &program.class_brands {
-            // (It stands for this class here whatever else has the name: a
-            // library's type, another module's class.)
-            if program.type_aliases.iter().any(|a| &a.name == name) {
+            // A class at the top level is its name's type here, whatever
+            // else has the name (a library's type, another module's
+            // class); one in a function isn't.
+            if program.type_aliases.iter().any(|a| &a.name == name)
+                || !top_level.contains(&name) && self.type_aliases.contains_key(name)
+            {
                 continue;
             }
             let id = self.fresh_type_id();
@@ -2230,11 +2238,28 @@ impl InferState {
         let crate::infer::narrow::Path::Member(_, prop) = &path else {
             unreachable!("matched above")
         };
-        let (name, read) = (prop.0.as_str(), show(&path));
+        let read = show(&path);
+        // The property's name, unless a variable of the program or the
+        // language has it.
+        let root = read.split('.').next().unwrap_or_default();
+        let name = match prop.0.as_str() {
+            name if name == root
+                || crate::frontends::javascript::lexer::Token::keyword(name).is_some() =>
+            {
+                "value"
+            }
+            name => name,
+        };
+        let copy = match self.language {
+            crate::ast::SourceLanguage::JavaScript => format!(
+                "Copy it into a `const` and test that: `const {name} = {read}; if ({name} \
+                 {test}) …`"
+            ),
+            _ => "Copy it into a variable and test that".to_string(),
+        };
         let note = format!(
             "a test of a property doesn't narrow it: a record can be changed between the \
-             test and the use (by a call, or through another reference). Copy it into a \
-             `const` and test that: `const {name} = {read}; if ({name} {test}) …`"
+             test and the use (by a call, or through another reference). {copy}"
         );
         if let Some(crate::error::TypeError::UnificationError { context, .. }) = err.as_type_mut() {
             *context = Some(match context.take() {

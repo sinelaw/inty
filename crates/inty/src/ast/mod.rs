@@ -244,6 +244,11 @@ pub enum SourceLanguage {
 }
 
 impl SourceLanguage {
+    /// Whether `isinstance` is a built-in of this language.
+    pub fn has_isinstance(self) -> bool {
+        matches!(self, SourceLanguage::Python | SourceLanguage::Starlark)
+    }
+
     /// Whether this language's unit / "no value" type is null (Python
     /// `None`, Lua `nil`) rather than `undefined` (JS).
     pub fn unit_is_null(self) -> bool {

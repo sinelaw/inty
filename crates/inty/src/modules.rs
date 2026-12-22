@@ -30,9 +30,10 @@
 //! - `export * from "./foo.js";`       (excludes default, per ESM spec)
 //! - `export * as ns from "./foo.js";`
 //!
-//! A module is checked in the environment of its libraries and its own
-//! imports, never its importer's: an ES module's scope is its own. So is
-//! its scope of type names (see [`TypeScopes`]).
+//! A module is checked in the environment of the run's libraries (its
+//! entry's project's) and its own imports, never its importer's: an ES
+//! module's scope is its own. So is its scope of type names (see
+//! [`TypeScopes`]).
 //!
 //! ## Known limitations / future work
 //!
@@ -116,11 +117,11 @@ pub type ExportTable = Vec<ExportEntry>;
 /// cycle). So what a type name in a module means is, in order:
 ///
 /// 1. what the module declares itself;
-/// 2. what `import { T } from` a module that declares (or re-exports) the
-///    type `T` names;
+/// 2. the class an import binds to that name (`import { T }`, `import { C
+///    as T }`, `import T`), through whatever re-exports it;
 /// 3. what a module it imports, for whatever, declares or re-exports;
 /// 4. what a library declares (`--lib`, `inty.json`, the standard one);
-/// 5. what any module checked before it declares.
+/// 5. what any module of the run declares, if checked before it.
 ///
 /// Where one step finds several declarations, the name is ambiguous there,
 /// and naming it an error: none is picked. In step 5 that is asked of
@@ -136,9 +137,46 @@ pub struct TypeScopes {
     global: Option<HashMap<String, AliasDef>>,
     /// Every type declared, by name.
     declared: HashMap<String, Vec<DeclaredType>>,
-    /// What each module gives its importers: the types it declares and
-    /// re-exports, as the name and which of `declared[name]`.
-    offered: HashMap<PathBuf, Vec<(String, TypeRef)>>,
+    /// What each module of the run links its importers to.
+    modules: HashMap<PathBuf, ModuleLinks>,
+    /// What the names the module being checked imports are.
+    imports: Imports,
+}
+
+/// A binding, as its module and its name there: what an export, however
+/// many modules re-export it, is of (ECMAScript's `ResolveExport`).
+type Origin = (PathBuf, String);
+
+/// The name of a module's `export default` binding, and of its namespace,
+/// in an [`Origin`] (neither is an identifier).
+const DEFAULT_EXPORT: &str = "*default*";
+const NAMESPACE: &str = "*namespace*";
+
+/// What a module links its importers to.
+#[derive(Debug, Default)]
+struct ModuleLinks {
+    /// The types it declares, and re-exports.
+    offered: Vec<(String, TypeRef)>,
+    /// Its bindings that are classes.
+    classes: HashMap<String, TypeRef>,
+    /// The binding each of its exports is of.
+    exports: HashMap<String, Origin>,
+    /// The names it doesn't export because two `export *` give them
+    /// different bindings, and the modules those are from.
+    conflicts: HashMap<String, Vec<String>>,
+    /// A module it re-exports failed (which was reported), so it may
+    /// export names that aren't known.
+    incomplete: bool,
+}
+
+/// What a module's imports bind.
+#[derive(Debug, Default)]
+struct Imports {
+    modules: Vec<PathBuf>,
+    /// The binding each imported name is of; `None` when that isn't known.
+    names: HashMap<String, Option<Origin>>,
+    /// A module it imports failed, so what that declares isn't known.
+    failed: bool,
 }
 
 /// A declared type: its name in the module that declares it, and which of
@@ -169,45 +207,53 @@ impl TypeScopes {
         Some(def)
     }
 
-    /// The scope of type names of a module that imports `imports`: each
-    /// module's path, with the names imported from it and their local ones.
-    fn scope(&self, imports: &[(PathBuf, Vec<(&str, &str)>)]) -> HashMap<String, AliasDef> {
+    /// The class the binding `origin` is.
+    fn class(&self, (module, name): &Origin) -> Option<&TypeRef> {
+        self.modules.get(module)?.classes.get(name)
+    }
+
+    /// The scope of type names of a module with the imports `imports`.
+    fn scope(&self, imports: &Imports) -> HashMap<String, AliasDef> {
         // 4.
         let mut scope = self.libs.clone().unwrap_or_default();
-        // 5.
+        // 5. (Not for a name an import binds: that says what it is.)
         for (name, declared) in &self.declared {
-            if scope.contains_key(name) {
+            if scope.contains_key(name) || imports.names.contains_key(name) {
                 continue;
             }
             let all: Vec<TypeRef> = (0..declared.len()).map(|i| (name.clone(), i)).collect();
             let Some(mut def) = self.one_of(&all) else {
                 continue;
             };
-            if let [only] = declared.as_slice() {
+            if imports.failed {
+                // It may be the failed module's: unknown.
+                def.unknown();
+            } else if let [only] = declared.as_slice() {
                 def.visibility = AliasVisibility::NotImported(only.uses.clone());
             }
             scope.insert(name.clone(), def);
         }
-        // 3, then 2.
-        let mut imported: HashMap<&str, Vec<TypeRef>> = HashMap::default();
-        let mut by_name: HashMap<&str, AliasDef> = HashMap::default();
-        for (path, names) in imports {
-            for (name, ty) in self.offered.get(path).into_iter().flatten() {
-                let found = imported.entry(name).or_default();
+        // 3.
+        let mut offered: HashMap<&str, Vec<TypeRef>> = HashMap::default();
+        for links in imports.modules.iter().filter_map(|m| self.modules.get(m)) {
+            for (name, ty) in &links.offered {
+                let found = offered.entry(name).or_default();
                 if !found.contains(ty) {
                     found.push(ty.clone());
                 }
-                for (_, local) in names.iter().filter(|(imported, _)| imported == name) {
-                    by_name.insert(local, self.get(ty).def.clone());
-                }
             }
         }
-        for (name, found) in imported {
+        for (name, found) in offered {
             if let Some(def) = self.one_of(&found) {
                 scope.insert(name.to_string(), def);
             }
         }
-        scope.extend(by_name.into_iter().map(|(n, d)| (n.to_string(), d)));
+        // 2.
+        for (name, origin) in &imports.names {
+            if let Some(class) = origin.as_ref().and_then(|o| self.class(o)) {
+                scope.insert(name.clone(), self.get(class).def.clone());
+            }
+        }
         scope
     }
 }
@@ -220,45 +266,71 @@ fn note_global_types(state: &mut InferState) {
     }
 }
 
-/// Record the types `program`, the module at `path` (just checked),
+/// The names of `program`'s classes declared at its top level. (One in a
+/// function or a block is that scope's.)
+pub(crate) fn top_level_classes(program: &Program) -> Vec<&String> {
+    let class = |name, span| {
+        (program.class_brands.contains(name) && program.class_decls.contains(span)).then_some(name)
+    };
+    program
+        .statements
+        .iter()
+        .filter_map(|s| match s {
+            Stmt::FunctionDecl { name, span, .. }
+            | Stmt::Export {
+                declaration: ExportDecl::Function { name, span, .. },
+                ..
+            } => class(name, span),
+            Stmt::Export {
+                declaration:
+                    ExportDecl::Default {
+                        value:
+                            Expr::Function {
+                                name: Some(name),
+                                span,
+                                ..
+                            },
+                        ..
+                    },
+                ..
+            } => class(name, span),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Record the types `program`, the module at `module` (just checked),
 /// declares. A use of one of the names that took another module's, not
 /// imported, is ambiguous now.
-fn declare_module_types(state: &mut InferState, path: &Path, shown: &str, program: &Program) {
-    let classes = program.statements.iter().filter_map(|s| match s {
-        Stmt::FunctionDecl { name, .. }
-        | Stmt::Export {
-            declaration: ExportDecl::Function { name, .. },
-            ..
-        } => Some(name),
-        Stmt::Export {
-            declaration:
-                ExportDecl::Default {
-                    value: Expr::Function { name, .. },
-                    ..
-                },
-            ..
-        } => name.as_ref(),
-        _ => None,
-    });
+fn declare_module_types(state: &mut InferState, module: &Path, shown: &str, program: &Program) {
+    if state.type_scopes.modules.contains_key(module) {
+        return;
+    }
+    let classes = top_level_classes(program);
     let mut names: Vec<&String> = program.type_aliases.iter().map(|a| &a.name).collect();
-    for class in classes.filter(|c| program.class_brands.contains(c)) {
-        if !names.contains(&class) {
+    for class in &classes {
+        if !names.contains(class) {
             names.push(class);
         }
     }
-    let mut offered = Vec::new();
+    let mut links = ModuleLinks::default();
     let mut errors = Vec::new();
     for name in names {
         let Some(def) = state.type_aliases.get(name).cloned() else {
             continue;
         };
+        let is_class = def.class && classes.contains(&name);
         let declared = state.type_scopes.declared.entry(name.clone()).or_default();
         declared.push(DeclaredType {
             module: shown.to_string(),
             def,
             uses: Default::default(),
         });
-        offered.push((name.clone(), (name.clone(), declared.len() - 1)));
+        let ty: TypeRef = (name.clone(), declared.len() - 1);
+        if is_class {
+            links.classes.insert(name.clone(), ty.clone());
+        }
+        links.offered.push((name.clone(), ty));
         let modules: Vec<String> = declared.iter().map(|d| d.module.clone()).collect();
         for other in declared.iter() {
             let uses = std::mem::take(&mut *other.uses.lock().expect("no use panics while noted"));
@@ -270,8 +342,9 @@ fn declare_module_types(state: &mut InferState, path: &Path, shown: &str, progra
     }
     state
         .type_scopes
-        .offered
-        .insert(path.to_path_buf(), offered);
+        .modules
+        .insert(module.to_path_buf(), links);
+    errors.sort_by_key(|(span, _)| span.start);
     for (span, message) in errors {
         // In the module that has the use, checked before this one.
         let user = state.sources.locate(span).map(|(file, _)| file.clone());
@@ -320,18 +393,92 @@ fn build_namespace_type(
     )))
 }
 
-/// Compute the effective export table of an inferred module. For local
-/// `Stmt::Export` forms the entry is a `Local(name)`; for `export … from`
-/// re-exports the target is loaded and the entry is `Inline(scheme)`.
+/// Open the module `source` names for an import or re-export (`what`) in
+/// the module at `base_dir`: its path, environment and exports. `None` if
+/// it can't be, which is reported, once for a module that fails: its
+/// importers go on without it, rather than each checking it again.
+fn open_module(
+    state: &mut InferState,
+    libs: &TypeEnv,
+    base_dir: &Path,
+    (what, source, span): (&str, &str, crate::span::Span),
+    visiting: &mut HashSet<PathBuf>,
+) -> Option<(PathBuf, TypeEnv, ExportTable)> {
+    let message = match resolve_path(base_dir, source) {
+        Err(msg) => format!("cannot resolve {what} {source:?}: {msg}"),
+        Ok(path) if visiting.contains(&path) => {
+            format!("circular {what} involving {}", path.display())
+        }
+        Ok(path) => {
+            let (env, exports) = load_imported(state, libs.clone(), &path, visiting)?;
+            return Some((path, env, exports));
+        }
+    };
+    state.push_error(crate::error::TypeError::Module { message, span }.into());
+    None
+}
+
+/// The error for a name `source` (the module at `path`) doesn't export:
+/// `None` when it may, a module it re-exports having failed.
+fn no_export(
+    state: &InferState,
+    path: &Path,
+    source: &str,
+    name: &str,
+    span: crate::span::Span,
+) -> Option<IntyError> {
+    let links = state.type_scopes.modules.get(path);
+    if links.is_some_and(|l| l.incomplete) {
+        return None;
+    }
+    let message = match links.and_then(|l| l.conflicts.get(name)) {
+        Some(from) => format!(
+            "module {source:?} doesn't export {name:?}: its `export *`s of {} give it \
+             different ones",
+            from.join(" and ")
+        ),
+        None if name == "default" => format!("module {source:?} has no default export"),
+        None => format!("module {source:?} has no export named {name:?}"),
+    };
+    Some(crate::error::TypeError::Module { message, span }.into())
+}
+
+/// Build the exports table of the module at `module`, just checked
+/// (`module_env`), and record what each export is of. As ECMAScript
+/// resolves them: what the module exports by name, its own or another's,
+/// wins over what an `export *` gives, and two `export *` that give one
+/// name different bindings give neither.
 fn compute_export_table(
     state: &mut InferState,
     module: &Path,
-    starting_env: &TypeEnv,
+    libs: &TypeEnv,
     program: &Program,
+    module_env: &TypeEnv,
     base_dir: &Path,
     visiting: &mut HashSet<PathBuf>,
-) -> Result<ExportTable, IntyError> {
+) -> ExportTable {
+    let imports = std::mem::take(&mut state.type_scopes.imports);
+    // What a name of this module is a binding of: an import's is the
+    // exporting module's.
+    let origin_of = |name: &str| match imports.names.get(name) {
+        Some(imported) => imported.clone(),
+        None => Some((module.to_path_buf(), name.to_string())),
+    };
     let mut out = ExportTable::new();
+    // Each export's origin, `None` when it isn't known, and whether it is
+    // re-exported.
+    let mut origins: Vec<(String, Option<Origin>, bool)> = Vec::new();
+    let mut default_class = None;
+    let mut incomplete = false;
+    let mut stars = Vec::new();
+    let local = |out: &mut ExportTable, origins: &mut Vec<_>, exported: &str, name: &str| {
+        out.push(ExportEntry {
+            exported: exported.to_string(),
+            binding: ExportBinding::Local(name.to_string()),
+        });
+        let from_import = imports.names.contains_key(name);
+        origins.push((exported.to_string(), origin_of(name), from_import));
+    };
     for stmt in &program.statements {
         let Stmt::Export { declaration, .. } = stmt else {
             continue;
@@ -339,155 +486,234 @@ fn compute_export_table(
         match declaration {
             ExportDecl::Var { declarations, .. } => {
                 for d in declarations {
-                    if d.name.starts_with("$destr$") {
-                        continue;
+                    if !d.name.starts_with("$destr$") {
+                        local(&mut out, &mut origins, &d.name, &d.name);
                     }
-                    out.push(ExportEntry {
-                        exported: d.name.clone(),
-                        binding: ExportBinding::Local(d.name.clone()),
-                    });
                 }
             }
-            ExportDecl::Function { name, .. } => {
-                out.push(ExportEntry {
-                    exported: name.clone(),
-                    binding: ExportBinding::Local(name.clone()),
-                });
+            ExportDecl::Function { name, .. } => local(&mut out, &mut origins, name, name),
+            ExportDecl::List { specifiers, .. } => {
+                for s in specifiers {
+                    local(&mut out, &mut origins, &s.exported, &s.local);
+                }
             }
             ExportDecl::Default { value, .. } => {
-                let local = match value {
-                    Expr::Function { name: Some(n), .. } => n.clone(),
-                    _ => "default".to_string(),
+                let name = match value {
+                    Expr::Function { name: Some(n), .. } => n.as_str(),
+                    _ => "default",
+                };
+                // (One whose expression failed, which was reported, is
+                // bound to nothing.)
+                let binding = match module_env.lookup(name) {
+                    Some(_) => ExportBinding::Local(name.to_string()),
+                    None => ExportBinding::Inline(error_scheme()),
                 };
                 out.push(ExportEntry {
                     exported: "default".to_string(),
-                    binding: ExportBinding::Local(local),
+                    binding,
                 });
-            }
-            ExportDecl::List { specifiers, .. } => {
-                for s in specifiers {
-                    out.push(ExportEntry {
-                        exported: s.exported.clone(),
-                        binding: ExportBinding::Local(s.local.clone()),
-                    });
-                }
+                let origin = (module.to_path_buf(), DEFAULT_EXPORT.to_string());
+                origins.push(("default".to_string(), Some(origin), false));
+                // A binding of its own, of the class the expression names.
+                default_class = match value {
+                    Expr::Function { name: Some(n), .. } | Expr::Ident { name: n, .. } => {
+                        origin_of(n)
+                    }
+                    _ => None,
+                };
             }
             ExportDecl::From { kind, source, span } => {
-                let resolved_path = resolve_path(base_dir, source).map_err(|msg| {
-                    IntyError::from(crate::error::TypeError::Module {
-                        message: format!("cannot resolve re-export {:?}: {}", source, msg),
-                        span: *span,
-                    })
-                })?;
-                if visiting.contains(&resolved_path) {
-                    return Err(IntyError::from(crate::error::TypeError::Module {
-                        message: format!(
-                            "circular re-export involving {}",
-                            resolved_path.display()
-                        ),
-                        span: *span,
-                    }));
-                }
-                let (target_env, target_exports) =
-                    load_imported(state, starting_env.clone(), &resolved_path, visiting)?;
-
-                // The types it gives its importers under the names
-                // re-exported, this module gives its own.
-                let types: Vec<(String, TypeRef)> = state
-                    .type_scopes
-                    .offered
-                    .get(&resolved_path)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(name, ty)| match kind {
-                        ExportFromKind::Named(specs) => specs
-                            .iter()
-                            .find(|s| &s.local == name)
-                            .map(|s| (s.exported.clone(), ty.clone())),
-                        ExportFromKind::All => Some((name.clone(), ty.clone())),
-                        ExportFromKind::AllAs(_) => None,
-                    })
-                    .collect();
-                // (One it has itself is that, as with `export *`'s values.)
-                let own = state
-                    .type_scopes
-                    .offered
-                    .entry(module.to_path_buf())
-                    .or_default();
-                let declared = own.len();
-                for (name, ty) in types {
-                    let declares = matches!(kind, ExportFromKind::All)
-                        && own[..declared].iter().any(|(n, _)| n == &name);
-                    if !declares {
-                        own.push((name, ty));
-                    }
-                }
-
-                let resolve_target = |name: &str| -> Option<TypeScheme> {
-                    target_exports
-                        .iter()
-                        .find(|e| e.exported == name)
-                        .and_then(|e| export_scheme(e, &target_env))
-                };
-
-                match kind {
-                    ExportFromKind::Named(specs) => {
+                let target = open_module(
+                    state,
+                    libs,
+                    base_dir,
+                    ("re-export", source, *span),
+                    visiting,
+                );
+                match (kind, target) {
+                    (ExportFromKind::Named(specs), target) => {
                         for spec in specs {
-                            let scheme = resolve_target(&spec.local).ok_or_else(|| {
-                                IntyError::from(crate::error::TypeError::Module {
-                                    message: format!(
-                                        "module {:?} has no export named {:?}",
-                                        source, spec.local
-                                    ),
-                                    span: spec.span,
-                                })
-                            })?;
+                            let found = target.as_ref().and_then(|(path, env, exports)| {
+                                let entry = exports.iter().find(|e| e.exported == spec.local);
+                                let scheme = entry.and_then(|e| export_scheme(e, env));
+                                if scheme.is_none() {
+                                    if let Some(e) =
+                                        no_export(state, path, source, &spec.local, spec.span)
+                                    {
+                                        state.push_error(e);
+                                    }
+                                }
+                                let links = state.type_scopes.modules.get(path);
+                                let origin =
+                                    links.and_then(|l| l.exports.get(&spec.local)).cloned();
+                                scheme.map(|s| (s, origin))
+                            });
+                            let (scheme, origin) = found.unwrap_or_else(|| (error_scheme(), None));
                             out.push(ExportEntry {
                                 exported: spec.exported.clone(),
                                 binding: ExportBinding::Inline(scheme),
                             });
+                            origins.push((spec.exported.clone(), origin, true));
                         }
                     }
-                    ExportFromKind::All => {
-                        // ESM: `export *` re-exports all *named* exports
-                        // and intentionally excludes `default`.
-                        for entry in &target_exports {
-                            if entry.exported == "default" {
-                                continue;
-                            }
-                            let scheme = export_scheme(entry, &target_env).ok_or_else(|| {
-                                IntyError::from(crate::error::TypeError::Module {
-                                    message: format!(
-                                        "module {:?} export {:?} has no resolvable scheme",
-                                        source, entry.exported
-                                    ),
-                                    span: *span,
-                                })
-                            })?;
-                            out.push(ExportEntry {
-                                exported: entry.exported.clone(),
-                                binding: ExportBinding::Inline(scheme),
-                            });
-                        }
-                    }
-                    ExportFromKind::AllAs(ns_name) => {
-                        let module_ty = build_namespace_type(
-                            resolved_path.to_string_lossy().into_owned(),
-                            &target_env,
-                            &target_exports,
-                            *span,
-                            source,
-                        )?;
+                    (ExportFromKind::AllAs(name), target) => {
+                        let origin = target
+                            .as_ref()
+                            .map(|(path, ..)| (path.clone(), NAMESPACE.to_string()));
                         out.push(ExportEntry {
-                            exported: ns_name.clone(),
-                            binding: ExportBinding::Inline(TypeScheme::mono(module_ty)),
+                            exported: name.clone(),
+                            binding: ExportBinding::Inline(namespace_scheme(
+                                state, target, *span, source,
+                            )),
                         });
+                        origins.push((name.clone(), origin, true));
                     }
+                    (ExportFromKind::All, Some(target)) => stars.push(target),
+                    (ExportFromKind::All, None) => incomplete = true,
                 }
             }
         }
     }
-    Ok(out)
+
+    // `export *`: the named exports (not the default) this module doesn't
+    // export by name.
+    let mut starred: Vec<(String, Vec<Origin>, TypeScheme)> = Vec::new();
+    let mut conflicts: HashMap<String, Vec<String>> = HashMap::default();
+    let by_name = |name: &str| name == "default" || origins.iter().any(|(n, ..)| n == name);
+    let shown = |path: &Path| match path.file_name() {
+        Some(file) => file.to_string_lossy().into_owned(),
+        None => path.display().to_string(),
+    };
+    for (path, env, exports) in &stars {
+        let links = state.type_scopes.modules.get(path);
+        incomplete |= links.is_none_or(|l| l.incomplete);
+        for (name, from) in links.iter().flat_map(|l| &l.conflicts) {
+            if !by_name(name) {
+                conflicts
+                    .entry(name.clone())
+                    .or_default()
+                    .extend(from.clone());
+            }
+        }
+        for entry in exports.iter().filter(|e| !by_name(&e.exported)) {
+            let name = &entry.exported;
+            let scheme = export_scheme(entry, env).unwrap_or_else(error_scheme);
+            // (One not known is as if its own there.)
+            let origin = links
+                .and_then(|l| l.exports.get(name).cloned())
+                .unwrap_or_else(|| (path.clone(), name.clone()));
+            match starred.iter_mut().find(|(n, ..)| n == name) {
+                Some((_, found, _)) if !found.contains(&origin) => found.push(origin),
+                Some(_) => {}
+                None => starred.push((name.clone(), vec![origin], scheme)),
+            }
+        }
+    }
+    for (name, found, scheme) in starred {
+        match found.as_slice() {
+            [origin] if !conflicts.contains_key(&name) => {
+                out.push(ExportEntry {
+                    exported: name.clone(),
+                    binding: ExportBinding::Inline(scheme),
+                });
+                origins.push((name, Some(origin.clone()), true));
+            }
+            _ => conflicts
+                .entry(name)
+                .or_default()
+                .extend(found.iter().map(|(path, _)| shown(path))),
+        }
+    }
+
+    // The types it gives its importers: its own, the classes among the
+    // bindings it re-exports, and, unless it has one of the name, those of
+    // the modules it re-exports all of.
+    let scopes = &mut state.type_scopes;
+    let default_class = default_class.and_then(|o| scopes.class(&o).cloned());
+    let mut types: Vec<(String, TypeRef)> = origins
+        .iter()
+        .filter(|(.., reexported)| *reexported)
+        .filter_map(|(name, origin, _)| {
+            let class = scopes.class(origin.as_ref()?)?;
+            Some((name.clone(), class.clone()))
+        })
+        .collect();
+    let own = scopes.modules.get(module).map(|l| l.offered.clone());
+    let own = own.unwrap_or_default();
+    for (path, ..) in &stars {
+        for (name, ty) in scopes.modules.get(path).iter().flat_map(|l| &l.offered) {
+            let has = own.iter().any(|(n, _)| n == name);
+            if !has && !types.contains(&(name.clone(), ty.clone())) {
+                types.push((name.clone(), ty.clone()));
+            }
+        }
+    }
+    let links = scopes.modules.entry(module.to_path_buf()).or_default();
+    links.offered.extend(types);
+    links
+        .classes
+        .extend(default_class.map(|c| (DEFAULT_EXPORT.to_string(), c)));
+    links.exports = origins
+        .into_iter()
+        .filter_map(|(name, origin, _)| Some((name, origin?)))
+        .collect();
+    links.conflicts = conflicts;
+    links.incomplete = incomplete;
+    out
+}
+
+/// The type of the namespace of a module opened (`open_module`): `Error`
+/// for one that failed, or whose exports aren't all known.
+fn namespace_scheme(
+    state: &mut InferState,
+    target: Option<(PathBuf, TypeEnv, ExportTable)>,
+    span: crate::span::Span,
+    source: &str,
+) -> TypeScheme {
+    let Some((path, env, exports)) = target else {
+        return error_scheme();
+    };
+    let links = state.type_scopes.modules.get(&path);
+    if links.is_some_and(|l| l.incomplete) {
+        return error_scheme();
+    }
+    let name = path.to_string_lossy().into_owned();
+    match build_namespace_type(name, &env, &exports, span, source) {
+        Ok(ty) => TypeScheme::mono(ty),
+        Err(e) => {
+            state.push_error(e);
+            error_scheme()
+        }
+    }
+}
+
+/// What is left of checking the entry program at `path`, once inferred in
+/// the environment `frontends::program_env` made of `base` (`module_env`
+/// is what that left): the modules it re-exports are checked, and its
+/// types are declared to the modules of the run. (What `load_module` does
+/// for a module.)
+pub fn finish_entry(
+    state: &mut InferState,
+    base: TypeEnv,
+    program: &Program,
+    module_env: &TypeEnv,
+    path: &Path,
+) {
+    let libs = with_project_libs(state, base, path);
+    let module = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    declare_module_types(state, &module, &path.display().to_string(), program);
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut visiting = HashSet::default();
+    visiting.insert(module.clone());
+    compute_export_table(
+        state,
+        &module,
+        &libs,
+        program,
+        module_env,
+        base_dir,
+        &mut visiting,
+    );
 }
 
 /// Resolve every `import` in `program` relative to `base_dir`, merge the
@@ -515,7 +741,7 @@ pub fn resolve_imports(
     // none of what this one imports.
     let libs = env;
     let mut env = libs.clone();
-    let mut type_imports: Vec<(PathBuf, Vec<(&str, &str)>)> = Vec::new();
+    let mut imports = Imports::default();
     for stmt in &program.statements {
         if let Stmt::Import {
             specifiers,
@@ -523,122 +749,55 @@ pub fn resolve_imports(
             span,
         } = stmt
         {
-            let module_error = |message: String| {
-                IntyError::from(crate::error::TypeError::Module {
-                    message,
-                    span: *span,
-                })
-            };
-            let loaded = match resolve_path(base_dir, source) {
-                Err(msg) => Err(module_error(format!(
-                    "cannot resolve import {:?}: {}",
-                    source, msg
-                ))),
-                Ok(path) if visiting.contains(&path) => Err(module_error(format!(
-                    "circular import involving {}",
-                    path.display()
-                ))),
-                // A module that failed is reported once, where it failed,
-                // and checked once: its importers (this one and later
-                // ones) go on without it, rather than each checking it
-                // again.
-                Ok(path) if state.failed_modules.contains(&path) => Ok(None),
-                Ok(path) => {
-                    let importer = state.current_source();
-                    match load_imported(state, libs.clone(), &path, visiting) {
-                        Ok((module_env, exports)) => Ok(Some((path, module_env, exports))),
-                        Err(e) => {
-                            state.push_error(e);
-                            state.set_current_source(importer);
-                            visiting.remove(&path);
-                            state.failed_modules.insert(path);
-                            Ok(None)
-                        }
-                    }
+            let opened = open_module(state, &libs, base_dir, ("import", source, *span), visiting);
+            let Some((resolved_path, module_env, exports)) = opened else {
+                imports.failed = true;
+                for spec in specifiers {
+                    env = env.extend(spec_local(spec).clone(), error_scheme());
+                    imports.names.insert(spec_local(spec).clone(), None);
                 }
+                continue;
             };
-            let (resolved_path, module_env, exports) = match loaded {
-                Ok(Some(module)) => module,
-                failed => {
-                    if let Err(e) = failed {
-                        state.push_error(e);
-                    }
-                    for spec in specifiers {
-                        env = env.extend(spec_local(spec).clone(), error_scheme());
-                    }
-                    continue;
-                }
-            };
-
-            let lookup_export_scheme = |name: &str| -> Option<TypeScheme> {
-                exports
-                    .iter()
-                    .find(|e| e.exported == name)
-                    .and_then(|e| export_scheme(e, &module_env))
-            };
-
             // (`import "./m.js"` binds nothing.)
-            type_imports.push((
-                resolved_path.clone(),
-                specifiers
-                    .iter()
-                    .filter_map(|spec| match spec {
-                        ImportSpecifier::Named {
-                            imported, local, ..
-                        } => Some((imported.as_str(), local.as_str())),
-                        _ => None,
-                    })
-                    .collect(),
-            ));
+            imports.modules.push(resolved_path.clone());
             for spec in specifiers {
-                let bound = match spec {
-                    ImportSpecifier::Named { imported, .. } => lookup_export_scheme(imported)
-                        .ok_or_else(|| {
-                            module_error(format!(
-                                "module {:?} has no export named {:?}",
-                                source, imported
-                            ))
-                        }),
-                    ImportSpecifier::Default { span, .. } => lookup_export_scheme("default")
-                        .ok_or_else(|| {
-                            IntyError::from(crate::error::TypeError::Module {
-                                message: format!("module {:?} has no default export", source),
-                                span: *span,
-                            })
-                        }),
-                    ImportSpecifier::Namespace { span, .. } => build_namespace_type(
-                        resolved_path.to_string_lossy().into_owned(),
-                        &module_env,
-                        &exports,
-                        *span,
-                        source,
-                    )
-                    .map(TypeScheme::mono),
+                let (imported, at) = match spec {
+                    ImportSpecifier::Named { imported, .. } => (Some(imported.as_str()), *span),
+                    ImportSpecifier::Default { span, .. } => (Some("default"), *span),
+                    ImportSpecifier::Namespace { span, .. } => (None, *span),
                 };
-                let scheme = bound.unwrap_or_else(|e| {
-                    state.push_error(e);
-                    error_scheme()
-                });
+                let local = spec_local(spec).clone();
+                let links = state.type_scopes.modules.get(&resolved_path);
+                let origin = match imported {
+                    Some(name) => links.and_then(|l| l.exports.get(name)).cloned(),
+                    None => Some((resolved_path.clone(), NAMESPACE.to_string())),
+                };
+                imports.names.insert(local.clone(), origin);
+                let entry = imported.and_then(|n| exports.iter().find(|e| e.exported == n));
+                let scheme = match imported {
+                    None => {
+                        let module = (resolved_path.clone(), module_env.clone(), exports.clone());
+                        namespace_scheme(state, Some(module), at, source)
+                    }
+                    Some(name) => match entry.and_then(|e| export_scheme(e, &module_env)) {
+                        Some(scheme) => scheme,
+                        None => {
+                            if let Some(e) = no_export(state, &resolved_path, source, name, at) {
+                                state.push_error(e);
+                            }
+                            error_scheme()
+                        }
+                    },
+                };
                 // A binding the module declares without a value (an
                 // external class) is one in the importer too: a class
                 // there may extend it (see `Binding::ambient`).
-                let imported = match spec {
-                    ImportSpecifier::Named { imported, .. } => Some(imported.as_str()),
-                    ImportSpecifier::Default { .. } => Some("default"),
-                    ImportSpecifier::Namespace { .. } => None,
-                };
-                let exported = imported.and_then(|name| {
-                    exports
-                        .iter()
-                        .find(|e| e.exported == name)
-                        .and_then(|e| match &e.binding {
-                            ExportBinding::Local(local) => module_env.lookup_binding(local),
-                            ExportBinding::Inline(_) => None,
-                        })
+                let exported = entry.and_then(|e| match &e.binding {
+                    ExportBinding::Local(local) => module_env.lookup_binding(local),
+                    ExportBinding::Inline(_) => None,
                 });
                 let (ambient, extendable) =
                     exported.map_or((false, false), |b| (b.ambient, b.extendable));
-                let local = spec_local(spec).clone();
                 env = env.extend(local.clone(), scheme);
                 if ambient {
                     env = env.mark_ambient_name(&local);
@@ -649,7 +808,8 @@ pub fn resolve_imports(
             }
         }
     }
-    state.type_aliases = state.type_scopes.scope(&type_imports);
+    state.type_aliases = state.type_scopes.scope(&imports);
+    state.type_scopes.imports = imports;
     env
 }
 
@@ -737,25 +897,43 @@ pub fn check_entry(
 
 /// Load an imported module, once per run: a module imported again (by
 /// another importer, or by the same one) is the same module, with the
-/// same state — its checked environment and exports are reused.
+/// same state — its checked environment and exports are reused. `None` for
+/// one that fails (it doesn't read or parse), which is reported here, the
+/// first time.
 fn load_imported(
     state: &mut InferState,
     starting_env: TypeEnv,
     path: &Path,
     visiting: &mut HashSet<PathBuf>,
-) -> Result<(TypeEnv, ExportTable), IntyError> {
+) -> Option<(TypeEnv, ExportTable)> {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     if let Some(checked) = state.module_cache.get(&canonical) {
-        return Ok(checked.clone());
+        return Some(checked.clone());
     }
-    // (An `export … from` is resolved once this one's importer is checked:
-    // its scope of type names is put back.)
+    if state.failed_modules.contains(&canonical) {
+        return None;
+    }
+    // What is the importer's own is put back after (it may be checked
+    // already: an `export … from`'s module is loaded then).
+    let importer = state.current_source();
     let scope = std::mem::take(&mut state.type_aliases);
+    let imports = std::mem::take(&mut state.type_scopes.imports);
     let checked = load_module(state, starting_env, path, visiting, true);
     state.type_aliases = scope;
-    let checked = checked?;
-    state.module_cache.insert(canonical, checked.clone());
-    Ok(checked)
+    state.type_scopes.imports = imports;
+    match checked {
+        Ok(checked) => {
+            state.module_cache.insert(canonical, checked.clone());
+            Some(checked)
+        }
+        Err(e) => {
+            state.push_error(e);
+            state.set_current_source(importer);
+            visiting.remove(&canonical);
+            state.failed_modules.insert(canonical);
+            None
+        }
+    }
 }
 
 /// Register `path`'s `source` (its spans get a range of their own, so
@@ -968,9 +1146,10 @@ fn load_module(
         &canonical,
         &starting_env,
         &program,
+        &module_env,
         &base_dir,
         visiting,
-    )?;
+    );
     // One that may still be unassigned is `undefined` to an importer.
     for entry in &mut exports {
         if let ExportBinding::Local(name) = &entry.binding {

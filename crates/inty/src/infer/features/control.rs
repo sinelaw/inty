@@ -250,6 +250,10 @@ impl InferState {
     /// class, a non-identifier class argument, or the wrong arity yields
     /// `None`, so the test falls back to a no-op narrowing.
     fn extract_isinstance(&self, test: &Expr) -> Option<(Path, Narrowing)> {
+        // (In another language, a function of the program's own.)
+        if !self.language.has_isinstance() {
+            return None;
+        }
         let Expr::Call {
             callee, arguments, ..
         } = test
@@ -303,8 +307,9 @@ impl InferState {
         ) {
             return None;
         }
-        // The library's own binding: a global, not shadowed.
-        if !matches!(self.key_of(*span, name), crate::infer::env::Key::Name(_)) {
+        // The library's own binding: a global, not shadowed (by an import
+        // either).
+        if !self.ambient.contains(&self.key_of(*span, name)) {
             return None;
         }
         env.lookup_key(&self.key_of(*span, name))?;

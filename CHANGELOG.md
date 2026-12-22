@@ -2,27 +2,45 @@
 
 ## Unreleased
 
-### A module's scope is its own
+### A module's scope, and its exports, are its own
 
 - **Fixed (soundness).** An imported module saw what its importer had
   imported before it: with `import { x } from "./a.js"; import { y } from
   "./b.js"`, a `b.js` that uses `x` without importing it checked, and throws
   a `ReferenceError`. And `import "./a.js"` put what `a.js` exports in
   scope; it binds nothing.
+- **Fixed (soundness).** Checked alone (`inty main.js`, and in an editor), a
+  file's `export … from`s weren't looked at: errors in what it re-exports, a
+  name that isn't there, a missing file. With several files, only the first
+  was reported.
+- **Fixed (soundness).** Exports are resolved as JavaScript does: a module's
+  own export, or one it re-exports by name, wins over an `export *`'s, and
+  two `export *` that give a name different bindings give neither (importing
+  it is a `SyntaxError`, and an error here). The first written won.
+- **Fixed (soundness).** An import with the name of a library's (`import {
+  Array } from "./my.js"`) was typed as the library's in `Array.from(…)` and
+  `instanceof Error`; and a program's own function named `isinstance`
+  narrowed in JavaScript, as Python's does.
+- **Fixed.** `inty bundle` and `inty declarations` wrote their output, and
+  succeeded, on modules with type errors.
 - **Fixed.** Type names were the whole run's, the last declared winning: a
   module that imported a type's module could get another's type of that
   name, from a module it doesn't import. Two modules each with a `class
   Row` were an error ("expected 'Row', found 'Row'"), as was a function
   with the name of another module's class, and a class with the name of a
-  library's type. A name is now the module's own, else what it imports,
-  else a library's, else that of the one module that declares it.
-- **Existing code this rejects.** A type name that two modules declare, in
-  a module that imports both or neither, is ambiguous, where the last one
-  loaded was taken. `docs/type-system.md`, "Which module's type a name is".
+  library's type. A name is now the module's own, else the class it is
+  imported as, else a type of what it imports, else a library's, else that
+  of the one module that declares it.
+- **Existing code this rejects**, besides what throws: a type name that two
+  modules declare, in a module that imports both or neither, is ambiguous,
+  where the last one loaded was taken. `docs/type-system.md`, "Which
+  module's type a name is".
 - **Fixed.** The same wrong annotation at the same place in two imported
-  modules was reported for the first only.
+  modules was reported for the first only. A module that failed was reported
+  again by each module that re-exports it, and could be said to import
+  itself.
 
-Tests in `tests/module_scopes.rs`.
+Tests in `tests/module_scopes.rs`; `inty-cli`'s `tests/import_diagnostics.rs`.
 
 ### Errors that say how to narrow a property, and what `PromiseLike` is
 
@@ -30,7 +48,7 @@ Tests in `tests/module_scopes.rs`.
   property doesn't narrow it … Copy it into a `const`") was given only
   where the value was passed or returned. It is now given for an
   operator's operand too (`s.min !== null && 3 <= s.min`, `-s.n`,
-  `t += s.n`), and for one that may be both `null` and `undefined`. The
+  `t += s.n`; not where both of `+`'s or a comparison's may be), and for one that may be both `null` and `undefined`. The
   test it suggests compares with the nothing the type has (`if (min !==
   null)`), where it was `if (min)`, which skips `0` and `""`.
 - A generic member of a record inside a type: the help says that naming

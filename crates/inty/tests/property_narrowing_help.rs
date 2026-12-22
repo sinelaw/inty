@@ -114,3 +114,20 @@ fn promise_like_says_what_to_write() {
         async function f(h) { const s = await h; h.cancel(); return s.length; }",
     );
 }
+
+// The property's name isn't always one a variable can have.
+#[test]
+fn the_copy_suggested_has_a_name_it_can_have() {
+    let e = err("/** function f(s: {if: Number | Null}) => Number */
+        function f(s) { return s.if * 2; }");
+    assert!(
+        e.contains("`const value = s.if; if (value !== null) …`"),
+        "{e}"
+    );
+    let e = err("/** function f(s: {s: Number | Null}) => Number */
+        function f(s) { return s.s * 2; }");
+    assert!(
+        e.contains("`const value = s.s; if (value !== null) …`"),
+        "{e}"
+    );
+}

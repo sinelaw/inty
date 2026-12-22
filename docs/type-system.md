@@ -907,15 +907,17 @@ One defined as itself (`type Bad = Bad`) is an error.
 
 #### Which module's type a name is
 
-An alias has no value, so it isn't exported or imported by name (`import { Pair }` is an error: no such export). A type name in a module, an alias's or a class's, is the first of these that declares it:
+An alias has no value, so it isn't exported or imported by name (`import { Pair }` is an error: no such export). A type name in a module, an alias's or a class's, is the first of these that there is:
 
-1. the module itself;
-2. the module it is imported from by that name (a class: `import { Row } from "./a.js"`, and `import { Row as R }` gives `R`);
-3. a module it imports, for whatever (`import "./types.js"` is enough), or that one re-exports (`export * from`, `export { Row } from`);
-4. a library (`--lib`, `inty.json`'s `libs`, the standard one);
-5. any other module checked before it in the run, so that a module can name a type of one that imports it.
+1. what the module itself declares;
+2. the class an import binds to that name: `import { Row } from "./a.js"`, and also `import { Row as R }` (`R`), a default import, and a class re-exported or exported under another name;
+3. what a module it imports, for whatever (`import "./types.js"` is enough), declares, or gives by `export * from` or `export { Row } from`;
+4. what a library declares (`--lib`, `inty.json`'s `libs`, the standard one);
+5. what any other module of the run declares, if checked before it, so that a module can name a type of one that imports it.
 
-Where a step finds two that declare it, the name is ambiguous, and naming it an error: inty doesn't pick one. For the last step that counts every module of the run, those checked later included, so the order files are given in never changes which type a name is. (It does decide whether a type of a module that isn't imported is known at all. Importing the module that declares a type is what makes a file check on its own, as in an editor.)
+Where a step finds two declarations, the name is ambiguous, and naming it an error: inty doesn't pick one. For the last step that counts every module of the run, those checked later included, so the order files are given in never changes which type a name is.
+
+The last step has limits. Whether a type of a module that isn't imported is known at all depends on that module being in the run, and checked first; and another file of the run that declares the name makes it ambiguous. Importing the module that declares a type avoids both, and is what makes a file check on its own, as in an editor. Two modules that each declare an alias of one name, both imported, leave no way to name either: rename one.
 
 ### Extending a declared record
 
