@@ -275,9 +275,9 @@ impl InferState {
                     self.member_function = matches!(value, Expr::Function { .. });
                     let value_type = match &slot {
                         Some(slot) => {
-                            self.record_field_function = matches!(value, Expr::Function { .. });
+                            self.declared_function = matches!(value, Expr::Function { .. });
                             let t = self.check_expr(env, value, slot);
-                            self.record_field_function = false;
+                            self.declared_function = false;
                             t
                         }
                         None => self.infer_expr(env, value),
@@ -1561,9 +1561,9 @@ impl InferState {
                         // type; the value only has to fit it (a literal
                         // into a `Number` field is a value flowing, not a
                         // shared slot being reinterpreted).
-                        self.record_field_function = matches!(value, Expr::Function { .. });
+                        self.declared_function = matches!(value, Expr::Function { .. });
                         let checked = self.check_expr(env, value, &expected_prop_ty);
-                        self.record_field_function = false;
+                        self.declared_function = false;
                         if let Err(mut e) = checked {
                             if self.is_optional_field(declared, &prop_name, span) {
                                 self.note_undefined_in_optional_field(

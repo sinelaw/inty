@@ -48,6 +48,18 @@ Unit tests in `ast/tdz.rs`.
   to it and its callers didn't see it. They are now read as `function`
   and `method` are. The annotation gives the whole type, so the result
   is written `Promise<R>`, as in TypeScript. `tests/async_annotation.rs`.
+### An optional parameter of an annotated binding's function
+
+`/** const t: (key: String, args?: Number) => Number */ const t = (key,
+args) => …` is called as `t("k")`: the annotation's `?` is the
+callers', as a record field's `f: (…, m?: T) => R` was. It was taken as
+the arrow's own required parameter, so `t("k")` was an arity error. And
+`undefined` passed to an optional parameter, an error as it is to an
+optional field (`?` means "may be left out"), now says so: "`args?:
+Number` is a parameter that may be left out, not one that may be
+`undefined`: leave the argument out, or declare it `args?: Number |
+Undefined`". Documented under "Function types" in
+`docs/type-system.md`. Tests in `tests/optional_param_undefined.rs`.
 
 ### The use-before-declaration pass ran out of memory
 
