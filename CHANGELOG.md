@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### `BigInt`, opaque
+
+Declared in the core library: `BigInt(n)` of what `Number(v)` takes,
+`toString(radix?)`, `toLocaleString()`, `BigInt.asIntN` and
+`BigInt.asUintN`, enough to write a whole double of any size out exactly
+(`BigInt(n).toString()`). It is opaque: `10n` isn't read, `typeof` doesn't
+narrow it, and no operator but `===` takes it (its arithmetic, with
+itself only, isn't typed). `new BigInt(1)`, which throws, is an error, as
+`new` of a function returning a primitive is. And the error for an
+operator a nominal type doesn't have names the type (`Type 'BigInt' is
+not an instance of Plus`), where it showed an internal name (`μ19`).
+Tests in `tests/stdlib_statics.rs`.
+
 ### The use-before-declaration pass ran out of memory
 
 - The use-before-initialisation pass re-walked a function's body each time

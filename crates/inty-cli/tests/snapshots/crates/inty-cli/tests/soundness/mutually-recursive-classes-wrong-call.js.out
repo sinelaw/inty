@@ -17,8 +17,8 @@ Error: Type mismatch: expected 'View', found 'Pane'
 $ inty declarations crates/inty-cli/tests/soundness/mutually-recursive-classes-wrong-call.js
 exit: 0
 --- stdout
-/** const View: new (μ20, String) => μ19 */
+/** const View: new (μ21, String) => μ20 */
 const View;
-/** const Pane: new () => μ20 */
+/** const Pane: new () => μ21 */
 const Pane;
 --- stderr
