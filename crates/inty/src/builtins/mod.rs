@@ -1333,6 +1333,7 @@ impl InferState {
                 // value an importer gives later wasn't checked.
                 | ClassName::FieldWrite
                 | ClassName::IndexWrite
+                | ClassName::Keyed
                 | ClassName::Testable
                 | ClassName::Stringable
         );
@@ -1607,6 +1608,7 @@ impl InferState {
                 self.resolve_indexable(&pred.types[0], &pred.types[1], &pred.types[2], span)
             }
             ClassName::IndexWrite => self.resolve_index_write(&pred.types[0], span),
+            ClassName::Keyed => self.resolve_keyed(&pred.types[0], span),
             ClassName::Testable => self.resolve_testable(&pred.types[0], span),
             ClassName::Stringable => self.resolve_stringable(&pred.types[0], span),
             ClassName::FieldWrite => {
@@ -2220,6 +2222,67 @@ impl InferState {
             }
             _ => self.resolve_stringable(ty, span),
         }
+    }
+
+    /// Resolve `Keyed o` (`k in o`): an object can be tested for a key; a
+    /// primitive or nothing can't (`in` throws a `TypeError`), nor a
+    /// union or sum with one. A variable waits (see `require_keyed`).
+    pub(crate) fn resolve_keyed(&mut self, object: &Type, span: Span) -> Result<(), IntyError> {
+        let head = self.zonk_head(object);
+        let not_object = |s: &Self, t: &Type| -> Result<(), IntyError> {
+            Err(TypeError::ConstraintNotSatisfied {
+                class: "Keyed (only an object can be tested for a key with `in`)".to_string(),
+                ty: s.show(t),
+                span,
+            }
+            .into())
+        };
+        match head {
+            Type::Var(TVarName::Flex(_)) => {
+                self.add_constraint(TypePred::keyed(object.clone()), span);
+                Ok(())
+            }
+            Type::Number
+            | Type::String
+            | Type::Boolean
+            | Type::Undefined
+            | Type::Null
+            | Type::Literal(_)
+            | Type::Maybe(..) => not_object(self, &head),
+            Type::Union(arms) => {
+                for arm in arms {
+                    self.resolve_keyed(&arm, span)?;
+                }
+                Ok(())
+            }
+            Type::Named(id, args) if !self.is_nominal_type(id) => {
+                match self.unroll_named(id, &args) {
+                    Some(unrolled) => self.resolve_keyed(&unrolled, span),
+                    None => Ok(()),
+                }
+            }
+            // A skolem (an annotation's type parameter) may be a primitive.
+            Type::Var(TVarName::Skolem(_)) => not_object(self, &head),
+            Type::Regex
+            | Type::Func { .. }
+            | Type::Row(_)
+            | Type::Array(_)
+            | Type::Map(_)
+            | Type::Promise(_)
+            | Type::Tuple(_)
+            | Type::Named(..)
+            | Type::Module(_)
+            | Type::TypedArray(_)
+            | Type::NewTarget
+            | Type::ArrowThis
+            | Type::Error => Ok(()),
+        }
+    }
+
+    /// `k in o`: `o` must be an object (`Keyed`): decided now for a known
+    /// type, posed for a variable.
+    pub(crate) fn require_keyed(&mut self, object: &Type, span: Span) -> Result<(), IntyError> {
+        self.resolve_keyed(object, span)
     }
 
     /// The container of an assignment's computed-member target must take

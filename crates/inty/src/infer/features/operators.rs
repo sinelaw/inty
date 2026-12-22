@@ -395,8 +395,13 @@ impl InferState {
             }
 
             // Membership
+            // JavaScript's `k in o`: `o` must be an object (a primitive or
+            // nothing throws); any `k` is converted to a key. (Python's
+            // `in` tests a string for a part of it too.)
             BinOp::In => {
-                // left in right: left is string/number, right is object
+                if self.language == crate::ast::SourceLanguage::JavaScript {
+                    self.require_keyed(&right_type, span)?;
+                }
                 Ok(Type::Boolean)
             }
 

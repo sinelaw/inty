@@ -281,6 +281,10 @@ pub enum ClassName {
     /// characters are read-only: a store throws a `TypeError` in strict
     /// code).
     IndexWrite,
+    /// `Keyed o`: `k in o` can test `o` for a key: `o` is an object (a
+    /// record, an array, a function, a class's instance, …), not a
+    /// primitive nor nothing, for which `in` throws a `TypeError`.
+    Keyed,
     /// `FieldWrite r "p"`: the property `p` of `r` can be stored (`r.p =
     /// v`): an object's property that takes stores (not a getter, nor a
     /// class's method), not an array's, a string's or a function's
@@ -372,6 +376,7 @@ impl ClassName {
             ClassName::HasProp
             | ClassName::FieldWrite
             | ClassName::IndexWrite
+            | ClassName::Keyed
             | ClassName::Indexable
             | ClassName::Iterable
             | ClassName::Strip
@@ -465,6 +470,14 @@ impl TypePred {
         TypePred {
             class: ClassName::Stringable,
             types: vec![ty],
+            origin: None,
+        }
+    }
+
+    pub fn keyed(object: Type) -> Self {
+        TypePred {
+            class: ClassName::Keyed,
+            types: vec![object],
             origin: None,
         }
     }

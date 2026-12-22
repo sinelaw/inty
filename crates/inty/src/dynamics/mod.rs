@@ -77,7 +77,8 @@ pub fn is_stuck(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Option<Stuc
     match eval_expr(state, env, expr) {
         Ok(_) => None,
         Err(Stuck::FuelExhausted) => None, // not stuck — just out of fuel
-        Err(Stuck::OutOfBounds { .. }) => None, // an index fault
+        // The faults of `docs/type-system.md`.
+        Err(Stuck::OutOfBounds { .. } | Stuck::DeadZone(_)) => None,
         Err(reason) => Some(reason),
     }
 }

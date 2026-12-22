@@ -568,9 +568,10 @@ inty and Node.
   It is now unassigned until assigned, as a `var` is, with one
   difference: a read in a function only referenced (run later) is taken
   to follow an assignment, as the pass takes such a function to follow
-  every initialisation. The pass is linear, so an assignment in one
-  branch counts as one on every path (`let x; if (c) { x = 1; } x;`
-  passes), for `var` as before.
+  every initialisation. (Since then the pass is a definite-assignment
+  analysis: such a read is typed `T | Undefined`, an assignment in one
+  branch isn't one on every path, and a read in a function given away
+  before the assignment may come before it.)
 - Left (Tier 3, Lean): `let x;` in the model. A cell would have to hold
   `undefined` before its first assignment, outside the heap invariant
   (every cell holds a value of its type), with a check like inty's
@@ -647,6 +648,8 @@ This is where the model is most useful: the bug above is in one of these.
   zone with a separate analysis (`ast/tdz.rs`). Either prove an analysis
   like it sound, or treat a TDZ read as a fault, as out-of-bounds is. The
   fault is cheaper but weakens "never stuck", so choose deliberately.
+  (inty has: a read that may run in the dead zone is a fault, which it
+  warns of; `dynamics` reports it as `Stuck::DeadZone`.)
 - **Builtin methods that take a function** (`map`, `filter`, `find`,
   `Array.from`). `Prim.apply` must call closures, so natives join the
   interpreter's recursion, the clock and the logical relation. ROADMAP

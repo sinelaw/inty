@@ -61,6 +61,11 @@ pub enum Stuck {
         index: f64,
         len: usize,
     },
+    /// A `let` or a `const` read or assigned before its declaration has
+    /// run, which throws a `ReferenceError`: a fault the program stops at,
+    /// not a soundness violation (`ast::tdz` warns of one that may happen,
+    /// and rejects one that surely does).
+    DeadZone(String),
 }
 
 impl std::fmt::Display for Stuck {
@@ -84,6 +89,7 @@ impl std::fmt::Display for Stuck {
             Stuck::NotImplemented(s) => write!(f, "not implemented in dynamics: {}", s),
             Stuck::UncaughtThrow(v) => write!(f, "uncaught throw: {}", v),
             Stuck::FuelExhausted => write!(f, "fuel exhausted"),
+            Stuck::DeadZone(n) => write!(f, "`{}` used before its declaration has run", n),
             Stuck::OutOfBounds { index, len } => {
                 write!(
                     f,
@@ -156,6 +162,9 @@ pub fn eval_expr(state: &mut State, env: &RuntimeEnv, expr: &Expr) -> Result<Val
         Expr::Lit { value, .. } => eval_literal(value),
 
         Expr::Ident { name, .. } => match env.lookup(name) {
+            Some(loc) if matches!(state.heap.get(loc), Some(Cell::DeadZone)) => {
+                Err(Stuck::DeadZone(name.clone()))
+            }
             Some(loc) => deref_var(&state.heap, loc),
             // The global `undefined`, unless a binding shadows it.
             None if name == "undefined" => Ok(Value::Undefined),
@@ -1304,6 +1313,7 @@ fn write_place(
                     *slot = value;
                     Ok(())
                 }
+                Some(Cell::DeadZone) => Err(Stuck::DeadZone(name.clone())),
                 _ => Err(Stuck::BadAssignmentTarget),
             }
         }
@@ -2095,6 +2105,11 @@ fn eval_block(
         for name in declared_names(s) {
             if already_bound.insert(name.to_string()) {
                 let loc = state.alloc_var(Value::Undefined);
+                if in_dead_zone(s, name) {
+                    if let Some(cell) = state.heap.get_mut(loc) {
+                        *cell = Cell::DeadZone;
+                    }
+                }
                 block_env = block_env.extend(name.to_string(), loc);
             }
         }
@@ -2143,8 +2158,8 @@ fn eval_block(
                 let loc = block_env
                     .lookup(&decl.name)
                     .expect("var name was pre-allocated");
-                if let Some(Cell::Var(slot)) = state.heap.get_mut(loc) {
-                    *slot = v;
+                if let Some(cell) = state.heap.get_mut(loc) {
+                    *cell = Cell::Var(v);
                 }
             }
             continue;
@@ -2160,6 +2175,15 @@ fn eval_block(
 }
 
 /// Names directly declared by `stmt` (not by nested blocks).
+/// Whether `name`, which `stmt` declares, is in its dead zone until that
+/// has run.
+fn in_dead_zone(stmt: &Stmt, name: &str) -> bool {
+    matches!(stmt, Stmt::Var { declarations, .. }
+        if declarations
+            .iter()
+            .any(|d| d.name == name && d.kind != crate::ast::VarKind::Var))
+}
+
 fn declared_names(stmt: &Stmt) -> Vec<&str> {
     match stmt {
         Stmt::Var { declarations, .. } => declarations.iter().map(|d| d.name.as_str()).collect(),

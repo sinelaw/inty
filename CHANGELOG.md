@@ -42,64 +42,51 @@ and `examples/spa/gaps.md` points there; its list of what is out of
 scope no longer lists private fields, `instanceof` narrowing and detached
 method calls, which are checked.
 
-### A read that may run in the dead zone is reported
+### Use before assignment: a definite-assignment analysis
 
-- The use-before-declaration pass walks a function that escapes (stored,
-  or passed to code whose calls it doesn't follow: a method, a class, an
-  import) where it escapes, as one that may run then. A read there of a
-  `const` or `let` not yet declared was dropped. It is now an error that
-  says the read may throw, and how to write it so it can't: declare the
-  binding first (`let app;`) and assign it where it was declared, so the
-  read is of a possibly `undefined` value, as its type then says.
-- What a known function does with a function it is given, its walk
-  shows: the function escapes where the callee lets it, not where it is
-  given. `const up = wrap((e) => … up …)`, with `wrap(fn)` returning `(e)
-  => fn(e)`, isn't a read of `up` before its declaration. A function a
-  call returns goes to its caller, which binds it, calls it, drops it, or
-  lets it escape. A call whose result nothing the pass follows takes (one
-  made by a host function, as `[1].map(make)`; `new F()`; a function run
-  after the program) lets the functions it returns escape. A function an
-  exported binding holds (`export const k = make(cb)`, `export const api
-  = { run }`, `export { api }`) is walked after the program, as an
-  exported function is.
-- What a function that may not run here assigns (one that escaped, or
-  one run after the program, in any order) holds within its walk and is
-  undone after it: `reg(() => { s = "abc"; })`, with the callback only
-  stored, left `s` assigned for `s.length` after it, and a function run
-  after the program, `g = 0; return g + 1;`, saw its own `g` unassigned.
-- An export list (`export { k }`) exports the binding: it isn't a read of
-  it, and may come before its declaration.
-- A binding naming a known function (`const g = f`) holds it: `function
-  keep(f) { const g = f; return g; }` doesn't let `f` escape.
+The use-before-declaration pass (`ast/tdz.rs`) is rewritten as Java's
+definite-assignment analysis (JLS chapter 16), with one summary for each
+function. It walked calls and escaping functions one by one, with the
+functions passed to them, which grew exponentially, and took what any path
+assigned to be assigned.
+
+- **Fixed (soundness).** A `let x;` or `var` assigned on one path only was
+  taken as assigned after it: in an `if` with no `else`, a loop, a `try`, a
+  `switch`, the right of `&&`, one arm of `?:`, a function that returns
+  early, or an `async` function after its `await`. `let s; if (c) { s =
+  "a"; } s.length` passed, and throws. It is now read as `String |
+  Undefined`. So is one read by a function given away before it is
+  declared, or by a timer's callback, which runs even if an exception ended
+  the code before the assignment.
+- A test of such a variable where it stands narrows it (`if (s ===
+  undefined) return 0; return s.length;`, `s === undefined ? 0 : s.length`,
+  `best === undefined || x > best`): it asked for a copy in a `const`.
+- **A use that may run in the dead zone is a warning**, and one for each
+  variable: `new Gallery({ list: () => app.list })` before `const app` throws
+  only if `Gallery` calls it by then. It is a fault, as an index out of
+  bounds is, not a value of the wrong type ("Faults" in
+  `docs/type-system.md`; `Stuck::DeadZone` in `dynamics`). A use that surely
+  runs there stays an error. (Unreleased, both were errors: 269 on the Fresh
+  editor's web client, for 14 variables.)
+- What a function does with a function it is given is no longer followed:
+  `now(() => x)` before `const x`, with `now` calling its argument, was an
+  error and is a warning.
+- Functions an importer may call (`export const api = { run }`, `export { k
+  }`) are checked after the program, each on its own: one's assignments
+  aren't another's. An export list isn't a read.
 - The model's wire reads which `let x;` reads may be `undefined` off the
-  module as written, its exports included, as inty does (off its
-  statements without them, an exported function holding such a read was
-  never walked, and the model was given an assigned read).
-- On the Fresh editor's web client this reports 269 reads, 234 of them
-  callbacks reading `app` handed to an imported class's constructor
-  (`new Gallery({ list: () => app.list })`) before `const app`.
+  module as written, its exports included, as inty does.
 
-### A use before declaration through a callback passed on, or a returned closure
+Unit tests in `ast/tdz.rs`; `tests/definite_assignment.rs`,
+`tests/fresh_web_client_regressions.rs`.
 
-The use-before-declaration pass runs a known function where it is called,
-with its parameters bound to the functions passed to it. It missed two
-ways the callback reaches its call:
-- Passed on, through a function already running: `function run(f) {
-  return f(); }` with `const inner = () => run(cb); run(inner);` cut the
-  second `run` as a recursion, and dropped `cb`, so `outer(() => y)`
-  before `let y` passed. A recursion still isn't walked again (each
-  function is walked once on the stack: keyed by the functions passed
-  too, one calling itself with n literals was walked n! times), but the
-  functions passed to it escape there, so the read is reported, as one
-  that may run in the dead zone.
-- Returned in a closure: `const k = outer(() => y); k();`, with `outer`
-  returning `() => cb()`, didn't follow `k()`. A call of a function that
-  surely returns a known one (each `return` gives the same function, and
-  the body ends in one) is bound to it, so its call runs it, in the scope
-  it was made in (with `cb` the callback given). So does `outer(() =>
-  y)()`.
+### `k in o` needs an object
 
-Unit tests in `ast/tdz.rs`.
+`"x" in "abc"` and `"x" in null` passed, and throw a `TypeError`. What
+JavaScript's `in` tests must now be an object (`Keyed`): a record, an array,
+a function, an instance. A generic function says so in its type (`<a> where
+Keyed a => (a) => Boolean`), and an annotation can (`where Keyed T`). Tests
+in `tests/key_in_object.rs`.
 
 ### `/** async function … */` annotations are read
 

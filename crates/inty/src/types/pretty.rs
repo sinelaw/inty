@@ -781,6 +781,10 @@ impl PrettyContext {
                 write!(w, "IndexWrite ")?;
                 self.write_type(w, &pred.types[0], true)?;
             }
+            ClassName::Keyed => {
+                write!(w, "Keyed ")?;
+                self.write_type(w, &pred.types[0], true)?;
+            }
             ClassName::Testable => {
                 write!(w, "Testable ")?;
                 self.write_type(w, &pred.types[0], true)?;
@@ -966,6 +970,7 @@ impl Display for ClassName {
             ClassName::Indexable => write!(f, "Indexable"),
             ClassName::Iterable => write!(f, "Iterable"),
             ClassName::IndexWrite => write!(f, "IndexWrite"),
+            ClassName::Keyed => write!(f, "Keyed"),
             ClassName::Testable => write!(f, "Testable"),
             ClassName::Stringable => write!(f, "Stringable"),
             ClassName::FieldWrite => write!(f, "FieldWrite"),

@@ -314,6 +314,10 @@ impl InferState {
         // The reads before initialisation that throw.
         self.maybe_unassigned = outer_unassigned;
         for v in tdz.violations {
+            if v.is_warning() {
+                self.warn(v.span, v.message());
+                continue;
+            }
             self.push_error(
                 TypeError::Module {
                     message: v.message(),

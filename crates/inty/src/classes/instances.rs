@@ -82,6 +82,7 @@ pub fn instances_of(class: ClassName) -> &'static [InstanceDecl] {
         // Any container but a string, any type but a function's: no
         // catalog shape says that.
         ClassName::IndexWrite
+        | ClassName::Keyed
         | ClassName::FieldWrite
         | ClassName::Testable
         | ClassName::Stringable => &[],

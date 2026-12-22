@@ -3681,6 +3681,7 @@ impl InferState {
                     if !matches!(
                         pred.class,
                         ClassName::IndexWrite
+                            | ClassName::Keyed
                             | ClassName::FieldWrite
                             | ClassName::Testable
                             | ClassName::Stringable
