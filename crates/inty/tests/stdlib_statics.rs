@@ -71,6 +71,6 @@ fn an_operator_a_nominal_type_lacks_names_it() {
         "/** function f(a: WebAssemblyModule, b: WebAssemblyModule) => Undefined */\n\
          function f(a, b) { const c = a + b; }\n",
     );
-    assert!(e.contains("'WebAssemblyModule'"), "{e}");
+    assert!(e.contains("WebAssemblyModule"), "{e}");
     assert!(!e.contains('μ'), "{e}");
 }

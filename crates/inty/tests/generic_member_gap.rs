@@ -11,17 +11,23 @@
 use inty::frontends::javascript::parse;
 use inty::stdlib::initial_env_with_stdlib;
 
+/// Each error rendered as the CLI shows it (its help included).
 fn check(src: &str) -> Result<(), String> {
+    let render = |e: &inty::error::IntyError| {
+        let mut out = Vec::new();
+        inty::diagnostics::write_error(&mut out, "t.js", src, e, false).unwrap();
+        String::from_utf8_lossy(&out).into_owned()
+    };
     let program = parse(src).map_err(|e| format!("parse error: {}", e))?;
     let (env, mut state) = initial_env_with_stdlib().map_err(|e| format!("stdlib: {}", e))?;
     let result = state.infer_program_with_env(&env, &program);
     let errors = state.take_errors();
     if !errors.is_empty() {
-        let msgs: Vec<String> = errors.iter().map(|e| format!("{e:?}")).collect();
+        let msgs: Vec<String> = errors.iter().map(render).collect();
         return Err(msgs.join("\n"));
     }
-    result.map_err(|e| format!("{e:?}"))?;
-    state.resolve_constraints().map_err(|e| format!("{e:?}"))
+    result.map_err(|e| render(&e))?;
+    state.resolve_constraints().map_err(|e| render(&e))
 }
 
 #[track_caller]
