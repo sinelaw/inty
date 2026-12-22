@@ -18,10 +18,7 @@ ways the callback reaches its call:
   it was made in (with `cb` the callback given). So does `outer(() =>
   y)()`.
 
-A chain of functions each handing the next a closure of its callback,
-twice, was walked 2^n times (each closure is a new instance). A function
-is now walked at most 8 times with the same function literals for its
-parameters. `tests/tdz_scaling.rs`.
+Unit tests in `ast/tdz.rs`.
 
 ### `/** async function … */` annotations are read
 

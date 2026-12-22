@@ -53,10 +53,8 @@
 //! a use that needs a value is rejected there, and a test first passes.
 //!
 //! Recursion is cut (a call with other functions for its parameters isn't
-//! one), each function body is re-walked only when a binding of a scope it
-//! was made in was initialised since its last walk (`Walker::stamp`), and
-//! a function is walked at most `WALKS_PER_CALL` times with the same
-//! functions for its parameters, so the pass is linear in practice.
+//! one), and each function body is re-walked only when a binding of a scope
+//! it was made in was initialised since its last walk (`Walker::stamp`).
 
 use crate::fxhash::{HashMap, HashSet};
 use std::rc::Rc;
@@ -233,25 +231,11 @@ struct Walker<'a> {
     /// For each body being walked, the function its `return`s give
     /// (see `Returned`).
     returns: Vec<Returned<'a>>,
-    /// How many times each function was walked with the function literals
-    /// its parameters are bound to (see `WALKS_PER_CALL`).
-    walks: HashMap<(usize, Vec<Option<usize>>), u32>,
     /// Functions walked at least once.
     ever: HashSet<usize>,
     /// Functions referenced but not (yet) called.
     deferred: Vec<FuncRef<'a>>,
 }
-
-/// How many times a function is walked with its parameters bound to the
-/// same function literals. A walk is of a function instance (`Instance`),
-/// so each closure a call makes is new, and a chain of functions each
-/// handing the next a closure of the callback it was given, twice, would
-/// be walked 2^n times. A call past the limit isn't followed, as one of an
-/// unknown function. The calls not followed are of the same code, with the
-/// same functions for its parameters: bindings only become initialised,
-/// and calls are walked in the order they run, so what those walks would
-/// read in the dead zone or unassigned, the earlier ones mostly have.
-const WALKS_PER_CALL: u32 = 8;
 
 /// Host functions that never call their callback synchronously, but from
 /// the event loop, after the script that passed it has run (HTML's timers,
@@ -473,11 +457,6 @@ impl<'a> Walker<'a> {
                 return returned.clone();
             }
         }
-        let walks = self.walks.entry(active_key.clone()).or_default();
-        if *walks >= WALKS_PER_CALL {
-            return None;
-        }
-        *walks += 1;
         self.ever.insert(f.id);
         self.active.insert(active_key.clone());
         self.returns.push(Returned::Nothing);
