@@ -2180,7 +2180,7 @@ impl InferState {
     /// value would fit: a test of `r.p` doesn't narrow it (a record is
     /// mutable: a call, or another reference to the object, could store
     /// `null` there before the use), so say how to narrow it.
-    fn note_unnarrowed_property(
+    pub(in crate::infer) fn note_unnarrowed_property(
         &mut self,
         expr: &Expr,
         synth: &Type,
@@ -2195,8 +2195,17 @@ impl InferState {
         else {
             return;
         };
-        let Type::Maybe(_, value) = self.zonk_head(synth) else {
+        let Type::Maybe(nothing, value) = self.zonk_head(synth) else {
             return;
+        };
+        // What the test compares with: a sum of both nothings is told from
+        // its value by `!= null`. (Not truthiness: `0` and `""` are values.)
+        let (test, value) = match self.zonk_head(&value) {
+            Type::Maybe(_, inner) => ("!= null", inner),
+            _ => match nothing {
+                crate::types::Nothing::Null => ("!== null", value),
+                crate::types::Nothing::Undefined => ("!== undefined", value),
+            },
         };
         let snap = self.snapshot_inference();
         let fits = self
@@ -2221,7 +2230,7 @@ impl InferState {
         let note = format!(
             "a test of a property doesn't narrow it: a record can be changed between the \
              test and the use (by a call, or through another reference). Copy it into a \
-             `const` and test that: `const {name} = {read}; if ({name}) …`"
+             `const` and test that: `const {name} = {read}; if ({name} {test}) …`"
         );
         if let Some(crate::error::TypeError::UnificationError { context, .. }) = err.as_type_mut() {
             *context = Some(match context.take() {

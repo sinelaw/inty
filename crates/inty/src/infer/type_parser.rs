@@ -1410,6 +1410,20 @@ impl<'a> TypeParser<'a> {
                 } else if let Some(&var_id) = self.type_vars.get(ident) {
                     Ok(Type::flex(var_id))
                 } else {
+                    // TypeScript's name for a thenable. A record type for
+                    // it would take neither a `Promise` nor a handle with
+                    // other members, so it isn't declared: say what is
+                    // awaited instead.
+                    if ident == "PromiseLike" {
+                        return Err(self.error_at(
+                            at,
+                            "unknown type 'PromiseLike' — inty has no type for \"anything \
+                             awaitable\". Write `Promise<T>`, or, for a record awaited through \
+                             its `then`, the record: `/** type Handle<T> = {then: <R>(ok: (T) \
+                             => R) => Promise<R>, cancel: () => Undefined} */`"
+                                .to_string(),
+                        ));
+                    }
                     // Unknown identifier: not a primitive, not an alias,
                     // not a quantifier-bound parameter. Reject rather
                     // than silently inventing a fresh existential, so

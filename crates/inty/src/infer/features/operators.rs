@@ -36,7 +36,7 @@ impl InferState {
                 Ok(Type::Literal(LitValue::Number(-n)))
             }
             UnaryOp::Neg | UnaryOp::Pos => {
-                self.require_num(span, &arg_type)?;
+                self.require_num_operand(span, (&arg_type, argument))?;
                 Ok(Type::Number)
             }
 
@@ -48,7 +48,7 @@ impl InferState {
 
             // Bitwise operators work on 32-bit integers.
             UnaryOp::BitNot => {
-                self.require_num(span, &arg_type)?;
+                self.require_num_operand(span, (&arg_type, argument))?;
                 Ok(Type::Number)
             }
 
@@ -90,7 +90,7 @@ impl InferState {
             }
 
             UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec => {
-                self.require_num(span, &arg_type)?;
+                self.require_num_operand(span, (&arg_type, argument))?;
                 Ok(Type::Number)
             }
 
@@ -251,7 +251,7 @@ impl InferState {
         match op {
             // Arithmetic: numbers in, a number out.
             BinOp::Sub | BinOp::Mul | BinOp::Mod | BinOp::FloorDiv | BinOp::Div | BinOp::Pow => {
-                self.arith(span, &left_type, &right_type)
+                self.arith(span, (&left_type, left), (&right_type, right))
             }
 
             // Plus is overloaded (Number or String)
@@ -389,8 +389,8 @@ impl InferState {
             | BinOp::LShift
             | BinOp::RShift
             | BinOp::URShift => {
-                self.require_num(span, &left_type)?;
-                self.require_num(span, &right_type)?;
+                self.require_num_operand(span, (&left_type, left))?;
+                self.require_num_operand(span, (&right_type, right))?;
                 Ok(Type::Number)
             }
 
@@ -415,30 +415,34 @@ impl InferState {
         }
     }
 
-    /// `left + right` (operands widened): both operands have one type,
-    /// the result's, which has `+` (`Plus`): a number or a string, so
-    /// `1 + "a"` is rejected; on a variable the constraint waits.
     /// The two operands of `+` or a comparison have one type. Neither
     /// side is what the other is expected to be, but a value that may be
     /// nothing (`T | Null`) is never what an operator takes: when one
     /// operand is such a sum and the other isn't, the sum is what's found
     /// (`expected 'Number', found 'Number | Null'`), at that operand,
-    /// whichever side it is on.
-    fn unify_operands(
+    /// whichever side it is on. If that operand reads a property, the error
+    /// says how to narrow it.
+    pub(in crate::infer) fn unify_operands(
         &mut self,
         span: Span,
         (left, left_expr): (&Type, &Expr),
         (right, right_expr): (&Type, &Expr),
     ) -> InferResult<()> {
         let nullable = |s: &mut Self, t: &Type| matches!(s.zonk_head(t), Type::Maybe(..));
-        match (nullable(self, left), nullable(self, right)) {
-            (true, false) => self.unify(left_expr.span(), right, left)?,
-            (false, true) => self.unify(right_expr.span(), left, right)?,
-            _ => self.unify(span, left, right)?,
-        }
-        Ok(())
+        let (value, sum, sum_expr) = match (nullable(self, left), nullable(self, right)) {
+            (true, false) => (right, left, left_expr),
+            (false, true) => (left, right, right_expr),
+            _ => return self.unify(span, left, right),
+        };
+        self.unify(sum_expr.span(), value, sum).map_err(|mut err| {
+            self.note_unnarrowed_property(sum_expr, sum, value, &mut err);
+            err
+        })
     }
 
+    /// `left + right` (operands widened): both operands have one type,
+    /// the result's, which has `+` (`Plus`): a number or a string, so
+    /// `1 + "a"` is rejected; on a variable the constraint waits.
     pub(in crate::infer) fn infer_add(
         &mut self,
         span: Span,

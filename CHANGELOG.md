@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Errors that say how to narrow a property, and what `PromiseLike` is
+
+- The help for a property that may be `null` or `undefined` ("a test of a
+  property doesn't narrow it … Copy it into a `const`") was given only
+  where the value was passed or returned. It is now given for an
+  operator's operand too (`s.min !== null && 3 <= s.min`, `-s.n`,
+  `t += s.n`), and for one that may be both `null` and `undefined`. The
+  test it suggests compares with the nothing the type has (`if (min !==
+  null)`), where it was `if (min)`, which skips `0` and `""`.
+- A generic member of a record inside a type: the help says that naming
+  the record (a `type` alias) is accepted, and what its `<R>` then means.
+- `PromiseLike` is still no type, and the error says what to write for a
+  value that is awaited. `docs/type-system.md`, "Awaiting a record with a
+  `then`".
+
+Tests in `tests/property_narrowing_help.rs`, `tests/generic_member_gap.rs`.
+
 ### A function generic at each call, inside a type: the error says it is a gap
 
 A generic function type as a parameter, a result, or a member of a record

@@ -5,6 +5,7 @@
 //! numbers always hold integers by an analysis of its own, which can't
 //! reject a program.
 
+use crate::ast::Expr;
 use crate::span::Span;
 use crate::types::{LitValue, Type};
 
@@ -34,11 +35,29 @@ impl InferState {
         }
     }
 
+    /// `operand`, of type `ty`, must be a number. The error for one read off
+    /// a property that may be `null` or `undefined` says how to narrow it.
+    pub(crate) fn require_num_operand(
+        &mut self,
+        span: Span,
+        (ty, operand): (&Type, &Expr),
+    ) -> InferResult<()> {
+        self.require_num(span, ty).map_err(|mut err| {
+            self.note_unnarrowed_property(operand, ty, &Type::Number, &mut err);
+            err
+        })
+    }
+
     /// The type of `left ∘ right` for an arithmetic operator: both are
     /// numbers, and so is the result.
-    pub(crate) fn arith(&mut self, span: Span, left: &Type, right: &Type) -> InferResult<Type> {
-        self.require_num(span, left)?;
-        self.require_num(span, right)?;
+    pub(crate) fn arith(
+        &mut self,
+        span: Span,
+        (left, left_expr): (&Type, &Expr),
+        (right, right_expr): (&Type, &Expr),
+    ) -> InferResult<Type> {
+        self.require_num_operand(span, (left, left_expr))?;
+        self.require_num_operand(span, (right, right_expr))?;
         Ok(Type::Number)
     }
 }

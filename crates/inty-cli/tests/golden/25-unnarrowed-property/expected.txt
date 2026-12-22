@@ -6,7 +6,7 @@ Error: Type mismatch: expected 'String', found 'String | Null'
    │                                           ─────┬─────  
    │                                                ╰─────── Type mismatch: expected 'String', found 'String | Null'
    │ 
-   │ Help: a test of a property doesn't narrow it: a record can be changed between the test and the use (by a call, or through another reference). Copy it into a `const` and test that: `const palette = reg.palette; if (palette) …`
+   │ Help: a test of a property doesn't narrow it: a record can be changed between the test and the use (by a call, or through another reference). Copy it into a `const` and test that: `const palette = reg.palette; if (palette !== null) …`
    │ 
    │ Note: Cannot unify expected 'String' with found 'String | Null'
 ───╯

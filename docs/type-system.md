@@ -230,7 +230,7 @@ The other predicates that narrow:
 - `&&`, `||` and `?:`, including their right operands (`q !== null && q.x > 0`);
 - a disjunction of tests of one path: `if (s.kind === "row" || s.kind === "col")` narrows `s` to those two members (and `s.kind !== "row" && s.kind !== "col"` does in its `else`).
 
-**A property's own type isn't narrowed.** A tag test picks a union's members, but `if (r.palette) use(r.palette)` with `palette: String | Null` leaves `r.palette` a `String | Null`: a record is mutable, and a call between the test and the use, or another reference to the same object, could store `null` there. Copy it into a `const` first: `const p = r.palette; if (p) use(p);` (the error says so). This holds even with nothing between the test and the use (`if (o.f) o.f()`, `o.f ? o.f(x) : d`): each `o.f` is a read of its own, and a getter (`get f() { … }`) can give a function to the test and `null` to the call. An object with a getter has the same type as one with a field, so the checker can't tell the two reads give one value.
+**A property's own type isn't narrowed.** A tag test picks a union's members, but `if (r.palette) use(r.palette)` with `palette: String | Null` leaves `r.palette` a `String | Null`: a record is mutable, and a call between the test and the use, or another reference to the same object, could store `null` there. Copy it into a `const` first: `const p = r.palette; if (p) use(p);` (the error says so, wherever such a value is used, an operator's operand included: `s.min !== null && 3 <= s.min`). This holds even with nothing between the test and the use (`if (o.f) o.f()`, `o.f ? o.f(x) : d`): each `o.f` is a read of its own, and a getter (`get f() { … }`) can give a function to the test and `null` to the call. An object with a getter has the same type as one with a field, so the checker can't tell the two reads give one value.
 
 A test also narrows:
 - the code after an `if` whose other branch always returns, throws, breaks or continues (`if (q === null) return 0; return q.x;`);
@@ -865,6 +865,10 @@ To have a function generic at each call, declare it as a binding (`/** function 
 
 This is a known gap: a function generic at each call as a member needs a type scheme inside a record type (OCaml's polymorphic record fields and methods). [design-notes.md](design-notes.md), "Polymorphic record fields", says what it would take.
 
+#### Awaiting a record with a `then`
+
+`await` takes a record with a `then`, and gives what its `then` passes on: with `/** type Handle<T> = {then: <R>(ok: (T) => R) => Promise<R>, cancel: () => Undefined} */`, `await h` is a `T`. List the record's other members beside `then`. There is no `PromiseLike<T>`: a record type lists every field its values have, so as `{then: …}` it would take neither a `Promise<T>` nor a handle that also has a `cancel`.
+
 ### Type aliases
 
 `/** type Name<P1, P2, ...> = Body */` declares a generic, structural alias. It is substituted at use; aliases are not nominal, so `Pair<Number>` and `{first: Number, second: Number}` are interchangeable.
@@ -900,6 +904,8 @@ An alias may refer to one declared after it, in the same file or a `--lib` file 
 One defined as itself (`type Bad = Bad`) is an error.
 
 `/** nominal type InsertIx = Number */` declares a *nominal* type instead: a brand that keeps its identity through unification (an `InsertIx` is not a `TrackIx`, nor a `Number`), while comparisons and field access see through it. See [patterns.md](patterns.md#brand-newtypes).
+
+An alias isn't exported or imported by name (`import { Pair }` is an error: no such export). A module sees its own aliases and those of every module loaded before it, so importing anything from the module that declares one is enough. **A known gap:** two modules may declare one name differently, and a module that declares neither gets the one loaded last, even from a module it doesn't import. A value is still checked against that type, but it may be the wrong one ("expected 'Row', found …"). Give shared aliases distinct names; a module's own alias always wins in it.
 
 ### Extending a declared record
 
