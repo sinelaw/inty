@@ -12,7 +12,7 @@ the arrow's own required parameter, so `t("k")` was an arity error. And
 optional field (`?` means "may be left out"), now says so: "`args?:
 Number` is a parameter that may be left out, not one that may be
 `undefined`: leave the argument out, or declare it `args?: Number |
-Undefined`". Documented under "Optional parameters" in
+Undefined`". Documented under "Function types" in
 `docs/type-system.md`. Tests in `tests/optional_param_undefined.rs`.
 
 ### The use-before-declaration pass ran out of memory
