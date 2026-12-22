@@ -363,6 +363,13 @@ impl<'a> TypeParser<'a> {
             self.preds.push(TypePred::field_write(t, &name));
             return Ok(());
         }
+        if keyword("Keyed") {
+            self.pos += "Keyed".len();
+            self.skip_whitespace();
+            let t = self.parse_simple_type()?;
+            self.preds.push(TypePred::keyed(t));
+            return Ok(());
+        }
         if keyword("IndexWrite") {
             self.pos += "IndexWrite".len();
             self.skip_whitespace();

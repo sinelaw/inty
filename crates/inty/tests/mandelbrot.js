@@ -4,7 +4,7 @@
 */
 function mandelbrot(center_x, center_y, scale, w, h, max_it)
 {
-    var x1, y1, y2, i, x, y, cx, cy, fx, fy, i, t, c, s, c0;
+    var x1, y1, y2, i, x, y, cx, cy, fx, fy, i, t, c, s, c0 = 0;
     var colors = [ 14, 15, 7, 8, 0, 4, 12, 5, 13, 1, 9, 3, 11, 10, 2, 6];
     fx = scale * 0.5 / Math.min(w, h);
     fy = fx * 2;

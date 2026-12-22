@@ -7,9 +7,8 @@
 use inty::frontends::javascript::parse;
 use inty::stdlib::initial_env_with_stdlib;
 
-/// Type-check `src` against the stdlib: the number of warnings, or every
-/// diagnostic.
-fn check(src: &str) -> Result<usize, String> {
+/// Type-check `src` against the stdlib: its warnings, or every diagnostic.
+fn check(src: &str) -> Result<Vec<String>, String> {
     let program = parse(src).map_err(|e| format!("parse error: {}", e))?;
     let (env, mut state) = initial_env_with_stdlib().map_err(|e| format!("stdlib: {}", e))?;
     let result = state.infer_program_with_env(&env, &program);
@@ -20,15 +19,28 @@ fn check(src: &str) -> Result<usize, String> {
     }
     result.map_err(|e| e.to_string())?;
     state.resolve_constraints().map_err(|e| e.to_string())?;
-    Ok(state.warnings.len())
+    Ok(state.warnings.iter().map(|w| w.message.clone()).collect())
+}
+
+/// `src` checks, with one warning: that `name` may be used in its dead
+/// zone.
+#[track_caller]
+fn warns(src: &str, name: &str) {
+    match check(src) {
+        Ok(w) => assert!(
+            matches!(&w[..], [w] if w.contains(MAY) && w.contains(&format!("'{name}'"))),
+            "{w:?}\n--- source ---\n{src}"
+        ),
+        Err(e) => panic!("expected to type-check, got:\n{e}\n--- source ---\n{src}"),
+    }
 }
 
 /// `src` checks with no error and no warning.
 #[track_caller]
 fn clean(src: &str) {
     match check(src) {
-        Ok(0) => {}
-        Ok(n) => panic!("expected no warnings, got {n}\n--- source ---\n{src}"),
+        Ok(w) if w.is_empty() => {}
+        Ok(w) => panic!("expected no warnings, got {w:?}\n--- source ---\n{src}"),
         Err(e) => panic!("expected to type-check, got:\n{e}\n--- source ---\n{src}"),
     }
 }
@@ -213,11 +225,9 @@ const MAY: &str = "may be used before its declaration has run";
 
 #[test]
 fn an_escaping_closure_is_not_a_use_before_declaration() {
-    // Not a sure one: a read that may run in the dead zone.
-    let e = err(CASE_2);
-    assert!(e.contains(MAY) && e.contains("'app'"), "{e}");
-    assert!(!e.contains("is used before its declaration"), "{e}");
-    // The rewrite the error gives checks.
+    // It isn't known to run in the dead zone: a warning.
+    warns(CASE_2, "app");
+    // Written so that it can't, it checks with none.
     clean(
         r#"
 /** type Opts = {current: () => Number} */
@@ -236,7 +246,7 @@ export function f() {
 
 #[test]
 fn an_escaping_closure_variants() {
-    // Handed to a constructor, which keeps it: it may run before `app`.
+    // Handed to a constructor, which keeps it: it could call it.
     let gallery = r#"
 class Gallery {
   /** constructor(o: {workspaces: () => Number}) */
@@ -244,31 +254,29 @@ class Gallery {
   count() { return this.o.workspaces(); }
 }
 "#;
-    let e = err(&format!(
-        "{gallery}\n/** function f() => Number */\nexport function f() {{\n  \
-         const gallery = new Gallery({{ workspaces: () => app.list.length }});\n  \
-         const app = {{ list: [1, 2] }};\n  return gallery.count();\n}}\n"
-    ));
-    assert!(e.contains(MAY) && e.contains("'app'"), "{e}");
+    warns(
+        &format!(
+            "{gallery}\n/** function f() => Number */\nexport function f() {{\n  \
+             const gallery = new Gallery({{ workspaces: () => app.list.length }});\n  \
+             const app = {{ list: [1, 2] }};\n  return gallery.count();\n}}\n"
+        ),
+        "app",
+    );
     clean(&format!(
         "{gallery}\n/** function f() => Number */\nexport function f() {{\n  let app;\n  \
          const gallery = new Gallery({{ workspaces: () => {{ const a = app; \
          return a === undefined ? 0 : a.list.length; }} }});\n  \
          app = {{ list: [1, 2] }};\n  return gallery.count();\n}}\n"
     ));
-    // Returned by a known function, stored in a literal, a literal's
-    // method: each runs where it is called, after the declaration.
+    // Held by a literal, or its method: each runs where that is used.
     clean(
         r#"
-/** function keep(f: () => Number) => () => Number */
-function keep(f) { return f; }
 /** function g() => Number */
 export function g() {
-  const k = keep(() => later.n);
   const held = [() => later.n];
   const o = { m() { return later.n; } };
   const later = { n: 1 };
-  return k() + held[0]() + o.m();
+  return held[0]() + o.m();
 }
 "#,
     );
@@ -285,10 +293,6 @@ fn a_use_that_surely_runs_first_is_still_reported() {
         "/** function f() => Number */\nexport function f() {\n  const g = () => app.n;\n  const v = g();\n  const app = { n: 1 };\n  return v;\n}",
         // Immediately invoked.
         "/** function f() => Number */\nexport function f() {\n  const v = (() => app.n)();\n  const app = { n: 1 };\n  return v;\n}",
-        // Passed to a function that calls its argument.
-        "/** function run(f: () => Number) => Number */\nfunction run(f) { return f(); }\n/** function f() => Number */\nexport function f() {\n  const v = run(() => app.n);\n  const app = { n: 1 };\n  return v;\n}",
-        // Through another function that passes it on to one that calls it.
-        "/** function run(f: () => Number) => Number */\nfunction run(f) { return f(); }\n/** function via(f: () => Number) => Number */\nfunction via(f) { return run(f); }\n/** function f() => Number */\nexport function f() {\n  const v = via(() => app.n);\n  const app = { n: 1 };\n  return v;\n}",
         // An array method that calls its callback before it returns.
         "/** function f() => Number */\nexport function f() {\n  let n = 0;\n  [1].forEach(() => { n += app.n; });\n  const app = { n: 1 };\n  return n;\n}",
     ] {
@@ -298,20 +302,36 @@ fn a_use_that_surely_runs_first_is_still_reported() {
 }
 
 #[test]
-fn a_function_that_only_keeps_its_argument_does_not_run_it() {
-    // `keep` returns its argument, `later` stores it: neither calls it.
-    clean(
-        r#"
-/** function keep(f: () => Number) => () => Number */
-function keep(f) { const g = f; return g; }
-/** function f() => Number */
-export function f() {
-  const k = keep(() => app.n);
-  const app = { n: 1 };
-  return k();
+fn a_callback_given_to_a_function_may_run() {
+    // What a function does with its argument isn't followed: `keep` only
+    // returns it, `run` calls it.
+    for body in ["const g = f; return g();", "return f();", "f; return 1;"] {
+        warns(
+            &format!(
+                "/** function run(f: () => Number) => Number */\nfunction run(f) {{ {body} }}\n\
+                 /** function f() => Number */\nexport function f() {{\n  \
+                 const v = run(() => app.n);\n  const app = {{ n: 1 }};\n  return v + app.n;\n}}\n"
+            ),
+            "app",
+        );
+    }
 }
-"#,
+
+/// `app/js/main.js`, of Fresh `bf7cd9a`: 234 callbacks reading `app`, given
+/// to what is made before it. One warning, however many.
+#[test]
+fn many_callbacks_reading_one_later_binding_are_one_warning() {
+    let mut src = String::from(
+        "class Runtime {\n  /** constructor(hear: (String) => Undefined) */\n  \
+         constructor(hear) { this.hear = hear; }\n}\n\
+         class App {\n  /** constructor(name: String) */\n  \
+         constructor(name) { this.name = name; }\n}\n",
     );
+    for i in 0..20 {
+        src += &format!("export const r{i} = new Runtime((s) => {{ void app.name; void s; }});\n");
+    }
+    src += "/** const app: App<String> */\nconst app = new App(\"x\");\nvoid app;\n";
+    warns(&src, "app");
 }
 
 // ---------------------------------------------------------------------

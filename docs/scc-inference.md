@@ -309,16 +309,39 @@ only run after it is initialised). Inference therefore can't see use
 before initialisation.
 
 A separate pass checks it: `crate::ast::tdz`, run from
-`infer_program_with_env` for JavaScript. It abstractly interprets
-execution order. Statements are walked in the order they run, and
-calling a known function (a declaration, a function-valued binding, or
-an IIFE) runs its body at the call, in its defining scope. So
-`f(); const x = 1; function f() { return x; }` is reported, and so is a
-`var` read before its assignment (still `undefined`, not a value of its
-type). A function that is only referenced is assumed to run later; its
-body is checked once everything has been initialised. This avoids false
-positives for handlers and exported APIs, at the cost of missing a
-callback invoked synchronously before the binding it reads.
+`infer_program_with_env` for JavaScript. It is Java's definite-assignment
+analysis (JLS chapter 16), extended to calls:
+
+- Statements are walked in the order they run, with the set of variables
+  surely declared, and surely assigned, at each point. Where paths join,
+  the sets are intersected.
+- A test shows a variable was assigned where `undefined` would have failed
+  it: `x`, `x !== undefined`, `typeof x === "string"`, `x === "a"`,
+  `x?.length === 1`, `x instanceof C`, `Array.isArray(x)`.
+- Each function has a summary, what it has surely assigned when it returns,
+  which a call of a known function (a declaration, a function bound to a name
+  nothing else gives a value, an IIFE) adds to the state. And it has an
+  entry: what may be unassigned at any of its calls, against which its uses
+  are checked. Both are found by a worklist to a fixed point, the summaries
+  callees first. No function is walked for each call, or for the functions
+  passed to it, so the work doesn't grow with those.
+- A function used as a value (stored, passed on, returned) may be called
+  from there on: its uses are checked there, as ones that may run.
+- After an `async` function's first `await`, and in a timer's callback, code
+  runs later: its uses are checked at each following `await` and at the end
+  of the calling code. `await f()` runs `f` to its end.
+
+So `f(); const x = 1; function f() { return x; }` is an error (whatever
+path leads there, it throws), and a use that may run in the dead zone a warning (a fault: see
+[Faults](type-system.md#faults)). A read of a `let x;` or a `var` that may
+be unassigned is typed `T | Undefined`, and so is an exported one to its
+importers if the module's end may leave it unassigned.
+
+What a function does with one it is given isn't followed: `now(() => x)`
+before `const x`, with `now` calling its argument, is a warning, though it
+surely throws. Following it needs a summary for each combination of
+functions passed, which grows exponentially, or a way to cut that off that
+no one could predict from the source.
 
 **Placeholders and generalisation.** A placeholder is monomorphic
 while the hoisted functions are inferred, and it can be bound (through

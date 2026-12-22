@@ -53,3 +53,21 @@ fn a_chain_of_escaping_functions_checks_quickly() {
         }
     }
 }
+
+/// 400 functions, each calling both its neighbours, took 13 seconds: every
+/// function was walked again until none changed.
+#[test]
+fn functions_that_call_their_neighbours_check_quickly() {
+    let n = 400;
+    let mut src = String::new();
+    for i in 0..n {
+        let (next, last) = ((i + 1).min(n - 1), if i == 0 { 0 } else { i - 1 });
+        src +=
+            &format!("function f{i}(n) {{ if (n > 0) {{ f{next}(n - 1); f{last}(n - 1); }} }}\n");
+    }
+    match check_within(src + "f0(3);\n", Duration::from_secs(20)) {
+        Some(Ok(())) => {}
+        Some(Err(e)) => panic!("{e}"),
+        None => panic!("still checking after 20s"),
+    }
+}

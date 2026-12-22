@@ -497,20 +497,37 @@ impl InferState {
         self.unify_shapes(span, t1, t2)
     }
 
-    /// A sum of both nothings with `Undefined` outside, `Undefined | (Null |
-    /// T)`, written as `Type::union` writes it: `Null | (Undefined | T)`.
-    /// `None` for any other type.
-    fn both_nothings(&mut self, t: &Type) -> Option<Type> {
-        let Type::Maybe(crate::types::Nothing::Undefined, inner) = t else {
+    /// A sum of a sum, written as `Type::union` writes it: each nothing
+    /// once, `Null` outside (`Undefined | (Null | T)` is `Null | (Undefined |
+    /// T)`, and `Undefined | (Undefined | T)` is `Undefined | T`). `None`
+    /// for a type written so already, or any other.
+    pub(super) fn canonical_sum(&mut self, t: &Type) -> Option<Type> {
+        use crate::types::Nothing;
+        let Type::Maybe(outer, inner) = t else {
             return None;
         };
-        match self.zonk_head(inner) {
-            Type::Maybe(crate::types::Nothing::Null, value) => Some(Type::Maybe(
-                crate::types::Nothing::Null,
-                Box::new(Type::maybe(crate::types::Nothing::Undefined, *value)),
-            )),
-            _ => None,
+        let (mut null, mut undefined) = (*outer == Nothing::Null, *outer == Nothing::Undefined);
+        let mut written = true;
+        let mut last = *outer;
+        let mut value = self.zonk_head(inner);
+        while let Type::Maybe(z, inner) = &value {
+            written &= (last, *z) == (Nothing::Null, Nothing::Undefined);
+            null |= *z == Nothing::Null;
+            undefined |= *z == Nothing::Undefined;
+            last = *z;
+            value = self.zonk_head(inner);
         }
+        if written {
+            return None;
+        }
+        if undefined {
+            value = Type::maybe(Nothing::Undefined, value);
+        }
+        Some(if null {
+            Type::maybe(Nothing::Null, value)
+        } else {
+            value
+        })
     }
 
     fn unify_shapes(&mut self, span: Span, t1: &Type, t2: &Type) -> UnifyResult<()> {
@@ -556,25 +573,21 @@ impl InferState {
                 }
             }
 
+            // A sum of a sum is one type however it is written (`Undefined`
+            // added to a type found later to be `T | Null`, or to have it).
+            (Type::Maybe(..), _) | (_, Type::Maybe(..))
+                if self.canonical_sum(t1).is_some() || self.canonical_sum(t2).is_some() =>
+            {
+                let a = self.canonical_sum(t1).unwrap_or_else(|| t1.clone());
+                let b = self.canonical_sum(t2).unwrap_or_else(|| t2.clone());
+                self.unify(span, &a, &b)
+            }
+
             // A sum is tagged: it is a sum of the same nothing, value with
             // value. A `T` or a `null` is one only where it is checked
             // against one (`subsume`, the Lean model's `Inject`). A
             // recursive alias is unrolled below.
             (Type::Maybe(z1, a), Type::Maybe(z2, b)) if z1 == z2 => self.unify(span, a, b),
-            // A sum of both nothings is one type whichever is outside:
-            // `Undefined | (Null | T)` (an optional `T | Null`, its
-            // `Undefined` added to a type found later) is `Null | (Undefined
-            // | T)`, as `Type::union` writes it. Each is put that way.
-            (Type::Maybe(..), Type::Maybe(..))
-                if self.both_nothings(t1).is_some() || self.both_nothings(t2).is_some() =>
-            {
-                let a = self.both_nothings(t1).unwrap_or_else(|| t1.clone());
-                let b = self.both_nothings(t2).unwrap_or_else(|| t2.clone());
-                match (&a, &b) {
-                    (Type::Maybe(z1, x), Type::Maybe(z2, y)) if z1 == z2 => self.unify(span, x, y),
-                    _ => Err(self.unification_error(span, t1, t2)),
-                }
-            }
             // A sum met by its own nothing, where its value is still
             // unknown (`c ? a : null`, with `a` not yet known, is `Null | b`,
             // then checked against `Null`) or is that nothing already (a

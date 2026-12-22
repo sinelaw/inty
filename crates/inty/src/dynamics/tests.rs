@@ -603,3 +603,21 @@ fn a_template_literal_converts_as_javascript_does() {
     assert_string("`${1e21} ${-0} ${true}`", "1e+21 0 true");
     assert!(run("`${{ toString: () => ({}) }}`").is_err());
 }
+
+/// A `let` or a `const` read or assigned before its declaration has run is
+/// a fault of its own, not `undefined`.
+#[test]
+fn a_use_in_the_dead_zone_is_a_fault() {
+    for source in [
+        "const f = () => x; f(); const x = 1;",
+        "function f() { x = 2; } f(); let x = 1;",
+        "for (const i of [1, 2]) { const f = () => x; f(); const x = i; }",
+    ] {
+        assert!(
+            matches!(run(source), Err(Stuck::DeadZone(n)) if n == "x"),
+            "src: {source}"
+        );
+    }
+    assert_number("const f = () => x; const x = 1; f();", 1.0);
+    assert!(run("const f = () => x; f(); var x = 1;").is_ok());
+}

@@ -238,6 +238,7 @@ impl InferState {
             Default::default()
         };
         let outer_unassigned = std::mem::replace(&mut self.maybe_unassigned, tdz.maybe_unassigned);
+        self.unassigned_exports = tdz.unassigned_exports;
         // (A module imported mid-inference resolves its own program, so
         // the enclosing one's resolution is put back afterwards.)
         let outer_resolution = std::mem::replace(
@@ -314,6 +315,10 @@ impl InferState {
         // The reads before initialisation that throw.
         self.maybe_unassigned = outer_unassigned;
         for v in tdz.violations {
+            if v.is_warning() {
+                self.warn(v.span, v.message());
+                continue;
+            }
             self.push_error(
                 TypeError::Module {
                     message: v.message(),
@@ -2262,7 +2267,8 @@ impl InferState {
                     // A read that may run before the binding is assigned (a
                     // `let x;`): its value or `undefined`.
                     if self.maybe_unassigned.contains(&(span.start, span.end)) {
-                        return Ok(Type::maybe(crate::types::Nothing::Undefined, ty));
+                        let ty = Type::Maybe(crate::types::Nothing::Undefined, Box::new(ty));
+                        return Ok(self.canonical_sum(&ty).unwrap_or(ty));
                     }
                     Ok(ty)
                 } else {

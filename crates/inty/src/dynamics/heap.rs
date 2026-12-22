@@ -65,6 +65,9 @@ pub enum Cell {
     /// resolve to a `Cell::Var` so assignment can update it without
     /// rebuilding the env.
     Var(Value),
+    /// A `let`'s or a `const`'s before its declaration has run (its
+    /// temporal dead zone).
+    DeadZone,
 }
 
 #[derive(Clone, Debug, Default)]

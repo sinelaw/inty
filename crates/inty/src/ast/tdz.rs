@@ -1,72 +1,84 @@
-//! Use-before-initialisation ("temporal dead zone") analysis.
+//! Definite assignment, and the temporal dead zone.
 //!
 //! Every `var` / `let` / `const` name of a scope is visible to the whole
 //! scope for *typing* (so hoisted functions can refer to bindings declared
-//! later — the IIFE-library pattern), but at runtime reading a `let` /
-//! `const` before its declaration has run throws a `ReferenceError`, and a
-//! `var` read before its assignment is `undefined`, not a value of its
-//! declared type. Neither is visible to type inference, so this pass checks
-//! it separately.
+//! later — the IIFE-library pattern), but at run time reading a `let` /
+//! `const` before its declaration has run throws a `ReferenceError`, and
+//! reading a `let x;` or a `var` nothing has assigned yet gives `undefined`,
+//! not a value of its type. Neither is visible to type inference, so this
+//! pass finds them: the definite-assignment analysis of Java (JLS chapter
+//! 16), extended to the functions a program calls by a summary of each.
 //!
-//! It is an abstract interpretation of *execution order*: statements are
-//! walked in the order they run, tracking which bindings have been
-//! initialised.
+//! **Within a function** the statements are walked in the order they run,
+//! with the set of variables surely declared, and surely assigned, at each
+//! point (`State`). Where paths join, only what all of them assigned is
+//! assigned: after an `if` both of whose branches assign, after a loop
+//! nothing its body does, in a `catch` nothing its `try` does. A path that
+//! ends (`return`, `throw`, `break`) constrains nothing after it. A test
+//! says more on each of its outcomes: where `x === undefined` is false, or
+//! `x` is true, or `x` equals something else, `x` was assigned. Once assigned, a variable never holds
+//! `undefined` again unless its type says so, whatever runs in between, so
+//! the set only grows along a path and what holds at a point holds at every
+//! later one.
 //!
-//! * A direct call of a known function — a `function` declaration, a
-//!   function-valued `let` / `const` / `var`, or an immediately-invoked
-//!   function expression — runs its body at that point, in the scope chain
-//!   where the function was defined, so `f(); const x = 1; function f() {
-//!   return x; }` is caught. Its parameters are bound to the known
-//!   functions passed to them, so a parameter it calls runs that argument
-//!   (`run(() => x)` with `function run(f) { return f(); }`), and one it
-//!   passes on runs where that is called. What the callee does with a
-//!   function it is given, its walk shows, so the function escapes where
-//!   the callee lets it (stores it, passes it to code not followed),
-//!   not where it is given; one it returns goes to its caller. A call of a function that
-//!   surely returns a known one, a closure included, is bound to it, so a
-//!   call of the result runs it in the scope it was made in (`const k =
-//!   make(() => x); k();`, `make(() => x)()`). So does a callback given to
-//!   an array method that calls it before returning, on an array literal
-//!   (`[1].forEach(() => x)`, `SYNC_ARRAY_METHODS`).
-//! * A function that *escapes* — read as a value rather than called
-//!   (stored, passed as a callback, aliased), a function expression used as
-//!   a value, an object literal's methods — may be called by code the pass
-//!   doesn't follow, at any time from then on, at once included
-//!   (`o.run()` after `{ run: f }`): its body is walked at that point, as
-//!   one that *may* run (`Walker::maybe`). Bindings only become
-//!   initialised, so that is the strictest point, and it covers every
-//!   later call too. A read there that may be of `undefined` is typed so
-//!   (below), and a read in the dead zone is reported as one that may
-//!   throw (`TdzViolation::sure`): parts wired together with callbacks
-//!   before the `const` they read (`new Gallery({ list: () => app.list })`
-//!   before `const app = …`) throw if something calls the callback first,
-//!   which the pass can't rule out. Declared first (`let app;`) and
-//!   assigned there instead, the callback reads `app` as possibly
-//!   `undefined`, which its type then says.
-//! * A callback given to a host function that only ever calls it from the
-//!   event loop (`setTimeout`, `ASYNC_HOSTS`) runs after the script: it is
-//!   deferred, as below.
-//! * A function that is declared and never escapes nor is called (an
-//!   exported API, one only another such function mentions) is assumed to
-//!   run later; its body is checked at the end, once everything that was
-//!   going to be initialised has been. Such functions run in any order (an
-//!   importer chooses), so what one assigns isn't assigned for another.
+//! **A function** is walked by itself, for two things, each a fixed point
+//! over the functions that call each other:
 //!
-//! A read of a `let x;` (or a `var`) that may run before it is assigned
-//! isn't an error here: it reads `undefined`, and the type checker types it
-//! as the binding's type or `undefined` (`TdzReport::maybe_unassigned`), so
-//! a use that needs a value is rejected there, and a test first passes.
+//! 1. what it has surely assigned when it returns (`Summary`), which a call
+//!    of it adds to the state there. Every function starts as never
+//!    returning, which assigns everything, and is walked again when one it
+//!    calls turns out to assign less;
+//! 2. what may be unassigned when it is called (`Entry`): what may be at any
+//!    of its calls. Every function starts with nothing, and is walked again
+//!    when that grows. Its uses are checked against it.
 //!
-//! Recursion is cut (a call with other functions for its parameters isn't
-//! one), and each function body is re-walked only when a binding of a scope
-//! it was made in was initialised since its last walk (`Walker::stamp`).
+//! A call is of a known function if its callee is a declaration, a function
+//! literal bound to a name nothing else gives a value, or one called on the
+//! spot. The pass follows no function passed to another, so the work grows
+//! with the program and not with the ways its functions are called.
+//!
+//! **A function used as a value** (stored, passed, returned) may be called
+//! from then on by code not followed, at once included. What may be
+//! unassigned there may be when it runs, but not surely (each function has
+//! an `Entry` for the calls the pass sees, and one for any that may come:
+//! `TdzViolation::sure`); it surely assigns nothing. One held by an object
+//! or array literal, or another name for a function, is used where the
+//! binding that holds it is (`Var::holds`).
+//!
+//! **What runs later.** The part of an `async` function after its first
+//! `await` runs once the code that called it has ended or awaits something
+//! itself; so does a callback given to `setTimeout` (`ASYNC_HOSTS`). It is
+//! pending (`Point::pending`): it runs at the next `await`, or when the
+//! function that made the call has ended, in its caller. (An exception may
+//! end that function first, before a declaration has run: in the dead zone,
+//! one failure after another, not looked for. But a `let x;` then still
+//! holds `undefined`, which is a wrong value: see `Walker::may_throw`.) Called
+//! without `await`, an `async` function surely assigns nothing; `await f()`
+//! runs it to its end. The functions an importer may call run after the
+//! program, in any order: one's assignments aren't another's.
+//!
+//! (A `class` is lowered to a function declaration, which is hoisted: its
+//! dead zone isn't checked.)
+//!
+//! What is found is one of three things:
+//!
+//! * a read of a variable that is declared and may be unassigned is of its
+//!   type or `undefined`, and is typed so (`TdzReport::maybe_unassigned`): a
+//!   use that needs a value is rejected, and a test first passes;
+//! * a read in the dead zone that the pass sees run throws: an error;
+//! * a read in the dead zone in a function that may be called by then isn't
+//!   known to throw. It is a `ReferenceError` if it does, not a value of the
+//!   wrong type: a fault (see "Faults" in `docs/type-system.md`), and a
+//!   warning, one for each variable.
 
-use crate::fxhash::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
+use crate::fxhash::{HashMap, HashSet};
+
 use super::{
-    ChainSegment, ExportDecl, Expr, ForInLhs, ForInit, ImportSpecifier, Param, PropDef, Stmt,
-    VarDeclarator, VarKind,
+    AssignOp, BinOp, ChainSegment, ExportDecl, Expr, ForInLhs, ForInit, ImportSpecifier, Literal,
+    Param, PropDef, Stmt, UnaryOp, VarDeclarator, VarKind,
 };
 use crate::span::Span;
 
@@ -78,33 +90,36 @@ pub struct TdzViolation {
     pub span: Span,
     pub kind: VarKind,
     /// Whether the read surely runs there. If not, it is in a function that
-    /// may be called from there on by code the pass doesn't follow (one that
-    /// escaped: stored, or passed to a function whose calls aren't known),
-    /// before the declaration has run: it may throw.
+    /// may be called from there on by code the pass doesn't follow.
     pub sure: bool,
 }
 
 impl TdzViolation {
+    /// Whether it is a fault that may happen, to warn of, and not an error:
+    /// a read in the dead zone in a function that may not be called by
+    /// then.
+    pub fn is_warning(&self) -> bool {
+        self.kind != VarKind::Var && !self.sure
+    }
+
     pub fn message(&self) -> String {
         let name = &self.name;
         match (self.kind, self.sure) {
             (VarKind::Var, true) => format!(
-                "'{name}' is read before it is assigned: it is still `undefined` here, not a value of its declared type"
+                "'{name}' is read before it is assigned: it may still be `undefined` here, not a value of its declared type"
             ),
             (VarKind::Var, false) => format!(
-                "'{name}' may be read before it is assigned: this is in a function that can be called \
-                 before then (it was stored or passed on where its calls aren't followed), when it is \
-                 still `undefined`, not a value of its declared type"
+                "'{name}' may be read before it is assigned: this is in a function that may run \
+                 before then (it was stored, passed on or left waiting), when it is still \
+                 `undefined`, not a value of its declared type"
             ),
             (_, true) => format!(
-                "'{name}' is used before its declaration has run (temporal dead zone): this throws a ReferenceError"
+                "'{name}' is used before its declaration has run (temporal dead zone): running this throws a ReferenceError"
             ),
             (_, false) => format!(
-                "'{name}' may be used before its declaration has run (temporal dead zone): this is in a \
-                 function that can be called before then (it was stored or passed on where its calls \
-                 aren't followed), and that throws a ReferenceError. Declare it before (`let {name};`) \
-                 and assign it where it is declared now: a read before that is then of `undefined`, \
-                 as its type says"
+                "'{name}' may be used before its declaration has run (temporal dead zone): this is \
+                 in a function that may run before then (it was stored, passed on or left waiting), \
+                 which throws a ReferenceError"
             ),
         }
     }
@@ -115,198 +130,46 @@ pub fn check_program(stmts: &[Stmt]) -> Vec<TdzViolation> {
     analyse(stmts).violations
 }
 
-/// What the pass finds: the reads that throw, and those that may read
-/// `undefined` from a binding that holds it until it is assigned (a `let
-/// x;`, or a `var` before its assignment has run).
+/// What the pass finds: the reads that throw or may, and those that may
+/// read `undefined` from a binding that holds it until it is assigned (a
+/// `let x;`, or a `var` before its assignment has run).
 #[derive(Debug, Default)]
 pub struct TdzReport {
+    /// In source order. Of those to warn of, one for each variable.
     pub violations: Vec<TdzViolation>,
     /// The spans `(start, end)` of the reads of a `let x;` or a `var` that
     /// may run before it is assigned: their type is the binding's or
-    /// `undefined`. A read the pass finds assigned wherever it runs is of
-    /// the binding's type: an assignment stores one of those, so once
-    /// assigned a binding never holds `undefined` again, whatever runs in
-    /// between.
+    /// `undefined`.
     pub maybe_unassigned: HashSet<(usize, usize)>,
+    /// The variables exported (by their name in the module) that may still
+    /// be unassigned when it has run: an importer reads the binding's type
+    /// or `undefined`.
+    pub unassigned_exports: HashSet<String>,
 }
 
 /// [`check_program`], with the reads that may be of `undefined`.
 pub fn analyse(stmts: &[Stmt]) -> TdzReport {
     let w = run(stmts);
+    let mut warned = HashSet::default();
+    let violations = w
+        .found
+        .into_iter()
+        .map(|(_, (v, var))| (v, var))
+        .filter(|(v, var)| !v.is_warning() || warned.insert(*var))
+        .map(|(v, _)| v)
+        .collect();
     TdzReport {
-        violations: w.violations,
+        violations,
         maybe_unassigned: w.maybe_unassigned,
+        unassigned_exports: w.unassigned_exports,
     }
-}
-
-/// The walk of a program, to its end.
-fn run(stmts: &[Stmt]) -> Walker<'_> {
-    let mut w = Walker::default();
-    w.frames.push(Frame {
-        bindings: HashMap::default(),
-        is_function: true,
-        version: 0,
-    });
-    w.walk_stmts(stmts, &[0], false);
-    // Functions that were only referenced run "later": check their bodies
-    // now that the program has run to completion.
-    // They run in any order: what one assigns holds in its own walk, and
-    // is undone after it, for the others (`export function init() { s =
-    // …; }` doesn't run before `export function get() { return s.length;
-    // }` unless the importer says so).
-    while let Some(f) = w.deferred.pop() {
-        if !w.ever.contains(&f.id) {
-            w.undone(|w| w.call(&f));
-        }
-    }
-    for (chain, name) in std::mem::take(&mut w.exported_names) {
-        if let Some(frame) = w.lookup(&chain, name) {
-            let b = &w.frames[frame].bindings[name];
-            let held: Vec<FuncRef<'_>> = b.func.iter().cloned().chain(b.stored.clone()).collect();
-            w.exported.extend(held);
-        }
-    }
-    for f in std::mem::take(&mut w.exported) {
-        w.undone(|w| w.call(&f));
-    }
-    w
-}
-
-#[derive(Clone)]
-struct FuncRef<'a> {
-    /// Identity of the function literal (address of its body).
-    id: usize,
-    name: Option<&'a str>,
-    params: &'a [Param],
-    body: &'a Stmt,
-    /// Scope chain (frame indices) where the function was defined.
-    def_chain: Rc<Vec<usize>>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum State {
-    /// Parameters, function declarations, imports, catch parameters.
-    Always,
-    Uninit(VarKind),
-    /// A `let x;` whose declaration has run: it holds `undefined` until
-    /// something assigns it. A read that may run before that is of the
-    /// binding's type or `undefined` (`TdzReport::maybe_unassigned`): `let
-    /// s; s.length; s = "a";` reads `undefined`, a `TypeError` the type
-    /// checker then rejects. In a function run after the program, what the
-    /// program assigned is assigned, and what such functions assign is
-    /// not, as they run in any order.
-    Unassigned,
-    Init,
-}
-
-struct Binding<'a> {
-    state: State,
-    func: Option<FuncRef<'a>>,
-    /// The functions the binding's value holds, an object or array literal
-    /// of its declaration's (`const lib = { run: helper }`): they escape
-    /// when it is used, not when it is made.
-    stored: Vec<FuncRef<'a>>,
-}
-
-struct Frame<'a> {
-    bindings: HashMap<String, Binding<'a>>,
-    /// `var` declarations bind in the nearest function frame.
-    is_function: bool,
-    /// Bumped whenever one of its bindings becomes initialised.
-    version: u64,
-}
-
-/// What the `return`s of a body walked so far give.
-#[derive(Default)]
-struct Returns<'a> {
-    /// The known functions they give, each instance once.
-    funcs: Vec<FuncRef<'a>>,
-    /// Whether one gives something else (or may: a call's result that is
-    /// one of several functions).
-    other: bool,
-}
-
-/// The functions a call returns. They aren't escaping where the callee
-/// returns them, as only its caller has them: the caller binds the one it
-/// surely returns (`const k = make(cb)`) or calls it (`make(cb)()`), and
-/// any other use escapes them (`Walker::walk_call`).
-#[derive(Clone, Default)]
-struct CallResult<'a> {
-    funcs: Vec<FuncRef<'a>>,
-    /// Whether the call surely returns `funcs[0]`, the only one: each
-    /// `return` gives it, and the body ends in one (so it doesn't run off
-    /// its end, giving `undefined`).
-    one: bool,
-}
-
-/// A function instance: its body, and the frame of the scope it was made
-/// in (a closure made by each call of its parent is a different one).
-type Instance = (usize, Option<usize>);
-
-/// A function's body walked with its parameters bound to these functions
-/// (`Walker::call_with`).
-type WalkKey = (Instance, Vec<Option<Instance>>);
-
-/// A binding initialised in a walk whose assignments are undone after it
-/// (`Walker::undone`): its frame, its name, and its state before.
-type Undo = (usize, String, State);
-
-#[derive(Default)]
-struct Walker<'a> {
-    /// The reads that may be of `undefined` (see `TdzReport`).
-    maybe_unassigned: HashSet<(usize, usize)>,
-    frames: Vec<Frame<'a>>,
-    violations: Vec<TdzViolation>,
-    /// Each read reported, by span: its index in `violations`.
-    seen: HashMap<(usize, usize), usize>,
-    /// How many of the bodies being walked are of functions that may not
-    /// run at all here: ones that escaped (see `escape`). A read in the dead
-    /// zone there is reported as one that may throw (`sure` false).
-    maybe: u32,
-    /// When each function body was last walked, with the functions its
-    /// parameters were bound to (see `call`): the version of what the walk
-    /// read (`Walker::stamp`), whether that walk was of a call that surely
-    /// runs, and the functions it returns.
-    walked_at: HashMap<WalkKey, (u64, bool, CallResult<'a>)>,
-    /// The functions whose body is being walked (recursion guard). A call
-    /// of one of them isn't walked again: its arguments escape instead
-    /// (`walk_call`), so what they read is still walked, as what may run.
-    /// (Keyed by the function and its arguments, a function calling
-    /// itself with n literals of its own was walked n! times.)
-    active: HashSet<usize>,
-    /// The functions a call nothing consumes returned, being let escape
-    /// (`call`): one returning itself is let escape once.
-    escaping_results: HashSet<Instance>,
-    /// For each walk under way whose assignments don't hold after it
-    /// (`undone`), innermost last: how many frames there were when it
-    /// began, and the bindings of those frames it initialised, with their
-    /// state before. When the walk ends they are put back: what follows
-    /// doesn't see them assigned (`initialise`). Within the walk they are,
-    /// in the order it runs.
-    maybe_frames: Vec<(usize, Vec<Undo>)>,
-    /// For each body being walked, what its `return`s give.
-    returns: Vec<Returns<'a>>,
-    /// Functions held by exported bindings (`export const k = make(cb)`):
-    /// an importer may call them, after the program (see `run`).
-    exported: Vec<FuncRef<'a>>,
-    /// The names an export list (`export { k }`) exports, with where it
-    /// is: an importer may call a function the binding holds when the
-    /// program is done, whenever it was assigned. (Not a read: the list
-    /// exports the binding, which may be assigned after it.)
-    exported_names: Vec<(Vec<usize>, &'a str)>,
-    /// Whether each function's body reads `arguments` (see `walk_call`).
-    reads_arguments: HashMap<usize, bool>,
-    /// Functions walked at least once.
-    ever: HashSet<usize>,
-    /// Functions referenced but not (yet) called.
-    deferred: Vec<FuncRef<'a>>,
 }
 
 /// Host functions that never call their callback synchronously, but from
 /// the event loop, after the script that passed it has run (HTML's timers,
-/// animation frames and idle callbacks, and microtasks): a callback given to
-/// one is deferred, not escaping. Not `addEventListener`: `dispatchEvent`
-/// and `click()` run a listener synchronously.
+/// animation frames and idle callbacks, and microtasks). Not
+/// `addEventListener`: `dispatchEvent` and `click()` run a listener
+/// synchronously.
 const ASYNC_HOSTS: [&str; 5] = [
     "setTimeout",
     "setInterval",
@@ -331,688 +194,1489 @@ const SYNC_ARRAY_METHODS: [&str; 11] = [
     "sort",
 ];
 
-/// Whether a function body ends in a `return` of a value, so it doesn't run
-/// off its end.
-fn ends_in_return(body: &Stmt) -> bool {
-    match body {
-        Stmt::Block { body, .. } => body.last().is_some_and(ends_in_return),
-        Stmt::Return { argument, .. } => argument.is_some(),
-        _ => false,
+// ---- facts ------------------------------------------------------------
+
+type VarId = usize;
+type FnId = usize;
+
+/// A set of facts of variables: for each, that its declaration has run, and
+/// that it was assigned.
+#[derive(Debug, Clone, Default)]
+struct Facts(Vec<u64>);
+
+impl PartialEq for Facts {
+    fn eq(&self, other: &Facts) -> bool {
+        let n = self.0.len().min(other.0.len());
+        self.0[..n] == other.0[..n] && self.0[n..].iter().chain(&other.0[n..]).all(|w| *w == 0)
     }
 }
 
-/// A function instance's identity (see `Instance`).
-fn instance(f: &FuncRef<'_>) -> Instance {
-    (f.id, f.def_chain.last().copied())
+impl Facts {
+    fn has(&self, bit: usize) -> bool {
+        self.0
+            .get(bit / 64)
+            .is_some_and(|w| w & (1 << (bit % 64)) != 0)
+    }
+
+    fn insert(&mut self, bit: usize) {
+        if self.0.len() <= bit / 64 {
+            self.0.resize(bit / 64 + 1, 0);
+        }
+        self.0[bit / 64] |= 1 << (bit % 64);
+    }
+
+    fn remove(&mut self, bit: usize) {
+        if let Some(w) = self.0.get_mut(bit / 64) {
+            *w &= !(1 << (bit % 64));
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.iter().all(|w| *w == 0)
+    }
+
+    /// Keep those also in `other`.
+    fn keep(&mut self, other: &Facts) {
+        self.0.truncate(other.0.len());
+        for (a, b) in self.0.iter_mut().zip(&other.0) {
+            *a &= b;
+        }
+    }
+
+    /// Add those in `other`; whether any was new.
+    fn add(&mut self, other: &Facts) -> bool {
+        let mut new = false;
+        for (i, b) in other.0.iter().enumerate().filter(|(_, b)| **b != 0) {
+            if self.0.len() <= i {
+                self.0.resize(other.0.len(), 0);
+            }
+            new |= b & !self.0[i] != 0;
+            self.0[i] |= b;
+        }
+        new
+    }
+
+    /// Drop those in `other`.
+    fn drop_all(&mut self, other: &Facts) {
+        for (a, b) in self.0.iter_mut().zip(&other.0) {
+            *a &= !b;
+        }
+    }
 }
 
-fn func_id(body: &Stmt) -> usize {
-    body as *const Stmt as usize
+/// That an `await` has run since the function was called: the bit no
+/// variable has.
+const SUSPENDED: usize = 0;
+
+fn declared(v: VarId) -> usize {
+    2 * v + 2
 }
 
-fn function_init(d: &VarDeclarator) -> Option<(Option<&str>, &[Param], &Stmt)> {
-    match &d.init {
-        Some(Expr::Function {
-            name, params, body, ..
-        }) => Some((name.as_deref(), params.as_slice(), body.as_ref())),
+fn assigned(v: VarId) -> usize {
+    2 * v + 3
+}
+
+/// What an occurrence of a variable needs of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Read,
+    /// `x += 1`, `x++`: reads it, and gives `x`'s type.
+    Update,
+    /// `x = e` needs it declared. So does `x ??= e`, which tests it.
+    Store,
+}
+
+/// Which part of a function runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    /// All of it: a timer's callback.
+    Whole,
+    /// Up to an `async` function's first `await`.
+    Start,
+    /// What comes after an `async` function's first `await`.
+    Rest,
+}
+
+/// What was left to run later: which part of which function; and the
+/// function it was left by, of those that have ended since (at first the
+/// function itself), whose caller's variables are what is still open. Each
+/// with what was surely assigned meanwhile.
+type Later = BTreeMap<(FnId, Part, FnId), Left>;
+
+#[derive(Debug, Clone, PartialEq)]
+struct Left {
+    facts: Rc<Facts>,
+    /// Whether what an exception leaves unassigned was already passed on
+    /// (`Walker::may_throw`).
+    thrown: bool,
+}
+
+/// Add what `other` leaves to `later`: of what both do, what either may
+/// find.
+fn merge(later: &mut Later, other: &Later) {
+    for (key, left) in other {
+        match later.get_mut(key) {
+            Some(had) => {
+                if !Rc::ptr_eq(&had.facts, &left.facts) && had.facts != left.facts {
+                    Rc::make_mut(&mut had.facts).keep(&left.facts);
+                }
+                had.thrown &= left.thrown;
+            }
+            None => {
+                later.insert(*key, left.clone());
+            }
+        }
+    }
+}
+
+/// A point the program can be at.
+#[derive(Debug, Clone, Default)]
+struct Point {
+    /// What holds there, since the function was entered.
+    facts: Facts,
+    /// What runs at the next `await`, or once this function has ended.
+    pending: Rc<Later>,
+}
+
+impl Point {
+    /// What is pending finds what holds here, whatever is forgotten next
+    /// (at a join, or for a loop's next run).
+    fn settle(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+        for left in Rc::make_mut(&mut self.pending).values_mut() {
+            Rc::make_mut(&mut left.facts).add(&self.facts);
+        }
+    }
+
+    /// Where this and `other` meet.
+    fn meet(&mut self, mut other: Point) {
+        if self.facts != other.facts {
+            self.settle();
+            other.settle();
+            self.facts.keep(&other.facts);
+        }
+        self.leave(&other.pending);
+    }
+
+    fn leave(&mut self, later: &Rc<Later>) {
+        if later.is_empty() || Rc::ptr_eq(&self.pending, later) {
+            return;
+        }
+        if self.pending.is_empty() {
+            self.pending = later.clone();
+        } else {
+            merge(Rc::make_mut(&mut self.pending), later);
+        }
+    }
+}
+
+/// `None` where no path leads.
+type State = Option<Point>;
+
+fn join(a: State, b: State) -> State {
+    match (a, b) {
+        (Some(mut a), Some(b)) => {
+            a.meet(b);
+            Some(a)
+        }
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
+/// What a call of a function does for its caller.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Summary {
+    /// The variables outside it that it has surely assigned when it
+    /// returns, `async` code included; `None` if it never does (or for one
+    /// not summarised yet).
+    end: Option<Facts>,
+    /// What it leaves to run later, when it returns.
+    pending: Later,
+    /// All it ever leaves to run later: it may end by an exception.
+    left: Later,
+}
+
+/// The variables outside a function that may be unassigned when it runs
+/// (or not declared): in the call, and after its first `await`.
+#[derive(Debug, Clone, Default)]
+struct Entry([Facts; 2]);
+
+/// Whether an entry is of the calls the pass sees run, or of any that may.
+const SEEN: usize = 0;
+const ANY: usize = 1;
+
+struct Var {
+    name: String,
+    /// `None` for one that always holds a value: a parameter, a function
+    /// declaration, an import, a caught value.
+    kind: Option<VarKind>,
+    /// The function whose variable it is.
+    owner: FnId,
+    /// The function it is bound to where it is declared.
+    func: Option<FnId>,
+    /// What its declaration's value holds, a literal's functions (`const lib
+    /// = { run: helper }`) or another name for one: used where it is.
+    holds: Vec<Value>,
+    /// Whether it holds `undefined` once declared (`let x;`) or before (a
+    /// `var`), until it is assigned.
+    starts_undefined: bool,
+    /// Whether anything but its declaration assigns it.
+    reassigned: bool,
+}
+
+/// What a value may be called through: a function, or what a variable
+/// holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Value {
+    Function(FnId),
+    Variable(VarId),
+}
+
+struct Function<'a> {
+    name: Option<&'a str>,
+    params: &'a [Param],
+    /// A setter's parameter.
+    setter: Option<&'a str>,
+    body: &'a Stmt,
+    is_async: bool,
+    scope: Rc<Scope>,
+    /// The function it is made in.
+    parent: FnId,
+    summary: Rc<Summary>,
+    /// The functions that use its summary.
+    callers: BTreeSet<FnId>,
+    /// `SEEN` and `ANY`.
+    entry: [Entry; 2],
+}
+
+/// Which scope of the program one is: by the address of its node, of each
+/// kind (a block starts where its first statement does).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ScopeKey {
+    /// A function's (or the program's) `var`s.
+    Vars(usize),
+    /// A function literal's own name, in its body.
+    Name(usize),
+    Params(usize),
+    Block(usize),
+    /// A loop's header, or a `switch`'s cases.
+    Header(usize),
+    Catch(usize),
+}
+
+struct Scope {
+    names: HashMap<String, VarId>,
+    parent: Option<Rc<Scope>>,
+}
+
+fn lookup(scope: &Rc<Scope>, name: &str) -> Option<VarId> {
+    let mut at = Some(scope);
+    while let Some(s) = at {
+        if let Some(&v) = s.names.get(name) {
+            return Some(v);
+        }
+        at = s.parent.as_ref();
+    }
+    None
+}
+
+/// Where a `break` or a `continue` goes.
+struct Target<'a> {
+    labels: Vec<&'a str>,
+    /// A loop takes `continue`, and a loop or a `switch` a `break` with no
+    /// label.
+    is_loop: bool,
+    is_switch: bool,
+    breaks: State,
+    continues: State,
+}
+
+/// A function being walked.
+struct Ctx<'a> {
+    id: FnId,
+    state: State,
+    /// All it left to run later so far, whatever path did.
+    left: Later,
+    /// How many `await`s were walked.
+    awaits: usize,
+    /// The state at each `return`, joined.
+    returned: State,
+    targets: Vec<Target<'a>>,
+}
+
+/// What the functions are walked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Phase {
+    /// The variables, and what each is bound to.
+    #[default]
+    Bind,
+    /// What each function has assigned when it returns (`Summary`).
+    Assign,
+    /// What may be unassigned where each function runs (`Entry`), and the
+    /// uses that finds.
+    Check,
+}
+
+#[derive(Default)]
+struct Walker<'a> {
+    program: &'a [Stmt],
+    phase: Phase,
+    vars: Vec<Var>,
+    /// Variables by the scope that declares them and name: the same each
+    /// time it is walked.
+    var_ids: HashMap<(ScopeKey, String), VarId>,
+    /// The facts of each function's own variables.
+    own: HashMap<FnId, Facts>,
+    /// The facts of the variables a function made in this one sees.
+    visible: HashMap<FnId, Rc<Facts>>,
+    /// That each variable that starts `undefined` was assigned.
+    from_undefined: Facts,
+    fns: Vec<Function<'a>>,
+    /// Functions by the address of their body.
+    fn_ids: HashMap<usize, FnId>,
+    ctx: Vec<Ctx<'a>>,
+    /// The functions to walk again, each once.
+    queue: VecDeque<FnId>,
+    queued: HashSet<FnId>,
+    /// How many function bodies were walked.
+    walks: usize,
+    /// What each function calls or gives away.
+    uses: HashMap<FnId, BTreeSet<FnId>>,
+    /// What an importer can call, or read.
+    exported: Vec<Value>,
+    /// The variables called through in their dead zone by a function that
+    /// may run later: what they hold may be called from their declaration
+    /// on.
+    early: HashSet<VarId>,
+    /// What the uses found lack, by span, with the variable.
+    found: BTreeMap<(usize, usize), (TdzViolation, VarId)>,
+    maybe_unassigned: HashSet<(usize, usize)>,
+    unassigned_exports: HashSet<String>,
+}
+
+/// The function that is the program itself.
+const PROGRAM: FnId = usize::MAX;
+
+fn run(stmts: &[Stmt]) -> Walker<'_> {
+    let mut w = Walker {
+        program: stmts,
+        ..Walker::default()
+    };
+    // The variables, and the functions, walked as they are found.
+    w.walk(PROGRAM);
+    let mut f = 0;
+    while f < w.fns.len() {
+        w.walk(f);
+        f += 1;
+    }
+    // What each function has assigned when it returns. Each starts as never
+    // returning, and is walked again when what it calls turns out to assign
+    // less: the greatest fixed point.
+    // (Those it calls first, so that few are.)
+    w.phase = Phase::Assign;
+    for f in w.callees_first() {
+        w.walk(f);
+    }
+    w.settle_queue();
+    // Then, with that known, what may be unassigned where each runs. That
+    // starts as nothing, and a function is walked again when it turns out to
+    // be more: the least fixed point.
+    w.phase = Phase::Check;
+    w.enqueue(PROGRAM);
+    (0..w.fns.len()).for_each(|f| w.enqueue(f));
+    w.settle_queue();
+    w
+}
+
+fn address<T>(node: &T) -> usize {
+    node as *const T as usize
+}
+
+/// Whether a `for` loop's test is true when it is first run, of constants
+/// alone: `for (let i = 0; i < 4; …)`, `for (i = 0; i < 4; …)`.
+fn holds_at_first(init: &ForInit, test: &Expr) -> bool {
+    let number = |e: &Expr| match e {
+        Expr::Lit {
+            value: Literal::Number(n),
+            ..
+        } => Some(*n),
         _ => None,
-    }
+    };
+    let Expr::Binary {
+        op, left, right, ..
+    } = test
+    else {
+        return false;
+    };
+    let (Expr::Ident { name, .. }, Some(limit)) = (left.as_ref(), number(right)) else {
+        return false;
+    };
+    // (Of more than one, the last could assign it again.)
+    let (counter, start) = match init {
+        ForInit::VarDecl(decls) => match &decls[..] {
+            [VarDeclarator {
+                name,
+                init: Some(init),
+                ..
+            }] => (name, init),
+            _ => return false,
+        },
+        ForInit::Expr(Expr::Assign {
+            op: AssignOp::Assign,
+            left,
+            right,
+            ..
+        }) => match left.as_ref() {
+            Expr::Ident { name, .. } => (name, right.as_ref()),
+            _ => return false,
+        },
+        ForInit::Expr(_) => return false,
+    };
+    counter == name
+        && number(start).is_some_and(|n| match op {
+            BinOp::Lt => n < limit,
+            BinOp::LtEq => n <= limit,
+            BinOp::Gt => n > limit,
+            BinOp::GtEq => n >= limit,
+            _ => false,
+        })
+}
+
+/// The name declared by a pattern's temporary, always assigned.
+fn is_temporary(name: &str) -> bool {
+    name.starts_with("$destr$")
 }
 
 impl<'a> Walker<'a> {
-    // ---- scopes -------------------------------------------------------
+    // ---- the walk of a function ----------------------------------------
 
-    fn lookup(&self, chain: &[usize], name: &str) -> Option<usize> {
-        chain
-            .iter()
-            .rev()
-            .copied()
-            .find(|&f| self.frames[f].bindings.contains_key(name))
+    fn enqueue(&mut self, f: FnId) {
+        if self.queued.insert(f) {
+            self.queue.push_back(f);
+        }
     }
 
-    fn bind(&mut self, frame: usize, name: &str, state: State, func: Option<FuncRef<'a>>) {
-        self.frames[frame].bindings.insert(
-            name.to_string(),
-            Binding {
-                state,
-                func,
-                stored: Vec::new(),
-            },
-        );
+    fn settle_queue(&mut self) {
+        while let Some(f) = self.queue.pop_front() {
+            self.queued.remove(&f);
+            self.walk(f);
+        }
     }
 
-    fn function_frame(&self, chain: &[usize]) -> usize {
-        chain
-            .iter()
-            .rev()
-            .copied()
-            .find(|&f| self.frames[f].is_function)
-            .unwrap_or(chain[0])
+    fn ctx(&mut self) -> &mut Ctx<'a> {
+        self.ctx.last_mut().expect("a function being walked")
     }
 
-    fn new_frame(&mut self, is_function: bool) -> usize {
-        self.frames.push(Frame {
-            bindings: HashMap::default(),
-            is_function,
-            version: 0,
+    fn walk(&mut self, f: FnId) {
+        self.walks += 1;
+        self.ctx.push(Ctx {
+            id: f,
+            state: Some(Point::default()),
+            left: Later::new(),
+            awaits: 0,
+            returned: None,
+            targets: Vec::new(),
         });
-        self.frames.len() - 1
-    }
-
-    fn func_ref(
-        &self,
-        name: Option<&'a str>,
-        params: &'a [Param],
-        body: &'a Stmt,
-        chain: &[usize],
-    ) -> FuncRef<'a> {
-        FuncRef {
-            id: func_id(body),
-            name,
-            params,
-            body,
-            def_chain: Rc::new(chain.to_vec()),
+        if f == PROGRAM {
+            self.walk_program();
+            self.ctx.pop();
+            return;
         }
-    }
-
-    /// A read in the dead zone: one that surely runs there, or, in a
-    /// function that escaped (`Walker::maybe`), one that may.
-    fn violation(&mut self, name: &str, span: Span, kind: VarKind) {
-        let sure = self.maybe == 0;
-        match self.seen.get(&(span.start, span.end)) {
-            Some(&i) => self.violations[i].sure |= sure,
-            None => {
-                self.seen
-                    .insert((span.start, span.end), self.violations.len());
-                self.violations.push(TdzViolation {
-                    name: name.to_string(),
-                    span,
-                    kind,
-                    sure,
-                });
+        self.walk_body(f);
+        let summary = self.leave();
+        self.ctx.pop();
+        if self.phase == Phase::Assign && *self.fns[f].summary != summary {
+            self.fns[f].summary = Rc::new(summary);
+            for caller in self.fns[f].callers.clone() {
+                self.enqueue(caller);
             }
         }
     }
 
-    /// A read of `name`; returns the function it is bound to, if known.
-    fn read(&mut self, chain: &[usize], name: &str, span: Span) -> Option<FuncRef<'a>> {
-        let frame = self.lookup(chain, name)?;
-        let b = &self.frames[frame].bindings[name];
-        match b.state {
-            // A `var` or a `let x;` holds `undefined` until it is
-            // assigned: the read may be of it.
-            State::Uninit(VarKind::Var) | State::Unassigned => {
-                self.maybe_unassigned.insert((span.start, span.end));
-                None
+    fn walk_program(&mut self) {
+        let stmts = self.program;
+        self.exported.clear();
+        let key = ScopeKey::Vars(stmts.as_ptr() as usize);
+        let scope = self.scope_of(key, None, |w, names| w.hoist_vars(stmts, names));
+        let scope = self.block_scope(stmts, &scope);
+        self.stmts(stmts, &scope);
+        // The program has run: what is pending does, and what an importer
+        // may call, or a function nothing uses that a script declares.
+        self.run_pending();
+        for value in self.exported.clone() {
+            if let (Value::Variable(v), Phase::Check) = (value, self.phase) {
+                if self.vars[v].starts_undefined && self.lacks(assigned(v), ANY) {
+                    self.unassigned_exports.insert(self.vars[v].name.clone());
+                }
             }
-            State::Uninit(kind) => {
-                self.violation(name, span, kind);
-                None
+            self.give_away(value);
+        }
+        if self.phase == Phase::Check {
+            for f in self.unused() {
+                self.give_away(Value::Function(f));
             }
-            _ => b.func.clone(),
         }
     }
 
-    fn initialise(&mut self, chain: &[usize], name: &str) {
-        if let Some(frame) = self.lookup(chain, name) {
-            let b = self.frames[frame].bindings.get_mut(name).expect("bound");
-            if matches!(b.state, State::Uninit(_) | State::Unassigned) {
-                let before = b.state;
-                b.state = State::Init;
-                self.frames[frame].version += 1;
-                // In a walk whose assignments don't hold after it (see
-                // `undone`), a binding from before it: undone when it ends.
-                if let Some((base, undo)) = self.maybe_frames.last_mut() {
-                    if frame < *base {
-                        undo.push((frame, name.to_string(), before));
+    /// The top-level functions the program doesn't reach, called by nothing
+    /// it has but one another: of those that call each other, one.
+    fn unused(&self) -> Vec<FnId> {
+        let mut seen = HashSet::default();
+        let mut reach = |from: FnId| {
+            let mut stack = vec![from];
+            while let Some(f) = stack.pop() {
+                if seen.insert(f) {
+                    stack.extend(self.uses.get(&f).into_iter().flatten());
+                }
+            }
+            seen.clone()
+        };
+        let mut reached = reach(PROGRAM);
+        let top: Vec<FnId> = (0..self.fns.len())
+            .filter(|&f| self.fns[f].parent == PROGRAM && !reached.contains(&f))
+            .collect();
+        let mut called: HashSet<FnId> = HashSet::default();
+        for &f in &top {
+            called.extend(self.uses.get(&f).into_iter().flatten().filter(|&&g| g != f));
+        }
+        let (called, roots): (Vec<_>, Vec<_>) = top.into_iter().partition(|f| called.contains(f));
+        let mut out = Vec::new();
+        for f in roots.into_iter().chain(called) {
+            if !reached.contains(&f) {
+                out.push(f);
+                reached = reach(f);
+            }
+        }
+        out
+    }
+
+    fn walk_body(&mut self, f: FnId) {
+        let func = &self.fns[f];
+        let (name, params, scope) = (func.name, func.params, func.scope.clone());
+        let setter = func.setter;
+        let (_, body) = super::pretty::async_body(func.body);
+        // Its own name, then its parameters, with their defaults, which
+        // read those before them.
+        let at = address(body);
+        let scope = self.scope_of(ScopeKey::Name(at), Some(&scope), |w, names| {
+            if let Some(n) = name {
+                let v = w.declare(names, n, None);
+                w.vars[v].func = Some(f);
+            }
+        });
+        let stmts = match body {
+            Stmt::Block { body, .. } => body.as_slice(),
+            other => std::slice::from_ref(other),
+        };
+        // Parameters are initialised in order, each in its dead zone until
+        // then. The parser writes their defaults and patterns as statements
+        // before the body's own.
+        let start = body.span().start;
+        let (initialisers, stmts) =
+            stmts.split_at(stmts.iter().take_while(|s| s.span().end <= start).count());
+        let kind = (!initialisers.is_empty()).then_some(VarKind::Let);
+        let scope = self.scope_of(ScopeKey::Params(at), Some(&scope), |w, names| {
+            let bound = initialisers.iter().flat_map(|s| match s {
+                Stmt::Var { declarations, .. } => declarations.as_slice(),
+                _ => &[],
+            });
+            for p in params
+                .iter()
+                .map(|p| p.name.as_str())
+                .chain(setter)
+                .chain(bound.map(|d| d.name.as_str()))
+            {
+                let v = w.declare(names, p, kind);
+                w.reassign(v);
+            }
+        });
+        for (i, p) in params.iter().enumerate() {
+            let next = params.get(i + 1).map_or(start, |p| p.span.start);
+            let (defaults, patterns): (Vec<_>, Vec<_>) = initialisers
+                .iter()
+                .filter(|s| (p.span.start..next).contains(&s.span().start))
+                .partition(|s| matches!(s, Stmt::If { .. }));
+            defaults
+                .into_iter()
+                .for_each(|s| self.initialiser(s, &scope));
+            if let Some(v) = lookup(&scope, &p.name) {
+                self.assign(v);
+            }
+            patterns
+                .into_iter()
+                .for_each(|s| self.initialiser(s, &scope));
+        }
+        let scope = self.scope_of(ScopeKey::Vars(at), Some(&scope), |w, names| {
+            w.hoist_vars(stmts, names);
+            // `var p` of a parameter's name is the parameter.
+            names.names.retain(|n, _| !scope.names.contains_key(n));
+        });
+        let scope = self.block_scope(stmts, &scope);
+        self.stmts(stmts, &scope);
+    }
+
+    /// What the parser writes for a parameter: a pattern's declarations, or
+    /// `if (false) { p = d; }` for `p = d`.
+    fn initialiser(&mut self, stmt: &'a Stmt, scope: &Rc<Scope>) {
+        match stmt {
+            Stmt::Var { declarations, .. } => self.declarators(declarations, false, scope),
+            Stmt::If { consequent, .. } => match consequent.as_ref() {
+                Stmt::Block { body, .. } => match body.as_slice() {
+                    [Stmt::Expr {
+                        expression: Expr::Assign { right, .. },
+                        ..
+                    }] => self.maybe(|w| w.expr(right, scope)),
+                    _ => unreachable!("a parameter's default"),
+                },
+                _ => unreachable!("a parameter's default"),
+            },
+            _ => unreachable!("a parameter's default or pattern"),
+        }
+    }
+
+    /// The function being walked ends here. What is pending runs from now
+    /// on: what it finds of this function's own variables is what they are
+    /// now, and the rest is its caller's. (If an exception ends it, one of
+    /// its own not declared by then never is; that isn't looked for.)
+    fn leave(&mut self) -> Summary {
+        let ctx = self.ctx();
+        let id = ctx.id;
+        let end = join(ctx.returned.take(), ctx.state.take());
+        let left = std::mem::take(&mut ctx.left);
+        if self.phase == Phase::Bind {
+            return Summary::default();
+        }
+        let outside = self.visible(id);
+        let hand_over = |later: &Later| {
+            let mut out = Later::new();
+            for (&(f, part, _), left) in later {
+                let mut facts = (*left.facts).clone();
+                facts.keep(&outside);
+                let left = Left {
+                    facts: Rc::new(facts),
+                    thrown: false,
+                };
+                merge(&mut out, &Later::from([((f, part, id), left)]));
+            }
+            out
+        };
+        let left = hand_over(&left);
+        let Some(mut end) = end else {
+            return Summary {
+                end: None,
+                pending: left.clone(),
+                left,
+            };
+        };
+        end.settle();
+        if self.phase == Phase::Check {
+            let own = self.own.get(&id).cloned().unwrap_or_default();
+            for (&(f, part, by), left) in end.pending.iter() {
+                let mut lacking = own.clone();
+                lacking.drop_all(&left.facts);
+                self.enter(f, by, ANY, part, lacking);
+            }
+        }
+        let pending = hand_over(&end.pending);
+        end.facts.keep(&outside);
+        Summary {
+            end: Some(end.facts),
+            pending,
+            left,
+        }
+    }
+
+    /// The summary of `f`, whose caller is being walked.
+    fn summary(&mut self, f: FnId) -> Rc<Summary> {
+        let caller = self.ctx().id;
+        let f = &mut self.fns[f];
+        f.callers.insert(caller);
+        f.summary.clone()
+    }
+
+    /// Every function, after those it uses (of a recursion, some), and the
+    /// program.
+    fn callees_first(&self) -> Vec<FnId> {
+        let mut seen = HashSet::default();
+        let mut out = Vec::new();
+        for root in std::iter::once(PROGRAM).chain(0..self.fns.len()) {
+            if !seen.insert(root) {
+                continue;
+            }
+            let used = |f: FnId| self.uses.get(&f).into_iter().flatten();
+            let mut stack = vec![(root, used(root))];
+            while let Some((f, rest)) = stack.last_mut() {
+                match rest.next() {
+                    Some(&g) if seen.insert(g) => stack.push((g, used(g))),
+                    Some(_) => {}
+                    None => {
+                        out.push(*f);
+                        stack.pop();
                     }
                 }
             }
         }
+        out
     }
 
-    // ---- functions ----------------------------------------------------
-
-    /// What a walk of `f`'s body, its parameters bound to `args`, reads
-    /// from outside it: the bindings of the scopes `f` and the arguments
-    /// were made in. A walk makes frames of its own for the rest, fresh
-    /// each time. The functions it reaches by name were made in those
-    /// scopes too, so theirs are among them. Their versions only grow, so
-    /// their sum is the same exactly when none of them changed. (It was
-    /// one count of every initialisation anywhere, a function's own
-    /// locals included: each walk then made every later one new, and a
-    /// chain of functions each passing the next twice was walked
-    /// 2^n times.)
-    fn stamp(&self, f: &FuncRef<'a>, args: &[Option<FuncRef<'a>>]) -> u64 {
-        let chain_version =
-            |chain: &[usize]| -> u64 { chain.iter().map(|&i| self.frames[i].version).sum() };
-        chain_version(&f.def_chain)
-            + args
-                .iter()
-                .flatten()
-                .map(|a| chain_version(&a.def_chain))
-                .sum::<u64>()
+    /// The facts of the variables a function `f` sees outside it.
+    fn visible(&mut self, f: FnId) -> Rc<Facts> {
+        self.visible_in(self.fns[f].parent)
     }
 
-    /// Run a function's body now, where nothing takes what it returns:
-    /// the functions it returns escape (code the pass doesn't follow may
-    /// have them, and call them).
-    fn call(&mut self, f: &FuncRef<'a>) {
-        if let Some(r) = self.call_with(f, &[]) {
-            self.escape_results(r.funcs);
+    fn visible_in(&mut self, f: FnId) -> Rc<Facts> {
+        if let Some(v) = self.visible.get(&f) {
+            return v.clone();
         }
+        let mut facts = self.own.get(&f).cloned().unwrap_or_default();
+        if f != PROGRAM {
+            facts.add(&self.visible(f));
+        }
+        let facts = Rc::new(facts);
+        self.visible.insert(f, facts.clone());
+        facts
     }
 
-    /// The functions a call returned, which nothing the pass follows
-    /// takes, escape. (Each once at a time: `function f() { return f; }`
-    /// returns itself.)
-    fn escape_results(&mut self, funcs: Vec<FuncRef<'a>>) {
-        for g in funcs {
-            if self.escaping_results.insert(instance(&g)) {
-                self.escape(&g);
-                self.escaping_results.remove(&instance(&g));
-            }
-        }
+    // ---- what may be unassigned --------------------------------------------
+
+    /// What may be unassigned at entry of the part of the function being
+    /// walked that this point is in.
+    fn entry(&self, which: usize) -> Option<&Facts> {
+        let ctx = self.ctx.last()?;
+        let later = ctx.state.as_ref()?.facts.has(SUSPENDED);
+        let f = self.fns.get(ctx.id)?;
+        Some(&f.entry[which].0[usize::from(later)])
     }
 
-    /// Run a function's body now, its parameters bound to the functions
-    /// given as its arguments (`None` for an argument that isn't a known
-    /// function): a parameter called in the body runs that function
-    /// (`function make(f) { return f(); }`). Returns the functions the
-    /// call returns, or `None` when it isn't walked, as a recursion.
-    fn call_with(
-        &mut self,
-        f: &FuncRef<'a>,
-        args: &[Option<FuncRef<'a>>],
-    ) -> Option<CallResult<'a>> {
-        let sure = self.maybe == 0;
-        let args = &args[..args.len().min(f.params.len())];
-        let key: WalkKey = (
-            instance(f),
-            args.iter().map(|a| a.as_ref().map(instance)).collect(),
-        );
-        if self.active.contains(&f.id) {
-            return None;
+    /// Whether the fact `bit` of a variable may not hold here, by the calls
+    /// the pass sees (`SEEN`) or by any (`ANY`).
+    fn lacks(&self, bit: usize, which: usize) -> bool {
+        let ctx = self.ctx.last().expect("a function being walked");
+        let Some(p) = &ctx.state else { return false };
+        if p.facts.has(bit) {
+            return false;
         }
-        let stamp = self.stamp(f, args);
-        // A walk that read the same covers this one, unless that walk may
-        // not have run and this one surely does.
-        if let Some((at, was_sure, returned)) = self.walked_at.get(&key) {
-            if *at == stamp && (*was_sure || !sure) {
-                return Some(returned.clone());
-            }
-        }
-        self.ever.insert(f.id);
-        self.active.insert(f.id);
-        self.returns.push(Returns::default());
-        let frame = self.new_frame(true);
-        let mut chain = (*f.def_chain).clone();
-        chain.push(frame);
-        if let Some(name) = f.name {
-            self.bind(frame, name, State::Always, Some(f.clone()));
-        }
-        for (i, p) in f.params.iter().enumerate() {
-            let func = args.get(i).cloned().flatten();
-            self.bind(frame, &p.name, State::Always, func);
-        }
-        for p in f.params {
-            if let Some(d) = &p.default {
-                self.walk_expr(d, &chain);
-            }
-        }
-        match f.body {
-            Stmt::Block { body, .. } => self.walk_stmts(body, &chain, false),
-            other => self.walk_stmts(std::slice::from_ref(other), &chain, false),
-        }
-        self.active.remove(&f.id);
-        let r = self.returns.pop().unwrap_or_default();
-        let returned = CallResult {
-            one: !r.other && r.funcs.len() == 1 && ends_in_return(f.body),
-            funcs: r.funcs,
+        self.vars[(bit - 2) / 2].owner == ctx.id || self.entry(which).is_some_and(|e| e.has(bit))
+    }
+
+    /// The facts that may not hold here.
+    fn lacking(&self, which: usize) -> Facts {
+        let ctx = self.ctx.last().expect("a function being walked");
+        let Some(p) = &ctx.state else {
+            return Facts::default();
         };
-        self.walked_at.insert(key, (stamp, sure, returned.clone()));
-        Some(returned)
+        let mut out = self.own.get(&ctx.id).cloned().unwrap_or_default();
+        if let Some(e) = self.entry(which) {
+            out.add(e);
+        }
+        out.drop_all(&p.facts);
+        out
     }
 
-    /// A `return` of the body being walked gives `funcs` (`one`: surely
-    /// the one of them; else it may give something else). With no body
-    /// being walked, nothing has them: they escape.
-    fn returned(&mut self, funcs: Vec<FuncRef<'a>>, one: bool) {
-        let Some(top) = self.returns.last_mut() else {
-            for f in &funcs {
-                self.escape(f);
+    /// `part` of `f` may run where `lacking` may not hold, of the variables
+    /// that `by` sees outside it.
+    fn enter(&mut self, f: FnId, by: FnId, which: usize, part: Part, mut lacking: Facts) {
+        if lacking.is_empty() {
+            return;
+        }
+        lacking.keep(&self.visible(by));
+        let entry = &mut self.fns[f].entry[which].0;
+        let mut more = false;
+        if part != Part::Rest {
+            more |= entry[0].add(&lacking);
+        }
+        if part != Part::Start {
+            more |= entry[1].add(&lacking);
+        }
+        if more {
+            self.enqueue(f);
+        }
+    }
+
+    /// An occurrence of `name`; its variable, if it is the program's and
+    /// may be unassigned.
+    fn occurrence(
+        &mut self,
+        name: &str,
+        span: Span,
+        what: Use,
+        scope: &Rc<Scope>,
+    ) -> Option<VarId> {
+        let v = lookup(scope, name)?;
+        self.vars[v].kind?;
+        if self.phase == Phase::Check {
+            for which in [SEEN, ANY] {
+                self.check(v, span, what, which);
             }
+        }
+        Some(v)
+    }
+
+    fn check(&mut self, v: VarId, span: Span, what: Use, which: usize) {
+        let needs = match what {
+            Use::Store => declared(v),
+            Use::Read | Use::Update => assigned(v),
+        };
+        if !self.lacks(needs, which) {
+            return;
+        }
+        let sure = which == SEEN;
+        let kind = self.vars[v].kind.expect("one that may be unassigned");
+        let in_dead_zone = kind != VarKind::Var && self.lacks(declared(v), which);
+        // One that may run here may run later, once it is declared.
+        let undefined = !in_dead_zone || (!sure && self.vars[v].starts_undefined);
+        let kind = match (what, undefined) {
+            // It holds `undefined`: typed so.
+            (Use::Read, true) => {
+                self.maybe_unassigned.insert((span.start, span.end));
+                kind
+            }
+            (Use::Update, true) => VarKind::Var,
+            _ => kind,
+        };
+        if in_dead_zone {
+            // What is pending may find what this leaves undone.
+            self.may_throw();
+        } else if what != Use::Update {
+            return;
+        }
+        let violation = TdzViolation {
+            name: self.vars[v].name.clone(),
+            span,
+            kind,
+            sure,
+        };
+        let rank = |v: &TdzViolation| (v.kind == VarKind::Var, v.sure);
+        self.found
+            .entry((span.start, span.end))
+            .and_modify(|(found, _)| {
+                if rank(&violation) > rank(found) {
+                    *found = violation.clone();
+                }
+            })
+            .or_insert((violation.clone(), v));
+    }
+
+    /// `v` was assigned, so its declaration has run.
+    fn assign(&mut self, v: VarId) {
+        if self.vars[v].kind.is_none() {
+            return;
+        }
+        if let Some(p) = &mut self.ctx().state {
+            p.facts.insert(declared(v));
+            p.facts.insert(assigned(v));
+        }
+        if self.early.contains(&v) {
+            for f in self.functions(Value::Variable(v)) {
+                let lacking = self.lacking(ANY);
+                self.enter(f, f, ANY, Part::Whole, lacking);
+            }
+        }
+    }
+
+    // ---- functions --------------------------------------------------------
+
+    /// The functions a value is or holds.
+    fn functions(&self, value: Value) -> Vec<FnId> {
+        let (mut out, mut seen) = (Vec::new(), HashSet::default());
+        let mut stack = vec![value];
+        while let Some(value) = stack.pop() {
+            match value {
+                Value::Function(f) => out.push(f),
+                Value::Variable(v) if seen.insert(v) => {
+                    let var = &self.vars[v];
+                    out.extend(var.func);
+                    stack.extend(&var.holds);
+                }
+                Value::Variable(_) => {}
+            }
+        }
+        out
+    }
+
+    /// Whether calling what `through` holds runs it, rather than throwing
+    /// as that is in its dead zone. If only a call that may come later
+    /// does, what it holds runs from its declaration on.
+    fn runs(&mut self, through: Option<VarId>, which: usize) -> bool {
+        let Some(v) = through.filter(|&v| self.lacks(assigned(v), which)) else {
+            return true;
+        };
+        if !self.lacks(assigned(v), SEEN) && self.early.insert(v) {
+            self.enqueue(self.vars[v].owner);
+        }
+        false
+    }
+
+    fn uses(&mut self, f: FnId) {
+        let by = self.ctx().id;
+        self.uses.entry(by).or_default().insert(f);
+    }
+
+    /// The functions `value` is or holds may be called from here on.
+    fn give_away(&mut self, value: Value) {
+        let through = match value {
+            Value::Variable(v) => Some(v).filter(|&v| self.vars[v].kind.is_some()),
+            Value::Function(_) => None,
+        };
+        let functions = self.functions(value);
+        for &f in &functions {
+            self.uses(f);
+        }
+        if self.phase != Phase::Check || functions.is_empty() || !self.runs(through, ANY) {
+            return;
+        }
+        let lacking = self.lacking(ANY);
+        for f in functions {
+            self.enter(f, f, ANY, Part::Whole, lacking.clone());
+        }
+    }
+
+    /// `part` of `f` runs here, as the pass sees.
+    fn run_here(&mut self, f: FnId, through: Option<VarId>, part: Part) {
+        if self.phase == Phase::Check {
+            for which in [SEEN, ANY] {
+                if self.runs(through, which) {
+                    let lacking = self.lacking(which);
+                    self.enter(f, f, which, part, lacking);
+                }
+            }
+        }
+    }
+
+    /// `f` is called here; `awaited`, by an `await` of what it returns.
+    fn call(&mut self, (f, through): (FnId, Option<VarId>), awaited: bool) {
+        self.uses(f);
+        self.may_throw();
+        let s = self.summary(f);
+        self.run_here(f, through, Part::Start);
+        if !self.fns[f].is_async {
+            self.leave_later(&s.pending);
+            self.end_call(&s);
+        } else if awaited {
+            // What is pending may run before the rest of it does.
+            self.await_here();
+            self.run_here(f, through, Part::Rest);
+            self.leave_later(&s.pending);
+            self.end_call(&s);
+        } else {
+            // It may have stopped anywhere, by an exception too, which its
+            // promise holds: it surely assigned nothing.
+            self.leave_later(&s.left);
+            self.leave_part(f, Part::Rest);
+        }
+        merge(&mut self.ctx().left, &s.left);
+    }
+
+    fn end_call(&mut self, s: &Summary) {
+        let ctx = self.ctx();
+        match (&mut ctx.state, &s.end) {
+            (Some(p), Some(end)) => {
+                p.facts.add(end);
+            }
+            // It never returns.
+            (state, None) => *state = None,
+            (None, _) => {}
+        }
+    }
+
+    /// `part` of `f` runs later.
+    fn leave_part(&mut self, f: FnId, part: Part) {
+        let Some(p) = &self.ctx().state else { return };
+        let left = Left {
+            facts: Rc::new(p.facts.clone()),
+            thrown: false,
+        };
+        self.leave_later(&Later::from([((f, part, f), left)]));
+    }
+
+    fn leave_later(&mut self, later: &Later) {
+        if self.phase == Phase::Bind || later.is_empty() {
+            return;
+        }
+        let ctx = self.ctx();
+        if let Some(p) = &mut ctx.state {
+            merge(Rc::make_mut(&mut p.pending), later);
+            merge(&mut ctx.left, later);
+        }
+    }
+
+    /// What is pending may run here. (At a later `await` it would find no
+    /// less, so it is done with.)
+    fn run_pending(&mut self) {
+        let Some(p) = &mut self.ctx().state else {
             return;
         };
-        if !(one && funcs.len() == 1) {
-            top.other = true;
+        let pending = std::mem::take(&mut p.pending);
+        self.run_later(&pending, |_| {});
+    }
+
+    /// What is in `later` may run here, where what `limit` keeps of what may
+    /// be unassigned is.
+    fn run_later(&mut self, later: &Later, limit: impl Fn(&mut Facts)) {
+        if self.phase != Phase::Check || later.is_empty() {
+            return;
         }
-        for f in funcs {
-            if !top.funcs.iter().any(|g| instance(g) == instance(&f)) {
-                top.funcs.push(f);
-            }
+        let mut lacking = self.lacking(ANY);
+        limit(&mut lacking);
+        for (&(f, part, by), left) in later {
+            let mut lacking = lacking.clone();
+            lacking.drop_all(&left.facts);
+            self.enter(f, by, ANY, part, lacking);
         }
     }
 
-    /// A `return`'s value: a known function, or a call's (`return
-    /// make(cb)`), goes to the caller (see `CallResult`).
-    fn walk_return(&mut self, value: &'a Expr, chain: &[usize]) {
-        match value {
-            Expr::Call { .. } => {
-                let r = self.walk_call(value, chain);
-                self.returned(r.funcs, r.one);
-            }
-            Expr::Function {
-                name, params, body, ..
-            } => {
-                let f = self.func_ref(name.as_deref(), params, body, chain);
-                self.returned(vec![f], true);
-            }
-            Expr::Ident { name, span } => {
-                let f = self.read(chain, name, *span);
-                for g in self.stored(chain, name) {
-                    self.escape(&g);
-                }
-                match f {
-                    Some(f) => self.returned(vec![f], true),
-                    None => self.returned(Vec::new(), false),
-                }
-            }
-            other => {
-                self.walk_expr(other, chain);
-                self.returned(Vec::new(), false);
+    /// An exception may end what is running here, before it assigns
+    /// anything more, and what is pending runs all the same. In the dead
+    /// zone that is one fault after another, but `undefined` is a value of
+    /// the wrong type.
+    fn may_throw(&mut self) {
+        if self.phase != Phase::Check {
+            return;
+        }
+        let Some(p) = &mut self.ctx().state else {
+            return;
+        };
+        if p.pending.values().all(|left| left.thrown) {
+            return;
+        }
+        let mut new = Later::new();
+        for (key, left) in Rc::make_mut(&mut p.pending) {
+            if !left.thrown {
+                left.thrown = true;
+                new.insert(*key, left.clone());
             }
         }
+        let undefined = self.from_undefined.clone();
+        self.run_later(&new, |lacking| lacking.keep(&undefined));
     }
 
-    /// Whether `f`'s body (or a default) reads `arguments`, which reaches
-    /// the arguments without naming the parameters.
-    fn reads_arguments(&mut self, f: &FuncRef<'a>) -> bool {
-        if let Some(&r) = self.reads_arguments.get(&f.id) {
-            return r;
+    fn await_here(&mut self) {
+        let ctx = self.ctx();
+        ctx.awaits += 1;
+        if let Some(p) = &mut ctx.state {
+            p.facts.insert(SUSPENDED);
         }
-        let r = super::free_idents::free_identifiers_in_stmt(f.body).contains("arguments")
-            || f.params.iter().any(|p| {
-                p.default.as_ref().is_some_and(|d| {
-                    super::free_idents::free_identifiers_in_expr(d).contains("arguments")
-                })
-            });
-        self.reads_arguments.insert(f.id, r);
-        r
+        self.run_pending();
     }
 
-    fn defer(
+    fn function(
         &mut self,
         name: Option<&'a str>,
         params: &'a [Param],
         body: &'a Stmt,
-        chain: &[usize],
-    ) {
-        let f = self.func_ref(name, params, body, chain);
-        self.deferred.push(f);
-    }
-
-    /// A function escapes: code the pass doesn't follow may call it from
-    /// now on, now included, so its body is walked here, as one that may
-    /// run (see the module docs): its reads may be of `undefined`, a read
-    /// in the dead zone is reported as one that may throw (`sure` false),
-    /// and its assignments to bindings outside it may not happen, so they
-    /// hold only within its walk (see `maybe_frames`).
-    fn escape(&mut self, f: &FuncRef<'a>) {
-        self.maybe += 1;
-        self.undone(|w| w.call(f));
-        self.maybe -= 1;
-    }
-
-    /// Walk what may not run, or may run in another order than here (an
-    /// escaped function; one run after the program): its assignments to
-    /// bindings from before it hold while it is walked, and are undone
-    /// after it.
-    fn undone(&mut self, walk: impl FnOnce(&mut Self)) {
-        self.maybe_frames.push((self.frames.len(), Vec::new()));
-        walk(self);
-        let (_, undo) = self.maybe_frames.pop().expect("pushed");
-        for (frame, name, before) in undo.into_iter().rev() {
-            if let Some(b) = self.frames[frame].bindings.get_mut(&name) {
-                b.state = before;
-            }
-            // A change all the same, for the walks remembered (`stamp`).
-            self.frames[frame].version += 1;
+        scope: &Rc<Scope>,
+    ) -> FnId {
+        let key = address(body);
+        if let Some(&f) = self.fn_ids.get(&key) {
+            return f;
         }
+        let f = self.fns.len();
+        self.fn_ids.insert(key, f);
+        let parent = self.ctx().id;
+        self.fns.push(Function {
+            name,
+            params,
+            setter: None,
+            body,
+            is_async: super::pretty::async_body(body).0,
+            scope: scope.clone(),
+            parent,
+            summary: Rc::default(),
+            callers: BTreeSet::new(),
+            entry: Default::default(),
+        });
+        f
     }
 
-    /// The known function an argument is, if any: a function literal, or
-    /// a name bound to one (read here).
-    fn argument_function(&mut self, a: &'a Expr, chain: &[usize]) -> Option<FuncRef<'a>> {
-        match a {
+    /// The function `e` is, if it surely is one: a literal, or a name that
+    /// is always bound to one (its read is walked here), and that name if it
+    /// may be in its dead zone.
+    fn known(&mut self, e: &'a Expr, scope: &Rc<Scope>) -> Option<(FnId, Option<VarId>)> {
+        match e {
             Expr::Function {
                 name, params, body, ..
-            } => Some(self.func_ref(name.as_deref(), params, body, chain)),
-            Expr::Ident { name, .. } => {
-                let frame = self.lookup(chain, name)?;
-                let b = &self.frames[frame].bindings[name.as_str()];
-                match b.state {
-                    State::Always | State::Init => b.func.clone(),
-                    _ => None,
-                }
+            } => Some((self.function(name.as_deref(), params, body, scope), None)),
+            Expr::Ident { name, span } => {
+                let v = lookup(scope, name)?;
+                let var = &self.vars[v];
+                let f = var.func.filter(|_| !var.reassigned)?;
+                Some((f, self.occurrence(name, *span, Use::Read, scope)))
             }
             _ => None,
         }
     }
 
-    /// The functions a call's arguments are, by position, up to the first
-    /// spread (after it, positions are unknown).
-    fn argument_functions(
+    // ---- scopes -----------------------------------------------------------
+
+    /// The scope of a node, its names declared by `fill`.
+    fn scope_of(
         &mut self,
-        args: &'a [Expr],
-        chain: &[usize],
-    ) -> Vec<Option<FuncRef<'a>>> {
-        let mut out = Vec::new();
-        for a in args {
-            if matches!(a, Expr::Spread { .. }) {
-                break;
-            }
-            out.push(self.argument_function(a, chain));
-        }
-        out
+        key: ScopeKey,
+        parent: Option<&Rc<Scope>>,
+        fill: impl FnOnce(&mut Self, &mut Names),
+    ) -> Rc<Scope> {
+        let mut names = Names {
+            key,
+            names: HashMap::default(),
+        };
+        fill(self, &mut names);
+        Rc::new(Scope {
+            names: names.names,
+            parent: parent.cloned(),
+        })
     }
 
-    /// The functions `name`'s value holds (see `Binding::stored`).
-    fn stored(&self, chain: &[usize], name: &str) -> Vec<FuncRef<'a>> {
-        match self.lookup(chain, name) {
-            Some(frame) => self.frames[frame].bindings[name].stored.clone(),
-            None => Vec::new(),
+    fn declare(&mut self, names: &mut Names, name: &str, kind: Option<VarKind>) -> VarId {
+        let owner = self.ctx().id;
+        let key = (names.key, name.to_string());
+        let v = match self.var_ids.get(&key) {
+            Some(&v) => v,
+            None => {
+                let v = self.vars.len();
+                self.vars.push(Var {
+                    name: name.to_string(),
+                    kind: kind.filter(|_| !is_temporary(name)),
+                    owner,
+                    func: None,
+                    holds: Vec::new(),
+                    starts_undefined: kind == Some(VarKind::Var),
+                    reassigned: false,
+                });
+                self.var_ids.insert(key, v);
+                if self.vars[v].kind.is_some() {
+                    let own = self.own.entry(owner).or_default();
+                    own.insert(declared(v));
+                    own.insert(assigned(v));
+                }
+                if kind == Some(VarKind::Var) {
+                    self.from_undefined.insert(assigned(v));
+                }
+                v
+            }
+        };
+        // Another run of the scope (a loop's) has its own `let`.
+        if kind.is_some_and(|k| k != VarKind::Var) {
+            if let Some(p) = &mut self.ctx().state {
+                p.settle();
+                p.facts.remove(declared(v));
+                p.facts.remove(assigned(v));
+            }
         }
+        names.names.insert(name.to_string(), v);
+        v
     }
 
-    /// An object or array literal's value: the functions it holds, a
-    /// method, a function literal or a known function as an element or a
-    /// field (nested literals' too), go into `sink`, not escaping (the
-    /// literal holds them, and calls none); anything else is walked as it
-    /// runs.
-    fn walk_held(&mut self, e: &'a Expr, chain: &[usize], sink: &mut Vec<FuncRef<'a>>) {
-        match e {
-            Expr::Ident { name, span } => {
-                if let Some(f) = self.read(chain, name, *span) {
-                    sink.push(f);
-                }
-                sink.extend(self.stored(chain, name));
-            }
-            Expr::Function {
-                name, params, body, ..
-            } => sink.push(self.func_ref(name.as_deref(), params, body, chain)),
-            Expr::Object { properties, .. } => {
-                for p in properties {
-                    match p {
-                        PropDef::Property { value, .. } => self.walk_held(value, chain, sink),
-                        PropDef::Spread { argument, .. } => self.walk_expr(argument, chain),
-                        PropDef::Method { params, body, .. } => {
-                            sink.push(self.func_ref(None, params, body, chain))
-                        }
-                        PropDef::Getter { body, .. } | PropDef::Setter { body, .. } => {
-                            sink.push(self.func_ref(None, &[], body, chain))
-                        }
-                    }
-                }
-            }
-            Expr::Array { elements, .. } => {
-                for el in elements.iter().flatten() {
-                    match el {
-                        Expr::Spread { argument, .. } => self.walk_expr(argument, chain),
-                        el => self.walk_held(el, chain, sink),
-                    }
-                }
-            }
-            other => self.walk_expr(other, chain),
-        }
-    }
-
-    /// An argument of a host function that calls it only later (see
-    /// `ASYNC_HOSTS`): a function is deferred, run after the program;
-    /// anything else is walked as it runs.
-    fn defer_argument(&mut self, a: &'a Expr, chain: &[usize]) {
-        match a {
-            Expr::Function {
-                name, params, body, ..
-            } => self.defer(name.as_deref(), params, body, chain),
-            Expr::Ident { name, span } => {
-                if let Some(f) = self.read(chain, name, *span) {
-                    self.deferred.push(f);
-                }
-            }
-            other => self.walk_expr(other, chain),
+    /// A `let` or a `const`.
+    fn declare_lexical(&mut self, names: &mut Names, d: &VarDeclarator) {
+        let v = self.declare(names, &d.name, Some(d.kind));
+        if d.kind == VarKind::Let && d.init.is_none() {
+            self.vars[v].starts_undefined = true;
+            self.from_undefined.insert(assigned(v));
         }
     }
 
-    /// A function literal used as a value escapes where it is made.
-    fn escape_literal(
-        &mut self,
-        name: Option<&'a str>,
-        params: &'a [Param],
-        body: &'a Stmt,
-        chain: &[usize],
-    ) {
-        let f = self.func_ref(name, params, body, chain);
-        self.escape(&f);
-    }
-
-    // ---- statements ---------------------------------------------------
-
-    fn walk_stmts(&mut self, stmts: &'a [Stmt], chain: &[usize], new_frame: bool) {
-        let mut chain = chain.to_vec();
-        if new_frame {
-            let f = self.new_frame(false);
-            chain.push(f);
-        }
-        let here = *chain.last().expect("chain");
-        for stmt in stmts {
-            self.hoist(stmt, &chain, here);
-        }
-        for stmt in stmts {
-            self.walk_stmt(stmt, &chain);
+    /// The names a function's body (or the program) declares with `var`,
+    /// which hold `undefined` until they are assigned.
+    fn hoist_vars(&mut self, stmts: &'a [Stmt], names: &mut Names) {
+        let mut found = Vec::new();
+        stmts.iter().for_each(|s| vars_of(s, &mut found));
+        for n in found {
+            self.declare(names, n, Some(VarKind::Var));
         }
     }
 
-    /// Bind the names a statement declares in its scope, before any of the
-    /// scope's statements run.
-    fn hoist(&mut self, stmt: &'a Stmt, chain: &[usize], here: usize) {
-        match stmt {
-            Stmt::FunctionDecl {
-                name, params, body, ..
-            }
-            | Stmt::Export {
-                declaration:
-                    ExportDecl::Function {
-                        name, params, body, ..
-                    },
-                ..
-            } => {
-                let f = self.func_ref(Some(name), params, body, chain);
-                self.bind(here, name, State::Always, Some(f));
-            }
-            Stmt::Var {
-                kind, declarations, ..
-            }
-            | Stmt::Export {
-                declaration:
-                    ExportDecl::Var {
-                        kind, declarations, ..
-                    },
-                ..
-            } => self.hoist_decls(*kind, declarations, chain, here),
-            Stmt::Import { specifiers, .. } => {
-                for s in specifiers {
-                    let local = match s {
-                        ImportSpecifier::Named { local, .. }
-                        | ImportSpecifier::Default { local, .. }
-                        | ImportSpecifier::Namespace { local, .. } => local,
-                    };
-                    self.bind(here, local, State::Always, None);
-                }
-            }
-            _ => {}
-        }
+    /// The scope of a block entered here: its `let`s and `const`s, in
+    /// their dead zone, and its functions.
+    fn block_scope(&mut self, stmts: &'a [Stmt], parent: &Rc<Scope>) -> Rc<Scope> {
+        let key = ScopeKey::Block(stmts.as_ptr() as usize);
+        let scope = self.scope_of(key, Some(parent), |w, names| w.block_names(stmts, names));
+        self.block_functions(stmts, &scope);
+        scope
     }
 
-    fn hoist_decls(
-        &mut self,
-        kind: VarKind,
-        decls: &'a [VarDeclarator],
-        chain: &[usize],
-        here: usize,
-    ) {
-        for d in decls {
-            let func = function_init(d)
-                .map(|(name, params, body)| self.func_ref(name, params, body, chain));
-            match kind {
-                VarKind::Let | VarKind::Const => {
-                    self.bind(here, &d.name, State::Uninit(kind), func);
+    fn block_names(&mut self, stmts: &'a [Stmt], names: &mut Names) {
+        for s in stmts {
+            match s {
+                Stmt::Var {
+                    kind, declarations, ..
                 }
-                VarKind::Var => {
-                    let target = self.function_frame(chain);
-                    if !self.frames[target].bindings.contains_key(&d.name) {
-                        self.bind(target, &d.name, State::Uninit(VarKind::Var), func);
+                | Stmt::Export {
+                    declaration:
+                        ExportDecl::Var {
+                            kind, declarations, ..
+                        },
+                    ..
+                } if *kind != VarKind::Var => {
+                    for d in declarations {
+                        self.declare_lexical(names, d);
                     }
                 }
-            }
-        }
-    }
-
-    /// A declaration's declarators, run; `exported`, of an `export`.
-    fn walk_decls(&mut self, decls: &'a [VarDeclarator], chain: &[usize], exported: bool) {
-        for d in decls {
-            if let Some(init) = &d.init {
-                // A function initialiser doesn't run its body.
-                if let Some((name, params, body)) = function_init(d) {
-                    self.defer(name, params, body, chain);
-                } else if matches!(init, Expr::Object { .. } | Expr::Array { .. }) {
-                    // The literal's functions stay with the binding, and
-                    // escape where it is used.
-                    let mut held = Vec::new();
-                    self.walk_held(init, chain, &mut held);
-                    // Exported, an importer may call them.
-                    if exported {
-                        self.exported.extend(held.iter().cloned());
-                    }
-                    if let Some(frame) = self.lookup(chain, &d.name) {
-                        if let Some(b) = self.frames[frame].bindings.get_mut(d.name.as_str()) {
-                            b.stored = held;
-                        }
-                    }
-                } else if let Expr::Ident { name, span } = init {
-                    // Another name for what that one holds (`const g = f`):
-                    // the binding holds it too, and it escapes, or runs,
-                    // where the binding is used. (A later assignment's
-                    // value escapes where it is assigned.)
-                    let func = self.read(chain, name, *span);
-                    let stored = self.stored(chain, name);
-                    if exported {
-                        self.exported.extend(func.iter().cloned());
-                        self.exported.extend(stored.iter().cloned());
-                    }
-                    if let Some(frame) = self.lookup(chain, &d.name) {
-                        if let Some(b) = self.frames[frame].bindings.get_mut(d.name.as_str()) {
-                            b.func = func;
-                            b.stored = stored;
-                        }
-                    }
-                } else if matches!(init, Expr::Call { .. }) {
-                    // The function the call surely returns: a call of the
-                    // binding runs it, and it escapes where the binding is
-                    // used. Any others it may return escape here.
-                    let r = self.walk_call(init, chain);
-                    let held = if r.one {
-                        r.funcs.first().cloned()
-                    } else {
-                        None
-                    };
-                    if held.is_none() {
-                        for f in &r.funcs {
-                            self.escape(f);
-                        }
-                    }
-                    if let (true, Some(f)) = (exported, &held) {
-                        self.exported.push(f.clone());
-                    }
-                    if let Some(frame) = self.lookup(chain, &d.name) {
-                        if let Some(b) = self.frames[frame].bindings.get_mut(d.name.as_str()) {
-                            b.func = held;
-                        }
-                    }
-                } else {
-                    self.walk_expr(init, chain);
+                Stmt::FunctionDecl { name, .. }
+                | Stmt::Export {
+                    declaration: ExportDecl::Function { name, .. },
+                    ..
                 }
-                self.initialise(chain, &d.name);
-            } else if !d.name.starts_with("$destr$") {
-                // `let x;` leaves the dead zone holding `undefined`, which
-                // isn't a value of the type its assignments give it: like a
-                // `var x;`, it is unassigned until something assigns it, and
-                // a read before that is one of `undefined` (`let s; s.length;
-                // s = "a";` throws a `TypeError`). A `const x;` with no
-                // initialiser is not real JavaScript: in declaration files
-                // (`.d.js`) it declares an external binding, which is always
-                // initialised.
-                if let Some(frame) = self.lookup(chain, &d.name) {
-                    let binding = self.frames[frame].bindings.get_mut(d.name.as_str());
-                    match binding.map(|b| &mut b.state) {
-                        Some(state @ State::Uninit(VarKind::Let)) => *state = State::Unassigned,
-                        Some(State::Uninit(VarKind::Const)) => self.initialise(chain, &d.name),
-                        _ => {}
-                    }
+                | Stmt::Export {
+                    declaration:
+                        ExportDecl::Default {
+                            value:
+                                Expr::Function {
+                                    name: Some(name), ..
+                                },
+                            ..
+                        },
+                    ..
+                } => {
+                    self.declare(names, name, None);
                 }
-            }
-        }
-    }
-
-    fn walk_stmt(&mut self, stmt: &'a Stmt, chain: &[usize]) {
-        match stmt {
-            Stmt::Block { body, .. } => self.walk_stmts(body, chain, true),
-            Stmt::Empty { .. }
-            | Stmt::Break { .. }
-            | Stmt::Continue { .. }
-            | Stmt::Import { .. } => {}
-            // A call's result dropped: what it returns nothing has, so it
-            // can't be called.
-            Stmt::Expr { expression, .. } if matches!(expression, Expr::Call { .. }) => {
-                self.walk_call(expression, chain);
-            }
-            Stmt::Expr { expression, .. } => self.walk_expr(expression, chain),
-            Stmt::Var { declarations, .. } => self.walk_decls(declarations, chain, false),
-            Stmt::Export { declaration, .. } => match declaration {
-                ExportDecl::Var { declarations, .. } => self.walk_decls(declarations, chain, true),
-                ExportDecl::Function {
-                    name, params, body, ..
-                } => self.defer(Some(name), params, body, chain),
-                ExportDecl::Default { value, .. } => self.walk_expr(value, chain),
-                ExportDecl::List { specifiers, .. } => {
+                Stmt::Import { specifiers, .. } => {
                     for s in specifiers {
-                        if s.local != "default" {
-                            // A function it holds an importer may call.
-                            self.exported_names.push((chain.to_vec(), s.local.as_str()));
+                        let local = match s {
+                            ImportSpecifier::Named { local, .. }
+                            | ImportSpecifier::Default { local, .. }
+                            | ImportSpecifier::Namespace { local, .. } => local,
+                        };
+                        self.declare(names, local, None);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The functions a block's names are bound to, which code before their
+    /// declaration may name.
+    fn block_functions(&mut self, stmts: &'a [Stmt], scope: &Rc<Scope>) {
+        for s in stmts {
+            match s {
+                Stmt::FunctionDecl {
+                    name, params, body, ..
+                }
+                | Stmt::Export {
+                    declaration:
+                        ExportDecl::Function {
+                            name, params, body, ..
+                        },
+                    ..
+                }
+                | Stmt::Export {
+                    declaration:
+                        ExportDecl::Default {
+                            value:
+                                Expr::Function {
+                                    name: Some(name),
+                                    params,
+                                    body,
+                                    ..
+                                },
+                            ..
+                        },
+                    ..
+                } => {
+                    let f = self.function(Some(name), params, body, scope);
+                    self.bind_function(name, f, scope);
+                }
+                Stmt::Var { declarations, .. }
+                | Stmt::Export {
+                    declaration: ExportDecl::Var { declarations, .. },
+                    ..
+                } => {
+                    for d in declarations {
+                        if let Some(Expr::Function {
+                            name, params, body, ..
+                        }) = &d.init
+                        {
+                            let f = self.function(name.as_deref(), params, body, scope);
+                            self.bind_function(&d.name, f, scope);
                         }
                     }
                 }
-                ExportDecl::From { .. } => {}
-            },
-            Stmt::FunctionDecl {
-                name, params, body, ..
-            } => self.defer(Some(name), params, body, chain),
-            Stmt::If {
-                test,
-                consequent,
-                alternate,
-                ..
-            } => {
-                self.walk_expr(test, chain);
-                self.walk_stmt(consequent, chain);
-                if let Some(a) = alternate {
-                    self.walk_stmt(a, chain);
+                _ => {}
+            }
+        }
+    }
+
+    fn bind_function(&mut self, name: &str, f: FnId, scope: &Rc<Scope>) {
+        let Some(v) = lookup(scope, name) else { return };
+        // A `var` outlives the block it is in: called in a loop's next run,
+        // it is a function of the last one's variables.
+        let outlives = self.vars[v].kind == Some(VarKind::Var)
+            && scope
+                .parent
+                .as_ref()
+                .is_none_or(|p| p.names.get(name) != Some(&v));
+        self.vars[v].func.get_or_insert(f);
+        self.vars[v].reassigned |= outlives;
+        self.bound(v, Some(f));
+    }
+
+    /// `v`'s declaration gives it a value, which is `f` if known: more than
+    /// one, of a `var`, is a reassignment.
+    fn bound(&mut self, v: VarId, f: Option<FnId>) {
+        let var = &mut self.vars[v];
+        var.reassigned |= var.func.is_some() && var.func != f;
+    }
+
+    /// Something but `v`'s declaration assigns it.
+    fn reassign(&mut self, v: VarId) {
+        self.vars[v].reassigned = true;
+    }
+
+    /// `v`'s declaration gives it a value that holds these.
+    fn hold(&mut self, v: VarId, held: Vec<Value>) {
+        let var = &mut self.vars[v];
+        for value in held {
+            if var.func.map(Value::Function) != Some(value) && !var.holds.contains(&value) {
+                var.holds.push(value);
+            }
+        }
+    }
+
+    // ---- statements ---------------------------------------------------------
+
+    fn stmts(&mut self, stmts: &'a [Stmt], scope: &Rc<Scope>) {
+        for s in stmts {
+            self.stmt(s, scope);
+        }
+    }
+
+    fn block(&mut self, stmts: &'a [Stmt], scope: &Rc<Scope>) {
+        let scope = self.block_scope(stmts, scope);
+        self.stmts(stmts, &scope);
+    }
+
+    fn state(&mut self) -> State {
+        self.ctx().state.clone()
+    }
+
+    fn set_state(&mut self, s: State) {
+        self.ctx().state = s;
+    }
+
+    fn declarators(&mut self, decls: &'a [VarDeclarator], exported: bool, scope: &Rc<Scope>) {
+        for d in decls {
+            let v = lookup(scope, &d.name);
+            let Some(v) = v else { continue };
+            match &d.init {
+                Some(init) => {
+                    let held = self.held(init, scope);
+                    let function = match (init, &held[..]) {
+                        (Expr::Function { .. }, [Value::Function(f)]) => Some(*f),
+                        _ => None,
+                    };
+                    self.bound(v, function);
+                    self.hold(v, held);
+                    self.assign(v);
+                }
+                // `let x;` leaves the dead zone holding `undefined`. A
+                // `const x;` is not real JavaScript: in a declaration file
+                // (`.d.js`) it declares an external binding, which is
+                // always assigned. `var x;` does nothing.
+                None => {
+                    if d.kind != VarKind::Var {
+                        if let Some(p) = &mut self.ctx().state {
+                            p.facts.insert(declared(v));
+                        }
+                    }
+                    if d.kind == VarKind::Const {
+                        self.assign(v);
+                    }
                 }
             }
-            Stmt::While { test, body, .. } | Stmt::DoWhile { body, test, .. } => {
-                self.walk_expr(test, chain);
-                self.walk_stmt(body, chain);
+            if exported {
+                self.export(v);
             }
+        }
+    }
+
+    /// An importer may read `v`, and call what it holds, when the program
+    /// has run.
+    fn export(&mut self, v: VarId) {
+        self.exported.push(Value::Variable(v));
+    }
+
+    fn stmt(&mut self, stmt: &'a Stmt, scope: &Rc<Scope>) {
+        self.labelled(stmt, Vec::new(), scope);
+    }
+
+    /// A loop's or a `switch`'s body, with where its `break`s go. Gives the
+    /// states at them, joined, and at its `continue`s.
+    fn target(
+        &mut self,
+        labels: Vec<&'a str>,
+        is_loop: bool,
+        is_switch: bool,
+        walk: impl FnOnce(&mut Self),
+    ) -> (State, State) {
+        self.ctx().targets.push(Target {
+            labels,
+            is_loop,
+            is_switch,
+            breaks: None,
+            continues: None,
+        });
+        walk(self);
+        let t = self.ctx().targets.pop().expect("pushed");
+        (t.breaks, t.continues)
+    }
+
+    /// A loop, its state now where it starts. `walk` walks one run of it and
+    /// gives the state where that goes back to the start; what it leaves
+    /// pending may run in the next, whose facts are at least the first's.
+    fn repeated(&mut self, walk: impl FnOnce(&mut Self) -> State) {
+        let entry = self.state();
+        let awaits = self.ctx().awaits;
+        let Some(mut back) = walk(self) else { return };
+        back.settle();
+        let after = self.state();
+        if self.ctx().awaits > awaits {
+            self.set_state(entry);
+            if let Some(p) = &mut self.ctx().state {
+                p.facts.insert(SUSPENDED);
+            }
+            self.run_later(&back.pending, |_| {});
+        }
+        self.set_state(after);
+        // Or on any way out of a later run.
+        let ctx = self.ctx();
+        let ways_out = ctx
+            .targets
+            .iter_mut()
+            .flat_map(|t| [&mut t.breaks, &mut t.continues]);
+        for p in ways_out
+            .chain([&mut ctx.state, &mut ctx.returned])
+            .flatten()
+        {
+            p.leave(&back.pending);
+        }
+    }
+
+    fn labelled(&mut self, stmt: &'a Stmt, mut labels: Vec<&'a str>, scope: &Rc<Scope>) {
+        match stmt {
+            Stmt::Block { body, .. } if labels.is_empty() => self.block(body, scope),
+            Stmt::Labeled { label, body, .. } => {
+                labels.push(label);
+                self.labelled(body, labels, scope);
+            }
+            Stmt::While { test, body, .. } => self.repeated(|w| {
+                let (when_true, when_false) = w.test(test, scope);
+                w.set_state(when_true);
+                let (breaks, continues) = w.target(labels, true, false, |w| w.stmt(body, scope));
+                let back = join(w.state(), continues);
+                w.set_state(join(when_false, breaks));
+                back
+            }),
+            Stmt::DoWhile { body, test, .. } => self.repeated(|w| {
+                let (breaks, continues) = w.target(labels, true, false, |w| w.stmt(body, scope));
+                let at_test = join(w.state(), continues);
+                w.set_state(at_test);
+                let (back, when_false) = w.test(test, scope);
+                w.set_state(join(when_false, breaks));
+                back
+            }),
             Stmt::For {
                 init,
                 test,
@@ -1020,29 +1684,57 @@ impl<'a> Walker<'a> {
                 body,
                 ..
             } => {
-                let f = self.new_frame(false);
-                let mut inner = chain.to_vec();
-                inner.push(f);
-                match init {
-                    Some(ForInit::VarDecl(decls)) => {
-                        let kind = if decls.iter().all(|d| d.kind == VarKind::Var) {
-                            VarKind::Var
-                        } else {
-                            decls.first().map(|d| d.kind).unwrap_or(VarKind::Let)
-                        };
-                        self.hoist_decls(kind, decls, &inner, f);
-                        self.walk_decls(decls, &inner, false);
+                let decls: &'a [VarDeclarator] = match init {
+                    Some(ForInit::VarDecl(decls)) => decls,
+                    _ => &[],
+                };
+                let inner =
+                    self.scope_of(ScopeKey::Header(address(stmt)), Some(scope), |w, names| {
+                        for d in decls.iter().filter(|d| d.kind != VarKind::Var) {
+                            w.declare_lexical(names, d);
+                        }
+                    });
+                for d in decls {
+                    // Each run of the loop has a copy of the header's
+                    // `let`s; a function made here has the first, which no
+                    // later assignment is to.
+                    if let (false, Some(e)) = (d.kind == VarKind::Var, &d.init) {
+                        self.expr(e, &inner);
+                        if let Some(v) = lookup(&inner, &d.name) {
+                            self.assign(v);
+                        }
+                    } else {
+                        self.declarators(std::slice::from_ref(d), false, &inner);
                     }
-                    Some(ForInit::Expr(e)) => self.walk_expr(e, &inner),
-                    None => {}
                 }
-                if let Some(t) = test {
-                    self.walk_expr(t, &inner);
+                if let Some(ForInit::Expr(e)) = init {
+                    self.expr(e, &inner);
                 }
-                self.walk_stmt(body, &inner);
-                if let Some(u) = update {
-                    self.walk_expr(u, &inner);
-                }
+                let runs = match (init, test) {
+                    (Some(i), Some(t)) => holds_at_first(i, t),
+                    _ => false,
+                };
+                self.repeated(|w| {
+                    let (when_true, mut when_false) = match test {
+                        Some(t) => w.test(t, &inner),
+                        None => (w.state(), None),
+                    };
+                    w.set_state(when_true);
+                    let (breaks, continues) =
+                        w.target(labels, true, false, |w| w.stmt(body, &inner));
+                    let at_update = join(w.state(), continues);
+                    w.set_state(at_update);
+                    if let Some(u) = update {
+                        w.expr(u, &inner);
+                    }
+                    let back = w.state();
+                    if let Some(t) = test.as_ref().filter(|_| runs) {
+                        // The test is false only after a run of the body.
+                        when_false = w.test(t, &inner).1;
+                    }
+                    w.set_state(join(when_false, breaks));
+                    back
+                });
             }
             Stmt::ForIn {
                 left, right, body, ..
@@ -1050,323 +1742,731 @@ impl<'a> Walker<'a> {
             | Stmt::ForOf {
                 left, right, body, ..
             } => {
-                self.walk_expr(right, chain);
-                let f = self.new_frame(false);
-                let mut inner = chain.to_vec();
-                inner.push(f);
-                match left {
-                    ForInLhs::VarDecl(name, _, _, _) => self.bind(f, name, State::Always, None),
-                    ForInLhs::Expr(e) => self.walk_target(e, &inner, false),
-                }
-                self.walk_stmt(body, &inner);
-            }
-            Stmt::Return { argument, .. } => {
-                if let Some(a) = argument {
-                    self.walk_return(a, chain);
-                }
-            }
-            Stmt::Throw { argument, .. } => self.walk_expr(argument, chain),
-            Stmt::Try {
-                block,
-                handler,
-                finalizer,
-                ..
-            } => {
-                self.walk_stmt(block, chain);
-                if let Some(h) = handler {
-                    let f = self.new_frame(false);
-                    let mut inner = chain.to_vec();
-                    inner.push(f);
-                    self.bind(f, &h.param, State::Always, None);
-                    self.walk_stmt(&h.body, &inner);
-                }
-                if let Some(fin) = finalizer {
-                    self.walk_stmt(fin, chain);
-                }
+                let inner =
+                    self.scope_of(ScopeKey::Header(address(stmt)), Some(scope), |w, names| {
+                        if let ForInLhs::VarDecl(name, _, _, kind) = left {
+                            if *kind != VarKind::Var {
+                                w.declare(names, name, Some(*kind));
+                            }
+                        }
+                    });
+                // (`for (const x of x)`: the `x` declared, in its dead zone.)
+                self.expr(right, &inner);
+                self.may_throw();
+                self.repeated(|w| {
+                    let entry = w.state();
+                    match left {
+                        ForInLhs::VarDecl(name, ..) => {
+                            if let Some(v) = lookup(&inner, name) {
+                                w.bound(v, None);
+                                w.assign(v);
+                            }
+                        }
+                        ForInLhs::Expr(e) => w.store(e, &inner),
+                    }
+                    let (breaks, continues) =
+                        w.target(labels, true, false, |w| w.stmt(body, &inner));
+                    let back = join(w.state(), continues);
+                    w.set_state(join(entry, breaks));
+                    back
+                });
             }
             Stmt::Switch {
                 discriminant,
                 cases,
                 ..
             } => {
-                self.walk_expr(discriminant, chain);
-                // The case clauses share one block scope.
-                let f = self.new_frame(false);
-                let mut inner = chain.to_vec();
-                inner.push(f);
+                self.expr(discriminant, scope);
+                // The cases share one scope.
+                let inner =
+                    self.scope_of(ScopeKey::Header(address(stmt)), Some(scope), |w, names| {
+                        for c in cases {
+                            w.block_names(&c.consequent, names);
+                        }
+                    });
                 for c in cases {
-                    for s in &c.consequent {
-                        self.hoist(s, &inner, f);
+                    self.block_functions(&c.consequent, &inner);
+                }
+                let (breaks, _) = self.target(labels, false, true, |w| {
+                    // Any case may be where it enters. (The tests run in
+                    // order until one matches; what they assign isn't
+                    // counted.)
+                    for t in cases.iter().filter_map(|c| c.test.as_ref()) {
+                        w.maybe(|w| w.expr(t, &inner));
+                    }
+                    let entry = w.state();
+                    let mut fell = None;
+                    for c in cases {
+                        w.set_state(join(entry.clone(), fell));
+                        w.stmts(&c.consequent, &inner);
+                        fell = w.state();
+                    }
+                    let falls_past = cases.iter().all(|c| c.test.is_some());
+                    w.set_state(join(fell, entry.filter(|_| falls_past)));
+                });
+                let end = join(self.state(), breaks);
+                self.set_state(end);
+            }
+            // `l: { … break l; … }`
+            other if !labels.is_empty() => {
+                let (breaks, _) = self.target(labels, false, false, |w| w.stmt(other, scope));
+                let end = join(self.state(), breaks);
+                self.set_state(end);
+            }
+            Stmt::Block { .. } => unreachable!("above"),
+            Stmt::Empty { .. } | Stmt::Import { .. } => {}
+            Stmt::Expr { expression, .. } => self.expr(expression, scope),
+            Stmt::Var { declarations, .. } => self.declarators(declarations, false, scope),
+            Stmt::Export { declaration, .. } => match declaration {
+                ExportDecl::Var { declarations, .. } => self.declarators(declarations, true, scope),
+                ExportDecl::Function { name, .. } => {
+                    if let Some(v) = lookup(scope, name) {
+                        self.export(v);
                     }
                 }
-                for c in cases {
-                    if let Some(t) = &c.test {
-                        self.walk_expr(t, &inner);
-                    }
-                    for s in &c.consequent {
-                        self.walk_stmt(s, &inner);
-                    }
+                ExportDecl::Default { value, .. } => {
+                    let held = self.held(value, scope);
+                    self.exported.extend(held);
                 }
-            }
-            Stmt::Labeled { body, .. } => self.walk_stmt(body, chain),
-        }
-    }
-
-    // ---- expressions --------------------------------------------------
-
-    /// An assignment target. `compound` targets (`x += 1`, `x++`) read
-    /// the old value first.
-    fn walk_target(&mut self, target: &'a Expr, chain: &[usize], compound: bool) {
-        match target {
-            Expr::Ident { name, span } => {
-                let Some(frame) = self.lookup(chain, name) else {
-                    return;
-                };
-                match self.frames[frame].bindings[name.as_str()].state {
-                    State::Uninit(VarKind::Var) | State::Unassigned if !compound => {
-                        self.initialise(chain, name)
-                    }
-                    State::Uninit(kind) => self.violation(name, *span, kind),
-                    // `x += 1` reads `x` first.
-                    State::Unassigned => self.violation(name, *span, VarKind::Var),
-                    _ => {}
-                }
-            }
-            other => self.walk_expr(other, chain),
-        }
-    }
-
-    /// A call, walked as it runs: returns the functions it returns
-    /// (`CallResult`), which the caller binds, calls or escapes.
-    fn walk_call(&mut self, expr: &'a Expr, chain: &[usize]) -> CallResult<'a> {
-        let Expr::Call {
-            callee,
-            arguments,
-            keywords,
-            ..
-        } = expr
-        else {
-            self.walk_expr(expr, chain);
-            return CallResult::default();
-        };
-        // A host function that only ever calls its callback later
-        // (`setTimeout`), not one of the program's: the callback is
-        // deferred, not escaping.
-        if let Expr::Ident { name, .. } = callee.as_ref() {
-            if ASYNC_HOSTS.contains(&name.as_str()) && self.lookup(chain, name).is_none() {
-                for a in arguments {
-                    self.defer_argument(a, chain);
-                }
-                return CallResult::default();
-            }
-        }
-        // An array method that calls its callback before it
-        // returns, on an array literal (so surely `Array`'s).
-        let sync_callback = matches!(
-            callee.as_ref(),
-            Expr::Member { object, property, .. }
-                if matches!(object.as_ref(), Expr::Array { .. })
-                    && SYNC_ARRAY_METHODS.contains(&property.as_str())
-        );
-        let target = match callee.as_ref() {
-            Expr::Ident { name, span } => self.read(chain, name, *span),
-            // An immediately-invoked function expression.
-            Expr::Function {
-                name, params, body, ..
-            } => Some(self.func_ref(name.as_deref(), params, body, chain)),
-            // A call of what a call returns (`make(cb)()`): the one it
-            // surely returns runs; any others escape.
-            call @ Expr::Call { .. } => {
-                let r = self.walk_call(call, chain);
-                if r.one {
-                    r.funcs.into_iter().next()
-                } else {
-                    for f in &r.funcs {
-                        self.escape(f);
-                    }
-                    None
-                }
-            }
-            other => {
-                self.walk_expr(other, chain);
-                None
-            }
-        };
-        // A known callee runs with its parameters bound to the functions
-        // passed (`argument_functions`): its walk shows what it does with
-        // each (calls it, stores it, passes it on, returns it), so one
-        // bound to a parameter escapes only where the callee lets it. Any
-        // other argument escapes here, as does every argument of a callee
-        // that isn't known, or reads `arguments`, or isn't walked (a
-        // recursion).
-        let bound = match &target {
-            Some(f) if !self.reads_arguments(f) => {
-                let n = f.params.len();
-                let fs = self.argument_functions(arguments, chain);
-                fs.into_iter()
-                    .take(n)
-                    .map(|a| a.is_some())
-                    .collect::<Vec<_>>()
-            }
-            _ => Vec::new(),
-        };
-        let is_bound = |i: usize| bound.get(i).copied().unwrap_or(false);
-        for (i, a) in arguments.iter().enumerate() {
-            if !is_bound(i) {
-                self.walk_expr(a, chain);
-            }
-        }
-        for (_, a) in keywords {
-            self.walk_expr(a, chain);
-        }
-        if let Some(f) = target {
-            let args = self.argument_functions(arguments, chain);
-            match self.call_with(&f, &args) {
-                Some(r) => return r,
-                None => {
-                    for (i, a) in arguments.iter().enumerate() {
-                        if is_bound(i) {
-                            self.walk_expr(a, chain);
+                // Not a read: the list exports the binding, which may be
+                // assigned after it.
+                ExportDecl::List { specifiers, .. } => {
+                    for s in specifiers {
+                        if let Some(v) = lookup(scope, &s.local) {
+                            self.export(v);
                         }
                     }
                 }
+                ExportDecl::From { .. } => {}
+            },
+            Stmt::FunctionDecl { .. } => {}
+            Stmt::If {
+                test,
+                consequent,
+                alternate,
+                ..
+            } => {
+                let (when_true, when_false) = self.test(test, scope);
+                self.set_state(when_true);
+                self.stmt(consequent, scope);
+                let after = self.state();
+                self.set_state(when_false);
+                if let Some(a) = alternate {
+                    self.stmt(a, scope);
+                }
+                let end = join(after, self.state());
+                self.set_state(end);
             }
-        } else if sync_callback {
-            if let Some(Some(f)) = arguments.first().map(|a| self.argument_function(a, chain)) {
-                self.call(&f);
+            Stmt::Break { label, .. } | Stmt::Continue { label, .. } => {
+                let is_break = matches!(stmt, Stmt::Break { .. });
+                let ctx = self.ctx();
+                let state = ctx.state.take();
+                let target = ctx.targets.iter_mut().rev().find(|t| match label {
+                    Some(l) => t.labels.contains(&l.as_str()),
+                    None => t.is_loop || (is_break && t.is_switch),
+                });
+                if let Some(t) = target {
+                    let at = if is_break {
+                        &mut t.breaks
+                    } else {
+                        &mut t.continues
+                    };
+                    *at = join(at.take(), state);
+                }
+            }
+            Stmt::Return { argument, .. } => {
+                if let Some(a) = argument {
+                    self.expr(a, scope);
+                }
+                let ctx = self.ctx();
+                let state = ctx.state.take();
+                ctx.returned = join(ctx.returned.take(), state);
+            }
+            Stmt::Throw { argument, .. } => {
+                self.expr(argument, scope);
+                self.may_throw();
+                self.set_state(None);
+            }
+            Stmt::Try {
+                block,
+                handler,
+                finalizer,
+                ..
+            } => {
+                // It may throw before it assigns anything.
+                let mut thrown = self.state();
+                self.stmt(block, scope);
+                let mut end = self.state();
+                if let Some(p) = &mut thrown {
+                    p.leave(&Rc::new(self.ctx().left.clone()));
+                }
+                if let Some(h) = handler {
+                    self.set_state(thrown.clone());
+                    let inner =
+                        self.scope_of(ScopeKey::Catch(address(h)), Some(scope), |w, names| {
+                            let v = w.declare(names, &h.param, None);
+                            w.reassign(v);
+                        });
+                    self.stmt(&h.body, &inner);
+                    end = join(end, self.state());
+                }
+                if let Some(f) = finalizer {
+                    // Run however the rest ended; past it, both hold.
+                    self.set_state(thrown);
+                    self.stmt(f, scope);
+                    end = match (end, self.state()) {
+                        (Some(mut e), Some(f)) => {
+                            e.facts.add(&f.facts);
+                            e.leave(&f.pending);
+                            Some(e)
+                        }
+                        _ => None,
+                    };
+                }
+                self.set_state(end);
             }
         }
-        CallResult::default()
     }
 
-    fn walk_expr(&mut self, expr: &'a Expr, chain: &[usize]) {
-        match expr {
-            Expr::Lit { .. } | Expr::This { .. } | Expr::NewTarget { .. } => {}
-            // A known function read as a value escapes, and so do those a
-            // binding's literal holds, where the binding is used.
-            Expr::Ident { name, span } => {
-                if let Some(f) = self.read(chain, name, *span) {
-                    self.escape(&f);
-                }
-                for f in self.stored(chain, name) {
-                    self.escape(&f);
+    // ---- expressions ----------------------------------------------------------
+
+    /// The variable that was assigned if `e` isn't `undefined`: `x`, or
+    /// that of `x?.p`. (Or its type says that it may be `undefined`.)
+    fn shown(&self, e: &Expr, scope: &Rc<Scope>) -> Option<VarId> {
+        match e {
+            Expr::Ident { name, .. } => {
+                lookup(scope, name).filter(|&v| self.vars[v].kind.is_some())
+            }
+            Expr::OptionalChain { head, .. } => self.shown(head, scope),
+            _ => None,
+        }
+    }
+
+    /// For `left === right`: the variables that were assigned where it is
+    /// true, and those where it is false.
+    fn equality(
+        &self,
+        left: &Expr,
+        right: &Expr,
+        loose: bool,
+        scope: &Rc<Scope>,
+    ) -> [Option<VarId>; 2] {
+        let literal = |e: &Expr| match e {
+            Expr::Lit { value, .. } => Some(value.clone()),
+            Expr::Ident { name, .. } if name == "undefined" => {
+                lookup(scope, name).is_none().then_some(Literal::Undefined)
+            }
+            Expr::Unary {
+                op: UnaryOp::Void, ..
+            } => Some(Literal::Undefined),
+            _ => None,
+        };
+        for (x, other) in [(left, right), (right, left)] {
+            let Some(value) = literal(other) else {
+                continue;
+            };
+            if let (
+                Expr::Unary {
+                    op: UnaryOp::Typeof,
+                    argument,
+                    ..
+                },
+                Literal::String(name),
+            ) = (x, &value)
+            {
+                let v = self.shown(argument, scope);
+                return if name == "undefined" {
+                    [None, v]
+                } else {
+                    [v, None]
+                };
+            }
+            let v = self.shown(x, scope);
+            // (`undefined == null`, but it isn't `null`.)
+            return match value {
+                Literal::Undefined => [None, v],
+                Literal::Null if loose => [None, v],
+                _ => [v, None],
+            };
+        }
+        [None, None]
+    }
+
+    /// The states where a test is true, and where it is false.
+    fn test(&mut self, e: &'a Expr, scope: &Rc<Scope>) -> (State, State) {
+        // Where `v` was assigned.
+        let holding = |w: &mut Self, v: Option<VarId>| {
+            let mut s = w.state();
+            if let (Some(p), Some(v)) = (&mut s, v) {
+                p.facts.insert(assigned(v));
+                p.facts.insert(declared(v));
+            }
+            s
+        };
+        match e {
+            Expr::Lit {
+                value: Literal::Boolean(b),
+                ..
+            } => {
+                let s = self.state();
+                (s.clone(), s.filter(|_| !*b))
+            }
+            Expr::Unary {
+                op: UnaryOp::Not,
+                argument,
+                ..
+            } => {
+                let (t, f) = self.test(argument, scope);
+                (f, t)
+            }
+            Expr::Binary {
+                op: op @ (BinOp::And | BinOp::Or),
+                left,
+                right,
+                ..
+            } => {
+                let is_and = *op == BinOp::And;
+                let (t, f) = self.test(left, scope);
+                let (on, past) = if is_and { (t, f) } else { (f, t) };
+                self.set_state(on);
+                let (t, f) = self.test(right, scope);
+                if is_and {
+                    (t, join(past, f))
+                } else {
+                    (join(past, t), f)
                 }
             }
-            // A literal used as a value (an argument, a field, a return):
-            // what it holds escapes with it.
-            Expr::Array { .. } | Expr::Object { .. } => {
-                let mut held = Vec::new();
-                self.walk_held(expr, chain, &mut held);
-                for f in held {
-                    self.escape(&f);
+            Expr::Binary {
+                op: op @ (BinOp::EqEqEq | BinOp::EqEq | BinOp::NotEqEq | BinOp::NotEq),
+                left,
+                right,
+                ..
+            } => {
+                self.expr(left, scope);
+                self.expr(right, scope);
+                let loose = matches!(op, BinOp::EqEq | BinOp::NotEq);
+                let [when, unless] = self.equality(left, right, loose, scope);
+                let (equal, not) = (holding(self, when), holding(self, unless));
+                match op {
+                    BinOp::EqEqEq | BinOp::EqEq => (equal, not),
+                    _ => (not, equal),
+                }
+            }
+            other => {
+                self.expr(other, scope);
+                let v = match other {
+                    Expr::Binary {
+                        op: BinOp::Instanceof,
+                        left,
+                        ..
+                    } => self.shown(left, scope),
+                    Expr::Call {
+                        callee, arguments, ..
+                    } => match (callee.as_ref(), &arguments[..]) {
+                        (
+                            Expr::Member {
+                                object, property, ..
+                            },
+                            [x],
+                        ) if property == "isArray"
+                            && matches!(object.as_ref(), Expr::Ident { name, .. }
+                                if name == "Array" && lookup(scope, name).is_none()) =>
+                        {
+                            self.shown(x, scope)
+                        }
+                        _ => None,
+                    },
+                    other => self.shown(other, scope),
+                };
+                (holding(self, v), self.state())
+            }
+        }
+    }
+
+    /// The functions `e`'s value holds, which its use in a declaration
+    /// doesn't let anything call yet: those of a literal, or what a name
+    /// holds. Anything else is walked.
+    fn held(&mut self, e: &'a Expr, scope: &Rc<Scope>) -> Vec<Value> {
+        match e {
+            Expr::Function {
+                name, params, body, ..
+            } => vec![Value::Function(self.function(
+                name.as_deref(),
+                params,
+                body,
+                scope,
+            ))],
+            Expr::Ident { name, span } => {
+                self.occurrence(name, *span, Use::Read, scope);
+                lookup(scope, name)
+                    .map(Value::Variable)
+                    .into_iter()
+                    .collect()
+            }
+            Expr::Object { properties, .. } => {
+                let mut out = Vec::new();
+                for p in properties {
+                    match p {
+                        PropDef::Property { value, .. } => out.extend(self.held(value, scope)),
+                        PropDef::Spread { argument, .. } => self.expr(argument, scope),
+                        PropDef::Method { params, body, .. } => {
+                            out.push(Value::Function(self.function(None, params, body, scope)))
+                        }
+                        PropDef::Getter { body, .. } => {
+                            out.push(Value::Function(self.function(None, &[], body, scope)))
+                        }
+                        PropDef::Setter { param, body, .. } => {
+                            let f = self.function(None, &[], body, scope);
+                            self.fns[f].setter = Some(param);
+                            out.push(Value::Function(f));
+                        }
+                    }
+                }
+                out
+            }
+            Expr::Array { elements, .. } => {
+                let mut out = Vec::new();
+                for el in elements.iter().flatten() {
+                    match el {
+                        Expr::Spread { argument, .. } => self.expr(argument, scope),
+                        el => out.extend(self.held(el, scope)),
+                    }
+                }
+                out
+            }
+            other => {
+                self.expr(other, scope);
+                Vec::new()
+            }
+        }
+    }
+
+    /// An assignment's target (not `=`'s to a name, which is in `expr`).
+    fn store(&mut self, target: &'a Expr, scope: &Rc<Scope>) {
+        match target {
+            Expr::Ident { name, span } => {
+                self.occurrence(name, *span, Use::Store, scope);
+                if let Some(v) = lookup(scope, name) {
+                    self.reassign(v);
+                    self.assign(v);
+                }
+            }
+            other => self.expr(other, scope),
+        }
+    }
+
+    fn call_expr(&mut self, e: &'a Expr, awaited: bool, scope: &Rc<Scope>) {
+        let (callee, arguments, is_new) = match e {
+            Expr::Call {
+                callee, arguments, ..
+            } => (callee.as_ref(), arguments, false),
+            Expr::New {
+                callee, arguments, ..
+            } => (callee.as_ref(), arguments, true),
+            _ => unreachable!("a call"),
+        };
+        if let (Expr::Ident { name, .. }, false) = (callee, is_new) {
+            if ASYNC_HOSTS.contains(&name.as_str()) && lookup(scope, name).is_none() {
+                let mut callbacks = Vec::new();
+                for a in arguments {
+                    match self.known(a, scope) {
+                        Some(f) => callbacks.push(f),
+                        None => self.expr(a, scope),
+                    }
+                }
+                self.may_throw();
+                for (f, through) in callbacks {
+                    self.uses(f);
+                    let s = self.summary(f);
+                    if self.runs(through, ANY) {
+                        self.leave_later(&s.left);
+                        self.leave_part(f, Part::Whole);
+                    }
+                }
+                return;
+            }
+        }
+        // An array method that calls its callback before it returns, on an
+        // array literal (so surely `Array`'s).
+        let at_once = matches!(
+            callee,
+            Expr::Member { object, property, .. }
+                if !is_new
+                    && matches!(object.as_ref(), Expr::Array { .. })
+                    && SYNC_ARRAY_METHODS.contains(&property.as_str())
+        );
+        let target = self.known(callee, scope);
+        if target.is_none() {
+            self.expr(callee, scope);
+        }
+        for a in arguments {
+            self.expr(a, scope);
+        }
+        for (_, a) in e.keyword_args() {
+            self.expr(a, scope);
+        }
+        if let Some(f) = target {
+            self.call(f, awaited);
+        } else {
+            self.may_throw();
+            // It runs there, but may not for each element (`some`).
+            if let Some((f, through)) = arguments
+                .first()
+                .filter(|_| at_once)
+                .and_then(|a| self.known(a, scope))
+            {
+                self.run_here(f, through, Part::Whole);
+            }
+        }
+    }
+
+    /// Walk what may not run: what it assigns isn't assigned after it.
+    fn maybe(&mut self, walk: impl FnOnce(&mut Self)) {
+        let before = self.state();
+        walk(self);
+        let after = join(before, self.state());
+        self.set_state(after);
+    }
+
+    /// An expression used as a value: a function it is, or holds, may be
+    /// called from here on.
+    fn expr(&mut self, e: &'a Expr, scope: &Rc<Scope>) {
+        match e {
+            Expr::Lit { .. } | Expr::This { .. } | Expr::NewTarget { .. } => {}
+            Expr::Ident { .. }
+            | Expr::Function { .. }
+            | Expr::Object { .. }
+            | Expr::Array { .. } => {
+                for value in self.held(e, scope) {
+                    self.give_away(value);
                 }
             }
             Expr::Tuple { elements, .. }
             | Expr::Sequence {
                 expressions: elements,
                 ..
+            }
+            | Expr::TemplateLiteral {
+                expressions: elements,
+                ..
             } => {
                 for e in elements {
-                    self.walk_expr(e, chain);
+                    self.expr(e, scope);
                 }
+                self.may_throw();
             }
-            Expr::TemplateLiteral { expressions, .. } => {
-                for e in expressions {
-                    self.walk_expr(e, chain);
-                }
+            // (A getter may throw.)
+            Expr::Member { object, .. } => {
+                self.expr(object, scope);
+                self.may_throw();
             }
-            Expr::Function {
-                name, params, body, ..
-            } => self.escape_literal(name.as_deref(), params, body, chain),
-            Expr::Member { object, .. } => self.walk_expr(object, chain),
             Expr::ComputedMember {
                 object, property, ..
             } => {
-                self.walk_expr(object, chain);
-                self.walk_expr(property, chain);
+                self.expr(object, scope);
+                self.expr(property, scope);
+                self.may_throw();
             }
-            // The functions it returns escape: used as a value.
-            Expr::Call { .. } => {
-                for f in self.walk_call(expr, chain).funcs {
-                    self.escape(&f);
+            Expr::Call { .. } | Expr::New { .. } => self.call_expr(e, false, scope),
+            Expr::Unary { op, argument, .. } => match (op, argument.as_ref()) {
+                (UnaryOp::Await, _) => {
+                    match argument.as_ref() {
+                        call @ Expr::Call { .. } => self.call_expr(call, true, scope),
+                        other => self.expr(other, scope),
+                    }
+                    self.await_here();
                 }
-            }
-            Expr::New {
-                callee, arguments, ..
+                (
+                    UnaryOp::PreInc | UnaryOp::PreDec | UnaryOp::PostInc | UnaryOp::PostDec,
+                    Expr::Ident { name, span },
+                ) => {
+                    self.occurrence(name, *span, Use::Update, scope);
+                    if let Some(v) = lookup(scope, name) {
+                        self.reassign(v);
+                    }
+                }
+                // (`typeof x` throws in the dead zone too.)
+                (_, argument) => self.expr(argument, scope),
+            },
+            Expr::Binary {
+                op: BinOp::And | BinOp::Or,
+                ..
             } => {
-                let target = match callee.as_ref() {
-                    Expr::Ident { name, span } => self.read(chain, name, *span),
-                    other => {
-                        self.walk_expr(other, chain);
-                        None
-                    }
-                };
-                for a in arguments {
-                    self.walk_expr(a, chain);
-                }
-                if let Some(f) = target {
-                    let args = self.argument_functions(arguments, chain);
-                    // What `new` gives back (a function the constructor
-                    // returns) is taken by nothing the pass follows.
-                    if let Some(r) = self.call_with(&f, &args) {
-                        self.escape_results(r.funcs);
-                    }
-                }
+                let (t, f) = self.test(e, scope);
+                self.set_state(join(t, f));
             }
-            Expr::Unary { op, argument, .. } => {
-                use super::UnaryOp::*;
-                match op {
-                    PreInc | PreDec | PostInc | PostDec => self.walk_target(argument, chain, true),
-                    // `typeof x` doesn't throw for an undeclared global, but
-                    // does in the dead zone; keep it a read.
-                    _ => self.walk_expr(argument, chain),
-                }
+            Expr::Binary { left, right, .. } => {
+                self.expr(left, scope);
+                self.expr(right, scope);
             }
-            Expr::Binary { left, right, .. } | Expr::NullishCoalesce { left, right, .. } => {
-                self.walk_expr(left, chain);
-                self.walk_expr(right, chain);
+            Expr::NullishCoalesce { left, right, .. } => {
+                self.expr(left, scope);
+                self.maybe(|w| w.expr(right, scope));
             }
             Expr::Assign {
                 op, left, right, ..
-            } => {
-                let compound = *op != super::AssignOp::Assign;
-                if compound {
-                    self.walk_target(left, chain, true);
+            } => match op {
+                AssignOp::Assign => {
+                    // The parts of `o.p` or `o[k]` are evaluated first.
+                    if !matches!(left.as_ref(), Expr::Ident { .. }) {
+                        self.store(left, scope);
+                    }
+                    self.expr(right, scope);
+                    if matches!(left.as_ref(), Expr::Ident { .. }) {
+                        self.store(left, scope);
+                    }
                 }
-                self.walk_expr(right, chain);
-                if !compound {
-                    self.walk_target(left, chain, false);
+                AssignOp::NullishAssign
+                | AssignOp::LogicalOrAssign
+                | AssignOp::LogicalAndAssign => {
+                    // (What it tests isn't a read of a value.)
+                    if let Expr::Ident { name, span } = left.as_ref() {
+                        self.occurrence(name, *span, Use::Store, scope);
+                    } else {
+                        self.expr(left, scope);
+                    }
+                    self.maybe(|w| w.expr(right, scope));
+                    if let Expr::Ident { name, .. } = left.as_ref() {
+                        if let Some(v) = lookup(scope, name) {
+                            self.reassign(v);
+                            // `x ??= e`, `x ||= e`: assigned if it wasn't.
+                            if *op != AssignOp::LogicalAndAssign {
+                                self.assign(v);
+                            }
+                        }
+                    }
                 }
-            }
+                _ => {
+                    match left.as_ref() {
+                        Expr::Ident { name, span } => {
+                            self.occurrence(name, *span, Use::Update, scope);
+                            if let Some(v) = lookup(scope, name) {
+                                self.reassign(v);
+                            }
+                        }
+                        other => self.expr(other, scope),
+                    }
+                    self.expr(right, scope);
+                }
+            },
             Expr::Conditional {
                 test,
                 consequent,
                 alternate,
                 ..
             } => {
-                self.walk_expr(test, chain);
-                self.walk_expr(consequent, chain);
-                self.walk_expr(alternate, chain);
+                let (when_true, when_false) = self.test(test, scope);
+                self.set_state(when_true);
+                self.expr(consequent, scope);
+                let after = self.state();
+                self.set_state(when_false);
+                self.expr(alternate, scope);
+                let end = join(after, self.state());
+                self.set_state(end);
             }
             Expr::OptionalChain { head, segments, .. } => {
-                self.walk_expr(head, chain);
-                for s in segments {
-                    match s {
-                        ChainSegment::Member { .. } => {}
-                        ChainSegment::Computed { property, .. } => self.walk_expr(property, chain),
-                        ChainSegment::Call { arguments, .. } => {
-                            for a in arguments {
-                                self.walk_expr(a, chain);
+                self.expr(head, scope);
+                self.may_throw();
+                self.maybe(|w| {
+                    for s in segments {
+                        match s {
+                            ChainSegment::Member { .. } => {}
+                            ChainSegment::Computed { property, .. } => w.expr(property, scope),
+                            ChainSegment::Call { arguments, .. } => {
+                                for a in arguments {
+                                    w.expr(a, scope);
+                                }
                             }
                         }
                     }
-                }
+                });
             }
-            Expr::Spread { argument, .. } => self.walk_expr(argument, chain),
+            Expr::Spread { argument, .. } => {
+                self.expr(argument, scope);
+                self.may_throw();
+            }
             Expr::RestArray { source, .. } | Expr::RestRow { source, .. } => {
-                self.walk_expr(source, chain)
+                self.expr(source, scope)
             }
         }
+    }
+}
+
+/// The names a scope declares.
+struct Names {
+    key: ScopeKey,
+    names: HashMap<String, VarId>,
+}
+
+/// The names `stmt` declares with `var`, which are the function's.
+fn vars_of<'a>(stmt: &'a Stmt, out: &mut Vec<&'a str>) {
+    let mut declared = |decls: &'a [VarDeclarator]| {
+        out.extend(
+            decls
+                .iter()
+                .filter(|d| d.kind == VarKind::Var)
+                .map(|d| d.name.as_str()),
+        )
+    };
+    match stmt {
+        Stmt::Block { body, .. } => body.iter().for_each(|s| vars_of(s, out)),
+        Stmt::Var { declarations, .. }
+        | Stmt::Export {
+            declaration: ExportDecl::Var { declarations, .. },
+            ..
+        } => declared(declarations),
+        Stmt::If {
+            consequent,
+            alternate,
+            ..
+        } => {
+            vars_of(consequent, out);
+            if let Some(a) = alternate {
+                vars_of(a, out);
+            }
+        }
+        Stmt::For { init, body, .. } => {
+            if let Some(ForInit::VarDecl(decls)) = init {
+                declared(decls);
+            }
+            vars_of(body, out);
+        }
+        Stmt::ForIn { left, body, .. } | Stmt::ForOf { left, body, .. } => {
+            if let ForInLhs::VarDecl(name, _, _, VarKind::Var) = left {
+                out.push(name);
+            }
+            vars_of(body, out);
+        }
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::Labeled { body, .. } => {
+            vars_of(body, out)
+        }
+        Stmt::Try {
+            block,
+            handler,
+            finalizer,
+            ..
+        } => {
+            vars_of(block, out);
+            if let Some(h) = handler {
+                vars_of(&h.body, out);
+            }
+            if let Some(f) = finalizer {
+                vars_of(f, out);
+            }
+        }
+        Stmt::Switch { cases, .. } => cases
+            .iter()
+            .flat_map(|c| &c.consequent)
+            .for_each(|s| vars_of(s, out)),
+        Stmt::Empty { .. }
+        | Stmt::Expr { .. }
+        | Stmt::Import { .. }
+        | Stmt::Export { .. }
+        | Stmt::Break { .. }
+        | Stmt::Continue { .. }
+        | Stmt::Return { .. }
+        | Stmt::Throw { .. }
+        | Stmt::FunctionDecl { .. } => {}
     }
 }
 
@@ -1446,9 +2546,8 @@ mod tests {
     /// to: its body is walked where it escapes, as one that may run. These
     /// passed, and threw: a callback run synchronously (`map`), a function
     /// stored in an object and called through it, an alias called. A read
-    /// in the dead zone there is reported only where the pass sees the
-    /// call: an array method on a literal, a known function calling its
-    /// parameter.
+    /// in the dead zone there surely runs only where the pass sees the
+    /// call: of the function by its name, or by an array method on a literal.
     #[test]
     fn an_escaping_function_may_run_where_it_escapes() {
         // (A `let x;` read too early is of `undefined`: typed so, not an
@@ -1462,8 +2561,6 @@ mod tests {
         }
         for src in [
             "[1].forEach(() => x);\nconst x = 1;",
-            "const m = make(() => m);\nfunction make(f) { return f(); }",
-            "const m = via(() => m);\nfunction via(f) { return make(f); }\nfunction make(g) { return g(); }",
             "const g = () => x;\nkeep(g);\ng();\nconst x = 1;",
         ] {
             assert!(!violations(src).is_empty(), "{src}");
@@ -1474,6 +2571,9 @@ mod tests {
         // throw: reported as one that may.
         for src in [
             "const g = make({ current: () => app.n });\nconst app = { n: 1 };",
+            // (What a function does with its parameter isn't followed.)
+            "function make(f) { return f(); }\nconst app = make(() => app);",
+            "function keep(f) { return f; }\nconst g = keep(() => app.n);\nconst app = { n: 1 };\ng();",
             "function reg(f) { list.push(f); }\nreg(() => app.n);\nconst app = { n: 1 };",
             "const gallery = new Gallery({ list: () => app.list });\nconst app = { list: [] };",
             "const o = { list: () => app.list };\nregister(o);\nconst app = { list: [] };",
@@ -1530,25 +2630,23 @@ mod tests {
         src + "export const r = f0();\n"
     }
 
-    /// Each body is walked again only when a binding of a scope it was
-    /// made in has been initialised since. Counting every initialisation
-    /// anywhere (a walked function's own `const`s too) re-walked each
-    /// function at each of its escapes, so the chain above was walked 2^n
-    /// times: the Fresh editor's web client (`app.js`) ran inty out of
-    /// memory. The walks (frames made) now grow linearly.
+    /// Each body is walked once a round, and the rounds don't depend on how
+    /// often it is used. Following each call and each escape walked the
+    /// chain above 2^n times: the Fresh editor's web client (`app.js`) ran
+    /// inty out of memory.
     #[test]
     fn escaping_functions_are_walked_a_linear_number_of_times() {
         for arrows in [false, true] {
-            let frames = |n: usize| {
+            let walks = |n: usize| {
                 let src = escaping_chain(n, arrows);
                 let program = crate::frontends::javascript::parse_source(&src).unwrap();
-                run(&program.statements).frames.len()
+                run(&program.statements).walks
             };
             // (Small enough that the old 2^n walks fail fast: 2^16.)
-            let (small, big) = (frames(8), frames(16));
+            let (small, big) = (walks(8), walks(16));
             assert!(
                 big <= 2 * small + 16,
-                "arrows: {arrows}: {small} frames for 8 functions, {big} for 16"
+                "arrows: {arrows}: {small} walks for 8 functions, {big} for 16"
             );
         }
     }
@@ -1614,121 +2712,272 @@ mod tests {
         );
     }
 
+    /// A callback is one that may be called from where it is given away,
+    /// whatever the function given it does with it: each function has one
+    /// summary, not one for each callback.
     #[test]
-    fn a_callback_passed_on_runs_where_it_is_called() {
-        // `inner` calls `run` again, inside `run`: a recursion, so not
-        // walked again; its argument escapes there, so the callback's
-        // read is reported, as one that may run in the dead zone.
-        let src = "function run(f) { return f(); }\n\
-                   function outer(cb) { const inner = () => run(cb); return run(inner); }\n\
-                   outer(() => y);\nlet y = 1;";
-        assert!(violations(src).is_empty());
-        assert_eq!(may_violations(src), ["y"]);
-        // Through two levels of nesting, once the callback is another one.
-        assert_eq!(
-            violations(
-                "function outer(cb) { function inner() { function deep() { return cb(); } return deep(); } return inner(); }\n\
-                 outer(() => 1);\nouter(() => 2);\nouter(() => y);\nlet y = 1;"
-            ),
-            ["y"]
-        );
-        // A recursion is still cut.
-        assert!(violations(
-            "function a(f) { return b(() => f()); }\nfunction b(g) { return a(() => g()); }\na(() => 1);"
-        )
-        .is_empty());
-        assert!(violations("function r(f) { return r(() => f()); }\nr(() => 1);").is_empty());
-    }
-
-    #[test]
-    fn a_returned_closure_runs_where_it_is_called() {
-        assert_eq!(
-            violations(
-                "function outer(cb) { function inner() { return cb(); } return inner; }\n\
-                 const k = outer(() => y);\nk();\nlet y = 1;"
-            ),
-            ["y"]
-        );
-        // Each closure with the callback its call was given.
-        assert_eq!(
-            violations(
-                "function outer(cb) { return () => cb(); }\n\
-                 const k1 = outer(() => 1);\nconst k2 = outer(() => y);\nk1();\nk2();\nlet y = 1;"
-            ),
-            ["y"]
-        );
-        assert_eq!(
-            violations("function outer(cb) { return () => cb(); }\nouter(() => y)();\nlet y = 1;"),
-            ["y"]
-        );
-        // Called after the declaration: fine.
-        assert!(violations(
-            "function outer(cb) { return () => cb(); }\nconst k = outer(() => y);\nlet y = 1;\nk();"
-        )
-        .is_empty());
-        // Not known which function it returns, or whether it returns
-        // one: the call of `k` isn't followed, so they escape, and the
-        // read may run in the dead zone.
-        let pick = "function pick(c, f, g) { if (c) return f; return g; }\n\
-                    const k = pick(true, () => 1, () => y);\nk();\nlet y = 1;";
-        assert!(violations(pick).is_empty());
-        assert_eq!(may_violations(pick), vec!["y"]);
-        let m = "function m(c, cb) { if (c) return () => cb(); }\n\
-                 const k = m(true, () => y);\nk();\nlet y = 1;";
-        assert!(violations(m).is_empty());
-        assert_eq!(may_violations(m), vec!["y"]);
-    }
-
-    /// A function given to a known function escapes where that function
-    /// lets it (stores it, passes it to code not followed, returns it to a
-    /// caller that does), not where it is given: the callee's walk shows
-    /// what it does with it. Each edge, either way.
-    #[test]
-    fn a_callback_escapes_where_its_callee_lets_it() {
+    fn a_callback_may_run_where_it_is_given_away() {
         const APP: &str = "\nconst app = { n: 1 };";
-        let case = |src: &str| format!("{src}{APP}");
-        // Wrapped and returned, registered once `app` is set: never run
-        // before it. Registered before, it may.
-        let wrapped = "function wrap(fn) { return (e) => fn(e); }\n\
-                       const up = wrap((e) => { app.n; return up; });";
-        let listen = "\nwindow.addEventListener(\"pointerup\", up);";
-        let src = format!("{wrapped}{APP}{listen}");
-        assert!(check_program(&parse(&src)).is_empty(), "{src}");
-        assert_eq!(
-            may_violations(&case(&format!("{wrapped}{listen}"))),
-            ["app"]
+        for src in [
+            // Called there, through others, stored, returned, or dropped.
+            "function now(f) { return f(); }\nnow(() => app.n);",
+            "function call(f) { return f(); }\nfunction wrap(g) { return call(() => g()); }\nwrap(() => app.n);",
+            "function reg(f) { list.push(f); }\nreg(() => app.n);",
+            "function via(f) { return arguments[0](); }\nvia(() => app.n);",
+            "function r(f) { return r(() => f()); }\nr(() => app.n);",
+            "function outer(cb) { return () => cb(); }\nconst k = outer(() => app.n);\nk();",
+            "function pick(c, f, g) { if (c) return f; return g; }\npick(true, () => 1, () => app.n)();",
+        ] {
+            let before = format!("{src}{APP}");
+            assert!(violations(&before).is_empty(), "{src}");
+            assert_eq!(may_violations(&before), ["app"], "{src}");
+            // Given away after the declaration, it is fine.
+            let after = format!("{APP}\n{src}");
+            assert!(check_program(&parse(&after)).is_empty(), "{src}");
+        }
+    }
+
+    /// Where paths join, a variable is assigned if each of them assigned
+    /// it. Each of these is of `undefined` when run: walking what may not
+    /// run as if it did passed them all.
+    #[test]
+    fn what_one_path_assigns_is_not_assigned() {
+        for maybe_assign in [
+            "if (c) { s = \"a\"; }",
+            "if (c) {} else { s = \"a\"; }",
+            "for (const x of xs) { s = x; }",
+            "for (const k in o) { s = k; }",
+            "for (let i = 0; i < n; i++) { s = \"a\"; }",
+            "for (let i = 0; i < 0; i++) { s = \"a\"; }",
+            "while (c) { s = \"a\"; }",
+            "while (true) { if (c) { break; } s = \"a\"; break; }",
+            "do { if (c) { continue; } s = \"a\"; } while (c);",
+            "l: { if (c) { break l; } s = \"a\"; }",
+            "try { g(); s = \"a\"; } catch (e) { g(); }",
+            "try { s = \"a\"; } catch (e) {} finally { g(); }",
+            "c && (s = \"a\");",
+            "c || (s = \"a\");",
+            "c ?? (s = \"a\");",
+            "c?.f(s = \"a\");",
+            "c ? (s = \"a\") : 0;",
+            "switch (c) { case 1: s = \"a\"; }",
+            "switch (c) { case 1: s = \"a\"; break; default: }",
+            "function f() { if (c) return; s = \"a\"; }\nf();",
+            "async function f() { await g(); s = \"a\"; }\nf();",
+            // (It may stop before it, too, and its promise is dropped.)
+            "async function f() { g(); s = \"a\"; }\nf();",
+        ] {
+            assert_eq!(
+                maybe(&format!("let s;\n{maybe_assign}\ns.length;")),
+                ["s"],
+                "{maybe_assign}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_every_path_assigns_is_assigned() {
+        for assign in [
+            "if (c) { s = \"a\"; } else { s = \"b\"; }",
+            "if (c) { s = \"a\"; } else { throw c; }",
+            "while (true) { if (c) { s = \"a\"; break; } }",
+            "do { s = \"a\"; } while (c);",
+            "do { if (c) { s = \"b\"; continue; } s = \"a\"; } while (c);",
+            // Its first test is of constants.
+            "for (let i = 0; i < 4; i++) { s = \"a\"; if (c) { break; } }",
+            "let i; for (i = 3; i >= 0; i--) { s = \"a\"; }",
+            "l: { if (c) { s = \"b\"; break l; } s = \"a\"; }",
+            "try { s = g(); } catch (e) { s = \"b\"; }",
+            "try { s = g(); } catch (e) { throw e; }",
+            "try { g(); } finally { s = \"a\"; }",
+            "(s = \"a\") && c;",
+            "c ? (s = \"a\") : (s = \"b\");",
+            "switch (c) { case 1: s = \"a\"; break; default: s = \"b\"; }",
+            "switch (c) { case 1: case 2: s = \"a\"; break; case 3: throw c; default: s = \"b\"; }",
+            "s ??= \"a\";",
+            "function f() { if (c) { s = \"b\"; return; } s = \"a\"; }\nf();",
+            "function f() { g(); }\nfunction g() { s = \"a\"; }\nf();",
+            "(() => { s = \"a\"; })();",
+        ] {
+            // (`s ??= e` only tests `s`, which isn't a read of its value.)
+            let src = format!("let s;\n{assign}\ns.length;");
+            assert!(maybe(&src).is_empty(), "{assign}");
+        }
+    }
+
+    /// Where a test shows it isn't `undefined`, a variable was assigned.
+    #[test]
+    fn a_test_shows_a_variable_was_assigned() {
+        for (src, reads) in [
+            ("if (s !== undefined) { s.length; }", 1),
+            ("if (s === undefined) { g(); } else { s.length; }", 1),
+            ("if (s) { s.length; }", 1),
+            ("if (!s) { throw 1; } s.length;", 1),
+            ("s === undefined ? 0 : s.length;", 1),
+            ("s !== undefined && s.length;", 1),
+            ("s === undefined || s.length;", 1),
+            ("if (s != null) { s.length; }", 1),
+            ("if (typeof s !== \"undefined\") { s.length; }", 1),
+            ("while (s === undefined) { s = g(); } s.length;", 1),
+            // Any comparison `undefined` fails.
+            ("if (typeof s === \"string\") { s.length; }", 1),
+            ("if (typeof s !== \"string\") { throw 1; } s.length;", 1),
+            ("if (\"undefined\" !== typeof s) { s.length; }", 1),
+            ("if (s === \"a\") { s.length; }", 1),
+            ("if (s?.length === 1) { s.length; }", 1),
+            ("if (s?.length) { s.length; }", 1),
+            ("if (s instanceof C) { s.length; }", 1),
+            ("if (Array.isArray(s)) { s.length; }", 1),
+            ("if (s !== \"a\") { s.length; }", 2),
+            ("if (typeof s !== \"string\") { s.length; }", 2),
+            ("if (typeof s === \"undefined\") { s.length; }", 2),
+            ("if (s?.length !== 1) { s.length; }", 2),
+            ("if (s === t) { s.length; }", 2),
+            // (`undefined` isn't `null`.)
+            ("if (s !== null) { s.length; }", 2),
+            ("if (s === undefined) { s.length; }", 2),
+            ("if (s || c) { s.length; }", 2),
+        ] {
+            let src = format!("let s;\nif (c) {{ s = \"a\"; }}\n{src}");
+            assert_eq!(maybe(&src).len(), reads, "{src}");
+            // In a function that may run at any time, the same.
+            let src = src.replace("}\n", "}\nregister(() => {") + " });";
+            assert_eq!(maybe(&src).len(), reads, "{src}");
+        }
+        // A function that throws unless it was assigned shows it too.
+        let src =
+            "let s;\nfunction need() { if (s === undefined) { throw 1; } }\nneed();\ns.length;";
+        assert_eq!(maybe(src).len(), 1);
+    }
+
+    /// An `async` function runs up to its first `await` where it is called,
+    /// and to its end where its promise is awaited.
+    #[test]
+    fn async_functions_run_in_two_parts() {
+        const F: &str = "async function f() { await g(); return app.n; }\n";
+        const APP: &str = "const app = { n: 1 };";
+        // The rest runs after the program's end, or at another `await`.
+        assert!(check_program(&parse(&format!("{F}f();\n{APP}"))).is_empty());
+        let src = format!("{F}async function main() {{ f(); await g(); {APP} }}\nmain();");
+        let src = src.replace("async function f() { await g(); return app.n; }", "");
+        let src = src.replace(
+            "f();",
+            "async function f() { await g(); return app.n; } f();",
         );
-        // Called by the callee: surely runs.
-        let src = case("function now(f) { return f(); }\nnow(() => app.n);");
+        assert_eq!(may_violations(&src), ["app"]);
+        // Before the first `await` it runs in the call.
+        let src = format!("async function f() {{ return app.n; }}\nf();\n{APP}");
         assert_eq!(violations(&src), ["app"]);
-        // Stored by the callee where its calls aren't followed: may run.
-        let src = case("function reg(f) { list.push(f); }\nreg(() => app.n);");
-        assert_eq!(may_violations(&src), ["app"]);
-        // Reached through `arguments`, or not a parameter's: escapes here.
-        let src = case("function via(f) { return arguments[0](); }\nvia(() => app.n);");
-        assert_eq!(may_violations(&src), ["app"]);
-        let src = case("function one(a) { return a; }\none(1, () => app.n);");
-        assert_eq!(may_violations(&src), ["app"]);
-        // A recursion isn't walked: what it is given escapes here.
-        let src = case("function r(f) { return r(f); }\nr(() => app.n);");
-        assert_eq!(may_violations(&src), ["app"]);
-        // Returned: the caller has it. Dropped, nothing can call it.
-        let src = case("function keep(f) { return f; }\nkeep(() => app.n);");
-        assert!(check_program(&parse(&src)).is_empty(), "{src}");
-        // Used as a value, it escapes there.
-        let src = case("function keep(f) { return f; }\nregister(keep(() => app.n));");
-        assert_eq!(may_violations(&src), ["app"]);
-        // Bound, it runs where it is called.
-        let src = "function keep(f) { return f; }\nconst g = keep(() => app.n);\ng();";
-        assert_eq!(violations(&case(src)), ["app"]);
-        let src = "function keep(f) { return f; }\nconst g = keep(() => app.n);\nconst app = { n: 1 };\ng();";
-        assert!(check_program(&parse(src)).is_empty(), "{src}");
-        // One of two, or maybe none: what is called may be it.
-        let src = "function pick(c, f, g) { if (c) return f; return g; }\n\
-                   const k = pick(true, () => 1, () => app.n);\nk();";
-        assert_eq!(may_violations(&case(src)), ["app"]);
-        let src = "function m(c, f) { if (c) return f; }\nconst k = m(true, () => app.n);\nk();";
-        assert_eq!(may_violations(&case(src)), ["app"]);
+        // Awaited, all of it runs there, and assigns what it does.
+        let src = format!("{F}async function main() {{ await f(); }}\nmain();\n{APP}");
+        assert!(violations(&src).is_empty());
+        assert!(maybe(
+            "let s;\nasync function f() { await g(); s = \"a\"; }\n\
+             async function main() { await f(); s.length; }\nmain();"
+        )
+        .is_empty());
+        // What it leaves for later runs in a later run of a loop too.
+        let src = "async function main() { for (;;) { await g(); (async () => { await g(); k; })(); const k = 1; } }\nmain();";
+        assert!(check_program(&parse(src)).is_empty());
+    }
+
+    /// A timer's callback runs once the running code has ended, or at an
+    /// `await`. What a `let x;` still holds then is `undefined`, and an
+    /// exception may end the code before it assigns it.
+    #[test]
+    fn a_timers_callback_runs_later() {
+        assert!(check_program(&parse("setTimeout(() => x);\nconst x = 1;")).is_empty());
+        let main = |rest: &str| {
+            format!("async function main() {{ setTimeout(() => x); {rest} }}\nmain();")
+        };
+        assert_eq!(may_violations(&main("await g(); const x = 1;")), ["x"]);
+        assert!(check_program(&parse(&main("const x = 1; await g();"))).is_empty());
+        // A way out before the declaration: it never runs.
+        assert_eq!(
+            may_violations(&main("if (c) { return; } const x = 1;")),
+            ["x"]
+        );
+        assert!(check_program(&parse(&main("if (c) { throw c; } const x = 1;"))).is_empty());
+        // While another function is awaited, before that assigns it.
+        assert_eq!(
+            maybe(
+                "let s;\nasync function f() { await g(); s = \"a\"; }\n\
+                 async function main() { setTimeout(() => s.length); await f(); }\nmain();"
+            ),
+            ["s"]
+        );
+        assert_eq!(
+            maybe("function f() { let s; setTimeout(() => s.length); g(); s = \"a\"; }\nf();"),
+            ["s"]
+        );
+        // Unless it is a function of the program's of that name.
+        assert_eq!(
+            may_violations("function setTimeout(f) { f(); }\nsetTimeout(() => x);\nconst x = 1;"),
+            ["x"]
+        );
+    }
+
+    /// A function that may be called before a `let x;` is assigned, and is
+    /// given away before that is declared or before the helper that reads
+    /// it is, may read `undefined`: it is typed so, whatever is warned of.
+    #[test]
+    fn a_dead_zone_does_not_hide_an_unassigned_read() {
+        assert_eq!(
+            maybe("register(() => s.length);\nlet s;\ng();\ns = \"a\";"),
+            ["s"]
+        );
+        let src = "let s;\nregister(() => f());\nconst f = () => s.length;\ng();\ns = \"a\";";
+        assert_eq!(may_violations(src), ["f"]);
+        assert_eq!(maybe(src), ["s"]);
+        // Assigned before the helper is declared: `f` can't run sooner.
+        let src = "let s;\nregister(() => f());\ns = \"a\";\nconst f = () => s.length;";
+        assert_eq!(may_violations(src), ["f"]);
+        assert!(maybe(src).is_empty());
+        // Called in its dead zone, `f` throws: `x` is never reached.
+        let src = "f();\nconst x = 1;\nconst f = () => x;";
+        assert_eq!(violations(src), ["f"]);
+    }
+
+    /// What may be a fault is warned of once for each variable; what surely
+    /// is one is an error, each time.
+    #[test]
+    fn one_warning_for_each_variable() {
+        let found = check_program(&parse(
+            "register(() => app.a);\nregister(() => app.b);\nregister(() => lib.c);\napp.d;\napp.e;\n\
+             const app = 1;\nconst lib = 2;",
+        ));
+        let found: Vec<_> = found
+            .iter()
+            .map(|v| (v.name.as_str(), v.is_warning()))
+            .collect();
+        assert_eq!(
+            found,
+            [("app", true), ("lib", true), ("app", false), ("app", false)]
+        );
+    }
+
+    /// Functions that call each other settle on what they do together.
+    #[test]
+    fn recursion_settles() {
+        // Both assign, by either way out.
+        assert!(maybe(
+            "let s;\nfunction a(n) { if (n) { return b(n); } s = \"a\"; }\n\
+             function b(n) { return a(n - 1); }\na(3);\ns.length;"
+        )
+        .is_empty());
+        // One way out of `b` doesn't.
+        assert_eq!(
+            maybe(
+                "let s;\nfunction a(n) { if (n) { return b(n); } s = \"a\"; }\n\
+                 function b(n) { if (n > 5) { return; } return a(n - 1); }\na(9);\ns.length;"
+            ),
+            ["s"]
+        );
+        // A name assigned another function isn't known to be the first.
+        assert_eq!(
+            maybe("let s;\nlet f = () => { s = \"a\"; };\nf = () => {};\nf();\ns.length;"),
+            ["s"]
+        );
     }
 
     /// A function an exported binding holds (`export const k = make(…)`,
@@ -1744,21 +2993,6 @@ mod tests {
         ] {
             assert_eq!(maybe(src), ["h"], "{src}");
         }
-    }
-
-    /// Every call is followed, however often its function was walked with
-    /// the same callbacks: the tenth walk of `call` with the same arrow is
-    /// the one that reads `y` in its dead zone.
-    #[test]
-    fn a_call_is_followed_however_often_its_shape_was_walked() {
-        let mut src = String::from(
-            "function call(f) { return f(); }\nfunction wrap(g) { return call(() => g()); }\n",
-        );
-        for i in 0..9 {
-            src += &format!("wrap(() => {i});\n");
-        }
-        src += "wrap(() => y);\nlet y = 1;";
-        assert_eq!(violations(&src), ["y"]);
     }
 
     fn parse(src: &str) -> Vec<Stmt> {
@@ -1857,10 +3091,9 @@ mod tests {
         );
     }
 
-    /// A function calling itself is walked once, whatever it passes
-    /// itself: its arguments escape at the recursion (keyed by the
-    /// literals it passes, a function calling itself with n of its own
-    /// was walked n! times; this one would not finish).
+    /// A function calling itself with functions is walked as often as any
+    /// other (keyed by the literals it passes, this one was walked n!
+    /// times).
     #[test]
     fn a_function_calling_itself_with_many_literals_is_walked_once() {
         let mut src = String::from("function r(g) {");
@@ -1869,6 +3102,8 @@ mod tests {
         }
         src.push_str(" return g(); }\nr(() => 0);");
         assert!(violations(&src).is_empty());
+        let stmts = parse(&src);
+        assert!(run(&stmts).walks < 200);
         // What its arguments read is still walked, as what may run.
         assert_eq!(
             may_violations("function r(g, n) { if (n) r(() => y, 0); return g(); }\nr(() => 1, 1);\nconst y = 1;"),
@@ -1880,19 +3115,165 @@ mod tests {
     /// `g` is of that function, and binding `g` doesn't let it escape.
     #[test]
     fn a_binding_naming_a_function_holds_it() {
-        let keep = "function keep(f) { const g = f; return g; }\n\
-                    function f() { const k = keep(() => app.n); const app = { n: 1 }; return k(); }\nf();";
-        assert!(violations(keep).is_empty());
-        assert!(may_violations(keep).is_empty());
-        // Called through it before the declaration: surely runs there.
-        assert_eq!(
-            violations("const f = () => y;\nconst g = f;\ng();\nconst y = 1;"),
-            ["y"]
-        );
+        assert!(may_violations("const f = () => y;\nconst g = f;\nconst y = 1;\ng();").is_empty());
         // Stored through it: escapes where it is.
         assert_eq!(
             may_violations("const f = () => y;\nconst g = f;\nregister(g);\nconst y = 1;"),
             ["y"]
         );
+        // And where it is called: which function `g` is isn't followed.
+        assert_eq!(
+            may_violations("const f = () => y;\nconst g = f;\ng();\nconst y = 1;"),
+            ["y"]
+        );
+    }
+
+    /// A name with more than one value isn't the function it was declared as:
+    /// a call of it surely assigns nothing.
+    #[test]
+    fn a_var_bound_twice_is_not_a_known_function() {
+        for src in [
+            "let s;\nvar f = () => { s = \"a\"; };\nvar f = g;\nf();\ns.length;",
+            "let s;\nvar f = () => { s = \"a\"; };\nvar f = c ? g : g;\nf();\ns.length;",
+            "let s;\nvar f = () => { s = \"a\"; };\nvar { f } = g;\nf();\ns.length;",
+            "let s;\nvar f = () => { s = \"a\"; };\nif (c) var f = g;\nf();\ns.length;",
+            "let s;\nvar f = () => { s = \"a\"; };\nfor (var f of g) { f(); }\ns.length;",
+            "function o() { let s; function f() { s = \"a\"; } var f = g; f(); s.length; }\no();",
+            // One loop's run calls the function of the last, whose `s` is
+            // another.
+            "for (const i of c) { let s; if (i) { h(); s.length; } var h = () => { s = \"a\"; }; }",
+            // A parameter has the value it is given.
+            "let s;\nfunction o(f) { f(); var f = () => { s = \"a\"; }; }\no(g);\ns.length;",
+            // A function in a loop's header has the first run's `s`.
+            "for (let s, set = () => { s = \"a\"; }, i = 0; i < 1; i++) { set(); s.length; }",
+        ] {
+            assert_eq!(maybe(src).last().unwrap(), "s", "{src}");
+        }
+        // The last one's variables were declared, in its run.
+        assert!(violations(
+            "for (const i of c) { if (h) { h(); } const x = 1; var h = () => { x; }; }"
+        )
+        .is_empty());
+    }
+
+    /// `undefined` is a name like another, which a scope may declare.
+    #[test]
+    fn a_declared_undefined_shows_nothing() {
+        let src = "function f(undefined) { let s; if (s !== undefined) { s.length; } s = 1; }";
+        assert_eq!(maybe(src).len(), 2);
+    }
+
+    /// What may run and leaves something to run later may have left it.
+    #[test]
+    fn what_a_part_that_may_run_leaves_pending_is_kept() {
+        const LATER: &str = "const later = () => { setTimeout(() => { x; }, 0); };\n";
+        for run in [
+            "c ?? later();",
+            "c?.[later()];",
+            "s ||= later();",
+            "switch (c) { case later(): break; }",
+            "const f = (a = later()) => a; f();",
+            "for (const i of c) { later(); if (i) break; }",
+            "try { later(); throw 1; } catch (e) { }",
+        ] {
+            let src = format!(
+                "async function m(c, s) {{\n{LATER}{run}\nawait g();\nconst x = 1;\n}}\nm();"
+            );
+            assert_eq!(may_violations(&src), ["x"], "{src}");
+        }
+    }
+
+    /// A parameter is in its dead zone until those before it are set, and a
+    /// `for`'s variable while what it iterates over is evaluated.
+    #[test]
+    fn parameters_and_loop_variables_have_a_dead_zone() {
+        for (src, name) in [
+            ("function f(a = b, b = 1) { return a; }\nf();", "b"),
+            ("function f(a = a) { return a; }\nf();", "a"),
+            ("function f(a = b, { b }) { return a; }\nf();", "b"),
+            ("const f = async (a = b, b = 1) => a;\nf();", "b"),
+            ("for (const x of x) { }", "x"),
+            ("for (const x in g(x)) { }", "x"),
+            ("switch (c) { case 1: let y = 1; break; case 2: y; }", "y"),
+        ] {
+            assert_eq!(violations(src), [name], "{src}");
+        }
+        for src in [
+            "function f(a, b = a) { return b; }\nf();",
+            "function f({ a }, b = a, ...c) { return [b, c]; }\nf();",
+            "function f([a = 1, b = a] = [], c = b) { return c; }\nf();",
+            "function f(a = 1) { var a; return a; }\nf();",
+            "for (const x of [1]) { x; }",
+        ] {
+            assert!(violations(src).is_empty() && maybe(src).is_empty(), "{src}");
+        }
+    }
+
+    /// A default export is hoisted as any function declaration.
+    #[test]
+    fn a_default_exported_function_is_known() {
+        const F: &str = "export default function f() { return x.n; }";
+        assert_eq!(
+            violations(&format!("f();\nconst x = {{ n: 1 }};\n{F}")),
+            ["x"]
+        );
+        assert_eq!(maybe(&format!("let x;\nf();\nx = {{ n: 1 }};\n{F}")), ["x"]);
+    }
+
+    /// The exports an importer may find `undefined`.
+    #[test]
+    fn exports_that_may_be_unassigned() {
+        let found = |src: &str| {
+            let mut names: Vec<_> = analyse(&parse(src))
+                .unassigned_exports
+                .into_iter()
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(
+            found("export let s;\nexport function set() { s = 1; }"),
+            ["s"]
+        );
+        assert_eq!(
+            found("let s;\nif (c) { s = 1; }\nexport { s as t };"),
+            ["s"]
+        );
+        assert!(found("let s;\nexport { s };\ns = 1;\nexport const k = 1;").is_empty());
+    }
+
+    /// Functions that call each other are walked a number of times that
+    /// grows with them. (Every one was walked again until none changed:
+    /// a line of 400 neighbours took 400 rounds.)
+    #[test]
+    fn functions_that_call_each_other_are_walked_a_linear_number_of_times() {
+        let line = |n: usize| {
+            let mut src = String::from("let s;\n");
+            for i in 0..n {
+                let (next, last) = ((i + 1).min(n - 1), i.saturating_sub(1));
+                src +=
+                    &format!("function f{i}(n) {{ if (n) {{ f{next}(n); f{last}(n); }} x{i}; }}\n");
+            }
+            src += "f0(1);\n";
+            (0..n).for_each(|i| src += &format!("const x{i} = 1;\n"));
+            src
+        };
+        let ring = |n: usize| {
+            let mut src = String::from("let s;\n");
+            for i in 0..n {
+                let next = (i + 1) % n;
+                src +=
+                    &format!("function f{i}(n) {{ if (n) {{ f{next}(n); return; }} s = {i}; }}\n");
+            }
+            src + "f0(1);\ns;\n"
+        };
+        for (shape, src) in [("line", &line as &dyn Fn(usize) -> String), ("ring", &ring)] {
+            let walks = |n: usize| run(&parse(&src(n))).walks;
+            let (small, big) = (walks(20), walks(80));
+            assert!(
+                big <= 5 * small,
+                "{shape}: {small} walks for 20, {big} for 80"
+            );
+        }
     }
 }

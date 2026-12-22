@@ -2108,47 +2108,27 @@ impl Cx {
     /// call leaves it out (or passes `undefined`). In the model `b` is a
     /// `σ?` (`appopt` passes `undefined` for it), and the body sees, in its
     /// place, `b` taken apart with `d` for nothing.
+    /// The default sees the parameters before `b`: `b` and those after it
+    /// are in their dead zone.
     fn defaulted(&mut self, stmts: &[Stmt], params: &[Param]) -> Lowered {
-        if let Some(Stmt::If {
-            test:
-                Expr::Lit {
-                    value: Literal::Boolean(false),
-                    ..
-                },
-            consequent,
-            alternate: None,
-            ..
-        }) = stmts.first()
-        {
-            if let Stmt::Block { body, .. } = &**consequent {
-                if let [Stmt::Expr {
-                    expression:
-                        Expr::Assign {
-                            op: AssignOp::Assign,
-                            left,
-                            right,
-                            ..
-                        },
-                    ..
-                }] = body.as_slice()
-                {
-                    if let Expr::Ident { name, .. } = &**left {
-                        if params.iter().any(|p| p.optional && &p.name == name) {
-                            let (i, _) = self.binder(name)?;
-                            let d = self.expr(right)?;
-                            self.push(Some(name), Kind::Mut);
-                            let rest = self.defaulted(&stmts[1..], params);
-                            self.pop(1);
-                            return Ok(format!(
-                                "(letmut (unwrap (var {i}) {d} (var 0)) {})",
-                                rest?
-                            ));
-                        }
-                    }
-                }
+        let Some((k, d)) = stmts.first().and_then(|s| param_default(s, params)) else {
+            if stmts.iter().any(|s| param_default(s, params).is_some()) {
+                return unsupported("a default after a parameter's pattern");
             }
+            return self.block(stmts, Tail::Body);
+        };
+        let name = &params[k].name;
+        let (i, _) = self.binder(name)?;
+        for p in &params[k..] {
+            self.push(Some(&p.name), Kind::Later);
         }
-        self.block(stmts, Tail::Body)
+        let d = self.expr(d);
+        self.pop(params.len() - k);
+        let d = d?;
+        self.push(Some(name), Kind::Mut);
+        let rest = self.defaulted(&stmts[1..], params);
+        self.pop(1);
+        Ok(format!("(letmut (unwrap (var {i}) {d} (var 0)) {})", rest?))
     }
 
     /// An assignment to the binding `name` of `value`, given `name`'s
@@ -3865,6 +3845,34 @@ impl TyWire<'_> {
     }
 }
 
+/// The parameter whose default `stmt` is, as the parser writes one (`if
+/// (false) { p = d; }`, its test where `p` is), and the default.
+fn param_default<'a>(stmt: &'a Stmt, params: &[Param]) -> Option<(usize, &'a Expr)> {
+    let Stmt::If {
+        test: Expr::Lit {
+            value: Literal::Boolean(false),
+            span,
+        },
+        consequent,
+        alternate: None,
+        ..
+    } = stmt
+    else {
+        return None;
+    };
+    let k = params.iter().position(|p| p.optional && p.span == *span)?;
+    match consequent.as_ref() {
+        Stmt::Block { body, .. } => match body.as_slice() {
+            [Stmt::Expr {
+                expression: Expr::Assign { right, .. },
+                ..
+            }] => Some((k, right)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether the model can take the parameter `p`: a plain one, or a
 /// JavaScript parameter with a default (`d = 1000`), which the parser
 /// makes optional and whose default it lowers to a dead `if (false) { d =
@@ -3903,6 +3911,33 @@ mod tests {
 
     fn lower(src: &str) -> Lowered {
         lower_program(&crate::frontends::javascript::parse_source(src).unwrap())
+    }
+
+    /// A default sees the parameters before it, not itself nor those after:
+    /// they are in their dead zone, which the model doesn't have.
+    #[test]
+    fn a_default_sees_the_parameters_before_it() {
+        assert_eq!(
+            lower("function f(a, b = a) { return b; } f(1);").unwrap(),
+            "(let (func 2 (letmut (unwrap (var 1) (var 0) (var 0)) (ret (var 0)))) \
+             (appopt 1 2 (var 0) (num 1 0)))"
+        );
+        for (src, why) in [
+            (
+                "function f(a = b, b = 1) { return a; } f();",
+                "`b` used before its declaration",
+            ),
+            (
+                "function f(a = a) { return a; } f();",
+                "`a` used before its declaration",
+            ),
+            (
+                "function f([a] = [1], c = a) { return c; } f();",
+                "a default after a parameter's pattern",
+            ),
+        ] {
+            assert_eq!(lower(src).unwrap_err(), why, "{src}");
+        }
     }
 
     #[test]

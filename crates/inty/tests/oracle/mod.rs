@@ -99,6 +99,7 @@ pub fn inty_run(
         Err(Stuck::UncaughtThrow(v)) => Run::Thrown(value_wire(v)),
         Err(Stuck::FuelExhausted) => Run::Timeout,
         Err(Stuck::OutOfBounds { .. }) => Run::Fault("outOfBounds".into()),
+        Err(Stuck::DeadZone(_)) => Run::Fault("deadZone".into()),
         // Spreading what isn't an object: JavaScript copies a primitive's
         // own properties, which the model and `dynamics` don't.
         Err(Stuck::NotImplemented(what)) if what.contains("spread") => {

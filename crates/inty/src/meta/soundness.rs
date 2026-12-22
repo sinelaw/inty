@@ -217,11 +217,11 @@ pub fn check_program(source: &str, expected: SynthType) -> Result<(), String> {
         ));
     }
 
-    // Reduce. An index out of bounds is a defined fault, not a soundness
-    // violation: the program stops there.
+    // Reduce. An index out of bounds, or a read in the dead zone, is a
+    // defined fault, not a soundness violation: the program stops there.
     let value = match run_to_end_with_fuel(&program, 5_000) {
         Ok(value) => value,
-        Err(Stuck::OutOfBounds { .. }) => return Ok(()),
+        Err(Stuck::OutOfBounds { .. } | Stuck::DeadZone(_)) => return Ok(()),
         Err(Stuck::FuelExhausted) => {
             return Err("fuel exhausted (not a soundness violation)".to_string())
         }

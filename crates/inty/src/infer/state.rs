@@ -320,6 +320,10 @@ pub struct InferState {
     /// `var` read before it may be assigned, `ast::tdz::TdzReport`), by
     /// span: of the binding's type or `undefined`.
     pub(crate) maybe_unassigned: crate::fxhash::HashSet<(usize, usize)>,
+    /// The last program checked's exports that may still be unassigned when
+    /// it has run (`ast::tdz::TdzReport`): `undefined` or a value to an
+    /// importer.
+    pub(crate) unassigned_exports: crate::fxhash::HashSet<String>,
     /// The spans of the property reads of a field whose presence was a
     /// variable when read (an optional field, `x?: T`), which give
     /// `T | Undefined` (`read_field_entry`): what the Lean model's lowering
@@ -975,6 +979,7 @@ impl InferState {
             last_else_if_test: None,
             last_test_always_true: false,
             maybe_unassigned: crate::fxhash::HashSet::default(),
+            unassigned_exports: crate::fxhash::HashSet::default(),
             optional_reads: crate::fxhash::HashSet::default(),
             thrown: None,
             never_absent: crate::fxhash::HashSet::default(),
@@ -3681,6 +3686,7 @@ impl InferState {
                     if !matches!(
                         pred.class,
                         ClassName::IndexWrite
+                            | ClassName::Keyed
                             | ClassName::FieldWrite
                             | ClassName::Testable
                             | ClassName::Stringable
