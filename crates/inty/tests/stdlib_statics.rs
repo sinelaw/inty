@@ -1,8 +1,10 @@
 //! Library statics the Fresh editor's plugin conversion listed as
 //! missing. `Math.trunc` was there already; `Object.is` and
-//! `Number.isSafeInteger` are added. (`BigInt` is not: it is a primitive
-//! of its own, with literals `10n`, arithmetic only with itself and
-//! `typeof` `"bigint"`, and nothing in the Fresh client uses it.)
+//! `Number.isSafeInteger` are added. `BigInt` is added opaque: it is a
+//! primitive of its own, with literals `10n`, arithmetic only with itself
+//! and `typeof` `"bigint"`, none of which inty types; what it has is
+//! `BigInt(n)` and `toString(radix?)`, which the Fresh client's number
+//! fields use to write out a whole double of any size.
 
 use inty::frontends::javascript::parse;
 use inty::stdlib::initial_env_with_stdlib;
@@ -58,4 +60,54 @@ fn number_is_safe_integer_takes_a_number() {
 #[test]
 fn math_trunc_was_there() {
     clean("/** function n(x: Number) => Number */\nfunction n(x) { return x; }\nn(Math.trunc(-3.5));\n");
+}
+
+const STR: &str = "/** function str(s: String) => String */\nfunction str(s) { return s; }\n";
+
+#[test]
+fn a_bigint_is_made_and_written_out() {
+    clean(&format!(
+        "{STR}str(BigInt(2 ** 70).toString());\nstr(BigInt(\"123\").toString(16));\n\
+         str(BigInt(true).toLocaleString());\nstr(`${{BigInt(3)}}`);\n\
+         str(BigInt.asUintN(64, BigInt(-1)).toString());\n\
+         str(BigInt.asIntN(8, BigInt(255)).toString());\n\
+         export const all = [1, 2].map(BigInt).map((b) => b.toString());\n\
+         export const same = BigInt(1) === BigInt(1);\n"
+    ));
+}
+
+// What it converts is what `Number(v)` converts.
+#[test]
+fn a_bigint_is_made_of_what_converts_to_a_primitive() {
+    err("export const b = BigInt({});\n");
+    err("export const b = BigInt(() => 1);\n");
+}
+
+// It is no number: none of a number's operators or functions take it, and
+// it takes no other value. (Its own arithmetic isn't typed: none is
+// allowed rather than some wrongly.)
+#[test]
+fn a_bigint_is_not_a_number() {
+    for e in [
+        "BigInt(3) + 1",
+        "BigInt(3) + BigInt(2)",
+        "BigInt(3) * BigInt(2)",
+        "-BigInt(3)",
+        "BigInt(3) < 2",
+        "Math.max(BigInt(3), 1)",
+        "BigInt(3).toFixed(0)",
+    ] {
+        err(&format!("export const x = {e};\n"));
+    }
+    err("/** const b: BigInt */\nconst b = { toString: (r) => \"1\", toLocaleString: () => \"1\" };\n");
+    // The error names it.
+    let e = err("export const x = BigInt(3) + BigInt(2);\n");
+    assert!(e.contains("'BigInt'"), "{e}");
+}
+
+// A primitive: `new BigInt(1)` throws.
+#[test]
+fn a_bigint_is_not_constructed() {
+    let e = err("export const b = new BigInt(1);\n");
+    assert!(e.contains("a function returning `BigInt`"), "{e}");
 }

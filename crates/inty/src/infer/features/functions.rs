@@ -2390,6 +2390,10 @@ impl InferState {
             Type::Union(ts) => Type::Union(ts.iter().map(|t| self.zonk_head(t)).collect()),
             head => head,
         };
+        // The core library's `BigInt` is a primitive's type, opaque (a
+        // nominal type, so its methods can be read), not an object's.
+        let bigint = self.stdlib_aliases.get("BigInt").and_then(|a| a.nominal_id);
+        let is_bigint = |t: &Type| matches!(t, Type::Named(id, _) if Some(*id) == bigint);
         let primitive = match &result {
             Type::Number
             | Type::String
@@ -2399,6 +2403,7 @@ impl InferState {
             | Type::Literal(_)
             // A sum holds its nothing.
             | Type::Maybe(..) => true,
+            t if is_bigint(t) => true,
             Type::Union(ts) => ts.iter().any(|t| {
                 matches!(
                     t,
@@ -2408,7 +2413,7 @@ impl InferState {
                         | Type::Undefined
                         | Type::Null
                         | Type::Literal(_)
-                )
+                ) || is_bigint(t)
             }),
             Type::Var(TVarName::Flex(_)) => {
                 let rest = self.fresh_flex();
