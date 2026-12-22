@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### `/** async function … */` annotations are read
+
+- `/** async function f(x: T) => Promise<R> */` and `/** async method
+  m(…) => Promise<R> */` were taken for prose doc comments, so the
+  function was inferred as if it had no annotation: its body wasn't held
+  to it and its callers didn't see it. They are now read as `function`
+  and `method` are. The annotation gives the whole type, so the result
+  is written `Promise<R>`, as in TypeScript. `tests/async_annotation.rs`.
+
 ### The use-before-declaration pass ran out of memory
 
 - The use-before-initialisation pass re-walked a function's body each time

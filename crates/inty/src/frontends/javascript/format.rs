@@ -157,6 +157,7 @@ impl Fit {
 /// comment's delimiters).
 fn lay_out_annotation(text: &str, fit: &Fit) -> Option<Laid> {
     let rest = text.strip_prefix("export ").map_or(text, str::trim_start);
+    let rest = rest.strip_prefix("async ").map_or(rest, str::trim_start);
     let keyword = rest.split(|c: char| !c.is_alphanumeric()).next()?;
     // The text up to where the annotation's type starts, when a union
     // there is to be laid out one member per line.
@@ -469,6 +470,15 @@ mod tests {
         assert_eq!(
             fmt(src, 40),
             "/** function sideView(\n *   b: Builder,\n *   v: ScoreView,\n *   c: Cached,\n * ) => Undefined */\nfunction sideView(b, v, c) {}\n"
+        );
+    }
+
+    #[test]
+    fn an_async_signature_is_laid_out_as_a_plain_one() {
+        let src = "/** async function load(b: Builder, v: ScoreView) => Promise<Undefined> */\nasync function load(b, v) {}\n";
+        assert_eq!(
+            fmt(src, 40),
+            "/** async function load(\n *   b: Builder,\n *   v: ScoreView,\n * ) => Promise<Undefined> */\nasync function load(b, v) {}\n"
         );
     }
 
