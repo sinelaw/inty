@@ -168,6 +168,12 @@ impl Loader {
 /// off them.
 struct Module {
     stmts: Vec<Stmt>,
+    /// The reads that may come before their `let x;` is assigned
+    /// (`ast::tdz::TdzReport::maybe_unassigned`), of the module as written:
+    /// its exports included, which an importer may call, as inty reads
+    /// them. (Of `stmts`, without them, an exported function holding the
+    /// read was never walked.)
+    unassigned: crate::fxhash::HashSet<(usize, usize)>,
     /// Each local name an import binds, and what to.
     imports: Vec<(String, Imported)>,
     /// Each name it exports, and what.
@@ -298,6 +304,7 @@ fn read_module(
     }
     let mut module = Module {
         stmts: Vec::new(),
+        unassigned: crate::ast::tdz::analyse(&program.statements).maybe_unassigned,
         imports: Vec::new(),
         exports: Vec::new(),
         table: HashMap::default(),
@@ -1302,7 +1309,7 @@ impl Cx {
             pushed += 1;
         }
         let stmts = std::mem::take(&mut self.modules[k].stmts);
-        self.unassigned = crate::ast::tdz::analyse(&stmts).maybe_unassigned;
+        self.unassigned = std::mem::take(&mut self.modules[k].unassigned);
         let tail = if k + 1 == self.modules.len() {
             Tail::Program
         } else {

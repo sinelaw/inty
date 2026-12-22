@@ -398,7 +398,27 @@ A checked class can't be extended: its methods are checked with its
 instance as `this`, and the instance's type says which fields it lacks (a
 spread of `this` relies on that), so a base method would not be safe on a
 subclass instance, which has more. Write a factory that builds the object
-instead (see [examples/spa/gaps.md § "By design"](../examples/spa/gaps.md)).
+instead, holding the base's object rather than being one, as
+[examples/spa/gaps.md § "By design"](../examples/spa/gaps.md) explains:
+
+```javascript
+/** type Counter = {n: Number, add: (Number) => Undefined} */
+/** function counter(start: Number) => Counter */
+function counter(start) {
+  /** const self: Counter */
+  const self = { n: start, add: (k) => { self.n += k; } };
+  return self;
+}
+// What `class Labelled extends Counter` would be: it holds a `Counter`.
+/** function labelled(name: String, start: Number) => {count: Counter, name: String, show: () => String} */
+function labelled(name, start) {
+  const count = counter(start);
+  return { count, name, show: () => `${name}: ${count.n}` };
+}
+```
+
+(Spreading the base's object in, `{ ...count, name }`, copies its fields:
+`add` would then change the copy's `n`, not the new object's.)
 `super.method()` and `static` members are rejected too, and `inty bundle`
 doesn't bundle a class that extends (its lowering, for checking only,
 would lose the base's prototype).
@@ -626,7 +646,7 @@ Type annotations are optional — every type is inferred — but can be written 
 
 Two forms of type annotations:
 
-- **Doc-comment statement** preceding a declaration: `/** var x: T */`, `/** function f(...) => T */`, `/** const c: T */`, `/** type Name = ... */`. A class's or object literal's method takes the `function` form, named for it (`/** function open(x: String) => Number */` above `open(x) { … }`; `/** method open(…) => … */` says the same): its body is checked against it and callers see its type. Its `this` is the object it is on, so the annotation doesn't say `this:`; and a method's type is the same at every call (it is a member of its instance), so the annotation has no type parameters (`<a>`), which on a function mean "for every type".
+- **Doc-comment statement** preceding a declaration: `/** var x: T */`, `/** function f(...) => T */`, `/** const c: T */`, `/** type Name = ... */`. A class's or object literal's method takes the `function` form, named for it (`/** function open(x: String) => Number */` above `open(x) { … }`; `/** method open(…) => … */` says the same): its body is checked against it and callers see its type. Its `this` is the object it is on, so the annotation doesn't say `this:`; and a method's type is the same at every call (it is a member of its instance), so the annotation has no type parameters (`<a>`), which on a function mean "for every type". An async function or method may be annotated `async function` or `async method`, the same as `function` and `method`. The annotation gives the whole type, so its result is written `Promise<R>`, as in TypeScript (`/** async function load(path: String) => Promise<String> */`). (Until this release that form was taken for prose and typed nothing.)
 - **A class's field**: `/** this.x: T */` directly above a constructor's `this.x = …` line (the TypeScript-style `x: T;` in the class body says the same). The field's type is `T`: the value set there is checked against it, as a `const`'s is (and so a constructor parameter set into the field is a `T`), and the class names `T` rather than leaving a type parameter for the field. A field is annotated once; such an annotation anywhere else (a method's line, a line after another statement) is an error, since it would type nothing. One that doesn't parse is reported, and the field's type is then unknown, so the rest of the class is still checked.
 - **A class's constructor**: `/** method constructor(x: T, y: U) => Undefined */` above it types its parameters, named and in order as the constructor has them. A type there may name a class declared later in the file. A field set from a parameter is then of its type, and the class takes no type argument for it. The annotation must fit the constructor: as many parameters, the same names, a return of `Undefined` (`new` gives the instance). A parameter can't be marked optional (`y?: U`), since `new` passes the constructor all of them: declare it `y: U | Undefined` and pass `undefined`. (Until this release the annotation was skipped, typing nothing.)
 - **Inline trailing comment** on a binder or parameter: `var x /*: T */ = 1`, `function f(x /*: Number */) { ... }`.
@@ -769,7 +789,7 @@ end();                 // detached
 s.stop();              // on the object
 ```
 
-A parameter written `name?: T` may be left out by a caller: `/** function f(a: Number, b?: Number) => Number */` is called as `f(1)` and `f(1, 2)`. In the body it is `T | Undefined`, unless it has a default (`function f(a, b = 3)`), and a parameter with a default is optional whether or not it is annotated (`function g(a, b = 2) {…} g(1)`). A function literal filling a record's field `f: (n: Number, m?: Number) => R` keeps `m` optional the same way. Such a function can't stand for one of fewer parameters, though: a slot whose type takes fewer arguments may still pass that one at another type (`"abc".replace("b", f)` passes the match's offset), so an optional parameter of the program's own function is never decided absent; only a direct call leaves it out. (A callback's optional parameter, such as the index `xs.map` passes, is always passed: it says only that the callback may take fewer.) In a printed annotation an optional parameter is `name?: T`, or `_?: T` without a name: a bare `T?` is the required `T | Undefined`.
+A parameter written `name?: T` may be left out by a caller: `/** function f(a: Number, b?: Number) => Number */` is called as `f(1)` and `f(1, 2)`. In the body it is `T | Undefined`, unless it has a default (`function f(a, b = 3)`), and a parameter with a default is optional whether or not it is annotated (`function g(a, b = 2) {…} g(1)`). A function literal filling a record's field `f: (n: Number, m?: Number) => R`, or held by a binding so annotated (`/** const f: (n: Number, m?: Number) => R */ const f = (n, m) => …`), keeps `m` optional the same way. As for a field, `m?: T` may be left out, not passed `undefined`: `f(1, undefined)` is an error, which says so; a parameter that may be passed `undefined` (the `T | Undefined` of `xs.at(0)`) is declared `m?: T | Undefined`. Such a function can't stand for one of fewer parameters, though: a slot whose type takes fewer arguments may still pass that one at another type (`"abc".replace("b", f)` passes the match's offset), so an optional parameter of the program's own function is never decided absent; only a direct call leaves it out. (A callback's optional parameter, such as the index `xs.map` passes, is always passed: it says only that the callback may take fewer.) In a printed annotation an optional parameter is `name?: T`, or `_?: T` without a name: a bare `T?` is the required `T | Undefined`.
 
 A function that reads `this` doesn't have such a type: `/** const f: (Number) => Number */ const f = function (n) { return this.x + n; };` is rejected, since `f(1)` throws.
 
@@ -805,6 +825,22 @@ function first(xs) { return xs.length > 0 ? xs[0] : undefined; }
 The type parameters are rigid in the body, which must work for every instance: `/** function f<T>(x: T) => T */` with a body that returns `1`, adds `x + x`, tests `x` or reads `x.length` is an error. Each use instantiates the declared type. (A `function` that the program reassigns, or an annotation with a `where` clause, keeps the older reading, the parameters filled in by the body.)
 
 Constraints are not written explicitly: type-class obligations like `Plus a` are inferred from operator use, not declared.
+
+#### Functions generic at each call, inside a type
+
+A type's `<…>` are its binding's: chosen for each use of the binding, never at each call of a function inside it. So these are errors:
+
+- a generic function type as a parameter, a result, or a member of a record in one of those (`/** function f(api: {search: (q: String) => {then: <R>(ok: (String[]) => R) => Promise<R>}}) => … */`);
+- a method with type parameters (`/** method wrap<R>(f: () => R) => R */`): a method is a member of its instance, whose type is the same at every call.
+
+A member of a record written at the top of a binding's annotation, or of a `type` alias, may be written generic (`/** const editor: {get: <A>(key: String) => A} */`, `/** type Handle = {then: <R>(ok: (String[]) => R) => Promise<R>} */`). What its `<…>` means depends on where the record is used, and it is never "at each call":
+
+- In a declaration without a value (`/** const editor: {get: <A>(key: String) => A} */ const editor;`), the `<A>` is the declaration's, as if written `<A>{get: (key: String) => A}`: chosen at each read of the name. `editor.get("a")` and `editor.get("b")` may be of two types (each reads `editor`).
+- Anywhere else (a binding with a value, a parameter, a result, through an alias), it is one type for that use of the record, decided by what uses it and by the value: the "for every `T`" isn't checked. With `/** const o: {fn: <T>(x: T) => T} */ const o = { fn: (x) => x + 1 };` the `T` is `Number`; `o.fn(1)` and `o.fn("a")` can't both be. With `/** type Handle = … */` as a function's result, each call's `Handle` has one `R`: awaiting it once checks, calling its `then` at two types doesn't. (Written inline in a parameter's or result's type, it is the error above; through an alias it is taken so.)
+
+To have a function generic at each call, declare it as a binding (`/** function wrap<R>(c: C, f: () => R) => R */`) and call it by name.
+
+This is a known gap: a function generic at each call as a member needs a type scheme inside a record type (OCaml's polymorphic record fields and methods). [design-notes.md](design-notes.md), "Polymorphic record fields", says what it would take.
 
 ### Type aliases
 

@@ -118,17 +118,52 @@ has for bindings. It is a self-contained extension, but a real change to
 the type system, and it was out of scope for this round.
 
 **What was done.** The error for writing one in an annotation now says
-what is generic and what to do:
+what is generic and what to do, and points to the user-facing summary
+("Functions generic at each call, inside a type" in
+[type-system.md](type-system.md)):
 
 ```
-Error: Rank-1 restriction: type parameters not allowed in nested position
-  Help: inty's polymorphism is rank-1: only a binding's whole type can be
-  generic (`/** function f<T>(x: T) => T */`), not a record field or a
-  parameter (`{ id: <T>(T) => T }`). Keep a generic function at the top
-  level and call it by name, or give the field the one type all its uses
-  share. (A function stored in a record likewise has one type for all its
-  uses.)
+Error: Type parameters (`<…>`) on a function type inside another type: inty has no type for a function generic at each call there
+  Help: a type's `<…>` are its binding's, chosen for each use of the
+  binding, never at each call of a function inside it (a parameter's, a
+  result's, a member's: `(u: {id: <T>(T) => T}) => …`). Put them on the
+  binding's own type and call it by name (`/** function id<T>(x: T) => T */`),
+  or give the function the one type its uses share. (A member of a record
+  at the top of a binding's annotation, or of a `type` alias, may be
+  written `<T>`, but it is never generic at each call: docs/type-system.md
+  says what it is.) …
 ```
+
+A method's annotation with type parameters (`/** method wrap<R>(f: () =>
+R) => R */`) is the same gap, a method being a member of its instance:
+its error says so too.
+
+**Still open (a gap to address).** Found again by the Fresh editor, whose
+plugin API has a search handle with `then: <R>(ok: (String[]) => R) =>
+Promise<R>` inside a function's result, and a generic method split into
+a method and a module-level function. Fresh names the handle (a `type`
+alias), whose `<R>` is then one type for each use of the alias; that
+holds for a handle awaited once, not one whose `then` is called at two
+types.
+The extension is as above: a type scheme as a record member's type
+(OCaml's polymorphic record fields and methods; Garrigue and Rémy,
+"Semi-explicit first-class polymorphism for ML", 1999), instantiated at
+each read of the member; a value checked against one with its
+parameters rigid; two such types equal up to renaming. The Lean model
+needs it too.
+
+It would change what forms accepted now mean, and not only by making
+them more general. A member `<T>` outside a declaration without a value
+is now one type decided by its uses and value, and the "for every `T`"
+isn't checked: `/** const o: {fn: <T>(x: T) => T} */ const o = { fn: (x)
+=> x + 1 };` is taken (`T` is `Number`), and so is passing `{ fn: (x) => x
+* 2 }` where an alias's `{fn: <T>(x: T) => T}` is expected. Read per call,
+both are errors. A program relying on that reading (the Fresh editor's
+`/** const api: WebEditorAPI */ const api = { … }`, whose alias has 48
+generic members) would need its values checked against the per-call
+types, or its annotations changed. Rejecting a member `<T>` outside a
+declaration without a value, until then, would make the annotation say
+only what is checked, at the same cost to such programs.
 
 **Consequence for the DOM.** Typing each event by its name
 (`addEventListener("keydown", (e) => …)` giving a `KeyboardEvent`) needs
@@ -139,3 +174,22 @@ stdlib makes for elements. A literal-keyed lookup (`Indexable EventMap<T>
 K E`, deferring the lookup until the key is a known literal) works
 mechanically and was prototyped, but it needs the per-access
 instantiation above to be usable on one element.
+
+## BigInt — not declared, a gap
+
+**Need.** Writing a whole double of any size out exactly
+(`BigInt(n).toString()`), as the Fresh editor's number fields do by
+doubling digit strings instead.
+
+**Why not yet.** A `bigint` is a primitive of its own: literals (`10n`),
+arithmetic only with itself (`1n + 1` throws), `typeof` `"bigint"`, and
+no properties of its own to assign. Declared in the library as an opaque
+nominal record, it would be an object to every check that tells
+primitives from objects: a property assignment (`b.x = 1`) and `"x" in
+b` would be taken, and both throw, and only the checks taught about it
+(`new`) would know otherwise. Typing it soundly takes a primitive type,
+`BigInt`, beside `Number` in the core (and in the Lean model), with:
+its constructor taking a `Number`, `String` or `Boolean` (not `null` or
+`undefined`, which throw); `toString(radix?)`; arithmetic and
+comparison with itself; `typeof` narrowing; and no field writes or `in`.
+

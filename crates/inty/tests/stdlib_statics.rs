@@ -2,7 +2,10 @@
 //! missing. `Math.trunc` was there already; `Object.is` and
 //! `Number.isSafeInteger` are added. (`BigInt` is not: it is a primitive
 //! of its own, with literals `10n`, arithmetic only with itself and
-//! `typeof` `"bigint"`, and nothing in the Fresh client uses it.)
+//! `typeof` `"bigint"`, and typing it takes a primitive type of its own,
+//! which every check of what is a primitive sees; declared as an opaque
+//! record, it could have its properties assigned and be `in`'s right
+//! operand, which throw. A gap: see "BigInt" in docs/design-notes.md.)
 
 use inty::frontends::javascript::parse;
 use inty::stdlib::initial_env_with_stdlib;
@@ -58,4 +61,16 @@ fn number_is_safe_integer_takes_a_number() {
 #[test]
 fn math_trunc_was_there() {
     clean("/** function n(x: Number) => Number */\nfunction n(x) { return x; }\nn(Math.trunc(-3.5));\n");
+}
+
+// An operator a nominal type lacks: the error names the type (it showed
+// an internal name, `μ1`).
+#[test]
+fn an_operator_a_nominal_type_lacks_names_it() {
+    let e = err(
+        "/** function f(a: WebAssemblyModule, b: WebAssemblyModule) => Undefined */\n\
+         function f(a, b) { const c = a + b; }\n",
+    );
+    assert!(e.contains("WebAssemblyModule"), "{e}");
+    assert!(!e.contains('μ'), "{e}");
 }

@@ -2,6 +2,131 @@
 
 ## Unreleased
 
+### A function generic at each call, inside a type: the error says it is a gap
+
+A generic function type as a parameter, a result, or a member of a record
+in one of those (`then: <R>(…) => Promise<R>` in a function's result), and
+a method with type parameters, stay errors: inty has no type for a
+function generic at each call inside another type. The errors now say so
+(the first read "Rank-1 restriction: type parameters not allowed in
+nested position", and its help said a record field can't be generic,
+which one at the top of a declaration or an alias can), what to write
+instead, and where the gap is recorded: "Functions generic at each call,
+inside a type" in `docs/type-system.md`, which also says what an accepted
+member `<T>` means (chosen once for each use of the declared name or the
+alias, not at each call), and `docs/design-notes.md` ("Polymorphic record
+fields"), what fixing it would take. Tests in
+`tests/generic_member_gap.rs`.
+
+### A literal passed to a callee known only later
+
+An object literal of literals (`{}`, `{n: "a"}`) passed to a callee whose
+type isn't known at the call is checked against its parameter once that
+is known, as at a call of a known function: `app.t(key, {})` in a
+callback written before `const app = new App()`, with `t` taking a
+`Dict<String>`, checks. Typed on its own first, the `{}` was a record,
+which no `Dict` is ("expected '{}', found 'Dict<String>'"). One whose
+parameter is still unknown where it would be generalised, or at the end,
+is checked then, against the parameter as it is (its own type, as
+before). Only a literal of literals waits: inferring one makes no type
+variable, so it is typed the same whenever it is checked; one holding a
+read (`{n: key}`) is typed at the call, as before. Tests in
+`tests/literal_arg_later_callee.rs`.
+
+### `class … extends` of a checked class: the factory it is written as
+
+By design, as before (a base's methods are checked with its own instance
+as `this`, and a subclass's has more). `docs/type-system.md` ("Classes")
+now shows the factory to write instead, which holds the base's object,
+and `examples/spa/gaps.md` points there; its list of what is out of
+scope no longer lists private fields, `instanceof` narrowing and detached
+method calls, which are checked.
+
+### A read that may run in the dead zone is reported
+
+- The use-before-declaration pass walks a function that escapes (stored,
+  or passed to code whose calls it doesn't follow: a method, a class, an
+  import) where it escapes, as one that may run then. A read there of a
+  `const` or `let` not yet declared was dropped. It is now an error that
+  says the read may throw, and how to write it so it can't: declare the
+  binding first (`let app;`) and assign it where it was declared, so the
+  read is of a possibly `undefined` value, as its type then says.
+- What a known function does with a function it is given, its walk
+  shows: the function escapes where the callee lets it, not where it is
+  given. `const up = wrap((e) => … up …)`, with `wrap(fn)` returning `(e)
+  => fn(e)`, isn't a read of `up` before its declaration. A function a
+  call returns goes to its caller, which binds it, calls it, drops it, or
+  lets it escape. A call whose result nothing the pass follows takes (one
+  made by a host function, as `[1].map(make)`; `new F()`; a function run
+  after the program) lets the functions it returns escape. A function an
+  exported binding holds (`export const k = make(cb)`, `export const api
+  = { run }`, `export { api }`) is walked after the program, as an
+  exported function is.
+- What a function that may not run here assigns (one that escaped, or
+  one run after the program, in any order) holds within its walk and is
+  undone after it: `reg(() => { s = "abc"; })`, with the callback only
+  stored, left `s` assigned for `s.length` after it, and a function run
+  after the program, `g = 0; return g + 1;`, saw its own `g` unassigned.
+- An export list (`export { k }`) exports the binding: it isn't a read of
+  it, and may come before its declaration.
+- A binding naming a known function (`const g = f`) holds it: `function
+  keep(f) { const g = f; return g; }` doesn't let `f` escape.
+- The model's wire reads which `let x;` reads may be `undefined` off the
+  module as written, its exports included, as inty does (off its
+  statements without them, an exported function holding such a read was
+  never walked, and the model was given an assigned read).
+- On the Fresh editor's web client this reports 269 reads, 234 of them
+  callbacks reading `app` handed to an imported class's constructor
+  (`new Gallery({ list: () => app.list })`) before `const app`.
+
+### A use before declaration through a callback passed on, or a returned closure
+
+The use-before-declaration pass runs a known function where it is called,
+with its parameters bound to the functions passed to it. It missed two
+ways the callback reaches its call:
+- Passed on, through a function already running: `function run(f) {
+  return f(); }` with `const inner = () => run(cb); run(inner);` cut the
+  second `run` as a recursion, and dropped `cb`, so `outer(() => y)`
+  before `let y` passed. A recursion still isn't walked again (each
+  function is walked once on the stack: keyed by the functions passed
+  too, one calling itself with n literals was walked n! times), but the
+  functions passed to it escape there, so the read is reported, as one
+  that may run in the dead zone.
+- Returned in a closure: `const k = outer(() => y); k();`, with `outer`
+  returning `() => cb()`, didn't follow `k()`. A call of a function that
+  surely returns a known one (each `return` gives the same function, and
+  the body ends in one) is bound to it, so its call runs it, in the scope
+  it was made in (with `cb` the callback given). So does `outer(() =>
+  y)()`.
+
+Unit tests in `ast/tdz.rs`.
+
+### `/** async function … */` annotations are read
+
+- `/** async function f(x: T) => Promise<R> */` and `/** async method
+  m(…) => Promise<R> */` were taken for prose doc comments, so the
+  function was inferred as if it had no annotation: its body wasn't held
+  to it and its callers didn't see it. They are now read as `function`
+  and `method` are. The annotation gives the whole type, so the result
+  is written `Promise<R>`, as in TypeScript. `tests/async_annotation.rs`.
+### An optional parameter of an annotated binding's function
+
+`/** const t: (key: String, args?: Number) => Number */ const t = (key,
+args) => …` is called as `t("k")`: the annotation's `?` is the
+callers', as a record field's `f: (…, m?: T) => R` was. It was taken as
+the arrow's own required parameter, so `t("k")` was an arity error. And
+`undefined` passed to an optional parameter, an error as it is to an
+optional field (`?` means "may be left out"), now says so: "`args` is
+an optional parameter of type `Number`: it may be left out, but it may
+not be passed `undefined`. Leave the argument out; or, for a parameter
+without a default, declare it `args?: Number | Undefined` to take
+`undefined`". Documented under "Function types" in
+`docs/type-system.md`. Tests in `tests/optional_param_undefined.rs`.
+### The error for an operator a nominal type lacks names the type
+
+`Type 'WebAssemblyModule' is not an instance of Plus`, where it showed an
+internal name (`Type 'μ1' …`).
+
 ### The use-before-declaration pass ran out of memory
 
 - The use-before-initialisation pass re-walked a function's body each time

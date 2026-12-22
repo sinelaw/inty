@@ -148,6 +148,18 @@ pub(crate) fn read_doc_annotation(
         keyword = c.peek_keyword()?;
         exported = true;
     }
+    // `async function` and `async method` are `function` and `method`:
+    // the annotation gives the whole type, its result written
+    // `Promise<R>`, as for an async function annotated `function`, and
+    // as TypeScript has it.
+    if keyword == "async" {
+        c.advance(keyword.len());
+        c.skip_whitespace();
+        keyword = c.peek_keyword()?;
+        if !matches!(keyword, "function" | "method") {
+            return None;
+        }
+    }
     // `extend const NAME: {fields}` (see `AnnotationKind::Extend`).
     if keyword == "extend" && !exported {
         let saved = c.pos;

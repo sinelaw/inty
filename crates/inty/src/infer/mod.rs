@@ -266,8 +266,10 @@ impl InferState {
             .cloned()
             .collect();
         let result = self.infer_stmt_list(&env, &program.statements);
-        // The method calls whose callee's `this` is still unknown, then
-        // the detached ones (see `generalize_seeded`).
+        // The object literals passed to callees not known at the call, the
+        // method calls whose callee's `this` is still unknown, then the
+        // detached ones (see `generalize_seeded`).
+        self.settle_literal_args(None);
         self.settle_receivers(None);
         self.settle_detached(None);
         // Optional parameters calls left open: fine either way, once the

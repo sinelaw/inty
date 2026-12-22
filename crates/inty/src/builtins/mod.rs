@@ -1900,7 +1900,7 @@ impl InferState {
             }
             t => Err(TypeError::ConstraintNotSatisfied {
                 class: "Plus".to_string(),
-                ty: t.to_string(),
+                ty: self.show(&t),
                 span,
             }
             .into()),

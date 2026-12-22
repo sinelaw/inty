@@ -452,7 +452,7 @@ impl InferState {
         // parameter's default, takes it.)
         let member = std::mem::take(&mut self.member_function);
         let method = std::mem::take(&mut self.annotated_method);
-        let record_field = std::mem::take(&mut self.record_field_function);
+        let record_field = std::mem::take(&mut self.declared_function);
         // A body says whether a function is a method: one that mentions
         // `this` reads it. Recorded, so that a call that met this
         // function's `this` before it was known calls it on its receiver
@@ -1046,6 +1046,10 @@ impl InferState {
         // `param_vars[i]` is bound to the callee's i-th parameter
         // type (which may itself contain unresolved variables for a
         // polymorphic callee — those resolve as we check the args).
+        // The parameters declared optional (`b?: T`), by position, with
+        // their names where the annotation gives them: an argument that
+        // doesn't fit one may be an `undefined` passed in it.
+        let optional_params = self.optional_params(&callee_type);
         let callee_type = self.fill_optional_params(&callee_type, arguments.len(), span);
         self.unify(span, &callee_type, &expected_func)
             .map_err(|e| self.rest_arity(e, &callee_type))?;
@@ -1075,7 +1079,7 @@ impl InferState {
         // variadic semantics will see an arity error from the unify
         // above; callers that want a single-arg function fed from an
         // array's element will type-check correctly.
-        for (arg, param) in arguments.iter().zip(param_vars.iter()) {
+        for (i, (arg, param)) in arguments.iter().zip(param_vars.iter()).enumerate() {
             match arg {
                 Expr::Spread {
                     argument,
@@ -1095,6 +1099,21 @@ impl InferState {
                     if let Some(waiting) = self.this_member_args.last_mut() {
                         waiting.push((env.clone(), arg.clone(), param.clone()));
                     }
+                }
+                // A callee not known yet: checked against its parameter
+                // once that is (see `pending_literal_args`). Only a literal
+                // of literals: inferring one makes no type variable, so
+                // it is typed the same whenever and at whatever level it
+                // is checked. (Not while speculating, which would undo the
+                // parameter and not the wait.)
+                Expr::Object { .. }
+                    if callee_unknown
+                        && self.quiet == 0
+                        && literal_of_literals(arg)
+                        && matches!(self.zonk_head(param), Type::Var(TVarName::Flex(_))) =>
+                {
+                    self.pending_literal_args
+                        .push((env.clone(), arg.clone(), param.clone()));
                 }
                 Expr::Object { .. } => self.check_argument(env, arg, param)?,
                 _ if self.closed_row_keys(env, arg).is_some() => {
@@ -1121,8 +1140,12 @@ impl InferState {
                 }
                 _ => {
                     // `check_expr` resolves what it is checked against.
-                    self.check_expr(env, arg, param)
-                        .map_err(|e| self.locate_in_value(arg, e))?;
+                    self.check_expr(env, arg, param).map_err(|mut e| {
+                        if let Some(Some(name)) = optional_params.get(i) {
+                            self.note_undefined_in_optional_param(arg, name, param, &mut e);
+                        }
+                        self.locate_in_value(arg, e)
+                    })?;
                 }
             }
         }
@@ -1823,6 +1846,107 @@ impl InferState {
         }
 
         Ok(self.zonk_head_into(ret))
+    }
+
+    /// The callee's parameters, by position: for each declared optional
+    /// (`b?: T`, a presence not decided), how an error names it: `b`
+    /// where the annotation names it, else `#2` (its position).
+    fn optional_params(&mut self, callee: &Type) -> Vec<Option<String>> {
+        use crate::types::{Presence, PropName, CALLABLE_KEY};
+        let mut head = self.zonk_head(callee);
+        if let Type::Row(row) = &head {
+            let Some(entry) = row.props.get(&PropName(CALLABLE_KEY.to_string())) else {
+                return Vec::new();
+            };
+            head = self.zonk_head(&entry.ty);
+        }
+        let Type::Func { params, .. } = &head else {
+            return Vec::new();
+        };
+        params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let optional = matches!(
+                    self.main_subst.resolve_presence(&p.presence),
+                    Presence::Var(_)
+                );
+                optional.then(|| p.name.clone().unwrap_or_else(|| format!("#{}", i + 1)))
+            })
+            .collect()
+    }
+
+    /// `err` is an argument that doesn't fit the optional parameter
+    /// `name` (`b?: T`): when its type would fit `T | Undefined`, the
+    /// `Undefined` is why, and the note says what `?` means, as a field's
+    /// does (`note_undefined_in_optional_field`). The argument's type is
+    /// already inferred: only it is checked again, against the wider
+    /// type, and undone, so nothing is inferred twice.
+    fn note_undefined_in_optional_param(
+        &mut self,
+        arg: &Expr,
+        name: &str,
+        param: &Type,
+        err: &mut crate::error::IntyError,
+    ) {
+        use crate::error::{ShownType, TypeError};
+        if self.quiet > 0 {
+            return;
+        }
+        let Some(TypeError::UnificationError {
+            found: ShownType::Type(found),
+            member: None,
+            whole: None,
+            span,
+            ..
+        }) = err.as_type_mut()
+        else {
+            return;
+        };
+        if *span != arg.span() {
+            return;
+        }
+        let found = (**found).clone();
+        // Its head: subsuming resolves the rest (written out whole, a large
+        // recursive type is exponentially larger).
+        let expected = self.zonk_head(param);
+        let snap = self.snapshot_inference();
+        let (errors, warnings) = (self.errors.len(), self.warnings.len());
+        let with_undefined = Type::maybe(crate::types::Nothing::Undefined, expected.clone());
+        let fits = self
+            .quietly(|s| s.subsume(arg.span(), &found, &with_undefined))
+            .is_ok()
+            && self.errors.len() == errors;
+        self.restore_snapshot(snap);
+        self.errors.truncate(errors);
+        self.warnings.truncate(warnings);
+        if !fits {
+            return;
+        }
+        let ty = self.display_type(&expected);
+        // (Right whether or not it has a default: leaving the argument
+        // out is always taken; a `| Undefined` in the declared type is
+        // the type a default is checked against, so it is offered only
+        // for a parameter without one.)
+        let (which, declared) = if name.starts_with('#') {
+            (
+                format!("parameter {name}"),
+                format!("`?: {ty} | Undefined`"),
+            )
+        } else {
+            (format!("`{name}`"), format!("`{name}?: {ty} | Undefined`"))
+        };
+        let note = format!(
+            "{which} is an optional parameter of type `{ty}`: it may be left out, but it may \
+             not be passed `undefined`. Leave the argument out; or, for a parameter without a \
+             default, declare it {declared} to take `undefined`"
+        );
+        if let Some(TypeError::UnificationError { context, .. }) = err.as_type_mut() {
+            *context = Some(match context.take() {
+                Some(c) => format!("{c}; {note}"),
+                None => note,
+            });
+        }
     }
 
     /// The callee of a call passing `given` arguments, as the call sees
@@ -3606,6 +3730,37 @@ fn definitely_returns(stmt: &Stmt, exhaustive: &crate::fxhash::HashSet<crate::sp
                     .last()
                     .is_some_and(|c| c.consequent.last().is_some_and(returns))
         }
+        _ => false,
+    }
+}
+
+/// A value written of literals alone: a literal (or a negated one), or an
+/// object or a non-empty array of such values (`{}`, `{n: -1, s: "a"}`).
+/// Inferring one makes no type variable (an empty array's element would
+/// be one; a variable's read, an instance of its scheme, may have some).
+fn literal_of_literals(e: &Expr) -> bool {
+    use crate::ast::{PropDef, PropKey};
+    match e {
+        Expr::Lit { .. } => true,
+        Expr::Unary { argument, .. } => matches!(argument.as_ref(), Expr::Lit { .. }),
+        Expr::Array { elements, .. } => {
+            !elements.is_empty()
+                && elements.iter().all(|e| {
+                    e.as_ref().is_some_and(|e| {
+                        !matches!(e, Expr::Spread { .. }) && literal_of_literals(e)
+                    })
+                })
+        }
+        Expr::Object { properties, .. } => properties.iter().all(|p| match p {
+            PropDef::Property {
+                key: PropKey::Ident(_) | PropKey::String(_),
+                value,
+                type_annotation: None,
+                type_ast: None,
+                ..
+            } => literal_of_literals(value),
+            _ => false,
+        }),
         _ => false,
     }
 }

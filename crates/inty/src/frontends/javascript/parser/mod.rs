@@ -4925,7 +4925,11 @@ fn check_method_annotation(ann: &TypeAnnotation, method: &str) -> Result<()> {
     let feature = if content.starts_with('<') {
         format!(
             "type parameters (`<…>`) in the annotation of the method `{method}`: a \
-             method's type is the same at every call (write the types it has)"
+             method's type is its instance's, the same at every call, and inty has no \
+             method generic at each call (a known gap: see \"Functions generic at each \
+             call, inside a type\" in docs/type-system.md). Write the types it has, or a \
+             generic function taking the instance (`/** function {method}<R>(self: C, …) \
+             => R */`)"
         )
     } else if says_this {
         format!(
