@@ -13,7 +13,7 @@ use crate::error::TypeError;
 use crate::span::Span;
 use crate::types::{LitValue, Type, TypePred, TypedArrayKind};
 
-use super::state::AliasDef;
+use super::state::{ambiguous_type, AliasDef, AliasVisibility};
 
 /// Result type for type annotation parsing.
 pub type ParseResult<T> = Result<T, Box<TypeError>>;
@@ -1306,6 +1306,16 @@ impl<'a> TypeParser<'a> {
                 }
                 if let Some(aliases) = self.aliases {
                     if let Some(def) = aliases.get(ident).cloned() {
+                        match &def.visibility {
+                            AliasVisibility::Known => {}
+                            AliasVisibility::NotImported(uses) => uses
+                                .lock()
+                                .expect("no use panics while noted")
+                                .push(self.span_of(at)),
+                            AliasVisibility::Ambiguous(modules) => {
+                                return Err(self.error_at(at, ambiguous_type(ident, modules)));
+                            }
+                        }
                         let saved_pos = self.pos;
                         self.skip_whitespace();
                         let has_arg_list = self.peek_char() == Some('<');

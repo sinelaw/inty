@@ -5119,8 +5119,14 @@ pub fn parse_at(source: &str, base: usize) -> Result<Program> {
             s.end += base;
         };
         tokens.iter_mut().for_each(|t| shift(&mut t.span));
-        type_annotations.iter_mut().for_each(|a| shift(&mut a.span));
-        type_aliases.iter_mut().for_each(|a| shift(&mut a.span));
+        for a in &mut type_annotations {
+            shift(&mut a.span);
+            a.content_start = a.content_start.map(|c| c + base);
+        }
+        for a in &mut type_aliases {
+            shift(&mut a.span);
+            a.content_start = a.content_start.map(|c| c + base);
+        }
     }
 
     let mut parser = Parser::with_source(tokens, type_annotations, source.to_string());

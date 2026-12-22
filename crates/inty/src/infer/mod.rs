@@ -30,7 +30,7 @@ mod tests;
 pub use decorate::{decorate_with_classes, decorate_with_types};
 pub use env::{EnvFree, TypeEnv};
 pub use narrow::{apply_narrowing, Narrowing, Path};
-pub(crate) use state::OptionalSlot;
+pub(crate) use state::{ambiguous_type, AliasDef, AliasVisibility, OptionalSlot};
 pub use state::{DeclTiming, InferConfig, InferState, InferWarning, PendingConstraint, TypeClass};
 pub use type_parser::{
     parse_type_annotation, parse_type_annotation_with_aliases, parse_type_annotation_with_pvars,
@@ -221,8 +221,9 @@ impl InferState {
         // the body, so `Name(repr)` resolves to a branded value.
         let env = self.nominal_constructor_env(env, &program.type_aliases);
         // Record which factory functions to brand nominally (classes).
-        self.class_brand_names
-            .extend(program.class_brands.iter().cloned());
+        // (This program's only: a function elsewhere that has a class's
+        // name is no class.)
+        self.class_brand_names = program.class_brands.iter().cloned().collect();
         self.class_decls.extend(program.class_decls.iter().copied());
         // Use before initialisation is invisible to inference, which lets
         // every binding of a scope be referenced from anywhere in it (so
@@ -533,6 +534,7 @@ impl InferState {
                     open_arity: false,
                     class: false,
                     param_places: Vec::new(),
+                    visibility: Default::default(),
                 },
             );
         }
@@ -636,6 +638,7 @@ impl InferState {
                     open_arity: false,
                     class: false,
                     param_places: Vec::new(),
+                    visibility: Default::default(),
                 },
             );
         }
@@ -774,9 +777,9 @@ impl InferState {
             }
         }
         for name in &program.class_brands {
-            if self.type_aliases.contains_key(name)
-                || program.type_aliases.iter().any(|a| &a.name == name)
-            {
+            // (It stands for this class here whatever else has the name: a
+            // library's type, another module's class.)
+            if program.type_aliases.iter().any(|a| &a.name == name) {
                 continue;
             }
             let id = self.fresh_type_id();
@@ -791,6 +794,7 @@ impl InferState {
                     open_arity: true,
                     class: true,
                     param_places: Vec::new(),
+                    visibility: Default::default(),
                 },
             );
         }

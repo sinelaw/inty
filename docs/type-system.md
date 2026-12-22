@@ -905,7 +905,17 @@ One defined as itself (`type Bad = Bad`) is an error.
 
 `/** nominal type InsertIx = Number */` declares a *nominal* type instead: a brand that keeps its identity through unification (an `InsertIx` is not a `TrackIx`, nor a `Number`), while comparisons and field access see through it. See [patterns.md](patterns.md#brand-newtypes).
 
-An alias isn't exported or imported by name (`import { Pair }` is an error: no such export). A module sees its own aliases and those of every module loaded before it, so importing anything from the module that declares one is enough. **A known gap:** two modules may declare one name differently, and a module that declares neither gets the one loaded last, even from a module it doesn't import. A value is still checked against that type, but it may be the wrong one ("expected 'Row', found …"). Give shared aliases distinct names; a module's own alias always wins in it.
+#### Which module's type a name is
+
+An alias has no value, so it isn't exported or imported by name (`import { Pair }` is an error: no such export). A type name in a module, an alias's or a class's, is the first of these that declares it:
+
+1. the module itself;
+2. the module it is imported from by that name (a class: `import { Row } from "./a.js"`, and `import { Row as R }` gives `R`);
+3. a module it imports, for whatever (`import "./types.js"` is enough), or that one re-exports (`export * from`, `export { Row } from`);
+4. a library (`--lib`, `inty.json`'s `libs`, the standard one);
+5. any other module checked before it in the run, so that a module can name a type of one that imports it.
+
+Where a step finds two that declare it, the name is ambiguous, and naming it an error: inty doesn't pick one. For the last step that counts every module of the run, those checked later included, so the order files are given in never changes which type a name is. (It does decide whether a type of a module that isn't imported is known at all. Importing the module that declares a type is what makes a file check on its own, as in an editor.)
 
 ### Extending a declared record
 

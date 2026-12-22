@@ -260,11 +260,11 @@ Error: Property 'verbose' not found in type (a) => b
 ─────╯
 
 Error: Type mismatch: expected 'Number', found 'Number | Undefined'
-     ╭─[ crates/inty/tests/microbench.js:400:13 ]
+     ╭─[ crates/inty/tests/microbench.js:400:20 ]
      │
  400 │             sum += tab.pop();
-     │             ────────┬───────  
-     │                     ╰───────── Type mismatch: expected 'Number', found 'Number | Undefined'
+     │                    ────┬────  
+     │                        ╰────── Type mismatch: expected 'Number', found 'Number | Undefined'
      │ 
      │ Note: Cannot unify expected 'Number' with found 'Number | Undefined'
 ─────╯

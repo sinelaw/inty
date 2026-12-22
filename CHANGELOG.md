@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### A module's scope is its own
+
+- **Fixed (soundness).** An imported module saw what its importer had
+  imported before it: with `import { x } from "./a.js"; import { y } from
+  "./b.js"`, a `b.js` that uses `x` without importing it checked, and throws
+  a `ReferenceError`. And `import "./a.js"` put what `a.js` exports in
+  scope; it binds nothing.
+- **Fixed.** Type names were the whole run's, the last declared winning: a
+  module that imported a type's module could get another's type of that
+  name, from a module it doesn't import. Two modules each with a `class
+  Row` were an error ("expected 'Row', found 'Row'"), as was a function
+  with the name of another module's class, and a class with the name of a
+  library's type. A name is now the module's own, else what it imports,
+  else a library's, else that of the one module that declares it.
+- **Existing code this rejects.** A type name that two modules declare, in
+  a module that imports both or neither, is ambiguous, where the last one
+  loaded was taken. `docs/type-system.md`, "Which module's type a name is".
+- **Fixed.** The same wrong annotation at the same place in two imported
+  modules was reported for the first only.
+
+Tests in `tests/module_scopes.rs`.
+
 ### Errors that say how to narrow a property, and what `PromiseLike` is
 
 - The help for a property that may be `null` or `undefined` ("a test of a
