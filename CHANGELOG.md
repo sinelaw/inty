@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### A use before declaration through a callback passed on, or a returned closure
+
+The use-before-declaration pass runs a known function where it is called,
+with its parameters bound to the functions passed to it. It missed two
+ways the callback reaches its call:
+- Passed on, through a function already running: `function run(f) {
+  return f(); }` with `const inner = () => run(cb); run(inner);` cut the
+  second `run` as a recursion, so `outer(() => y)` before `let y` passed.
+  A call is a recursion only with the same functions for its parameters.
+- Returned in a closure: `const k = outer(() => y); k();`, with `outer`
+  returning `() => cb()`, didn't follow `k()`. A call of a function that
+  surely returns a known one (each `return` gives the same function, and
+  the body ends in one) is bound to it, so its call runs it, in the scope
+  it was made in (with `cb` the callback given). So does `outer(() =>
+  y)()`.
+
+A chain of functions each handing the next a closure of its callback,
+twice, was walked 2^n times (each closure is a new instance). A function
+is now walked at most 8 times with the same function literals for its
+parameters. `tests/tdz_scaling.rs`.
+
 ### `/** async function … */` annotations are read
 
 - `/** async function f(x: T) => Promise<R> */` and `/** async method

@@ -18,9 +18,13 @@
 //!   where the function was defined, so `f(); const x = 1; function f() {
 //!   return x; }` is caught. Its parameters are bound to the known
 //!   functions passed to them, so a parameter it calls runs that argument
-//!   (`run(() => x)` with `function run(f) { return f(); }`). So does a
-//!   callback given to an array method that calls it before returning, on
-//!   an array literal (`[1].forEach(() => x)`, `SYNC_ARRAY_METHODS`).
+//!   (`run(() => x)` with `function run(f) { return f(); }`), and one it
+//!   passes on runs where that is called. A call of a function that
+//!   surely returns a known one, a closure included, is bound to it, so a
+//!   call of the result runs it in the scope it was made in (`const k =
+//!   make(() => x); k();`, `make(() => x)()`). So does a callback given to
+//!   an array method that calls it before returning, on an array literal
+//!   (`[1].forEach(() => x)`, `SYNC_ARRAY_METHODS`).
 //! * A function that *escapes* — read as a value rather than called
 //!   (stored, passed as a callback, aliased), a function expression used as
 //!   a value, an object literal's methods — may be called by code the pass
@@ -48,9 +52,11 @@
 //! as the binding's type or `undefined` (`TdzReport::maybe_unassigned`), so
 //! a use that needs a value is rejected there, and a test first passes.
 //!
-//! Recursion is cut, and each function body is re-walked only when a
-//! binding of a scope it was made in was initialised since its last walk
-//! (`Walker::stamp`), so the pass is linear in practice.
+//! Recursion is cut (a call with other functions for its parameters isn't
+//! one), each function body is re-walked only when a binding of a scope it
+//! was made in was initialised since its last walk (`Walker::stamp`), and
+//! a function is walked at most `WALKS_PER_CALL` times with the same
+//! functions for its parameters, so the pass is linear in practice.
 
 use crate::fxhash::{HashMap, HashSet};
 use std::rc::Rc;
@@ -178,6 +184,16 @@ struct Frame<'a> {
     version: u64,
 }
 
+/// What the `return`s of a body walked so far give.
+enum Returned<'a> {
+    /// No `return` with a value yet.
+    Nothing,
+    /// The same function, at each.
+    Function(FuncRef<'a>),
+    /// Something else, at some.
+    Other,
+}
+
 /// A function instance: its body, and the frame of the scope it was made
 /// in (a closure made by each call of its parent is a different one).
 type Instance = (usize, Option<usize>);
@@ -205,16 +221,37 @@ struct Walker<'a> {
     maybe: u32,
     /// When each function body was last walked, with the functions its
     /// parameters were bound to (see `call`): the version of what the walk
-    /// read (`Walker::stamp`), and whether that walk was of a call that
-    /// surely runs.
-    walked_at: HashMap<WalkKey, (u64, bool)>,
-    /// Functions whose body is being walked (recursion guard).
-    active: HashSet<usize>,
+    /// read (`Walker::stamp`), whether that walk was of a call that surely
+    /// runs, and the function it returns (`Walker::returned`).
+    walked_at: HashMap<WalkKey, (u64, bool, Option<FuncRef<'a>>)>,
+    /// The functions whose body is being walked, each with the functions
+    /// its parameters are bound to (recursion guard). A call with other
+    /// functions for its parameters isn't a recursion
+    /// (`function run(f) { return f(); }` run with `() => run(g)`), and
+    /// each of these is on the stack once, so the walk ends.
+    active: HashSet<(usize, Vec<Option<usize>>)>,
+    /// For each body being walked, the function its `return`s give
+    /// (see `Returned`).
+    returns: Vec<Returned<'a>>,
+    /// How many times each function was walked with the function literals
+    /// its parameters are bound to (see `WALKS_PER_CALL`).
+    walks: HashMap<(usize, Vec<Option<usize>>), u32>,
     /// Functions walked at least once.
     ever: HashSet<usize>,
     /// Functions referenced but not (yet) called.
     deferred: Vec<FuncRef<'a>>,
 }
+
+/// How many times a function is walked with its parameters bound to the
+/// same function literals. A walk is of a function instance (`Instance`),
+/// so each closure a call makes is new, and a chain of functions each
+/// handing the next a closure of the callback it was given, twice, would
+/// be walked 2^n times. A call past the limit isn't followed, as one of an
+/// unknown function. The calls not followed are of the same code, with the
+/// same functions for its parameters: bindings only become initialised,
+/// and calls are walked in the order they run, so what those walks would
+/// read in the dead zone or unassigned, the earlier ones mostly have.
+const WALKS_PER_CALL: u32 = 8;
 
 /// Host functions that never call their callback synchronously, but from
 /// the event loop, after the script that passed it has run (HTML's timers,
@@ -244,6 +281,16 @@ const SYNC_ARRAY_METHODS: [&str; 11] = [
     "flatMap",
     "sort",
 ];
+
+/// Whether a function body ends in a `return` of a value, so it doesn't run
+/// off its end.
+fn ends_in_return(body: &Stmt) -> bool {
+    match body {
+        Stmt::Block { body, .. } => body.last().is_some_and(ends_in_return),
+        Stmt::Return { argument, .. } => argument.is_some(),
+        _ => false,
+    }
+}
 
 /// A function instance's identity (see `Instance`).
 fn instance(f: &FuncRef<'_>) -> Instance {
@@ -402,26 +449,38 @@ impl<'a> Walker<'a> {
     /// Run a function's body now, its parameters bound to the functions
     /// given as its arguments (`None` for an argument that isn't a known
     /// function): a parameter called in the body runs that function
-    /// (`function make(f) { return f(); }`).
-    fn call_with(&mut self, f: &FuncRef<'a>, args: &[Option<FuncRef<'a>>]) {
+    /// (`function make(f) { return f(); }`). Returns the function the
+    /// call surely returns, if it is a known one (`Walker::returned`).
+    fn call_with(&mut self, f: &FuncRef<'a>, args: &[Option<FuncRef<'a>>]) -> Option<FuncRef<'a>> {
         let sure = self.maybe == 0;
         let args = &args[..args.len().min(f.params.len())];
-        let key = (
+        let key: WalkKey = (
             instance(f),
             args.iter().map(|a| a.as_ref().map(instance)).collect(),
         );
+        let active_key = (
+            f.id,
+            args.iter().map(|a| a.as_ref().map(|a| a.id)).collect(),
+        );
+        if self.active.contains(&active_key) {
+            return None;
+        }
         let stamp = self.stamp(f, args);
         // A walk that read the same covers this one, unless that walk may
         // not have run and this one surely does.
-        if self.active.contains(&f.id)
-            || matches!(self.walked_at.get(&key), Some(&(at, was_sure))
-                if at == stamp && (was_sure || !sure))
-        {
-            return;
+        if let Some((at, was_sure, returned)) = self.walked_at.get(&key) {
+            if *at == stamp && (*was_sure || !sure) {
+                return returned.clone();
+            }
         }
-        self.walked_at.insert(key, (stamp, sure));
+        let walks = self.walks.entry(active_key.clone()).or_default();
+        if *walks >= WALKS_PER_CALL {
+            return None;
+        }
+        *walks += 1;
         self.ever.insert(f.id);
-        self.active.insert(f.id);
+        self.active.insert(active_key.clone());
+        self.returns.push(Returned::Nothing);
         let frame = self.new_frame(true);
         let mut chain = (*f.def_chain).clone();
         chain.push(frame);
@@ -441,7 +500,32 @@ impl<'a> Walker<'a> {
             Stmt::Block { body, .. } => self.walk_stmts(body, &chain, false),
             other => self.walk_stmts(std::slice::from_ref(other), &chain, false),
         }
-        self.active.remove(&f.id);
+        self.active.remove(&active_key);
+        let returned = match self.returns.pop() {
+            Some(Returned::Function(r)) if ends_in_return(f.body) => Some(r),
+            _ => None,
+        };
+        self.walked_at.insert(key, (stamp, sure, returned.clone()));
+        returned
+    }
+
+    /// A `return` of the body being walked gives `value`: the function it
+    /// is, if it is a known one. A call's result is that function when
+    /// each `return` gives the same one and the body ends in a `return`
+    /// (so it doesn't run off its end, giving `undefined`), so a call of
+    /// the result runs it (`const k = make(cb); k();`, `make(cb)()`), in
+    /// the scope it was made in.
+    fn returned(&mut self, value: Option<FuncRef<'a>>) {
+        let Some(top) = self.returns.last_mut() else {
+            return;
+        };
+        *top = match (std::mem::replace(top, Returned::Other), value) {
+            (Returned::Nothing, Some(f)) => Returned::Function(f),
+            (Returned::Function(g), Some(f)) if instance(&g) == instance(&f) => {
+                Returned::Function(g)
+            }
+            _ => Returned::Other,
+        };
     }
 
     fn defer(
@@ -678,6 +762,15 @@ impl<'a> Walker<'a> {
                             b.stored = held;
                         }
                     }
+                } else if matches!(init, Expr::Call { .. }) {
+                    // The function the call returns, if known: a call of
+                    // the binding runs it.
+                    let returned = self.walk_call(init, chain);
+                    if let Some(frame) = self.lookup(chain, &d.name) {
+                        if let Some(b) = self.frames[frame].bindings.get_mut(d.name.as_str()) {
+                            b.func = returned;
+                        }
+                    }
                 } else {
                     self.walk_expr(init, chain);
                 }
@@ -795,7 +888,9 @@ impl<'a> Walker<'a> {
             }
             Stmt::Return { argument, .. } => {
                 if let Some(a) = argument {
+                    let value = self.argument_function(a, chain);
                     self.walk_expr(a, chain);
+                    self.returned(value);
                 }
             }
             Stmt::Throw { argument, .. } => self.walk_expr(argument, chain),
@@ -869,6 +964,71 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// A call, walked as it runs (`walk_expr`): returns the function it
+    /// surely returns, if known (`Walker::returned`).
+    fn walk_call(&mut self, expr: &'a Expr, chain: &[usize]) -> Option<FuncRef<'a>> {
+        let Expr::Call {
+            callee,
+            arguments,
+            keywords,
+            ..
+        } = expr
+        else {
+            self.walk_expr(expr, chain);
+            return None;
+        };
+        // A host function that only ever calls its callback later
+        // (`setTimeout`), not one of the program's: the callback is
+        // deferred, not escaping.
+        if let Expr::Ident { name, .. } = callee.as_ref() {
+            if ASYNC_HOSTS.contains(&name.as_str()) && self.lookup(chain, name).is_none() {
+                for a in arguments {
+                    self.defer_argument(a, chain);
+                }
+                return None;
+            }
+        }
+        // An array method that calls its callback before it
+        // returns, on an array literal (so surely `Array`'s).
+        let sync_callback = matches!(
+            callee.as_ref(),
+            Expr::Member { object, property, .. }
+                if matches!(object.as_ref(), Expr::Array { .. })
+                    && SYNC_ARRAY_METHODS.contains(&property.as_str())
+        );
+        let target = match callee.as_ref() {
+            Expr::Ident { name, span } => self.read(chain, name, *span),
+            // An immediately-invoked function expression.
+            Expr::Function {
+                name, params, body, ..
+            } => Some(self.func_ref(name.as_deref(), params, body, chain)),
+            // A call of what a call returns (`make(cb)()`).
+            call @ Expr::Call { .. } => self.walk_call(call, chain),
+            other => {
+                self.walk_expr(other, chain);
+                None
+            }
+        };
+        // The arguments escape (they may be called), and a known
+        // callee runs with its parameters bound to them, so a
+        // parameter it calls runs that argument.
+        for a in arguments {
+            self.walk_expr(a, chain);
+        }
+        for (_, a) in keywords {
+            self.walk_expr(a, chain);
+        }
+        if let Some(f) = target {
+            let args = self.argument_functions(arguments, chain);
+            return self.call_with(&f, &args);
+        } else if sync_callback {
+            if let Some(Some(f)) = arguments.first().map(|a| self.argument_function(a, chain)) {
+                self.call(&f);
+            }
+        }
+        None
+    }
+
     fn walk_expr(&mut self, expr: &'a Expr, chain: &[usize]) {
         match expr {
             Expr::Lit { .. } | Expr::This { .. } | Expr::NewTarget { .. } => {}
@@ -915,61 +1075,8 @@ impl<'a> Walker<'a> {
                 self.walk_expr(object, chain);
                 self.walk_expr(property, chain);
             }
-            Expr::Call {
-                callee,
-                arguments,
-                keywords,
-                ..
-            } => {
-                // A host function that only ever calls its callback later
-                // (`setTimeout`), not one of the program's: the callback is
-                // deferred, not escaping.
-                if let Expr::Ident { name, .. } = callee.as_ref() {
-                    if ASYNC_HOSTS.contains(&name.as_str()) && self.lookup(chain, name).is_none() {
-                        for a in arguments {
-                            self.defer_argument(a, chain);
-                        }
-                        return;
-                    }
-                }
-                // An array method that calls its callback before it
-                // returns, on an array literal (so surely `Array`'s).
-                let sync_callback = matches!(
-                    callee.as_ref(),
-                    Expr::Member { object, property, .. }
-                        if matches!(object.as_ref(), Expr::Array { .. })
-                            && SYNC_ARRAY_METHODS.contains(&property.as_str())
-                );
-                let target = match callee.as_ref() {
-                    Expr::Ident { name, span } => self.read(chain, name, *span),
-                    // An immediately-invoked function expression.
-                    Expr::Function {
-                        name, params, body, ..
-                    } => Some(self.func_ref(name.as_deref(), params, body, chain)),
-                    other => {
-                        self.walk_expr(other, chain);
-                        None
-                    }
-                };
-                // The arguments escape (they may be called), and a known
-                // callee runs with its parameters bound to them, so a
-                // parameter it calls runs that argument.
-                for a in arguments {
-                    self.walk_expr(a, chain);
-                }
-                for (_, a) in keywords {
-                    self.walk_expr(a, chain);
-                }
-                if let Some(f) = target {
-                    let args = self.argument_functions(arguments, chain);
-                    self.call_with(&f, &args);
-                } else if sync_callback {
-                    if let Some(Some(f)) =
-                        arguments.first().map(|a| self.argument_function(a, chain))
-                    {
-                        self.call(&f);
-                    }
-                }
+            Expr::Call { .. } => {
+                self.walk_call(expr, chain);
             }
             Expr::New {
                 callee, arguments, ..
@@ -1254,5 +1361,73 @@ mod tests {
             maybe("let h;\nexport function attach(v) { h = v; }\nexport function use() { return h.k; }"),
             ["h"]
         );
+    }
+
+    #[test]
+    fn a_callback_passed_on_runs_where_it_is_called() {
+        // `inner` calls `run` again, with another function for its
+        // parameter: not a recursion, so the callback runs.
+        assert_eq!(
+            violations(
+                "function run(f) { return f(); }\n\
+                 function outer(cb) { const inner = () => run(cb); return run(inner); }\n\
+                 outer(() => y);\nlet y = 1;"
+            ),
+            ["y"]
+        );
+        // Through two levels of nesting, once the callback is another one.
+        assert_eq!(
+            violations(
+                "function outer(cb) { function inner() { function deep() { return cb(); } return deep(); } return inner(); }\n\
+                 outer(() => 1);\nouter(() => 2);\nouter(() => y);\nlet y = 1;"
+            ),
+            ["y"]
+        );
+        // A recursion is still cut.
+        assert!(violations(
+            "function a(f) { return b(() => f()); }\nfunction b(g) { return a(() => g()); }\na(() => 1);"
+        )
+        .is_empty());
+        assert!(violations("function r(f) { return r(() => f()); }\nr(() => 1);").is_empty());
+    }
+
+    #[test]
+    fn a_returned_closure_runs_where_it_is_called() {
+        assert_eq!(
+            violations(
+                "function outer(cb) { function inner() { return cb(); } return inner; }\n\
+                 const k = outer(() => y);\nk();\nlet y = 1;"
+            ),
+            ["y"]
+        );
+        // Each closure with the callback its call was given.
+        assert_eq!(
+            violations(
+                "function outer(cb) { return () => cb(); }\n\
+                 const k1 = outer(() => 1);\nconst k2 = outer(() => y);\nk1();\nk2();\nlet y = 1;"
+            ),
+            ["y"]
+        );
+        assert_eq!(
+            violations("function outer(cb) { return () => cb(); }\nouter(() => y)();\nlet y = 1;"),
+            ["y"]
+        );
+        // Called after the declaration: fine.
+        assert!(violations(
+            "function outer(cb) { return () => cb(); }\nconst k = outer(() => y);\nlet y = 1;\nk();"
+        )
+        .is_empty());
+        // Not known which function it returns, or whether it returns
+        // one: not followed.
+        assert!(violations(
+            "function pick(c, f, g) { if (c) return f; return g; }\n\
+             const k = pick(true, () => 1, () => y);\nk();\nlet y = 1;"
+        )
+        .is_empty());
+        assert!(violations(
+            "function m(c, cb) { if (c) return () => cb(); }\n\
+             const k = m(true, () => y);\nk();\nlet y = 1;"
+        )
+        .is_empty());
     }
 }

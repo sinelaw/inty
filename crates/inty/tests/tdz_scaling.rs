@@ -9,6 +9,41 @@ use inty::stdlib::initial_env_with_stdlib;
 use std::sync::mpsc;
 use std::time::Duration;
 
+/// A chain of functions each handing the next a closure of the callback it
+/// was given, twice: each closure is a new function instance, so the next
+/// function's walk with it would be new each time.
+fn callback_chain(n: usize) -> String {
+    let mut src = String::new();
+    for i in 0..n {
+        if i + 1 < n {
+            let next = i + 1;
+            src += &format!(
+                "function f{i}(cb) {{ f{next}(() => cb()); f{next}(() => cb()); return 0; }}\n"
+            );
+        } else {
+            src += &format!("function f{i}(cb) {{ return cb(); }}\n");
+        }
+    }
+    src + "export const r = f0(() => 1);\n"
+}
+
+/// As `callback_chain`, with the closures returned (followed where the
+/// result is called).
+fn returned_chain(n: usize) -> String {
+    let mut src = String::new();
+    for i in 0..n {
+        if i + 1 < n {
+            let next = i + 1;
+            src += &format!(
+                "function f{i}(cb) {{ const k = f{next}(cb); f{next}(k); return () => k(); }}\n"
+            );
+        } else {
+            src += &format!("function f{i}(cb) {{ return () => cb(); }}\n");
+        }
+    }
+    src + "export const r = f0(() => 1)();\n"
+}
+
 fn escaping_chain(n: usize, arrows: bool) -> String {
     let mut src = String::from("function use(f) { return 0; }\n");
     for i in 0..n {
@@ -50,6 +85,20 @@ fn a_chain_of_escaping_functions_checks_quickly() {
             Some(Ok(())) => {}
             Some(Err(e)) => panic!("arrows: {arrows}: {e}"),
             None => panic!("arrows: {arrows}: still checking after 20s (the TDZ pass re-walking)"),
+        }
+    }
+}
+
+#[test]
+fn a_chain_of_callbacks_checks_quickly() {
+    for (name, src) in [
+        ("handed on", callback_chain(60)),
+        ("returned", returned_chain(60)),
+    ] {
+        match check_within(src, Duration::from_secs(20)) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => panic!("{name}: {e}"),
+            None => panic!("{name}: still checking after 20s (the TDZ pass re-walking)"),
         }
     }
 }
