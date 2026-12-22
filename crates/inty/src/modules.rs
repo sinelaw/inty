@@ -703,6 +703,7 @@ fn load_module(
     let started = std::time::Instant::now();
     let depth = std::mem::replace(&mut state.module_depth, usize::from(imported));
     let inferred = state.infer_program_with_env(&env_with_imports, &program);
+    let unassigned = std::mem::take(&mut state.unassigned_exports);
     state.module_depth = depth;
     // A module with type errors is reported against itself (they are
     // collected), and its importers go on with what its inference
@@ -744,7 +745,23 @@ fn load_module(
     // exponentially larger, is left to what reads it without the state:
     // `check_module`'s callers (`written_out`).
 
-    let exports = compute_export_table(state, &starting_env, &program, &base_dir, visiting)?;
+    let mut exports = compute_export_table(state, &starting_env, &program, &base_dir, visiting)?;
+    // One that may still be unassigned is `undefined` to an importer.
+    for entry in &mut exports {
+        if let ExportBinding::Local(name) = &entry.binding {
+            if let Some(scheme) = module_env
+                .lookup(name)
+                .filter(|_| unassigned.contains(name))
+            {
+                let mut scheme = scheme.clone();
+                scheme.body.ty = Type::Maybe(
+                    crate::types::Nothing::Undefined,
+                    Box::new(scheme.body.ty.clone()),
+                );
+                entry.binding = ExportBinding::Inline(scheme);
+            }
+        }
+    }
 
     visiting.remove(&canonical);
     state.set_current_source(prev_source);
@@ -1770,6 +1787,39 @@ mod tests {
             "expected 'no export named' error, got: {}",
             err
         );
+    }
+
+    /// An exported `let` that nothing has surely assigned when the module has
+    /// run is `undefined` or a value to its importer.
+    #[test]
+    fn an_export_that_may_be_unassigned_may_be_undefined() {
+        const SET: &str = "export function set() { s = \"a\"; }";
+        const READ: &str = "import { s } from \"./lib.js\"; export const n = s.length;";
+        const SPACE: &str = "import * as lib from \"./lib.js\"; export const n = lib.s.length;";
+        const TEST: &str =
+            "import { s } from \"./lib.js\"; const t = s; export const n = t === undefined ? 0 : t.length;";
+        for (lib, main, ok) in [
+            (format!("export let s; {SET}"), READ, false),
+            (format!("let s; {SET} export {{ s }};"), READ, false),
+            (format!("let s; {SET} export {{ s }};"), SPACE, false),
+            (format!("export let s; {SET}"), TEST, true),
+            (format!("let s; export {{ s }}; {SET} set();"), READ, true),
+            (format!("export let s = \"b\"; {SET}"), READ, true),
+        ] {
+            let dir = tempdir();
+            write_file(dir.path(), "lib.js", &lib);
+            write_file(dir.path(), "main.js", main);
+            let mut state = InferState::new();
+            let path = dir.path().join("main.js");
+            let r = check_module(&mut state, crate::builtins::initial_env(), &path)
+                .and_then(|_| state.resolve_constraints());
+            let errors = &state.errors;
+            assert_eq!(
+                r.is_ok() && errors.is_empty(),
+                ok,
+                "{lib}\n{main}\n{r:?} {errors:?}"
+            );
+        }
     }
 
     #[test]

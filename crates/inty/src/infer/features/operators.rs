@@ -405,8 +405,11 @@ impl InferState {
                 Ok(Type::Boolean)
             }
 
+            // JavaScript's `x instanceof C`: `C` must be an object too.
             BinOp::Instanceof => {
-                // expr instanceof Constructor
+                if self.language == crate::ast::SourceLanguage::JavaScript {
+                    self.require_keyed(&right_type, span)?;
+                }
                 Ok(Type::Boolean)
             }
         }

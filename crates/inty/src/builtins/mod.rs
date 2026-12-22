@@ -2224,14 +2224,14 @@ impl InferState {
         }
     }
 
-    /// Resolve `Keyed o` (`k in o`): an object can be tested for a key; a
-    /// primitive or nothing can't (`in` throws a `TypeError`), nor a
+    /// Resolve `Keyed o` (`k in o`, `x instanceof o`): `o` is an object; for
+    /// a primitive or nothing the operator throws a `TypeError`, as for a
     /// union or sum with one. A variable waits (see `require_keyed`).
     pub(crate) fn resolve_keyed(&mut self, object: &Type, span: Span) -> Result<(), IntyError> {
         let head = self.zonk_head(object);
         let not_object = |s: &Self, t: &Type| -> Result<(), IntyError> {
             Err(TypeError::ConstraintNotSatisfied {
-                class: "Keyed (only an object can be tested for a key with `in`)".to_string(),
+                class: "Keyed (`in` and `instanceof` need an object on their right)".to_string(),
                 ty: s.show(t),
                 span,
             }
@@ -2279,7 +2279,7 @@ impl InferState {
         }
     }
 
-    /// `k in o`: `o` must be an object (`Keyed`): decided now for a known
+    /// `k in o` or `x instanceof o`: `o` must be an object (`Keyed`): decided now for a known
     /// type, posed for a variable.
     pub(crate) fn require_keyed(&mut self, object: &Type, span: Span) -> Result<(), IntyError> {
         self.resolve_keyed(object, span)

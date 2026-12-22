@@ -315,22 +315,27 @@ analysis (JLS chapter 16), extended to calls:
 - Statements are walked in the order they run, with the set of variables
   surely declared, and surely assigned, at each point. Where paths join,
   the sets are intersected.
-- Each function has one summary: what it uses of the variables outside it
-  before assigning them, and what it has surely assigned when it returns.
-  Calling a known function (a declaration, a function bound to a name never
-  reassigned, an IIFE) checks the one and adds the other. Summaries are
-  found by iterating to a fixed point. No function is walked for a call or
-  for the functions passed to it, so the work doesn't grow with those.
+- A test shows a variable was assigned where `undefined` would have failed
+  it: `x`, `x !== undefined`, `typeof x === "string"`, `x === "a"`,
+  `x?.length === 1`, `x instanceof C`, `Array.isArray(x)`.
+- Each function has a summary, what it has surely assigned when it returns,
+  which a call of a known function (a declaration, a function bound to a name
+  nothing else gives a value, an IIFE) adds to the state. And it has an
+  entry: what may be unassigned at any of its calls, against which its uses
+  are checked. Both are found by a worklist to a fixed point, the summaries
+  callees first. No function is walked for each call, or for the functions
+  passed to it, so the work doesn't grow with those.
 - A function used as a value (stored, passed on, returned) may be called
   from there on: its uses are checked there, as ones that may run.
 - After an `async` function's first `await`, and in a timer's callback, code
   runs later: its uses are checked at each following `await` and at the end
   of the calling code. `await f()` runs `f` to its end.
 
-So `f(); const x = 1; function f() { return x; }` is an error, and a use
-that may run in the dead zone a warning (a fault: see
+So `f(); const x = 1; function f() { return x; }` is an error (whatever
+path leads there, it throws), and a use that may run in the dead zone a warning (a fault: see
 [Faults](type-system.md#faults)). A read of a `let x;` or a `var` that may
-be unassigned is typed `T | Undefined`.
+be unassigned is typed `T | Undefined`, and so is an exported one to its
+importers if the module's end may leave it unassigned.
 
 What a function does with one it is given isn't followed: `now(() => x)`
 before `const x`, with `now` calling its argument, is a warning, though it

@@ -126,3 +126,61 @@ fn a_function_given_away_before_the_assignment_may_read_undefined() {
         "{R}let s;\ns = \"a\";\nconst r = new R(() => s.length);\nr.run();\n"
     ));
 }
+
+/// `x ??= e` leaves `x` with what `e` gives, `undefined` included.
+#[test]
+fn a_logical_assignment_keeps_an_undefined_value() {
+    const M: &str = "const m = new Map([[\"a\", \"b\"]]);\n";
+    for rest in [
+        "let s;\ns ??= m.get(\"z\");\nvoid s.length;",
+        "let s;\ns ||= m.get(\"z\");\nvoid s.length;",
+        "let s;\nvoid (s ??= m.get(\"z\")).length;",
+    ] {
+        may_be_undefined(&format!("{M}{rest}\n"));
+    }
+    ok(&format!(
+        "{M}let s;\ns ??= \"a\";\nvoid s.length;\nlet t;\nt ??= m.get(\"a\") ?? \"\";\nvoid t.length;\n"
+    ));
+}
+
+/// `undefined` added to a type that has it already adds nothing.
+#[test]
+fn a_variable_whose_type_has_undefined_is_of_that_type() {
+    const FIND: &str = "/** function find(k: String) => String | Undefined */\n\
+                        function find(k) { return k === \"x\" ? \"a\" : undefined; }\n\
+                        /** function use(k: String | Undefined) => Number */\n\
+                        function use(k) { return k === undefined ? 0 : k.length; }\n";
+    for f in [
+        "/** function g(c: Boolean) => String | Undefined */\n\
+         export function g(c) { let f; if (c) { f = find(\"x\"); } return f; }",
+        "export function g(c) { let f; if (c) { f = find(\"x\"); } return use(f); }",
+        "export function g(c) {\n  /** let f: String | Undefined */\n  let f;\n  \
+         if (c) { f = \"a\"; }\n  return use(f);\n}",
+        "export function g(xs) { let f; for (const x of xs) { f = find(x); } let h; h = f; return use(h); }",
+        // Read before its type is known: annotated.
+        "export function g(c) {\n  /** let f: String | Undefined */\n  let f;\n  \
+         const h = () => use(f);\n  if (c) { f = find(\"x\"); }\n  return h();\n}",
+        "/** let n: String | Null | Undefined */\nlet n = null;\n\
+         /** function g(c: Boolean) => String | Null | Undefined */\n\
+         export function g(c) { let f; if (c) { f = n; } return f; }",
+    ] {
+        ok(&format!("{FIND}{f}\n"));
+    }
+    may_be_undefined(&format!(
+        "{FIND}export function g(c) {{ let f; if (c) {{ f = find(\"x\"); }} return f.length; }}\n"
+    ));
+}
+
+/// A test that `undefined` fails narrows it, and is not always true.
+#[test]
+fn a_comparison_undefined_fails_narrows_it() {
+    for read in [
+        "if (typeof s === \"string\") { return s.length; } return 0;",
+        "if (typeof s !== \"string\") { return 0; } return s.length;",
+        "if (s === \"a\") { return s.length; } return 0;",
+        "if (s?.length === 1) { return s.length; } return 0;",
+        "return \"undefined\" === typeof s ? 0 : s.length;",
+    ] {
+        ok(&program("if (c) { s = xs[0] ?? \"\"; }", read));
+    }
+}

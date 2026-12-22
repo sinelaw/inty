@@ -2174,16 +2174,23 @@ fn eval_block(
     Ok((StmtOutcome::Normal(last), block_env))
 }
 
-/// Names directly declared by `stmt` (not by nested blocks).
 /// Whether `name`, which `stmt` declares, is in its dead zone until that
 /// has run.
 fn in_dead_zone(stmt: &Stmt, name: &str) -> bool {
-    matches!(stmt, Stmt::Var { declarations, .. }
-        if declarations
-            .iter()
-            .any(|d| d.name == name && d.kind != crate::ast::VarKind::Var))
+    let declarations = match stmt {
+        Stmt::Var { declarations, .. }
+        | Stmt::Export {
+            declaration: crate::ast::ExportDecl::Var { declarations, .. },
+            ..
+        } => declarations,
+        _ => return false,
+    };
+    declarations
+        .iter()
+        .any(|d| d.name == name && d.kind != crate::ast::VarKind::Var)
 }
 
+/// Names directly declared by `stmt` (not by nested blocks).
 fn declared_names(stmt: &Stmt) -> Vec<&str> {
     match stmt {
         Stmt::Var { declarations, .. } => declarations.iter().map(|d| d.name.as_str()).collect(),

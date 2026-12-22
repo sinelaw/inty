@@ -58,9 +58,21 @@ assigned to be assigned.
   Undefined`. So is one read by a function given away before it is
   declared, or by a timer's callback, which runs even if an exception ended
   the code before the assignment.
+- **Existing code this rejects.** An assignment inside a loop, or by a
+  callback, may not have run, even where a reader can see it has:
+  `let last; xs.forEach((x) => { last = x; }); last + 1`. Give the variable
+  a first value, or test it (`tests/mandelbrot.js` needed `c0 = 0`). An
+  `async` function's assignments count where its call is awaited (`await
+  f()`), not through a promise kept in a variable or `Promise.all`.
+- An exported `let` that may still be unassigned when its module has run is
+  `T | Undefined` to importers.
 - A test of such a variable where it stands narrows it (`if (s ===
-  undefined) return 0; return s.length;`, `s === undefined ? 0 : s.length`,
-  `best === undefined || x > best`): it asked for a copy in a `const`.
+  undefined) return 0; return s.length;`, `typeof s === "string" ? s.length
+  : 0`, `best === undefined || x > best`): it asked for a copy in a `const`.
+- `Undefined | (Undefined | T)` is `Undefined | T`, whichever is known first.
+- **New dead zones found**: a parameter's default reading a later one
+  (`function f(a = b, b = 1)`), `for (const x of x)`, and a call of an
+  `export default function f` before what it reads is declared.
 - **A use that may run in the dead zone is a warning**, and one for each
   variable: `new Gallery({ list: () => app.list })` before `const app` throws
   only if `Gallery` calls it by then. It is a fault, as an index out of
@@ -78,15 +90,16 @@ assigned to be assigned.
   module as written, its exports included, as inty does.
 
 Unit tests in `ast/tdz.rs`; `tests/definite_assignment.rs`,
-`tests/fresh_web_client_regressions.rs`.
+`tests/tdz_scaling.rs`, `tests/fresh_web_client_regressions.rs`.
 
 ### `k in o` needs an object
 
 `"x" in "abc"` and `"x" in null` passed, and throw a `TypeError`. What
 JavaScript's `in` tests must now be an object (`Keyed`): a record, an array,
 a function, an instance. A generic function says so in its type (`<a> where
-Keyed a => (a) => Boolean`), and an annotation can (`where Keyed T`). Tests
-in `tests/key_in_object.rs`.
+Keyed a => (a) => Boolean`), and an annotation can (`where Keyed T`). The
+right of `x instanceof C` must be one too: `x instanceof undefined` throws.
+Tests in `tests/key_in_object.rs`.
 
 ### `/** async function … */` annotations are read
 

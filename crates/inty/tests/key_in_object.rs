@@ -1,5 +1,6 @@
 //! `k in o` tests an object for a key: on a primitive or nothing it throws
-//! a `TypeError`, so `o` must be an object (`Keyed`).
+//! a `TypeError`, so `o` must be an object (`Keyed`). So must the right of
+//! `x instanceof C`.
 
 use inty::frontends::javascript::parse;
 use inty::stdlib::initial_env_with_stdlib;
@@ -55,5 +56,32 @@ fn what_is_not_an_object_cannot() {
             Ok(()) => panic!("expected an error\n--- source ---\n{src}"),
             Err(e) => assert!(!e.contains("parse error"), "{e}\n--- source ---\n{src}"),
         }
+    }
+}
+
+#[test]
+fn instanceof_needs_an_object_on_its_right() {
+    const A: &str = "class A { }\n";
+    for (src, ok) in [
+        ("export const a = {} instanceof A;", true),
+        ("export const a = {} instanceof Map;", true),
+        (
+            "function is(x, C) { return x instanceof C; }\nexport const a = is({}, A);",
+            true,
+        ),
+        ("export const a = {} instanceof 3;", false),
+        ("export const a = {} instanceof undefined;", false),
+        (
+            "function is(x, C) { return x instanceof C; }\nexport const a = is({}, \"A\");",
+            false,
+        ),
+        (
+            "/** function f(c: Boolean) => Boolean */\n\
+             export function f(c) { let C; if (c) { C = A; } return {} instanceof C; }",
+            false,
+        ),
+    ] {
+        let result = check(&format!("{A}{src}\n"));
+        assert_eq!(result.is_ok(), ok, "{result:?}\n--- source ---\n{src}");
     }
 }
