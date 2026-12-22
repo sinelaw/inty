@@ -899,6 +899,23 @@ impl<'a> Walker<'a> {
                             b.stored = held;
                         }
                     }
+                } else if let Expr::Ident { name, span } = init {
+                    // Another name for what that one holds (`const g = f`):
+                    // the binding holds it too, and it escapes, or runs,
+                    // where the binding is used. (A later assignment's
+                    // value escapes where it is assigned.)
+                    let func = self.read(chain, name, *span);
+                    let stored = self.stored(chain, name);
+                    if exported {
+                        self.exported.extend(func.iter().cloned());
+                        self.exported.extend(stored.iter().cloned());
+                    }
+                    if let Some(frame) = self.lookup(chain, &d.name) {
+                        if let Some(b) = self.frames[frame].bindings.get_mut(d.name.as_str()) {
+                            b.func = func;
+                            b.stored = stored;
+                        }
+                    }
                 } else if matches!(init, Expr::Call { .. }) {
                     // The function the call surely returns: a call of the
                     // binding runs it, and it escapes where the binding is
@@ -1855,6 +1872,26 @@ mod tests {
         // What its arguments read is still walked, as what may run.
         assert_eq!(
             may_violations("function r(g, n) { if (n) r(() => y, 0); return g(); }\nr(() => 1, 1);\nconst y = 1;"),
+            ["y"]
+        );
+    }
+
+    /// `const g = f` names what `f` holds: returning, calling or storing
+    /// `g` is of that function, and binding `g` doesn't let it escape.
+    #[test]
+    fn a_binding_naming_a_function_holds_it() {
+        let keep = "function keep(f) { const g = f; return g; }\n\
+                    function f() { const k = keep(() => app.n); const app = { n: 1 }; return k(); }\nf();";
+        assert!(violations(keep).is_empty());
+        assert!(may_violations(keep).is_empty());
+        // Called through it before the declaration: surely runs there.
+        assert_eq!(
+            violations("const f = () => y;\nconst g = f;\ng();\nconst y = 1;"),
+            ["y"]
+        );
+        // Stored through it: escapes where it is.
+        assert_eq!(
+            may_violations("const f = () => y;\nconst g = f;\nregister(g);\nconst y = 1;"),
             ["y"]
         );
     }

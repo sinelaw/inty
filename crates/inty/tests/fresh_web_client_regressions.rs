@@ -184,10 +184,17 @@ export async function activate(app) {{
 // ---------------------------------------------------------------------
 // Case 2. A closure that escapes (stored in an object, passed to a
 // function or a constructor) isn't called by escaping: a read in it of a
-// binding declared later doesn't throw unless something calls it first.
-// It was reported as throwing. Fresh: `app/js/main.js:106` onward (`new
-// Gallery({ workspaces: () => app.workspaces.list, … })` before `const app
-// = new App(…)`), `app/plugins/explorer.js:169`, `app/tree/dom.js:270`.
+// binding declared later throws only if something calls it first. It was
+// reported as surely throwing. Where the pass follows the calls (a known
+// function returning or calling it), it is reported only if it runs
+// first. Where it doesn't (a field of an object a callee keeps, a
+// constructor's), the read may throw, and is reported so, with the
+// rewrite that can't: `let app;` first, a read of it then `undefined`
+// until it is assigned, as its type says. (Dropped, a call of it before
+// the declaration went unreported.) Fresh: `app/js/main.js:106` onward
+// (`new Gallery({ workspaces: () => app.workspaces.list, … })` before
+// `const app = new App(…)`), `app/plugins/explorer.js:169`,
+// `app/tree/dom.js:270`.
 
 const CASE_2: &str = r#"
 /** type Opts = {current: () => Number} */
@@ -202,28 +209,57 @@ export function f() {
 }
 "#;
 
+const MAY: &str = "may be used before its declaration has run";
+
 #[test]
 fn an_escaping_closure_is_not_a_use_before_declaration() {
-    clean(CASE_2);
+    // Not a sure one: a read that may run in the dead zone.
+    let e = err(CASE_2);
+    assert!(e.contains(MAY) && e.contains("'app'"), "{e}");
+    assert!(!e.contains("is used before its declaration"), "{e}");
+    // The rewrite the error gives checks.
+    clean(
+        r#"
+/** type Opts = {current: () => Number} */
+/** function make(o: Opts) => Opts */
+function make(o) { return o; }
+/** function f() => Number */
+export function f() {
+  let app;
+  const g = make({ current: () => { const a = app; return a === undefined ? 0 : a.n; } });
+  app = { n: 1 };
+  return g.current();
+}
+"#,
+    );
 }
 
 #[test]
 fn an_escaping_closure_variants() {
-    // Handed to a constructor, to an unknown function, stored, returned,
-    // and an object literal's method.
-    clean(
-        r#"
+    // Handed to a constructor, which keeps it: it may run before `app`.
+    let gallery = r#"
 class Gallery {
   /** constructor(o: {workspaces: () => Number}) */
   constructor(o) { this.o = o; }
   count() { return this.o.workspaces(); }
 }
-/** function f() => Number */
-export function f() {
-  const gallery = new Gallery({ workspaces: () => app.list.length });
-  const app = { list: [1, 2] };
-  return gallery.count();
-}
+"#;
+    let e = err(&format!(
+        "{gallery}\n/** function f() => Number */\nexport function f() {{\n  \
+         const gallery = new Gallery({{ workspaces: () => app.list.length }});\n  \
+         const app = {{ list: [1, 2] }};\n  return gallery.count();\n}}\n"
+    ));
+    assert!(e.contains(MAY) && e.contains("'app'"), "{e}");
+    clean(&format!(
+        "{gallery}\n/** function f() => Number */\nexport function f() {{\n  let app;\n  \
+         const gallery = new Gallery({{ workspaces: () => {{ const a = app; \
+         return a === undefined ? 0 : a.list.length; }} }});\n  \
+         app = {{ list: [1, 2] }};\n  return gallery.count();\n}}\n"
+    ));
+    // Returned by a known function, stored in a literal, a literal's
+    // method: each runs where it is called, after the declaration.
+    clean(
+        r#"
 /** function keep(f: () => Number) => () => Number */
 function keep(f) { return f; }
 /** function g() => Number */

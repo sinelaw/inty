@@ -69,6 +69,12 @@ method calls, which are checked.
   after the program, `g = 0; return g + 1;`, saw its own `g` unassigned.
 - An export list (`export { k }`) exports the binding: it isn't a read of
   it, and may come before its declaration.
+- A binding naming a known function (`const g = f`) holds it: `function
+  keep(f) { const g = f; return g; }` doesn't let `f` escape.
+- The model's wire reads which `let x;` reads may be `undefined` off the
+  module as written, its exports included, as inty does (off its
+  statements without them, an exported function holding such a read was
+  never walked, and the model was given an assigned read).
 - On the Fresh editor's web client this reports 269 reads, 234 of them
   callbacks reading `app` handed to an imported class's constructor
   (`new Gallery({ list: () => app.list })`) before `const app`.
