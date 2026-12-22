@@ -521,14 +521,20 @@ fn write_error_with<W: Write>(
                 None,
             ),
             TypeError::Rank1Restriction { span } => (
-                "Rank-1 restriction: type parameters not allowed in nested position".to_string(),
+                "Type parameters (`<…>`) on a function type inside another type: inty has no \
+                 type for a function generic at each call there"
+                    .to_string(),
                 *span,
                 Some(
-                    "inty's polymorphism is rank-1: only a binding's whole type can be generic \
-                    (`/** function f<T>(x: T) => T */`), not a record field or a parameter \
-                    (`{ id: <T>(T) => T }`). Keep a generic function at the top level and call \
-                    it by name, or give the field the one type all its uses share. \
-                    (A function stored in a record likewise has one type for all its uses.)"
+                    "a type's `<…>` are its binding's, chosen for each use of the binding, \
+                    never at each call of a function inside it (a parameter's, a result's, a \
+                    member's: `(u: {id: <T>(T) => T}) => …`). Put them on the binding's own type \
+                    and call it by name (`/** function id<T>(x: T) => T */`), or give the \
+                    function the one type its uses share. A member of a record written at the \
+                    top of a declaration or of a `type` alias may be `<T>`: its `T` is then \
+                    chosen once for each use of the declared name or of the alias, not at each \
+                    call. A function generic at each call inside a type is a known gap: see \
+                    \"Functions generic at each call, inside a type\" in docs/type-system.md"
                         .to_string(),
                 ),
             ),

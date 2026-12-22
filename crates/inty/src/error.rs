@@ -556,7 +556,7 @@ pub enum TypeError {
     #[error("Failed to parse type annotation: {message}")]
     TypeAnnotationParse { message: String, span: Span },
 
-    #[error("Rank-1 restriction: type parameters not allowed in nested position")]
+    #[error("Type parameters (`<…>`) on a function type inside another type: inty has no type for a function generic at each call there")]
     Rank1Restriction { span: Span },
 
     /// Required parameter follows an optional one — TypeScript

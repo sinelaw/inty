@@ -826,6 +826,17 @@ The type parameters are rigid in the body, which must work for every instance: `
 
 Constraints are not written explicitly: type-class obligations like `Plus a` are inferred from operator use, not declared.
 
+#### Functions generic at each call, inside a type
+
+A type's `<…>` are its binding's: chosen for each use of the binding, never at each call of a function inside it. So these are errors:
+
+- a generic function type as a parameter, a result, or a member of a record in one of those (`/** function f(api: {search: (q: String) => {then: <R>(ok: (String[]) => R) => Promise<R>}}) => … */`);
+- a method with type parameters (`/** method wrap<R>(f: () => R) => R */`): a method is a member of its instance, whose type is the same at every call.
+
+A member of a record written at the top of a declaration, or of a `type` alias, may be generic (`/** const editor: {get: <A>(key: String) => A} */`, `/** type Handle = {then: <R>(ok: (String[]) => R) => Promise<R>} */`). Its parameter is then chosen once for each use of the declared name, or of the alias, not at each call: `editor.get("a")` and `editor.get("b")` may be of two types (each reads `editor`), but a `Handle`'s `then` called twice is called at one `R`, as is a parameter's `o.fn` in a function taking `o: {fn: <T>(x: T) => T}`. To have a function generic at each call, declare it as a binding (`/** function wrap<R>(c: C, f: () => R) => R */`) and call it by name.
+
+This is a known gap: a function generic at each call as a member needs a type scheme inside a record type (OCaml's polymorphic record fields and methods). [design-notes.md](design-notes.md), "Polymorphic record fields", says what it would take.
+
 ### Type aliases
 
 `/** type Name<P1, P2, ...> = Body */` declares a generic, structural alias. It is substituted at use; aliases are not nominal, so `Pair<Number>` and `{first: Number, second: Number}` are interchangeable.

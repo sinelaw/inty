@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### A function generic at each call, inside a type: the error says it is a gap
+
+A generic function type as a parameter, a result, or a member of a record
+in one of those (`then: <R>(…) => Promise<R>` in a function's result), and
+a method with type parameters, stay errors: inty has no type for a
+function generic at each call inside another type. The errors now say so
+(the first read "Rank-1 restriction: type parameters not allowed in
+nested position", and its help said a record field can't be generic,
+which one at the top of a declaration or an alias can), what to write
+instead, and where the gap is recorded: "Functions generic at each call,
+inside a type" in `docs/type-system.md`, which also says what an accepted
+member `<T>` means (chosen once for each use of the declared name or the
+alias, not at each call), and `docs/design-notes.md` ("Polymorphic record
+fields"), what fixing it would take. Tests in
+`tests/generic_member_gap.rs`.
+
 ### A literal passed to a callee known only later
 
 An object literal of literals (`{}`, `{n: "a"}`) passed to a callee whose

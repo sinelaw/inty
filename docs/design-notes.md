@@ -118,17 +118,40 @@ has for bindings. It is a self-contained extension, but a real change to
 the type system, and it was out of scope for this round.
 
 **What was done.** The error for writing one in an annotation now says
-what is generic and what to do:
+what is generic and what to do, and points to the user-facing summary
+("Functions generic at each call, inside a type" in
+[type-system.md](type-system.md)):
 
 ```
-Error: Rank-1 restriction: type parameters not allowed in nested position
-  Help: inty's polymorphism is rank-1: only a binding's whole type can be
-  generic (`/** function f<T>(x: T) => T */`), not a record field or a
-  parameter (`{ id: <T>(T) => T }`). Keep a generic function at the top
-  level and call it by name, or give the field the one type all its uses
-  share. (A function stored in a record likewise has one type for all its
-  uses.)
+Error: Type parameters (`<…>`) on a function type inside another type: inty has no type for a function generic at each call there
+  Help: a type's `<…>` are its binding's, chosen for each use of the
+  binding, never at each call of a function inside it (a parameter's, a
+  result's, a member's: `(u: {id: <T>(T) => T}) => …`). Put them on the
+  binding's own type and call it by name (`/** function id<T>(x: T) => T */`),
+  or give the function the one type its uses share. A member of a record
+  written at the top of a declaration or of a `type` alias may be `<T>`:
+  its `T` is then chosen once for each use of the declared name or of the
+  alias, not at each call. …
 ```
+
+A method's annotation with type parameters (`/** method wrap<R>(f: () =>
+R) => R */`) is the same gap, a method being a member of its instance:
+its error says so too.
+
+**Still open (a gap to address).** Found again by the Fresh editor, whose
+plugin API has a search handle with `then: <R>(ok: (String[]) => R) =>
+Promise<R>` inside a function's result, and a generic method split into
+a method and a module-level function. Fresh names the handle (a `type`
+alias), whose `<R>` is then chosen once per use of the alias; that holds
+for a handle awaited once, not one whose `then` is called at two types.
+The extension is as above: a type scheme as a record member's type
+(OCaml's polymorphic record fields and methods; Garrigue and Rémy,
+"Semi-explicit first-class polymorphism for ML", 1999), instantiated at
+each read of the member; a value checked against one with its
+parameters rigid; two such types equal up to renaming. The Lean model
+needs it too. It would make an alias's member `<R>` mean what it reads
+as (per call), so the alias forms accepted now would change meaning only
+by becoming more general.
 
 **Consequence for the DOM.** Typing each event by its name
 (`addEventListener("keydown", (e) => …)` giving a `KeyboardEvent`) needs
