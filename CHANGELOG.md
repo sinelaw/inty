@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### A read that may run in the dead zone is reported
+
+- The use-before-declaration pass walks a function that escapes (stored,
+  or passed to code whose calls it doesn't follow: a method, a class, an
+  import) where it escapes, as one that may run then. A read there of a
+  `const` or `let` not yet declared was dropped. It is now an error that
+  says the read may throw, and how to write it so it can't: declare the
+  binding first (`let app;`) and assign it where it was declared, so the
+  read is of a possibly `undefined` value, as its type then says.
+- What a known function does with a function it is given, its walk
+  shows: the function escapes where the callee lets it, not where it is
+  given. `const up = wrap((e) => … up …)`, with `wrap(fn)` returning `(e)
+  => fn(e)`, isn't a read of `up` before its declaration. A function a
+  call returns goes to its caller, which binds it, calls it, drops it, or
+  lets it escape. A function an exported binding holds is walked after
+  the program, as an exported function is.
+- On the Fresh editor's web client this reports 269 reads, 234 of them
+  callbacks reading `app` handed to an imported class's constructor
+  (`new Gallery({ list: () => app.list })`) before `const app`.
+
 ### A use before declaration through a callback passed on, or a returned closure
 
 The use-before-declaration pass runs a known function where it is called,
