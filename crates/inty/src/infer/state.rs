@@ -524,13 +524,14 @@ pub struct InferState {
     /// not a type variable, as the object's type holds the member
     /// monomorphically (each use would otherwise fix it).
     pub(crate) member_function: bool,
-    /// The function literal checked next is a field of an object literal
-    /// checked against a record type: a parameter that field's type
-    /// declares optional (`f: (n: Number, m?: Number) => R`) is optional
-    /// to its callers, and `T | Undefined` in the body. (A callback's
-    /// optional parameter, the index of `xs.map`'s, says only that the
-    /// callback may take fewer, so this is set for record fields only.)
-    pub(crate) record_field_function: bool,
+    /// The function literal checked next has a declared type: it is a
+    /// field of an object literal checked against a record type, or the
+    /// initialiser of a binding with an annotation (`const f: (n: Number,
+    /// m?: Number) => R = …`). A parameter that type declares optional is
+    /// optional to its callers, and `T | Undefined` in the body. (A
+    /// callback's optional parameter, the index of `xs.map`'s, says only
+    /// that the callback may take fewer, so this is set for these only.)
+    pub(crate) declared_function: bool,
     /// The array type a call being checked is expected to give (`E[]`),
     /// for `infer_call` to take before it checks the arguments (see
     /// `InferState::expect_array_result`).
@@ -1005,7 +1006,7 @@ impl InferState {
             class_brand_ids: HashMap::default(),
             exhaustive_switches: crate::fxhash::HashSet::default(),
             member_function: false,
-            record_field_function: false,
+            declared_function: false,
             call_expected: None,
             annotated_method: false,
             class_decls: crate::fxhash::HashSet::default(),

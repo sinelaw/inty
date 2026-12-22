@@ -452,7 +452,7 @@ impl InferState {
         // parameter's default, takes it.)
         let member = std::mem::take(&mut self.member_function);
         let method = std::mem::take(&mut self.annotated_method);
-        let record_field = std::mem::take(&mut self.record_field_function);
+        let record_field = std::mem::take(&mut self.declared_function);
         // A body says whether a function is a method: one that mentions
         // `this` reads it. Recorded, so that a call that met this
         // function's `this` before it was known calls it on its receiver
@@ -1046,6 +1046,10 @@ impl InferState {
         // `param_vars[i]` is bound to the callee's i-th parameter
         // type (which may itself contain unresolved variables for a
         // polymorphic callee — those resolve as we check the args).
+        // The parameters declared optional (`b?: T`), by position, with
+        // their names where the annotation gives them: an argument that
+        // doesn't fit one may be an `undefined` passed in it.
+        let optional_params = self.optional_params(&callee_type);
         let callee_type = self.fill_optional_params(&callee_type, arguments.len(), span);
         self.unify(span, &callee_type, &expected_func)
             .map_err(|e| self.rest_arity(e, &callee_type))?;
@@ -1075,7 +1079,7 @@ impl InferState {
         // variadic semantics will see an arity error from the unify
         // above; callers that want a single-arg function fed from an
         // array's element will type-check correctly.
-        for (arg, param) in arguments.iter().zip(param_vars.iter()) {
+        for (i, (arg, param)) in arguments.iter().zip(param_vars.iter()).enumerate() {
             match arg {
                 Expr::Spread {
                     argument,
@@ -1121,8 +1125,12 @@ impl InferState {
                 }
                 _ => {
                     // `check_expr` resolves what it is checked against.
-                    self.check_expr(env, arg, param)
-                        .map_err(|e| self.locate_in_value(arg, e))?;
+                    self.check_expr(env, arg, param).map_err(|mut e| {
+                        if let Some(Some(name)) = optional_params.get(i) {
+                            self.note_undefined_in_optional_param(arg, name, param, &mut e);
+                        }
+                        self.locate_in_value(arg, e)
+                    })?;
                 }
             }
         }
@@ -1823,6 +1831,99 @@ impl InferState {
         }
 
         Ok(self.zonk_head_into(ret))
+    }
+
+    /// The callee's parameters, by position: for each declared optional
+    /// (`b?: T`, a presence not decided), how an error names it: `b`
+    /// where the annotation names it, else `#2` (its position).
+    fn optional_params(&mut self, callee: &Type) -> Vec<Option<String>> {
+        use crate::types::{Presence, PropName, CALLABLE_KEY};
+        let mut head = self.zonk_head(callee);
+        if let Type::Row(row) = &head {
+            let Some(entry) = row.props.get(&PropName(CALLABLE_KEY.to_string())) else {
+                return Vec::new();
+            };
+            head = self.zonk_head(&entry.ty);
+        }
+        let Type::Func { params, .. } = &head else {
+            return Vec::new();
+        };
+        params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let optional = matches!(
+                    self.main_subst.resolve_presence(&p.presence),
+                    Presence::Var(_)
+                );
+                optional.then(|| p.name.clone().unwrap_or_else(|| format!("#{}", i + 1)))
+            })
+            .collect()
+    }
+
+    /// `err` is an argument that doesn't fit the optional parameter
+    /// `name` (`b?: T`): when its type would fit `T | Undefined`, the
+    /// `Undefined` is why, and the note says what `?` means, as a field's
+    /// does (`note_undefined_in_optional_field`). The argument's type is
+    /// already inferred: only it is checked again, against the wider
+    /// type, and undone, so nothing is inferred twice.
+    fn note_undefined_in_optional_param(
+        &mut self,
+        arg: &Expr,
+        name: &str,
+        param: &Type,
+        err: &mut crate::error::IntyError,
+    ) {
+        use crate::error::{ShownType, TypeError};
+        if self.quiet > 0 {
+            return;
+        }
+        let Some(TypeError::UnificationError {
+            found: ShownType::Type(found),
+            member: None,
+            whole: None,
+            span,
+            ..
+        }) = err.as_type_mut()
+        else {
+            return;
+        };
+        if *span != arg.span() {
+            return;
+        }
+        let found = (**found).clone();
+        let expected = self.zonk(param);
+        let snap = self.snapshot_inference();
+        let (errors, warnings) = (self.errors.len(), self.warnings.len());
+        let with_undefined = Type::maybe(crate::types::Nothing::Undefined, expected.clone());
+        let fits = self
+            .quietly(|s| s.subsume(arg.span(), &found, &with_undefined))
+            .is_ok()
+            && self.errors.len() == errors;
+        self.restore_snapshot(snap);
+        self.errors.truncate(errors);
+        self.warnings.truncate(warnings);
+        if !fits {
+            return;
+        }
+        let ty = self.display_type(&expected);
+        let note = if name.starts_with('#') {
+            format!(
+                "parameter {name} (`?: {ty}`) is one that may be left out, not one that may be \
+                 `undefined`: leave the argument out, or declare it `?: {ty} | Undefined`"
+            )
+        } else {
+            format!(
+                "`{name}?: {ty}` is a parameter that may be left out, not one that may be \
+                 `undefined`: leave the argument out, or declare it `{name}?: {ty} | Undefined`"
+            )
+        };
+        if let Some(TypeError::UnificationError { context, .. }) = err.as_type_mut() {
+            *context = Some(match context.take() {
+                Some(c) => format!("{c}; {note}"),
+                None => note,
+            });
+        }
     }
 
     /// The callee of a call passing `given` arguments, as the call sees

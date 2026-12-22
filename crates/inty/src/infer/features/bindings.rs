@@ -885,8 +885,12 @@ impl InferState {
                 // Bidirectional check: pushes the annotation into
                 // the initialiser so e.g. an object literal's
                 // primitive fields keep their singleton types
-                // when the annotation asks for them.
-                self.check_expr(env, init, ann_ty)?
+                // when the annotation asks for them. A function's
+                // optional parameters are its callers' to leave out.
+                self.declared_function = matches!(init, Expr::Function { .. });
+                let checked = self.check_expr(env, init, ann_ty);
+                self.declared_function = false;
+                checked?
             }
             (Some(init), None) => self.infer_expr(env, init)?,
             (None, _) => self.fresh_type_var(),
@@ -990,7 +994,10 @@ impl InferState {
                 &decl.name,
                 super::super::env::Binding::immutable(scheme.clone()),
             );
-            this.check_expr(&self_env, init, &rigid_ty)?;
+            this.declared_function = matches!(init, Expr::Function { .. });
+            let checked = this.check_expr(&self_env, init, &rigid_ty);
+            this.declared_function = false;
+            checked?;
             this.simplify_has_props()?;
             this.reject_escaped_skolems(&env_free_before, skolems, ann_span)
         })?;
