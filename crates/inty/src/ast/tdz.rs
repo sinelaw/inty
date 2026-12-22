@@ -150,15 +150,24 @@ fn run(stmts: &[Stmt]) -> Walker<'_> {
     w.walk_stmts(stmts, &[0], false);
     // Functions that were only referenced run "later": check their bodies
     // now that the program has run to completion.
-    w.later = true;
-    w.later_frames = w.frames.len();
+    // They run in any order: what one assigns holds in its own walk, and
+    // is undone after it, for the others (`export function init() { s =
+    // …; }` doesn't run before `export function get() { return s.length;
+    // }` unless the importer says so).
     while let Some(f) = w.deferred.pop() {
         if !w.ever.contains(&f.id) {
-            w.call(&f);
+            w.undone(|w| w.call(&f));
+        }
+    }
+    for (chain, name) in std::mem::take(&mut w.exported_names) {
+        if let Some(frame) = w.lookup(&chain, name) {
+            let b = &w.frames[frame].bindings[name];
+            let held: Vec<FuncRef<'_>> = b.func.iter().cloned().chain(b.stored.clone()).collect();
+            w.exported.extend(held);
         }
     }
     for f in std::mem::take(&mut w.exported) {
-        w.call(&f);
+        w.undone(|w| w.call(&f));
     }
     w
 }
@@ -238,14 +247,12 @@ type Instance = (usize, Option<usize>);
 /// (`Walker::call_with`).
 type WalkKey = (Instance, Vec<Option<Instance>>);
 
+/// A binding initialised in a walk whose assignments are undone after it
+/// (`Walker::undone`): its frame, its name, and its state before.
+type Undo = (usize, String, State);
+
 #[derive(Default)]
 struct Walker<'a> {
-    /// Whether the bodies being walked are of functions only referenced,
-    /// run "later", after the program.
-    later: bool,
-    /// How many frames the program had made when it finished: the
-    /// bindings of the scopes the functions run later share.
-    later_frames: usize,
     /// The reads that may be of `undefined` (see `TdzReport`).
     maybe_unassigned: HashSet<(usize, usize)>,
     frames: Vec<Frame<'a>>,
@@ -254,24 +261,39 @@ struct Walker<'a> {
     seen: HashMap<(usize, usize), usize>,
     /// How many of the bodies being walked are of functions that may not
     /// run at all here: ones that escaped (see `escape`). A read in the dead
-    /// zone there isn't reported, as nothing shows that it runs.
+    /// zone there is reported as one that may throw (`sure` false).
     maybe: u32,
     /// When each function body was last walked, with the functions its
     /// parameters were bound to (see `call`): the version of what the walk
     /// read (`Walker::stamp`), whether that walk was of a call that surely
     /// runs, and the functions it returns.
     walked_at: HashMap<WalkKey, (u64, bool, CallResult<'a>)>,
-    /// The functions whose body is being walked, each with the functions
-    /// its parameters are bound to (recursion guard). A call with other
-    /// functions for its parameters isn't a recursion
-    /// (`function run(f) { return f(); }` run with `() => run(g)`), and
-    /// each of these is on the stack once, so the walk ends.
-    active: HashSet<(usize, Vec<Option<usize>>)>,
+    /// The functions whose body is being walked (recursion guard). A call
+    /// of one of them isn't walked again: its arguments escape instead
+    /// (`walk_call`), so what they read is still walked, as what may run.
+    /// (Keyed by the function and its arguments, a function calling
+    /// itself with n literals of its own was walked n! times.)
+    active: HashSet<usize>,
+    /// The functions a call nothing consumes returned, being let escape
+    /// (`call`): one returning itself is let escape once.
+    escaping_results: HashSet<Instance>,
+    /// For each walk under way whose assignments don't hold after it
+    /// (`undone`), innermost last: how many frames there were when it
+    /// began, and the bindings of those frames it initialised, with their
+    /// state before. When the walk ends they are put back: what follows
+    /// doesn't see them assigned (`initialise`). Within the walk they are,
+    /// in the order it runs.
+    maybe_frames: Vec<(usize, Vec<Undo>)>,
     /// For each body being walked, what its `return`s give.
     returns: Vec<Returns<'a>>,
     /// Functions held by exported bindings (`export const k = make(cb)`):
     /// an importer may call them, after the program (see `run`).
     exported: Vec<FuncRef<'a>>,
+    /// The names an export list (`export { k }`) exports, with where it
+    /// is: an importer may call a function the binding holds when the
+    /// program is done, whenever it was assigned. (Not a read: the list
+    /// exports the binding, which may be assigned after it.)
+    exported_names: Vec<(Vec<usize>, &'a str)>,
     /// Whether each function's body reads `arguments` (see `walk_call`).
     reads_arguments: HashMap<usize, bool>,
     /// Functions walked at least once.
@@ -433,18 +455,18 @@ impl<'a> Walker<'a> {
 
     fn initialise(&mut self, chain: &[usize], name: &str) {
         if let Some(frame) = self.lookup(chain, name) {
-            // What runs after the program runs in any order: an assignment
-            // there sets nothing for the others (`export function init() { s
-            // = …; }` doesn't run before `export function get() { return
-            // s.length; }` unless the importer says so). A function's own
-            // bindings, made as it runs, are its own.
-            if self.later && frame < self.later_frames {
-                return;
-            }
             let b = self.frames[frame].bindings.get_mut(name).expect("bound");
             if matches!(b.state, State::Uninit(_) | State::Unassigned) {
+                let before = b.state;
                 b.state = State::Init;
                 self.frames[frame].version += 1;
+                // In a walk whose assignments don't hold after it (see
+                // `undone`), a binding from before it: undone when it ends.
+                if let Some((base, undo)) = self.maybe_frames.last_mut() {
+                    if frame < *base {
+                        undo.push((frame, name.to_string(), before));
+                    }
+                }
             }
         }
     }
@@ -472,9 +494,25 @@ impl<'a> Walker<'a> {
                 .sum::<u64>()
     }
 
-    /// Run a function's body now.
+    /// Run a function's body now, where nothing takes what it returns:
+    /// the functions it returns escape (code the pass doesn't follow may
+    /// have them, and call them).
     fn call(&mut self, f: &FuncRef<'a>) {
-        self.call_with(f, &[]);
+        if let Some(r) = self.call_with(f, &[]) {
+            self.escape_results(r.funcs);
+        }
+    }
+
+    /// The functions a call returned, which nothing the pass follows
+    /// takes, escape. (Each once at a time: `function f() { return f; }`
+    /// returns itself.)
+    fn escape_results(&mut self, funcs: Vec<FuncRef<'a>>) {
+        for g in funcs {
+            if self.escaping_results.insert(instance(&g)) {
+                self.escape(&g);
+                self.escaping_results.remove(&instance(&g));
+            }
+        }
     }
 
     /// Run a function's body now, its parameters bound to the functions
@@ -493,11 +531,7 @@ impl<'a> Walker<'a> {
             instance(f),
             args.iter().map(|a| a.as_ref().map(instance)).collect(),
         );
-        let active_key = (
-            f.id,
-            args.iter().map(|a| a.as_ref().map(|a| a.id)).collect(),
-        );
-        if self.active.contains(&active_key) {
+        if self.active.contains(&f.id) {
             return None;
         }
         let stamp = self.stamp(f, args);
@@ -509,7 +543,7 @@ impl<'a> Walker<'a> {
             }
         }
         self.ever.insert(f.id);
-        self.active.insert(active_key.clone());
+        self.active.insert(f.id);
         self.returns.push(Returns::default());
         let frame = self.new_frame(true);
         let mut chain = (*f.def_chain).clone();
@@ -530,7 +564,7 @@ impl<'a> Walker<'a> {
             Stmt::Block { body, .. } => self.walk_stmts(body, &chain, false),
             other => self.walk_stmts(std::slice::from_ref(other), &chain, false),
         }
-        self.active.remove(&active_key);
+        self.active.remove(&f.id);
         let r = self.returns.pop().unwrap_or_default();
         let returned = CallResult {
             one: !r.other && r.funcs.len() == 1 && ends_in_return(f.body),
@@ -620,12 +654,31 @@ impl<'a> Walker<'a> {
 
     /// A function escapes: code the pass doesn't follow may call it from
     /// now on, now included, so its body is walked here, as one that may
-    /// run (see the module docs): its reads may be of `undefined`, but a
-    /// read in the dead zone isn't reported, as nothing shows it runs.
+    /// run (see the module docs): its reads may be of `undefined`, a read
+    /// in the dead zone is reported as one that may throw (`sure` false),
+    /// and its assignments to bindings outside it may not happen, so they
+    /// hold only within its walk (see `maybe_frames`).
     fn escape(&mut self, f: &FuncRef<'a>) {
         self.maybe += 1;
-        self.call(f);
+        self.undone(|w| w.call(f));
         self.maybe -= 1;
+    }
+
+    /// Walk what may not run, or may run in another order than here (an
+    /// escaped function; one run after the program): its assignments to
+    /// bindings from before it hold while it is walked, and are undone
+    /// after it.
+    fn undone(&mut self, walk: impl FnOnce(&mut Self)) {
+        self.maybe_frames.push((self.frames.len(), Vec::new()));
+        walk(self);
+        let (_, undo) = self.maybe_frames.pop().expect("pushed");
+        for (frame, name, before) in undo.into_iter().rev() {
+            if let Some(b) = self.frames[frame].bindings.get_mut(&name) {
+                b.state = before;
+            }
+            // A change all the same, for the walks remembered (`stamp`).
+            self.frames[frame].version += 1;
+        }
     }
 
     /// The known function an argument is, if any: a function literal, or
@@ -837,6 +890,10 @@ impl<'a> Walker<'a> {
                     // escape where it is used.
                     let mut held = Vec::new();
                     self.walk_held(init, chain, &mut held);
+                    // Exported, an importer may call them.
+                    if exported {
+                        self.exported.extend(held.iter().cloned());
+                    }
                     if let Some(frame) = self.lookup(chain, &d.name) {
                         if let Some(b) = self.frames[frame].bindings.get_mut(d.name.as_str()) {
                             b.stored = held;
@@ -910,13 +967,11 @@ impl<'a> Walker<'a> {
                     name, params, body, ..
                 } => self.defer(Some(name), params, body, chain),
                 ExportDecl::Default { value, .. } => self.walk_expr(value, chain),
-                ExportDecl::List { specifiers, span } => {
+                ExportDecl::List { specifiers, .. } => {
                     for s in specifiers {
                         if s.local != "default" {
                             // A function it holds an importer may call.
-                            if let Some(f) = self.read(chain, &s.local, *span) {
-                                self.exported.push(f);
-                            }
+                            self.exported_names.push((chain.to_vec(), s.local.as_str()));
                         }
                     }
                 }
@@ -1234,7 +1289,11 @@ impl<'a> Walker<'a> {
                 }
                 if let Some(f) = target {
                     let args = self.argument_functions(arguments, chain);
-                    self.call_with(&f, &args);
+                    // What `new` gives back (a function the constructor
+                    // returns) is taken by nothing the pass follows.
+                    if let Some(r) = self.call_with(&f, &args) {
+                        self.escape_results(r.funcs);
+                    }
                 }
             }
             Expr::Unary { op, argument, .. } => {
@@ -1540,16 +1599,14 @@ mod tests {
 
     #[test]
     fn a_callback_passed_on_runs_where_it_is_called() {
-        // `inner` calls `run` again, with another function for its
-        // parameter: not a recursion, so the callback runs.
-        assert_eq!(
-            violations(
-                "function run(f) { return f(); }\n\
-                 function outer(cb) { const inner = () => run(cb); return run(inner); }\n\
-                 outer(() => y);\nlet y = 1;"
-            ),
-            ["y"]
-        );
+        // `inner` calls `run` again, inside `run`: a recursion, so not
+        // walked again; its argument escapes there, so the callback's
+        // read is reported, as one that may run in the dead zone.
+        let src = "function run(f) { return f(); }\n\
+                   function outer(cb) { const inner = () => run(cb); return run(inner); }\n\
+                   outer(() => y);\nlet y = 1;";
+        assert!(violations(src).is_empty());
+        assert_eq!(may_violations(src), ["y"]);
         // Through two levels of nesting, once the callback is another one.
         assert_eq!(
             violations(
@@ -1593,17 +1650,16 @@ mod tests {
         )
         .is_empty());
         // Not known which function it returns, or whether it returns
-        // one: not followed.
-        assert!(violations(
-            "function pick(c, f, g) { if (c) return f; return g; }\n\
-             const k = pick(true, () => 1, () => y);\nk();\nlet y = 1;"
-        )
-        .is_empty());
-        assert!(violations(
-            "function m(c, cb) { if (c) return () => cb(); }\n\
-             const k = m(true, () => y);\nk();\nlet y = 1;"
-        )
-        .is_empty());
+        // one: the call of `k` isn't followed, so they escape, and the
+        // read may run in the dead zone.
+        let pick = "function pick(c, f, g) { if (c) return f; return g; }\n\
+                    const k = pick(true, () => 1, () => y);\nk();\nlet y = 1;";
+        assert!(violations(pick).is_empty());
+        assert_eq!(may_violations(pick), vec!["y"]);
+        let m = "function m(c, cb) { if (c) return () => cb(); }\n\
+                 const k = m(true, () => y);\nk();\nlet y = 1;";
+        assert!(violations(m).is_empty());
+        assert_eq!(may_violations(m), vec!["y"]);
     }
 
     /// A function given to a known function escapes where that function
@@ -1692,5 +1748,114 @@ mod tests {
         crate::frontends::javascript::parse_source(src)
             .unwrap()
             .statements
+    }
+
+    /// A function a call returns, which nothing the pass follows takes
+    /// (the call's result dropped, or the call made by code not followed,
+    /// or by `new`), escapes: its reads may be of `undefined`, and of a
+    /// binding not yet declared. (These were dropped once returned
+    /// functions went to their caller.)
+    #[test]
+    fn a_function_returned_where_nothing_takes_it_escapes() {
+        // Called by code not followed (`map`, a host function).
+        assert_eq!(
+            maybe("let s;\nfunction make() { return () => s.length; }\nconst k = [1].map(make);\nk[0]();\ns = \"abc\";"),
+            ["s"]
+        );
+        assert_eq!(
+            maybe(
+                "let s;\nfunction make() { return () => s.length; }\nregister(make);\ns = \"abc\";"
+            ),
+            ["s"]
+        );
+        assert_eq!(
+            may_violations("function make() { return () => x; }\nregister(make);\nconst x = 1;"),
+            ["x"]
+        );
+        // `new`'s result.
+        assert_eq!(
+            maybe("let s;\nfunction F() { return () => s.length; }\nconst o = new F();\no();\ns = \"abc\";"),
+            ["s"]
+        );
+        // Run later, by an importer.
+        assert_eq!(
+            maybe("let h;\nexport function make() { return () => h.x; }\nexport function set(v) { h = v; }"),
+            ["h"]
+        );
+        // A function returning itself is let escape once.
+        assert!(violations("function f() { return f; }\nregister(f);").is_empty());
+    }
+
+    /// An assignment in a function that may not run (one that escaped)
+    /// assigns nothing for what follows: the read after it may be of
+    /// `undefined`. The function's own bindings are assigned in it.
+    #[test]
+    fn an_assignment_in_a_function_that_may_not_run_assigns_nothing() {
+        assert_eq!(
+            maybe("let s;\nconst cbs = [];\nfunction reg(f) { cbs.push(f); }\nreg(() => { s = \"abc\"; });\nconst n = s.length;"),
+            ["s"]
+        );
+        assert!(maybe("register(() => { let t; t = 1; return t + 1; });").is_empty());
+        // Within its walk the assignment holds: a read after it in the
+        // function is of the value (as in a benchmark's `global_read`).
+        assert!(
+            maybe("var g;\nfunction read() { g = 0; return g + 1; }\nregister(read);").is_empty()
+        );
+        // Run later, the same.
+        assert!(maybe("var g;\nfunction read() { g = 0; return g + 1; }").is_empty());
+        assert!(maybe("var g;\nexport function read() { g = 0; return g + 1; }").is_empty());
+        // And it is undone after: a read outside may still be of `undefined`.
+        assert_eq!(
+            maybe("var g;\nfunction read() { g = 0; return g + 1; }\nregister(read);\nconst n = g + 1;"),
+            ["g"]
+        );
+    }
+
+    /// Functions an exported literal holds (`export const api = { run }`,
+    /// `export { api }`) an importer may call, after the program.
+    #[test]
+    fn a_function_an_exported_literal_holds_runs_later() {
+        assert_eq!(
+            maybe(
+                "let h;\nexport const api = { run: () => h.x };\nexport function set(v) { h = v; }"
+            ),
+            ["h"]
+        );
+        assert_eq!(
+            maybe("let h;\nconst api = { run: () => h.x };\nexport { api };\nexport function set(v) { h = v; }"),
+            ["h"]
+        );
+    }
+
+    /// An export list exports the binding, which isn't read there: it may
+    /// be declared after it.
+    #[test]
+    fn an_export_list_before_the_declaration_reads_nothing() {
+        assert!(violations("export { k };\nconst k = 1;").is_empty());
+        assert!(may_violations("export { k };\nconst k = 1;").is_empty());
+        // What it holds an importer may still call.
+        assert_eq!(
+            maybe("let h;\nexport { run };\nconst run = () => h.x;\nexport function set(v) { h = v; }"),
+            ["h"]
+        );
+    }
+
+    /// A function calling itself is walked once, whatever it passes
+    /// itself: its arguments escape at the recursion (keyed by the
+    /// literals it passes, a function calling itself with n of its own
+    /// was walked n! times; this one would not finish).
+    #[test]
+    fn a_function_calling_itself_with_many_literals_is_walked_once() {
+        let mut src = String::from("function r(g) {");
+        for i in 0..24 {
+            src.push_str(&format!(" r(() => {i});"));
+        }
+        src.push_str(" return g(); }\nr(() => 0);");
+        assert!(violations(&src).is_empty());
+        // What its arguments read is still walked, as what may run.
+        assert_eq!(
+            may_violations("function r(g, n) { if (n) r(() => y, 0); return g(); }\nr(() => 1, 1);\nconst y = 1;"),
+            ["y"]
+        );
     }
 }

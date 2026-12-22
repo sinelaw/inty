@@ -361,23 +361,6 @@ const WeakMap;
 /** const WeakSet: <T>() => WeakSet<T> */
 const WeakSet;
 
-// A big integer, opaque: `BigInt(n)` of a whole number or a string of
-// digits (what `Number(v)` takes), and its `toString(radix?)`
-// (`BigInt(n).toString()` writes out a whole double of any size exactly).
-// No more: `10n` isn't read, `typeof` doesn't narrow it, and it takes no
-// operator but `===`, since its arithmetic is with itself only (`1n + 1`
-// throws) and inty has no type for it. It is a primitive, as `new`
-// knows: `new BigInt(1)` is an error, as it throws. (`BigInt(1.5)` and
-// `BigInt("x")` throw, as `JSON.stringify` of one does: inty doesn't type
-// exceptions.)
-/** nominal type BigInt = {toString: (radix?: Number) => String, toLocaleString: () => String} */
-/** const BigInt: <T> where Stringable T => {
-        (n: T) => BigInt,
-        asIntN: (bits: Number, n: BigInt) => BigInt,
-        asUintN: (bits: Number, n: BigInt) => BigInt
-    } */
-const BigInt;
-
 // A weak reference: `deref()` gives the target, or `undefined` once it is
 // collected.
 /** type WeakRef<T> = {deref: (this: WeakRef<T>) => T | Undefined} */

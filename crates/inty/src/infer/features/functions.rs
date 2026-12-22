@@ -1907,7 +1907,9 @@ impl InferState {
             return;
         }
         let found = (**found).clone();
-        let expected = self.zonk(param);
+        // Its head: subsuming resolves the rest (written out whole, a large
+        // recursive type is exponentially larger).
+        let expected = self.zonk_head(param);
         let snap = self.snapshot_inference();
         let (errors, warnings) = (self.errors.len(), self.warnings.len());
         let with_undefined = Type::maybe(crate::types::Nothing::Undefined, expected.clone());
@@ -1922,17 +1924,23 @@ impl InferState {
             return;
         }
         let ty = self.display_type(&expected);
-        let note = if name.starts_with('#') {
-            format!(
-                "parameter {name} (`?: {ty}`) is one that may be left out, not one that may be \
-                 `undefined`: leave the argument out, or declare it `?: {ty} | Undefined`"
+        // (Right whether or not it has a default: leaving the argument
+        // out is always taken; a `| Undefined` in the declared type is
+        // the type a default is checked against, so it is offered only
+        // for a parameter without one.)
+        let (which, declared) = if name.starts_with('#') {
+            (
+                format!("parameter {name}"),
+                format!("`?: {ty} | Undefined`"),
             )
         } else {
-            format!(
-                "`{name}?: {ty}` is a parameter that may be left out, not one that may be \
-                 `undefined`: leave the argument out, or declare it `{name}?: {ty} | Undefined`"
-            )
+            (format!("`{name}`"), format!("`{name}?: {ty} | Undefined`"))
         };
+        let note = format!(
+            "{which} is an optional parameter of type `{ty}`: it may be left out, but it may \
+             not be passed `undefined`. Leave the argument out; or, for a parameter without a \
+             default, declare it {declared} to take `undefined`"
+        );
         if let Some(TypeError::UnificationError { context, .. }) = err.as_type_mut() {
             *context = Some(match context.take() {
                 Some(c) => format!("{c}; {note}"),
@@ -2405,10 +2413,6 @@ impl InferState {
             Type::Union(ts) => Type::Union(ts.iter().map(|t| self.zonk_head(t)).collect()),
             head => head,
         };
-        // The core library's `BigInt` is a primitive's type, opaque (a
-        // nominal type, so its methods can be read), not an object's.
-        let bigint = self.stdlib_aliases.get("BigInt").and_then(|a| a.nominal_id);
-        let is_bigint = |t: &Type| matches!(t, Type::Named(id, _) if Some(*id) == bigint);
         let primitive = match &result {
             Type::Number
             | Type::String
@@ -2418,7 +2422,6 @@ impl InferState {
             | Type::Literal(_)
             // A sum holds its nothing.
             | Type::Maybe(..) => true,
-            t if is_bigint(t) => true,
             Type::Union(ts) => ts.iter().any(|t| {
                 matches!(
                     t,
@@ -2428,7 +2431,7 @@ impl InferState {
                         | Type::Undefined
                         | Type::Null
                         | Type::Literal(_)
-                ) || is_bigint(t)
+                )
             }),
             Type::Var(TVarName::Flex(_)) => {
                 let rest = self.fresh_flex();
@@ -3731,6 +3734,37 @@ fn definitely_returns(stmt: &Stmt, exhaustive: &crate::fxhash::HashSet<crate::sp
     }
 }
 
+/// A value written of literals alone: a literal (or a negated one), or an
+/// object or a non-empty array of such values (`{}`, `{n: -1, s: "a"}`).
+/// Inferring one makes no type variable (an empty array's element would
+/// be one; a variable's read, an instance of its scheme, may have some).
+fn literal_of_literals(e: &Expr) -> bool {
+    use crate::ast::{PropDef, PropKey};
+    match e {
+        Expr::Lit { .. } => true,
+        Expr::Unary { argument, .. } => matches!(argument.as_ref(), Expr::Lit { .. }),
+        Expr::Array { elements, .. } => {
+            !elements.is_empty()
+                && elements.iter().all(|e| {
+                    e.as_ref().is_some_and(|e| {
+                        !matches!(e, Expr::Spread { .. }) && literal_of_literals(e)
+                    })
+                })
+        }
+        Expr::Object { properties, .. } => properties.iter().all(|p| match p {
+            PropDef::Property {
+                key: PropKey::Ident(_) | PropKey::String(_),
+                value,
+                type_annotation: None,
+                type_ast: None,
+                ..
+            } => literal_of_literals(value),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod scc_tests {
     use super::*;
@@ -3791,36 +3825,5 @@ mod scc_tests {
         assert_eq!(sccs[0], vec![2]);
         assert_eq!(sccs[1], vec![1]);
         assert_eq!(sccs[2], vec![0]);
-    }
-}
-
-/// A value written of literals alone: a literal (or a negated one), or an
-/// object or a non-empty array of such values (`{}`, `{n: -1, s: "a"}`).
-/// Inferring one makes no type variable (an empty array's element would
-/// be one; a variable's read, an instance of its scheme, may have some).
-fn literal_of_literals(e: &Expr) -> bool {
-    use crate::ast::{PropDef, PropKey};
-    match e {
-        Expr::Lit { .. } => true,
-        Expr::Unary { argument, .. } => matches!(argument.as_ref(), Expr::Lit { .. }),
-        Expr::Array { elements, .. } => {
-            !elements.is_empty()
-                && elements.iter().all(|e| {
-                    e.as_ref().is_some_and(|e| {
-                        !matches!(e, Expr::Spread { .. }) && literal_of_literals(e)
-                    })
-                })
-        }
-        Expr::Object { properties, .. } => properties.iter().all(|p| match p {
-            PropDef::Property {
-                key: PropKey::Ident(_) | PropKey::String(_),
-                value,
-                type_annotation: None,
-                type_ast: None,
-                ..
-            } => literal_of_literals(value),
-            _ => false,
-        }),
-        _ => false,
     }
 }

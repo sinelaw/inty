@@ -16,13 +16,13 @@ All checks passed: examples/modules/format.js (2 symbols) in <time>
 $ inty declarations examples/modules/format.js
 exit: 0
 --- stdout
-/** const formatCount: <j13> where Stringable j13 => (j13) => String */
+/** const formatCount: <f13> where Stringable f13 => (f13) => String */
 const formatCount;
-/** const formatHistory: <n13, p13, u13, w13>
+/** const formatHistory: <j13, l13, q13, s13>
  * where
- *   Stringable w13,
- *   n13 has {length: p13, map: ((w13) => String) => u13},
- *   u13 has {join: (String) => String}
- * => (n13) => String */
+ *   Stringable s13,
+ *   j13 has {length: l13, map: ((s13) => String) => q13},
+ *   q13 has {join: (String) => String}
+ * => (j13) => String */
 const formatHistory;
 --- stderr

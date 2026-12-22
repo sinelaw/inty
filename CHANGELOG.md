@@ -56,8 +56,19 @@ method calls, which are checked.
   given. `const up = wrap((e) => … up …)`, with `wrap(fn)` returning `(e)
   => fn(e)`, isn't a read of `up` before its declaration. A function a
   call returns goes to its caller, which binds it, calls it, drops it, or
-  lets it escape. A function an exported binding holds is walked after
-  the program, as an exported function is.
+  lets it escape. A call whose result nothing the pass follows takes (one
+  made by a host function, as `[1].map(make)`; `new F()`; a function run
+  after the program) lets the functions it returns escape. A function an
+  exported binding holds (`export const k = make(cb)`, `export const api
+  = { run }`, `export { api }`) is walked after the program, as an
+  exported function is.
+- What a function that may not run here assigns (one that escaped, or
+  one run after the program, in any order) holds within its walk and is
+  undone after it: `reg(() => { s = "abc"; })`, with the callback only
+  stored, left `s` assigned for `s.length` after it, and a function run
+  after the program, `g = 0; return g + 1;`, saw its own `g` unassigned.
+- An export list (`export { k }`) exports the binding: it isn't a read of
+  it, and may come before its declaration.
 - On the Fresh editor's web client this reports 269 reads, 234 of them
   callbacks reading `app` handed to an imported class's constructor
   (`new Gallery({ list: () => app.list })`) before `const app`.
@@ -69,8 +80,12 @@ with its parameters bound to the functions passed to it. It missed two
 ways the callback reaches its call:
 - Passed on, through a function already running: `function run(f) {
   return f(); }` with `const inner = () => run(cb); run(inner);` cut the
-  second `run` as a recursion, so `outer(() => y)` before `let y` passed.
-  A call is a recursion only with the same functions for its parameters.
+  second `run` as a recursion, and dropped `cb`, so `outer(() => y)`
+  before `let y` passed. A recursion still isn't walked again (each
+  function is walked once on the stack: keyed by the functions passed
+  too, one calling itself with n literals was walked n! times), but the
+  functions passed to it escape there, so the read is reported, as one
+  that may run in the dead zone.
 - Returned in a closure: `const k = outer(() => y); k();`, with `outer`
   returning `() => cb()`, didn't follow `k()`. A call of a function that
   surely returns a known one (each `return` gives the same function, and
@@ -95,23 +110,16 @@ args) => …` is called as `t("k")`: the annotation's `?` is the
 callers', as a record field's `f: (…, m?: T) => R` was. It was taken as
 the arrow's own required parameter, so `t("k")` was an arity error. And
 `undefined` passed to an optional parameter, an error as it is to an
-optional field (`?` means "may be left out"), now says so: "`args?:
-Number` is a parameter that may be left out, not one that may be
-`undefined`: leave the argument out, or declare it `args?: Number |
-Undefined`". Documented under "Function types" in
+optional field (`?` means "may be left out"), now says so: "`args` is
+an optional parameter of type `Number`: it may be left out, but it may
+not be passed `undefined`. Leave the argument out; or, for a parameter
+without a default, declare it `args?: Number | Undefined` to take
+`undefined`". Documented under "Function types" in
 `docs/type-system.md`. Tests in `tests/optional_param_undefined.rs`.
-### `BigInt`, opaque
+### The error for an operator a nominal type lacks names the type
 
-Declared in the core library: `BigInt(n)` of what `Number(v)` takes,
-`toString(radix?)`, `toLocaleString()`, `BigInt.asIntN` and
-`BigInt.asUintN`, enough to write a whole double of any size out exactly
-(`BigInt(n).toString()`). It is opaque: `10n` isn't read, `typeof` doesn't
-narrow it, and no operator but `===` takes it (its arithmetic, with
-itself only, isn't typed). `new BigInt(1)`, which throws, is an error, as
-`new` of a function returning a primitive is. And the error for an
-operator a nominal type doesn't have names the type (`Type 'BigInt' is
-not an instance of Plus`), where it showed an internal name (`μ19`).
-Tests in `tests/stdlib_statics.rs`.
+`Type 'WebAssemblyModule' is not an instance of Plus`, where it showed an
+internal name (`Type 'μ1' …`).
 
 ### The use-before-declaration pass ran out of memory
 

@@ -283,39 +283,27 @@ Error: Undefined variable: 'BigFloat'
      │            ────┬───  
      │                ╰───── Undefined variable: 'BigFloat'
 ─────╯
-
-Error: Type mismatch: expected 'Number', found 'BigInt'
-     ╭─[ crates/inty/tests/microbench.js:608:12 ]
+Error: Undefined variable: 'BigInt'
+     ╭─[ crates/inty/tests/microbench.js:608:25 ]
      │
  608 │     sum0 = global_res = BigInt(0);
-     │            ───────────┬──────────  
-     │                       ╰──────────── Type mismatch: expected 'Number', found 'BigInt'
-     │ 
-     │ Note: Cannot unify expected 'Number' with found 'BigInt'
+     │                         ───┬──  
+     │                            ╰──── Undefined variable: 'BigInt'
 ─────╯
-
-
-Error: Type mismatch: expected 'Number', found 'BigInt'
+Error: Undefined variable: 'BigInt'
      ╭─[ crates/inty/tests/microbench.js:609:10 ]
      │
  609 │     a0 = BigInt(1) << BigInt(Math.floor((bits - 10) * 0.5));
-     │          ─────────────────────────┬────────────────────────  
-     │                                   ╰────────────────────────── Type mismatch: expected 'Number', found 'BigInt'
-     │ 
-     │ Note: Cannot unify expected 'Number' with found 'BigInt'
+     │          ───┬──  
+     │             ╰──── Undefined variable: 'BigInt'
 ─────╯
-
-
-Error: Type mismatch: expected 'Number', found 'BigInt'
-     ╭─[ crates/inty/tests/microbench.js:616:13 ]
+Error: Undefined variable: 'BigInt'
+     ╭─[ crates/inty/tests/microbench.js:610:12 ]
      │
- 616 │             a += incr;
-     │             ────┬────  
-     │                 ╰────── Type mismatch: expected 'Number', found 'BigInt'
-     │ 
-     │ Note: Cannot unify expected 'Number' with found 'BigInt'
+ 610 │     incr = BigInt(1);
+     │            ───┬──  
+     │               ╰──── Undefined variable: 'BigInt'
 ─────╯
-
 
 Error: Type mismatch: expected 'String', found 'Number'
      ╭─[ crates/inty/tests/microbench.js:673:9 ]
@@ -436,6 +424,13 @@ Error: Array elements have different types: '(Number) => Number' and '(Number, S
       │               ╰──────── Array elements have different types: '(Number) => Number' and '(Number, String) => Number'
       │ 
       │ Help: an array holds one element type. For a fixed group of values annotate a tuple, e.g. `/** const p: [(Number) => Number, (Number, String) => Number] */` (or `[(Number) => Number, (Number, String) => Number][]` for a list of them), or use a record `{ a: (Number) => Number, b: (Number, String) => Number }`; for either type in any position, annotate the element union `((Number) => Number | (Number, String) => Number)[]`
+──────╯
+Error: Undefined variable: 'BigInt'
+      ╭─[ crates/inty/tests/microbench.js:1075:16 ]
+      │
+ 1075 │     if (typeof BigInt == "function") {
+      │                ───┬──  
+      │                   ╰──── Undefined variable: 'BigInt'
 ──────╯
 Error: Property 'verbose' not found in type (a) => Number
       ╭─[ crates/inty/tests/microbench.js:1084:13 ]

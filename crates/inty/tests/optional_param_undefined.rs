@@ -44,8 +44,7 @@ fn err(src: &str) -> String {
 const T: &str = "/** function t(key: String, args?: Number) => Number */\n\
                  function t(key, args) { return args ?? 0; }\n\
                  /** const xs: Number[] */\nconst xs = [1];\n";
-const HELP: &str =
-    "`args?: Number` is a parameter that may be left out, not one that may be `undefined`";
+const HELP: &str = "`args` is an optional parameter of type `Number`: it may be left out, but it may not be passed `undefined`";
 
 #[test]
 fn undefined_passed_to_an_optional_parameter_says_what_the_question_mark_means() {
@@ -109,7 +108,7 @@ fn undefined_passed_to_an_annotated_bindings_optional_parameter() {
     let e = err("/** const t: (key: String, args?: Number) => Number */\n\
          const t = (key, args) => args ?? 0;\nt(\"k\", undefined);\n");
     assert!(
-        e.contains("may be left out, not one that may be `undefined`"),
+        e.contains("may be left out, but it may not be passed `undefined`"),
         "{e}"
     );
     assert!(e.contains("Number | Undefined"), "{e}");
@@ -123,4 +122,15 @@ fn a_callback_given_where_a_parameter_is_optional_is_still_passed_it() {
         "/** const xs: Number[] */\nconst xs = [1];\n\
          export const ys = xs.map((x, i) => x + i);\n",
     );
+}
+
+// A parameter with a default: `undefined` passed to it is refused as it
+// was, and the help is right for it too (leave the argument out; the
+// `| Undefined` it offers is only for a parameter without a default).
+#[test]
+fn undefined_passed_to_a_parameter_with_a_default() {
+    let e = err("function f(a, b = 1) { return a + b; }\nexport const r = f(1, undefined);\n");
+    assert!(e.contains("Leave the argument out"), "{e}");
+    assert!(e.contains("for a parameter without a default"), "{e}");
+    clean("function f(a, b = 1) { return a + b; }\nexport const r = f(1);\n");
 }

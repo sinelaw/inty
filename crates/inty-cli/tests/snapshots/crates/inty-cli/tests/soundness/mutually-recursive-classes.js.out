@@ -48,10 +48,10 @@ All checks passed: crates/inty-cli/tests/soundness/mutually-recursive-classes.js
 $ inty declarations crates/inty-cli/tests/soundness/mutually-recursive-classes.js
 exit: 0
 --- stdout
-/** const View: new (μ21, String) => μ20 */
+/** const View: new (μ20, String) => μ19 */
 const View;
-/** const copyTab: <t15> where t15 has {buf: String} => (t15, μ21) => μ20 */
+/** const copyTab: <p15> where p15 has {buf: String} => (p15, μ20) => μ19 */
 const copyTab;
-/** const Pane: new () => μ21 */
+/** const Pane: new () => μ20 */
 const Pane;
 --- stderr

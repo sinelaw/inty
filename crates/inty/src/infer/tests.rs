@@ -6308,8 +6308,15 @@ fn member_mismatch_through_subsume_locates_both_sides() {
     // An object literal passed (by the `const` bound to it) to a class's
     // constructor: the class read `count` as a number, the literal's is a
     // string. The read and the field are where the two types came from.
+    // (`peek` may run before any `Counter` is made, so `got`'s read of
+    // `source` may be `undefined`, and its test strips that: a method
+    // alone runs after the constructor, which assigned it. Read as
+    // assigned, `got`'s test is a `Strip` on `source`'s variable, which
+    // this helper's ending, as a whole program's, drops; an imported
+    // module's keeps it for the importer.)
     let module = "let source;\n\
                   function got() { const w = source; if (w == null) { throw \"unset\"; } return w; }\n\
+                  function peek() { return got(); }\n\
                   class Counter {\n\
                     constructor(s) { source = s; }\n\
                     total() { const source = got(); return source.count * 2; }\n\

@@ -833,7 +833,12 @@ A type's `<…>` are its binding's: chosen for each use of the binding, never at
 - a generic function type as a parameter, a result, or a member of a record in one of those (`/** function f(api: {search: (q: String) => {then: <R>(ok: (String[]) => R) => Promise<R>}}) => … */`);
 - a method with type parameters (`/** method wrap<R>(f: () => R) => R */`): a method is a member of its instance, whose type is the same at every call.
 
-A member of a record written at the top of a declaration, or of a `type` alias, may be generic (`/** const editor: {get: <A>(key: String) => A} */`, `/** type Handle = {then: <R>(ok: (String[]) => R) => Promise<R>} */`). Its parameter is then chosen once for each use of the declared name, or of the alias, not at each call: `editor.get("a")` and `editor.get("b")` may be of two types (each reads `editor`), but a `Handle`'s `then` called twice is called at one `R`, as is a parameter's `o.fn` in a function taking `o: {fn: <T>(x: T) => T}`. To have a function generic at each call, declare it as a binding (`/** function wrap<R>(c: C, f: () => R) => R */`) and call it by name.
+A member of a record written at the top of a binding's annotation, or of a `type` alias, may be written generic (`/** const editor: {get: <A>(key: String) => A} */`, `/** type Handle = {then: <R>(ok: (String[]) => R) => Promise<R>} */`). What its `<…>` means depends on where the record is used, and it is never "at each call":
+
+- In a declaration without a value (`/** const editor: {get: <A>(key: String) => A} */ const editor;`), the `<A>` is the declaration's, as if written `<A>{get: (key: String) => A}`: chosen at each read of the name. `editor.get("a")` and `editor.get("b")` may be of two types (each reads `editor`).
+- Anywhere else (a binding with a value, a parameter, a result, through an alias), it is one type for that use of the record, decided by what uses it and by the value: the "for every `T`" isn't checked. With `/** const o: {fn: <T>(x: T) => T} */ const o = { fn: (x) => x + 1 };` the `T` is `Number`; `o.fn(1)` and `o.fn("a")` can't both be. With `/** type Handle = … */` as a function's result, each call's `Handle` has one `R`: awaiting it once checks, calling its `then` at two types doesn't. (Written inline in a parameter's or result's type, it is the error above; through an alias it is taken so.)
+
+To have a function generic at each call, declare it as a binding (`/** function wrap<R>(c: C, f: () => R) => R */`) and call it by name.
 
 This is a known gap: a function generic at each call as a member needs a type scheme inside a record type (OCaml's polymorphic record fields and methods). [design-notes.md](design-notes.md), "Polymorphic record fields", says what it would take.
 
