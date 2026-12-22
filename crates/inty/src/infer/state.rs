@@ -582,6 +582,16 @@ pub struct InferState {
     /// when it is (`settle_receivers`), at the latest as a function that
     /// uses no `this`, or a method of the receiver (`PendingReceiver`).
     pub(crate) pending_receivers: Vec<PendingReceiver>,
+    /// Object literals passed to a callee not known yet (`app.t(key, {})`
+    /// in a callback, where `app` is a `const` declared further on), each
+    /// with where it is and the parameter it is passed for. Each is
+    /// checked against its parameter once that is known, as at a call of
+    /// a known function (`{}` fits a `Dict<String>`); synthesised first,
+    /// it was a record, which no `Dict` is. One whose parameter is still
+    /// unknown where it would be generalised, or at the end, is checked
+    /// then, against the parameter as it is (its own type, as before).
+    /// Settled by `settle_literal_args`.
+    pub(crate) pending_literal_args: Vec<(crate::infer::TypeEnv, crate::ast::Expr, Type)>,
     /// The `this` variables of functions whose bodies mention `this`
     /// (methods, by the rule that a body says whether a function is
     /// one): see `settle_receivers`.
@@ -1019,6 +1029,7 @@ impl InferState {
             promise_results: Vec::new(),
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),
+            pending_literal_args: Vec::new(),
             method_this_vars: Vec::new(),
             pending_optional_params: Vec::new(),
             resolution: Default::default(),
@@ -3344,6 +3355,44 @@ impl InferState {
         decided
     }
 
+    /// Check the object literals passed to callees not known at the call
+    /// (`pending_literal_args`) whose parameter is known now, or that
+    /// `reached` reaches (the type being generalised: settled before it
+    /// is, as it is), or all when `reached` is `None` (the program done).
+    /// One parameter still unknown and not reached waits. Checking one may
+    /// make others wait, or decide theirs: until none is decided.
+    pub(crate) fn settle_literal_args(
+        &mut self,
+        reached: Option<&crate::fxhash::HashSet<TVarName>>,
+    ) {
+        loop {
+            // The property reads whose receiver is known since (the
+            // callee, `app.t`, of a `const app` bound since the call).
+            if let Err(e) = self.simplify_has_props() {
+                self.push_error(e);
+            }
+            let mut decided = false;
+            let mut keep = Vec::new();
+            for (env, arg, param) in std::mem::take(&mut self.pending_literal_args) {
+                if let Type::Var(v) = self.zonk_head(&param) {
+                    if v.is_flex() && reached.is_some_and(|r| !r.contains(&v)) {
+                        keep.push((env, arg, param));
+                        continue;
+                    }
+                }
+                decided = true;
+                if let Err(e) = self.check_argument(&env, &arg, &param) {
+                    self.push_error(e);
+                }
+            }
+            keep.append(&mut self.pending_literal_args);
+            self.pending_literal_args = keep;
+            if !decided || self.pending_literal_args.is_empty() {
+                break;
+            }
+        }
+    }
+
     /// Check the parameters (and fields) calls filled or skipped without
     /// deciding them (`pending_optional_params`). One decided since must
     /// agree with the call: a call can't skip one the function requires,
@@ -3401,21 +3450,32 @@ impl InferState {
         // and detached that doesn't read `this` uses none, which both
         // calls accept; settling the detached call first would pin it to
         // `Undefined`, which the method call's receiver then contradicts.
-        if !self.pending_receivers.is_empty() {
-            // The variables generalising would quantify: the type's, and
-            // those of the constraints it may carry.
+        // (An object literal passed to a callee not known at the call
+        // before that: checking it decides what it fits, which a receiver
+        // may be.)
+        // The variables generalising would quantify: the type's, and
+        // those of the constraints it may carry.
+        let reached = |s: &mut Self| {
             let mut reached: crate::fxhash::HashSet<TVarName> =
-                self.deep_reach(&[ty], level).vars.into_iter().collect();
-            for r in self
+                s.deep_reach(&[ty], level).vars.into_iter().collect();
+            for r in s
                 .pending_constraint_reaches()
                 .iter()
                 .flat_map(|rs| rs.iter())
             {
                 for v in r.vars.iter() {
-                    reached.insert(self.root_name(v));
+                    reached.insert(s.root_name(v));
                 }
             }
-            reached.retain(|v| !fixed.var(self, v));
+            reached.retain(|v| !fixed.var(s, v));
+            reached
+        };
+        if !self.pending_literal_args.is_empty() {
+            let reached = reached(self);
+            self.settle_literal_args(Some(&reached));
+        }
+        if !self.pending_receivers.is_empty() {
+            let reached = reached(self);
             self.settle_receivers(Some(&reached));
         }
         // A detached call's `this` that would be generalised is settled

@@ -1100,6 +1100,21 @@ impl InferState {
                         waiting.push((env.clone(), arg.clone(), param.clone()));
                     }
                 }
+                // A callee not known yet: checked against its parameter
+                // once that is (see `pending_literal_args`). Only a literal
+                // of literals: inferring one makes no type variable, so
+                // it is typed the same whenever and at whatever level it
+                // is checked. (Not while speculating, which would undo the
+                // parameter and not the wait.)
+                Expr::Object { .. }
+                    if callee_unknown
+                        && self.quiet == 0
+                        && literal_of_literals(arg)
+                        && matches!(self.zonk_head(param), Type::Var(TVarName::Flex(_))) =>
+                {
+                    self.pending_literal_args
+                        .push((env.clone(), arg.clone(), param.clone()));
+                }
                 Expr::Object { .. } => self.check_argument(env, arg, param)?,
                 _ if self.closed_row_keys(env, arg).is_some() => {
                     // So does a value of a known record type (an options
@@ -3776,5 +3791,36 @@ mod scc_tests {
         assert_eq!(sccs[0], vec![2]);
         assert_eq!(sccs[1], vec![1]);
         assert_eq!(sccs[2], vec![0]);
+    }
+}
+
+/// A value written of literals alone: a literal (or a negated one), or an
+/// object or a non-empty array of such values (`{}`, `{n: -1, s: "a"}`).
+/// Inferring one makes no type variable (an empty array's element would
+/// be one; a variable's read, an instance of its scheme, may have some).
+fn literal_of_literals(e: &Expr) -> bool {
+    use crate::ast::{PropDef, PropKey};
+    match e {
+        Expr::Lit { .. } => true,
+        Expr::Unary { argument, .. } => matches!(argument.as_ref(), Expr::Lit { .. }),
+        Expr::Array { elements, .. } => {
+            !elements.is_empty()
+                && elements.iter().all(|e| {
+                    e.as_ref().is_some_and(|e| {
+                        !matches!(e, Expr::Spread { .. }) && literal_of_literals(e)
+                    })
+                })
+        }
+        Expr::Object { properties, .. } => properties.iter().all(|p| match p {
+            PropDef::Property {
+                key: PropKey::Ident(_) | PropKey::String(_),
+                value,
+                type_annotation: None,
+                type_ast: None,
+                ..
+            } => literal_of_literals(value),
+            _ => false,
+        }),
+        _ => false,
     }
 }

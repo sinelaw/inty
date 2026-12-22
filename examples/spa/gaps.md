@@ -471,13 +471,17 @@ link, no dynamic dispatch through `prototype`. Consequently:
  * `static` class members — modelling `Foo.bar` requires
    function-with-properties (a function value that also carries a
    row of static fields). We reject `static` at parse time with a
-   pointer here.
+   pointer here. The supported form of `extends` of a checked class is
+   a factory holding the base's object: see "Classes" in
+   [docs/type-system.md](../../docs/type-system.md).
  * `Object.prototype` / `Array.prototype` patching — user code
    can't walk prototypes because there aren't any to walk.
- * Private fields (`#foo`) — tied to class identity, which doesn't
-   exist.
- * Instance-of checks (`instanceof`) — the operator parses but
-   always types as Boolean; there's no real check.
+ * (Private fields, `#foo`, are taken: a class's own fields, which no
+   other object has.)
+ * Instance-of checks (`instanceof`) narrow only where it is true
+   (`e instanceof Error`: `e` has `Error`'s fields): a record of a
+   class's type needn't be an instance, so where it is false nothing is
+   ruled out.
 
 **Dynamic `this` semantics.** A function's `this` is a fresh type
 variable in the current inference rule, the same for every call.
@@ -486,9 +490,8 @@ So:
  * Arrow functions don't inherit enclosing `this` distinctly from
    regular functions (both currently get a fresh `this` variable).
  * `.call` / `.apply` / `.bind` to rebind `this` isn't type-checked.
- * Method detachment (`let f = obj.method; f()`) loses the `this`
-   binding at runtime; inty doesn't warn because it has no
-   notion of "bound to a receiver".
+ * (Method detachment, `let f = obj.method; f()`, is caught: a
+   function that reads `this` called without a receiver is an error.)
 
 **`let` per-iteration binding and the temporal-dead-zone.** `let`
 parses and lowers to the same AST node as `var`; inty treats

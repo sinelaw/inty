@@ -398,7 +398,27 @@ A checked class can't be extended: its methods are checked with its
 instance as `this`, and the instance's type says which fields it lacks (a
 spread of `this` relies on that), so a base method would not be safe on a
 subclass instance, which has more. Write a factory that builds the object
-instead (see [examples/spa/gaps.md § "By design"](../examples/spa/gaps.md)).
+instead, holding the base's object rather than being one, as
+[examples/spa/gaps.md § "By design"](../examples/spa/gaps.md) explains:
+
+```javascript
+/** type Counter = {n: Number, add: (Number) => Undefined} */
+/** function counter(start: Number) => Counter */
+function counter(start) {
+  /** const self: Counter */
+  const self = { n: start, add: (k) => { self.n += k; } };
+  return self;
+}
+// What `class Labelled extends Counter` would be: it holds a `Counter`.
+/** function labelled(name: String, start: Number) => {count: Counter, name: String, show: () => String} */
+function labelled(name, start) {
+  const count = counter(start);
+  return { count, name, show: () => `${name}: ${count.n}` };
+}
+```
+
+(Spreading the base's object in, `{ ...count, name }`, copies its fields:
+`add` would then change the copy's `n`, not the new object's.)
 `super.method()` and `static` members are rejected too, and `inty bundle`
 doesn't bundle a class that extends (its lowering, for checking only,
 would lose the base's prototype).

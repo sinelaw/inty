@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### A literal passed to a callee known only later
+
+An object literal of literals (`{}`, `{n: "a"}`) passed to a callee whose
+type isn't known at the call is checked against its parameter once that
+is known, as at a call of a known function: `app.t(key, {})` in a
+callback written before `const app = new App()`, with `t` taking a
+`Dict<String>`, checks. Typed on its own first, the `{}` was a record,
+which no `Dict` is ("expected '{}', found 'Dict<String>'"). One whose
+parameter is still unknown where it would be generalised, or at the end,
+is checked then, against the parameter as it is (its own type, as
+before). Only a literal of literals waits: inferring one makes no type
+variable, so it is typed the same whenever it is checked; one holding a
+read (`{n: key}`) is typed at the call, as before. Tests in
+`tests/literal_arg_later_callee.rs`.
+
+### `class … extends` of a checked class: the factory it is written as
+
+By design, as before (a base's methods are checked with its own instance
+as `this`, and a subclass's has more). `docs/type-system.md` ("Classes")
+now shows the factory to write instead, which holds the base's object,
+and `examples/spa/gaps.md` points there; its list of what is out of
+scope no longer lists private fields, `instanceof` narrowing and detached
+method calls, which are checked.
+
 ### A read that may run in the dead zone is reported
 
 - The use-before-declaration pass walks a function that escapes (stored,
