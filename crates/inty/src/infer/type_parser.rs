@@ -13,7 +13,7 @@ use crate::error::TypeError;
 use crate::span::Span;
 use crate::types::{LitValue, Type, TypePred, TypedArrayKind};
 
-use super::state::AliasDef;
+use super::state::{ambiguous_type, AliasDef};
 
 /// Result type for type annotation parsing.
 pub type ParseResult<T> = Result<T, Box<TypeError>>;
@@ -1306,6 +1306,9 @@ impl<'a> TypeParser<'a> {
                 }
                 if let Some(aliases) = self.aliases {
                     if let Some(def) = aliases.get(ident).cloned() {
+                        if let Some(modules) = &def.ambiguous {
+                            return Err(self.error_at(at, ambiguous_type(ident, modules)));
+                        }
                         let saved_pos = self.pos;
                         self.skip_whitespace();
                         let has_arg_list = self.peek_char() == Some('<');
@@ -1410,6 +1413,20 @@ impl<'a> TypeParser<'a> {
                 } else if let Some(&var_id) = self.type_vars.get(ident) {
                     Ok(Type::flex(var_id))
                 } else {
+                    // TypeScript's name for a thenable. A record type for
+                    // it would take neither a `Promise` nor a handle with
+                    // other members, so it isn't declared: say what is
+                    // awaited instead.
+                    if ident == "PromiseLike" {
+                        return Err(self.error_at(
+                            at,
+                            "unknown type 'PromiseLike' — inty has no type for \"anything \
+                             awaitable\". Write `Promise<T>`, or, for a record awaited through \
+                             its `then`, the record: `/** type Handle<T> = {then: <R>(ok: (T) \
+                             => R) => Promise<R>, cancel: () => Undefined} */`"
+                                .to_string(),
+                        ));
+                    }
                     // Unknown identifier: not a primitive, not an alias,
                     // not a quantifier-bound parameter. Reject rather
                     // than silently inventing a fresh existential, so
@@ -1419,7 +1436,7 @@ impl<'a> TypeParser<'a> {
                         at,
                         format!(
                             "unknown type '{0}' — declare it with `/** type {0} = ... */`, \
-                         or make it a type parameter: `/** function f<{0}>(x: {0}) => ... */` \
+                         import it with `/** import type {{ {0} }} from \"./….js\" */`, or make it a type parameter: `/** function f<{0}>(x: {0}) => ... */` \
                          or `/** const f: <{0}>(x: {0}) => ... */`",
                             ident
                         ),

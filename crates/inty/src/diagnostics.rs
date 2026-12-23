@@ -343,6 +343,7 @@ fn write_error_with<W: Write>(
                 ("Unterminated comment".to_string(), *span, None)
             }
             LexError::InvalidNumber { span } => ("Invalid number literal".to_string(), *span, None),
+            LexError::MalformedTypeImport { span } => (e.to_string(), *span, None),
         },
 
         IntyError::Parse(e) => match e {
@@ -530,9 +531,10 @@ fn write_error_with<W: Write>(
                     never at each call of a function inside it (a parameter's, a result's, a \
                     member's: `(u: {id: <T>(T) => T}) => …`). Put them on the binding's own type \
                     and call it by name (`/** function id<T>(x: T) => T */`), or give the \
-                    function the one type its uses share. (A member of a record at the top of a \
-                    binding's annotation, or of a `type` alias, may be written `<T>`, but it is \
-                    never generic at each call: docs/type-system.md says what it is.) A \
+                    function the one type its uses share. If that one type may differ between uses \
+                    of a record (a handle whose `then` is called once), name the record: \
+                    `/** type Handle = {then: <R>(…) => Promise<R>} */`, whose `<R>` is one type \
+                    for each use of `Handle`, still not one for each call. A \
                     function generic at each call inside a type is a known gap: see \
                     \"Functions generic at each call, inside a type\" in docs/type-system.md"
                         .to_string(),

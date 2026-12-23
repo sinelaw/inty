@@ -62,6 +62,23 @@ pub fn parse(language: Language, source: &str) -> Result<Program> {
     }
 }
 
+/// What is left of checking `program`, once inferred in the environment
+/// [`program_env`] made of `base`: a JavaScript module's re-exports, whose
+/// errors are collected in `state.errors`. `module_env` is what inferring
+/// it left.
+pub fn finish_program(
+    state: &mut InferState,
+    base: TypeEnv,
+    program: &Program,
+    module_env: &TypeEnv,
+    language: Language,
+    path: Option<&Path>,
+) {
+    if let (Language::JavaScript, Some(path)) = (language, path) {
+        crate::modules::finish_entry(state, base, program, module_env, path);
+    }
+}
+
 /// The environment `program` is checked in: `base` (the built-ins and
 /// any libraries) with its language's prelude, a JavaScript project's
 /// libs (`inty.json` `"libs"`), and what it imports resolved from the
@@ -88,6 +105,8 @@ pub fn program_env(
         Language::JavaScript => Ok(match path {
             Some(path) => {
                 let base = crate::modules::with_project_libs(state, base, path);
+                // (One that imports this program is a cycle.)
+                visiting.insert(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
                 crate::modules::resolve_imports(state, base, program, &base_dir(), &mut visiting)
             }
             None => base,

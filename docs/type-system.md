@@ -230,7 +230,7 @@ The other predicates that narrow:
 - `&&`, `||` and `?:`, including their right operands (`q !== null && q.x > 0`);
 - a disjunction of tests of one path: `if (s.kind === "row" || s.kind === "col")` narrows `s` to those two members (and `s.kind !== "row" && s.kind !== "col"` does in its `else`).
 
-**A property's own type isn't narrowed.** A tag test picks a union's members, but `if (r.palette) use(r.palette)` with `palette: String | Null` leaves `r.palette` a `String | Null`: a record is mutable, and a call between the test and the use, or another reference to the same object, could store `null` there. Copy it into a `const` first: `const p = r.palette; if (p) use(p);` (the error says so). This holds even with nothing between the test and the use (`if (o.f) o.f()`, `o.f ? o.f(x) : d`): each `o.f` is a read of its own, and a getter (`get f() { … }`) can give a function to the test and `null` to the call. An object with a getter has the same type as one with a field, so the checker can't tell the two reads give one value.
+**A property's own type isn't narrowed.** A tag test picks a union's members, but `if (r.palette) use(r.palette)` with `palette: String | Null` leaves `r.palette` a `String | Null`: a record is mutable, and a call between the test and the use, or another reference to the same object, could store `null` there. Copy it into a `const` first: `const p = r.palette; if (p) use(p);` (the error says so, wherever such a value is used, an operator's operand included: `s.min !== null && 3 <= s.min`). This holds even with nothing between the test and the use (`if (o.f) o.f()`, `o.f ? o.f(x) : d`): each `o.f` is a read of its own, and a getter (`get f() { … }`) can give a function to the test and `null` to the call. An object with a getter has the same type as one with a field, so the checker can't tell the two reads give one value.
 
 A test also narrows:
 - the code after an `if` whose other branch always returns, throws, breaks or continues (`if (q === null) return 0; return q.x;`);
@@ -865,6 +865,10 @@ To have a function generic at each call, declare it as a binding (`/** function 
 
 This is a known gap: a function generic at each call as a member needs a type scheme inside a record type (OCaml's polymorphic record fields and methods). [design-notes.md](design-notes.md), "Polymorphic record fields", says what it would take.
 
+#### Awaiting a record with a `then`
+
+`await` takes a record with a `then`, and gives what its `then` passes on: with `/** type Handle<T> = {then: <R>(ok: (T) => R) => Promise<R>, cancel: () => Undefined} */`, `await h` is a `T`. List the record's other members beside `then`. There is no `PromiseLike<T>`: a record type lists every field its values have, so as `{then: …}` it would take neither a `Promise<T>` nor a handle that also has a `cancel`.
+
 ### Type aliases
 
 `/** type Name<P1, P2, ...> = Body */` declares a generic, structural alias. It is substituted at use; aliases are not nominal, so `Pair<Number>` and `{first: Number, second: Number}` are interchangeable.
@@ -900,6 +904,28 @@ An alias may refer to one declared after it, in the same file or a `--lib` file 
 One defined as itself (`type Bad = Bad`) is an error.
 
 `/** nominal type InsertIx = Number */` declares a *nominal* type instead: a brand that keeps its identity through unification (an `InsertIx` is not a `TrackIx`, nor a `Number`), while comparisons and field access see through it. See [patterns.md](patterns.md#brand-newtypes).
+
+#### Which module's type a name is
+
+An alias has no value, so JavaScript's `import` can't name it (`import { Pair }` is an error: no such export). A type is imported by name in a comment, written as in TypeScript:
+
+```javascript
+/** import type { Row, Pair as Two } from "./rows.js" */
+/** import type Panel from "./panel.js" */   // the class it exports by default
+```
+
+It names any type the module gives: an alias or a class it declares, exported or not, or one it re-exports. It binds no value, and loads nothing at run time. A name the module has no type of is an error, as is one declared in this module too, or imported twice for different types.
+
+What a type name in a module means depends on that module and what it imports, never on what else is checked. It is the first of these that there is:
+
+1. what the module itself declares, or imports with `import type`;
+2. the class an import binds to that name: `import { Row } from "./a.js"`, and also `import { Row as R }` (`R`), a default import, and a class re-exported or exported under another name;
+3. what a module it imports with a JavaScript `import`, for whatever (`import "./types.js"` is enough), declares, or gives by `export * from` or `export { Row } from`;
+4. what a library declares (`--lib`, `inty.json`'s `libs`, the standard one).
+
+Where a step finds two declarations, the name is ambiguous, and naming it an error: inty doesn't pick one. An `import type` says which is meant.
+
+A module is checked after all those it imports, whether values or types, so an `import type` that makes a cycle is an error, unlike in TypeScript: move what both modules use to a module of its own.
 
 ### Extending a declared record
 

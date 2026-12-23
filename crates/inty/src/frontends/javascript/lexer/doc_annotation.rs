@@ -1,6 +1,7 @@
 //! Statement annotations in `/** … */` doc comments: `/** const c: T */`,
 //! `/** function f(…) => R */`, `/** class C … */` and
-//! `/** [nominal] type Name<P> = Body */`, each optionally after `export`.
+//! `/** [nominal] type Name<P> = Body */`, each optionally after `export`,
+//! and `/** import type { T } from "./m.js" */`.
 //!
 //! A long annotation can be written across lines, JSDoc style:
 //!
@@ -19,13 +20,15 @@
 //! it is about rather than at the comment's first line.
 
 use super::token::Span;
-use crate::ast::{AnnotationKind, TypeAlias, TypeAnnotation};
+use crate::ast::{AnnotationKind, TypeAlias, TypeAnnotation, TypeImport, TypeImportName};
+use crate::error::LexError;
 
 /// What a doc comment declares, when it is a statement annotation.
 #[derive(Debug, Default)]
 pub(crate) struct DocAnnotation {
     pub annotations: Vec<TypeAnnotation>,
     pub aliases: Vec<TypeAlias>,
+    pub imports: Vec<TypeImport>,
 }
 
 /// The body of a doc comment (the text between `/**` and `*/`) with its
@@ -121,8 +124,35 @@ fn blank(out: &mut String, c: char) {
 /// caller reads it as an ordinary doc comment (which may carry a JSDoc
 /// `@type` tag). With the keyword after a `*` margin rather than on the
 /// `/**` line, the comment must be an annotation in shape and in syntax:
-/// one whose type doesn't parse is taken for prose.
+/// one whose type doesn't parse is taken for prose. An `import type` on
+/// the `/**` line that is malformed is an error: there is nothing else
+/// that would say its names are bound to nothing.
 pub(crate) fn read_doc_annotation(
+    raw: &str,
+    cleaned: &str,
+    body_start: usize,
+    comment_start: usize,
+) -> Result<Option<DocAnnotation>, LexError> {
+    let mut c = Cursor {
+        text: cleaned,
+        pos: 0,
+        base: body_start,
+    };
+    c.skip_whitespace();
+    let after_margin = raw[..c.pos].contains('*');
+    let span = Span::new(comment_start, body_start + cleaned.len() + 2);
+    match c.read_type_import(span) {
+        Ok(Some(import)) => Ok(Some(DocAnnotation {
+            imports: vec![import],
+            ..Default::default()
+        })),
+        Err(at) if !after_margin => Err(LexError::MalformedTypeImport { span: at }),
+        _ => Ok(read_declaration(raw, cleaned, body_start, comment_start)),
+    }
+}
+
+/// [`read_doc_annotation`] of a comment that isn't an `import type`.
+fn read_declaration(
     raw: &str,
     cleaned: &str,
     body_start: usize,
@@ -459,6 +489,123 @@ impl<'b> Cursor<'b> {
             }
             self.bump();
         }
+    }
+
+    /// `import type { T, U as V } from "./m.js"`, or `import type T from
+    /// "./m.js"`: `None` when this is something else, and `Err`, with where
+    /// it goes wrong, when it is one, malformed.
+    fn read_type_import(&mut self, span: Span) -> Result<Option<TypeImport>, Span> {
+        for keyword in ["import", "type"] {
+            if self.peek_keyword() != Some(keyword) {
+                return Ok(None);
+            }
+            self.advance(keyword.len());
+            self.skip_whitespace();
+        }
+        let mut names = Vec::new();
+        match self.peek() {
+            Some('{') => {
+                self.bump();
+                loop {
+                    self.skip_whitespace();
+                    if self.peek() == Some('}') {
+                        break;
+                    }
+                    let start = self.pos;
+                    let imported = self.expect_name()?;
+                    let mut end = self.pos;
+                    self.skip_whitespace();
+                    let mut local = imported.clone();
+                    if self.peek_keyword() == Some("as") {
+                        self.advance("as".len());
+                        self.skip_whitespace();
+                        local = self.expect_name()?;
+                        end = self.pos;
+                        self.skip_whitespace();
+                    }
+                    let name = Span::new(self.base + start, self.base + end);
+                    if local == "default" {
+                        return Err(name);
+                    }
+                    names.push(TypeImportName {
+                        imported,
+                        local,
+                        span: name,
+                    });
+                    match self.peek() {
+                        Some(',') => self.bump(),
+                        Some('}') => break,
+                        _ => return Err(self.here()),
+                    }
+                }
+                self.bump();
+                self.skip_whitespace();
+                if self.peek_keyword() != Some("from") {
+                    return Err(self.here());
+                }
+            }
+            // (Inty has no type names in a namespace, `ns.T`.)
+            Some('*') => return Err(self.here()),
+            _ => {
+                let start = self.pos;
+                let local = self.read_identifier();
+                let end = self.pos;
+                self.skip_whitespace();
+                // (Prose, but for `T from "…"`.)
+                let from = self.rest().strip_prefix("from").map(str::trim_start);
+                if local.is_empty() || !from.is_some_and(|r| r.starts_with(['"', '\''])) {
+                    return Ok(None);
+                }
+                names.push(TypeImportName {
+                    imported: "default".to_string(),
+                    local,
+                    span: Span::new(self.base + start, self.base + end),
+                });
+            }
+        }
+        self.advance("from".len());
+        self.skip_whitespace();
+        let at = self.here();
+        let Some(quote) = self.peek().filter(|q| matches!(q, '"' | '\'')) else {
+            return Err(at);
+        };
+        self.bump();
+        let source = match self.rest().split_once(quote) {
+            Some((source, _)) if !source.is_empty() && !source.contains('\n') => source,
+            _ => return Err(at),
+        };
+        self.advance(source.len());
+        let source = source.to_string();
+        self.bump();
+        self.skip_whitespace();
+        if self.peek() == Some(';') {
+            self.bump();
+            self.skip_whitespace();
+        }
+        if self.peek().is_some() {
+            return Err(self.here());
+        }
+        Ok(Some(TypeImport {
+            names,
+            source,
+            span,
+        }))
+    }
+
+    /// An identifier, or where there is none.
+    fn expect_name(&mut self) -> Result<String, Span> {
+        let at = self.here();
+        let name = self.read_identifier();
+        if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+            return Err(at);
+        }
+        Ok(name)
+    }
+
+    /// The character at the cursor.
+    fn here(&self) -> Span {
+        let at = self.base + self.pos;
+        Span::new(at, at + self.peek().map_or(1, char::len_utf8))
     }
 
     /// `Name<P1, P2> = Body` after `type`. The parameter list may end in

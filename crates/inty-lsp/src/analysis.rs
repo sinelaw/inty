@@ -71,11 +71,11 @@ impl Analysis {
         // The environment the CLI checks the file in: the embedded
         // stdlib, the language's prelude, and the file's imports.
         let env_state = initial_env_with_stdlib().and_then(|(base, mut state)| {
-            let env = inty::frontends::program_env(&mut state, base, &program, lang, path)
+            let env = inty::frontends::program_env(&mut state, base.clone(), &program, lang, path)
                 .map_err(|e| this_document(e, state.current_source()))?;
-            Ok((env, state))
+            Ok((base, env, state))
         });
-        let (env, mut state) = match env_state {
+        let (base, env, mut state) = match env_state {
             Ok(r) => r,
             Err(e) => {
                 errors.push(e);
@@ -101,6 +101,17 @@ impl Analysis {
         // (`s.startsWith`). Only this document's: its imports are checked.
         state.expr_types = Some(Default::default());
         let infer_result = state.infer_program_with_env(&env, &program);
+        let recovered = state.take_env_after_errors();
+        // What it re-exports, as the CLI checks it.
+        let module_env = infer_result.as_ref().ok().map(|(_, env)| env);
+        inty::frontends::finish_program(
+            &mut state,
+            base,
+            &program,
+            module_env.or(recovered.as_ref()).unwrap_or(&env),
+            lang,
+            path,
+        );
         let collected: Vec<IntyError> = state
             .take_located_errors()
             .into_iter()
@@ -130,7 +141,7 @@ impl Analysis {
                 // Recovery still typed every statement that didn't
                 // fail: keep that env so hover, completion, and
                 // signature help work in a file with a type error.
-                let final_env = state.take_env_after_errors();
+                let final_env = recovered;
                 Analysis {
                     errors,
                     text: text.to_string(),

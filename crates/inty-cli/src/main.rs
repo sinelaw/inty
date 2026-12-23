@@ -677,27 +677,13 @@ fn run_declarations(args: &[String]) -> ExitCode {
     let check_result = inty::worker::run_with_inference_stack("inty-cli-decl", move || {
         let check =
             inty::modules::check_module(&mut state, env, std::path::Path::new(&path_for_thread));
-        let checked = match check {
-            Ok((module_env, exports)) => {
-                state.resolve_constraints().map(|()| (module_env, exports))
-            }
-            Err(e) => Err(e),
-        };
-        let sources = std::mem::take(&mut state.sources);
-        match checked {
-            Ok((module_env, exports)) => Ok((module_env, exports, sources)),
-            Err(e) => Err((e, sources)),
-        }
+        let checked = check.and_then(|m| state.resolve_constraints().map(|()| m));
+        checked_or_errors(&mut state, checked)
     });
-    let (module_env, exports, sources) = match check_result {
+    let (module_env, exports) = match check_result {
         Ok(r) => r,
-        Err((e, sources)) => {
-            let source = fs::read_to_string(&path).unwrap_or_default();
-            print_error_in(&path, &source, &sources, &e, !no_color);
-            return ExitCode::from(1);
-        }
+        Err(errors) => return print_check_errors(&path, errors, !no_color),
     };
-    let _ = sources;
 
     let module = inty::declarations::CheckedModule::new(module_env, exports);
     print!(
@@ -706,6 +692,38 @@ fn run_declarations(args: &[String]) -> ExitCode {
     );
 
     ExitCode::SUCCESS
+}
+
+/// `checked`, unless checking collected errors: then all of them (one
+/// `checked` failed with, not collected, included), and the files they are
+/// in.
+fn checked_or_errors<T>(
+    state: &mut InferState,
+    checked: Result<T, IntyError>,
+) -> Result<T, (Vec<LocatedError>, inty::error::SourceMap)> {
+    let checked = checked.map_err(|e| state.push_error(e));
+    let errors = state.take_located_errors();
+    match checked {
+        Ok(checked) if errors.is_empty() => Ok(checked),
+        _ => Err((errors, std::mem::take(&mut state.sources))),
+    }
+}
+
+/// Report what [`checked_or_errors`] found checking the module at `path`.
+fn print_check_errors(
+    path: &str,
+    (errors, sources): (Vec<LocatedError>, inty::error::SourceMap),
+    color: bool,
+) -> ExitCode {
+    let source = fs::read_to_string(path).unwrap_or_default();
+    for located in errors {
+        let (path, text) = match &located.source {
+            Some(file) => (file.path.as_str(), file.text.as_str()),
+            None => (path, source.as_str()),
+        };
+        print_error_in(path, text, &sources, &located.error, color);
+    }
+    ExitCode::from(1)
 }
 
 fn run_bundle(args: &[String]) -> ExitCode {
@@ -776,13 +794,10 @@ fn run_bundle(args: &[String]) -> ExitCode {
         let entry_path = std::path::Path::new(&entry_for_thread);
         let checked = inty::modules::check_module(&mut state, env, entry_path)
             .and_then(|_| state.resolve_constraints());
-        checked.map_err(|e| (e, std::mem::take(&mut state.sources)))
+        checked_or_errors(&mut state, checked)
     });
-    if let Err((e, sources)) = check_result {
-        let entry_path = std::path::Path::new(&entry);
-        let source = fs::read_to_string(entry_path).unwrap_or_default();
-        print_error_in(&entry, &source, &sources, &e, false);
-        return ExitCode::from(1);
+    if let Err(errors) = check_result {
+        return print_check_errors(&entry, errors, false);
     }
     let entry_path = std::path::Path::new(&entry);
 
@@ -1044,6 +1059,7 @@ fn check_source(
     // The prelude and what the program imports, resolved relative to the
     // file (stdin has no path: its imports are left unresolved).
     let path = (filename != "<stdin>").then(|| std::path::Path::new(filename));
+    let base = env.clone();
     let env = match inty::frontends::program_env(state, env, &program, lang, path) {
         Ok(env) => env,
         Err(e) => {
@@ -1070,6 +1086,10 @@ fn check_source(
     // returns the first via `Result::Err`. Report every accumulated
     // error to the user.
     let infer_result = state.infer_program_with_env(&env, &program);
+    let recovered = state.take_env_after_errors();
+    let module_env = infer_result.as_ref().ok().map(|(_, env)| env);
+    let module_env = module_env.or(recovered.as_ref()).unwrap_or(&env);
+    inty::frontends::finish_program(state, base, &program, module_env, lang, path);
     let collected = state.take_located_errors();
     match infer_result {
         Ok((_result_type, final_env)) => {

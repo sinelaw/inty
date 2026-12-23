@@ -85,6 +85,7 @@ fn error_code(err: &IntyError) -> &'static str {
             LexError::InvalidNumber { .. } => "InvalidNumber",
             LexError::InvalidEscapeSequence { .. } => "InvalidEscapeSequence",
             LexError::UnterminatedRegex { .. } => "UnterminatedRegex",
+            LexError::MalformedTypeImport { .. } => "MalformedTypeImport",
         },
         IntyError::Parse(e) => match e {
             ParseError::UnexpectedToken { .. } => "UnexpectedToken",

@@ -421,6 +421,13 @@ pub enum LexError {
 
     #[error("Unterminated regular expression")]
     UnterminatedRegex { span: Span },
+
+    #[error(
+        "malformed `import type`: write `/** import type {{ Row, Pair as Two }} from \
+         \"./rows.js\" */`, or `/** import type Row from \"./row.js\" */` for the class a \
+         module exports by default"
+    )]
+    MalformedTypeImport { span: Span },
 }
 
 impl LexError {
@@ -432,6 +439,7 @@ impl LexError {
             LexError::InvalidNumber { span } => *span,
             LexError::InvalidEscapeSequence { span } => *span,
             LexError::UnterminatedRegex { span } => *span,
+            LexError::MalformedTypeImport { span } => *span,
         }
     }
 }

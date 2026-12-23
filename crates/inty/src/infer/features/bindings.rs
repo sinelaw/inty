@@ -541,6 +541,7 @@ impl InferState {
                 // `x += y` stores `x + y` back in `x`.
                 let left_widened = self.widen(span, &left_type);
                 let right_widened = self.widen(span, &right_type);
+                self.unify_operands(span, (&left_widened, left), (&right_widened, right))?;
                 let result = self.infer_add(span, &left_widened, &right_widened)?;
                 self.subsume(span, &result, &left_type)?;
             }
@@ -550,12 +551,12 @@ impl InferState {
             AssignOp::SubAssign | AssignOp::MulAssign | AssignOp::ModAssign => {
                 let left_widened = self.widen(span, &left_type);
                 let right_widened = self.widen(span, &right_type);
-                let result = self.arith(span, &left_widened, &right_widened)?;
+                let result = self.arith(span, (&left_widened, left), (&right_widened, right))?;
                 self.subsume(span, &result, &left_type)?;
             }
             AssignOp::DivAssign | AssignOp::PowAssign => {
-                self.require_num(span, &left_type)?;
-                self.require_num(span, &right_type)?;
+                self.require_num_operand(span, (&left_type, left))?;
+                self.require_num_operand(span, (&right_type, right))?;
                 self.subsume(span, &Type::Number, &left_type)?;
             }
 
@@ -565,8 +566,8 @@ impl InferState {
             | AssignOp::BitAndAssign
             | AssignOp::BitOrAssign
             | AssignOp::BitXorAssign => {
-                self.require_num(span, &left_type)?;
-                self.require_num(span, &right_type)?;
+                self.require_num_operand(span, (&left_type, left))?;
+                self.require_num_operand(span, (&right_type, right))?;
                 self.subsume(span, &Type::Number, &left_type)?;
             }
         }

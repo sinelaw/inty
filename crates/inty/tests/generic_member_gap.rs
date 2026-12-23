@@ -66,6 +66,14 @@ fn a_generic_function_inside_a_function_type_is_an_error_naming_the_gap() {
     );
     assert!(e.contains("generic at each call"), "{e}");
     assert!(e.contains(GAP), "{e}");
+    assert!(e.contains("name the record"), "{e}");
+    // Naming it, as the help says, checks.
+    clean(
+        "/** type Handle = {then: <R>(ok: (String[]) => R) => Promise<R>, cancel: () => Undefined} */\n\
+         /** type Api = {search: (q: String) => Handle} */\n\
+         /** function f(api: Api) => Promise<Number> */\n\
+         async function f(api) { const r = await api.search(\"x\"); return r.length; }\n",
+    );
     let e = err("/** function useAll(u: { id: <T>(T) => T }) => Number */\nfunction useAll(u) { return 1; }\n");
     assert!(e.contains(GAP), "{e}");
 }

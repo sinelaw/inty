@@ -187,7 +187,7 @@ fn a_relative_entry_path_finds_the_project_config_above_it() {
 }
 
 /// A class that fails to check (an error in a method) is unknown to the
-/// modules checked after it, not a type that fits nothing: an annotation
+/// modules that import it, not a type that fits nothing: an annotation
 /// naming it there gives no error of its own.
 #[test]
 fn a_class_that_failed_to_check_is_unknown_elsewhere() {
@@ -203,7 +203,7 @@ fn a_class_that_failed_to_check_is_unknown_elsewhere() {
     write(
         &dir,
         "g.js",
-        "export class G {\n  constructor(h) {\n    /** this.h: Promise<H> */\n    this.h = h;\n  }\n  \
+        "/** import type { H } from \"./h.js\" */\nexport class G {\n  constructor(h) {\n    /** this.h: Promise<H> */\n    this.h = h;\n  }\n  \
          go() { return this.h.then((x) => x.g.length + x.bad()); }\n}\n",
     );
     let (ok, stdout, stderr) = run_inty_args(&dir, &["h.js", "g.js"]);
@@ -296,11 +296,60 @@ fn a_class_whose_method_fails_is_unknown_where_named() {
     write(
         &dir,
         "g.js",
-        "/** function f(h: H) => Number */\nexport function f(h) { return h.g.length; }\n",
+        "/** import type { H } from \"./h.js\" */\n/** function f(h: H) => Number */\nexport function f(h) { return h.g.length; }\n",
     );
     let (ok, stdout, stderr) = run_inty_args(&dir, &["h.js", "g.js"]);
     assert!(!ok, "{stdout}{stderr}");
     let all = format!("{stdout}{stderr}");
     assert!(all.contains("h.js:3:"), "{all}");
     assert!(!all.contains("g.js:"), "no error in g.js:\n{all}");
+}
+
+/// Run `inty` with `args` in `dir`: whether it succeeded, and its output.
+fn run_in(dir: &Path, args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_inty"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("spawn inty");
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    (out.status.success(), text)
+}
+
+// `inty main.js` never looked at what the file re-exports.
+#[test]
+fn a_file_checked_alone_reports_what_it_re_exports() {
+    let dir = tmp_dir();
+    write(&dir, "bad.js", "export const y = nope + 1;");
+    write(&dir, "main.js", "export * from \"./bad.js\";");
+    for args in [
+        &["--no-color", "main.js"][..],
+        &["--no-color", "main.js", "bad.js"],
+    ] {
+        let (ok, out) = run_in(&dir, args);
+        assert!(!ok, "{args:?}: {out}");
+        assert_eq!(out.matches("Error:").count(), 1, "{args:?}: {out}");
+        assert!(out.contains("bad.js:1:18"), "{args:?}: {out}");
+    }
+}
+
+// Both looked only at an error that stopped the check: they wrote their
+// output, and succeeded, on a module with type errors.
+#[test]
+fn bundle_and_declarations_report_every_error() {
+    let dir = tmp_dir();
+    write(
+        &dir,
+        "main.js",
+        "import { y } from \"./bad.js\";\n/** const s: String */\nexport const s = 1;\nexport { y };",
+    );
+    write(&dir, "bad.js", "export const y = nope + 1;");
+    for command in ["bundle", "declarations"] {
+        let (ok, out) = run_in(&dir, &[command, "main.js"]);
+        assert!(!ok, "{command}: {out}");
+        assert_eq!(out.matches("Error").count(), 2, "{command}: {out}");
+        assert!(out.contains("bad.js:1:18"), "{command}: {out}");
+        assert!(out.contains("main.js:3:18"), "{command}: {out}");
+    }
 }

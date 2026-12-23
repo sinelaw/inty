@@ -30,7 +30,7 @@ mod tests;
 pub use decorate::{decorate_with_classes, decorate_with_types};
 pub use env::{EnvFree, TypeEnv};
 pub use narrow::{apply_narrowing, Narrowing, Path};
-pub(crate) use state::OptionalSlot;
+pub(crate) use state::{ambiguous_type, AliasDef, OptionalSlot};
 pub use state::{DeclTiming, InferConfig, InferState, InferWarning, PendingConstraint, TypeClass};
 pub use type_parser::{
     parse_type_annotation, parse_type_annotation_with_aliases, parse_type_annotation_with_pvars,
@@ -221,8 +221,9 @@ impl InferState {
         // the body, so `Name(repr)` resolves to a branded value.
         let env = self.nominal_constructor_env(env, &program.type_aliases);
         // Record which factory functions to brand nominally (classes).
-        self.class_brand_names
-            .extend(program.class_brands.iter().cloned());
+        // (This program's only: a function elsewhere that has a class's
+        // name is no class.)
+        self.class_brand_names = program.class_brands.iter().cloned().collect();
         self.class_decls.extend(program.class_decls.iter().copied());
         // Use before initialisation is invisible to inference, which lets
         // every binding of a scope be referenced from anywhere in it (so
@@ -263,7 +264,11 @@ impl InferState {
         let outer_ambient = std::mem::take(&mut self.ambient);
         self.ambient = outer_ambient
             .iter()
-            .filter(|k| matches!(k, env::Key::Name(_)))
+            // (Not a name an import binds to something else.)
+            .filter(|k| {
+                matches!(k, env::Key::Name(name)
+                    if env.lookup_binding(name).is_some_and(|b| b.ambient))
+            })
             .cloned()
             .collect();
         let result = self.infer_stmt_list(&env, &program.statements);
@@ -533,6 +538,7 @@ impl InferState {
                     open_arity: false,
                     class: false,
                     param_places: Vec::new(),
+                    ambiguous: None,
                 },
             );
         }
@@ -636,6 +642,7 @@ impl InferState {
                     open_arity: false,
                     class: false,
                     param_places: Vec::new(),
+                    ambiguous: None,
                 },
             );
         }
@@ -773,9 +780,13 @@ impl InferState {
                     .insert((span.start, span.end), name.clone());
             }
         }
+        let top_level = crate::modules::top_level_classes(program);
         for name in &program.class_brands {
-            if self.type_aliases.contains_key(name)
-                || program.type_aliases.iter().any(|a| &a.name == name)
+            // A class at the top level is its name's type here, whatever
+            // else has the name (a library's type, another module's
+            // class); one in a function isn't.
+            if program.type_aliases.iter().any(|a| &a.name == name)
+                || !top_level.contains(&name) && self.type_aliases.contains_key(name)
             {
                 continue;
             }
@@ -791,6 +802,7 @@ impl InferState {
                     open_arity: true,
                     class: true,
                     param_places: Vec::new(),
+                    ambiguous: None,
                 },
             );
         }
@@ -2180,7 +2192,7 @@ impl InferState {
     /// value would fit: a test of `r.p` doesn't narrow it (a record is
     /// mutable: a call, or another reference to the object, could store
     /// `null` there before the use), so say how to narrow it.
-    fn note_unnarrowed_property(
+    pub(in crate::infer) fn note_unnarrowed_property(
         &mut self,
         expr: &Expr,
         synth: &Type,
@@ -2195,8 +2207,17 @@ impl InferState {
         else {
             return;
         };
-        let Type::Maybe(_, value) = self.zonk_head(synth) else {
+        let Type::Maybe(nothing, value) = self.zonk_head(synth) else {
             return;
+        };
+        // What the test compares with: a sum of both nothings is told from
+        // its value by `!= null`. (Not truthiness: `0` and `""` are values.)
+        let (test, value) = match self.zonk_head(&value) {
+            Type::Maybe(_, inner) => ("!= null", inner),
+            _ => match nothing {
+                crate::types::Nothing::Null => ("!== null", value),
+                crate::types::Nothing::Undefined => ("!== undefined", value),
+            },
         };
         let snap = self.snapshot_inference();
         let fits = self
@@ -2217,11 +2238,28 @@ impl InferState {
         let crate::infer::narrow::Path::Member(_, prop) = &path else {
             unreachable!("matched above")
         };
-        let (name, read) = (prop.0.as_str(), show(&path));
+        let read = show(&path);
+        // The property's name, unless a variable of the program or the
+        // language has it.
+        let root = read.split('.').next().unwrap_or_default();
+        let name = match prop.0.as_str() {
+            name if name == root
+                || crate::frontends::javascript::lexer::Token::keyword(name).is_some() =>
+            {
+                "value"
+            }
+            name => name,
+        };
+        let copy = match self.language {
+            crate::ast::SourceLanguage::JavaScript => format!(
+                "Copy it into a `const` and test that: `const {name} = {read}; if ({name} \
+                 {test}) …`"
+            ),
+            _ => "Copy it into a variable and test that".to_string(),
+        };
         let note = format!(
             "a test of a property doesn't narrow it: a record can be changed between the \
-             test and the use (by a call, or through another reference). Copy it into a \
-             `const` and test that: `const {name} = {read}; if ({name}) …`"
+             test and the use (by a call, or through another reference). {copy}"
         );
         if let Some(crate::error::TypeError::UnificationError { context, .. }) = err.as_type_mut() {
             *context = Some(match context.take() {
