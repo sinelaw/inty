@@ -23,9 +23,12 @@
 //! part of `a`'s type. If `a` isn't nullable, no `Undefined` is
 //! introduced — `?.` types identically to `.`. The whole chain is a
 //! single AST node so once any optional segment fires, the rest of
-//! the chain inherits the `Undefined` carry.
+//! the chain inherits the `Undefined` carry. A call in a chain is
+//! checked as any other (`infer_call_of`), on the object its callee was
+//! read from, if any.
 
 use crate::ast::{ChainSegment, Expr};
+use crate::infer::features::functions::Callee;
 use crate::infer::{InferResult, InferState, TypeEnv};
 use crate::span::Span;
 use crate::types::{HeldLiteral, TVarName, Type, TypePred};
@@ -95,9 +98,27 @@ impl InferState {
         head: &Expr,
         segments: &[ChainSegment],
     ) -> InferResult<Type> {
-        let head_ty = self.infer_expr(env, head)?;
-        let mut current = self.zonk(&head_ty);
-
+        // (Not this chain's calls': one's result may be `undefined` here.)
+        self.call_expected = None;
+        // Where what the function read last records starts, which its call
+        // settles (`p.then?.(f)`: see `settle_promise_results`).
+        let mut promise_mark = self.promise_results.len();
+        // A head read from an object (`o.f?.(x)`) is called on it.
+        let (outer_member, outer_index) = (
+            self.last_member_receiver.take(),
+            self.last_index_container.take(),
+        );
+        let recording = std::mem::replace(&mut self.recording_member_receiver, true);
+        let head_ty = self.infer_expr(env, head);
+        self.recording_member_receiver = recording;
+        let mut receiver = match head {
+            Expr::Member { .. } => self.last_member_receiver.take(),
+            Expr::ComputedMember { .. } => self.last_index_container.take(),
+            _ => None,
+        };
+        self.last_member_receiver = outer_member;
+        self.last_index_container = outer_index;
+        let mut current = head_ty?;
         // The chain's result is `T_last | Undefined` only when at least one
         // optional segment encounters a nullable carrier. A non-nullable
         // carrier makes `?.X` provably unreachable, so it doesn't widen;
@@ -117,7 +138,8 @@ impl InferState {
             // `?.` reads what its carrier holds besides nothing; `.` reads
             // the carrier itself (`o?.a.b` stops at an `o` that is nothing,
             // and throws at an `a` that is).
-            let carrier = match self.zonk_head(&current) {
+            current = self.zonk_arms(&current);
+            let carrier = match current.clone() {
                 unknown @ Type::Var(TVarName::Flex(_)) if optional => {
                     waiting.push((unknown.clone(), head.span()));
                     self.strip_sum(head.span(), &unknown)?
@@ -130,79 +152,64 @@ impl InferState {
                 _ => current.clone(),
             };
 
-            match (seg, rest.peek()) {
-                // `?.m(x)`: the method call `.m(x)` of what the carrier
-                // holds, checked as any other is.
-                (
-                    ChainSegment::Member {
-                        property,
-                        span: member_span,
-                        ..
-                    },
-                    Some(
-                        call @ ChainSegment::Call {
-                            arguments,
-                            optional: false,
-                            span: call_span,
-                        },
-                    ),
-                ) => {
-                    let object = Expr::Ident {
-                        name: HeldLiteral::part_name(self.literal_parts.len()),
-                        span: *member_span,
-                    };
-                    let method = Expr::Member {
-                        object: Box::new(object),
-                        property: property.clone(),
-                        span: *member_span,
-                    };
-                    self.literal_parts.push((None, carrier));
-                    let called = self.infer_call(env, &method, arguments, &[], *call_span);
-                    self.literal_parts.pop();
-                    current = called?;
-                    // (The method, `o?.m`, is an expression too.)
-                    if let Some(types) = self.expr_types.as_mut() {
-                        if let Some(m) = types.get(&(member_span.start, member_span.end)).cloned() {
-                            types.insert((head.span().start, member_span.end), m);
-                        }
-                    }
-                    seg = call;
-                    rest.next();
-                }
-                (
-                    ChainSegment::Member {
-                        property,
-                        span: seg_span,
-                        ..
-                    },
-                    _,
-                ) => {
-                    current = self.infer_member_on_type(&carrier, property, *seg_span)?;
-                }
-                (
-                    ChainSegment::Computed {
-                        property,
-                        span: seg_span,
-                        ..
-                    },
-                    _,
-                ) => {
-                    let key_ty = self.infer_expr(env, property)?;
-                    current = self.index_into_type(&carrier, &key_ty, *seg_span)?;
-                }
-                (
-                    ChainSegment::Call {
+            match seg {
+                ChainSegment::Member { property, span, .. } => {
+                    // A method call, `o?.m(x)`, whose object isn't known
+                    // yet, waits for it as `o.m(x)` does.
+                    if let Some(ChainSegment::Call {
                         arguments,
-                        span: seg_span,
-                        ..
-                    },
-                    _,
-                ) => {
-                    let mut arg_types = Vec::with_capacity(arguments.len());
-                    for a in arguments {
-                        arg_types.push(self.infer_expr(env, a)?);
+                        optional: false,
+                        span: call_span,
+                    }) = rest.peek()
+                    {
+                        let part = self.literal_parts.len();
+                        let method = Expr::Member {
+                            object: Box::new(Expr::Ident {
+                                name: HeldLiteral::part_name(part),
+                                span: *span,
+                            }),
+                            property: property.clone(),
+                            span: *span,
+                        };
+                        self.literal_parts.push((None, carrier));
+                        let called = self.infer_call(env, &method, arguments, &[], *call_span);
+                        self.literal_parts.truncate(part);
+                        current = called?;
+                        // (The method, `o?.m`, is an expression too.)
+                        if let Some(types) = self.expr_types.as_mut() {
+                            if let Some(m) = types.get(&(span.start, span.end)).cloned() {
+                                types.insert((head.span().start, span.end), m);
+                            }
+                        }
+                        seg = rest.next().expect("just peeked");
+                        receiver = None;
+                    } else {
+                        promise_mark = self.promise_results.len();
+                        current = self.infer_member_on_type(&carrier, property, *span)?;
+                        receiver = Some(carrier);
                     }
-                    current = self.call_on_type(&carrier, &arg_types, *seg_span)?;
+                }
+                ChainSegment::Computed { property, span, .. } => {
+                    let key_ty = self.infer_expr(env, property)?;
+                    promise_mark = self.promise_results.len();
+                    current = self.index_into_type(&carrier, &key_ty, *span)?;
+                    receiver = Some(carrier);
+                }
+                // `f?.(x)`: the call `f(x)` of what `f` holds, or, of an
+                // `o.f?.(x)`, the method call.
+                ChainSegment::Call {
+                    arguments, span, ..
+                } => {
+                    let callee = Callee {
+                        expr: std::ptr::eq(seg, &segments[0]).then_some(head),
+                        ty: carrier,
+                        receiver: receiver.take(),
+                        deferred_this: None,
+                        expected_result: None,
+                        promise_mark,
+                    };
+                    current = self.infer_call_of(env, callee, arguments, &[], *span)?;
+                    promise_mark = self.promise_results.len();
                 }
             }
 
@@ -274,35 +281,6 @@ impl InferState {
             return Ok(());
         }
         self.subsume(span, &join_with_undefined(&read), result)
-    }
-
-    /// The call of a carrier (`f?.(x)`): of a function known to take
-    /// them, each argument flows into its parameter.
-    fn call_on_type(
-        &mut self,
-        carrier: &Type,
-        arg_types: &[Type],
-        span: Span,
-    ) -> InferResult<Type> {
-        let result = self.fresh_type_var();
-        // (A function not known yet takes what it is given: a `String`,
-        // not the one string it is passed here.)
-        let unknown = matches!(self.zonk_head(carrier), Type::Var(_));
-        let arg_types: Vec<Type> = (arg_types.iter())
-            .map(|t| {
-                if unknown {
-                    t.widen_fresh_literals()
-                } else {
-                    t.clone()
-                }
-            })
-            .collect();
-        // Expected callable shape — open callable row so the carrier
-        // can be any function-like value (plain function or
-        // constructor with statics). See state.rs::callable_row_open.
-        let expected = self.callable_row_open(None, arg_types, result.clone());
-        self.apply_deferred_call(span, &expected, carrier, None)?;
-        Ok(self.zonk_head_into(result))
     }
 }
 

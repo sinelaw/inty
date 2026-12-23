@@ -595,6 +595,9 @@ pub struct InferState {
     /// `a && b` doesn't matter, only that its operands may be tested.
     /// Taken by `infer_binary`.
     pub(crate) only_tested: bool,
+    /// The environment the right operand of the `&&` or `||` inferred
+    /// last was inferred in (see `infer_binary`).
+    pub(crate) right_operand_env: Option<crate::infer::TypeEnv>,
     /// The parts of the literal being checked by a `ClassName::Literal`,
     /// which kind of function literal each is, and their types
     /// (`HeldLiteral`).
@@ -1068,6 +1071,7 @@ impl InferState {
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),
             only_tested: false,
+            right_operand_env: None,
             literal_parts: Vec::new(),
             method_this_vars: Vec::new(),
             pending_optional_params: Vec::new(),
@@ -3430,6 +3434,7 @@ impl InferState {
             if let Err(e) = self.simplify_has_props() {
                 self.push_error(e);
             }
+            let passed_on = self.all_passed_on();
             let mut found = None;
             for i in 0..self.pending_constraints.len() {
                 let pred = &self.pending_constraints[i].pred;
@@ -3439,7 +3444,7 @@ impl InferState {
                 let slot = pred.types[0].clone();
                 let settled = match (self.zonk_head(&slot), reached) {
                     (Type::Var(v), Some(reached)) => {
-                        reached.contains(&v) && self.passed_on(&slot).is_empty()
+                        reached.contains(&v) && !passed_on.contains(&v)
                     }
                     _ => true,
                 };

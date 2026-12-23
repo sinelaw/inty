@@ -272,7 +272,7 @@ deterministic. It is also sound: the unrefined type is always a valid
 type for the read.
 
 **Built since**, for a test of a parameter itself or of one of its
-fields: `Strip τ σ` and its kin (`Truthy`, `NotNull`, `NotUndefined`, `Is`,
+fields: `Strip τ σ` and its kin (`Truthy`, `Falsy`, `NotNull`, `NotUndefined`, `Is`,
 `IsNot`; docs/type-system.md, "Nullable / Optional Values") are this
 `Refine`, and are quantified with `τ` rather than dropped at
 generalisation, so `h` below narrows `q` at each call. What follows holds

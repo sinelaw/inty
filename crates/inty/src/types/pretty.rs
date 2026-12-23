@@ -17,6 +17,19 @@ use super::{private_key_display, CALLABLE_KEY};
 /// canonical "function value" shape under the unified design). Used to
 /// decide when surrounding parentheses are needed in compound contexts
 /// like `T[]` and `T | U`.
+/// Whether one of `preds` says what is stored in the property `write` (a
+/// `FieldWrite`) says can be.
+fn stored_too(write: &TypePred, preds: &[TypePred]) -> bool {
+    let Type::Literal(LitValue::String(field)) = &write.types[1] else {
+        return false;
+    };
+    preds.iter().any(|p| {
+        p.stored
+            && p.as_has_prop()
+                .is_some_and(|(recv, name, _)| *recv == write.types[0] && name == field)
+    })
+}
+
 fn prints_as_function(ty: &Type) -> bool {
     match ty {
         Type::Func { .. } => true,
@@ -313,7 +326,10 @@ impl PrettyContext {
         let mut groups: Vec<(&Type, Vec<(&str, &Type)>)> = Vec::new();
         let mut first = true;
         for pred in preds {
-            if let Some((recv, name, result)) = pred.as_has_prop() {
+            if pred.class == ClassName::FieldWrite && stored_too(pred, preds) {
+                continue;
+            }
+            if let Some((recv, name, result)) = pred.as_has_prop().filter(|_| !pred.stored) {
                 match groups.iter_mut().find(|(r, _)| *r == recv) {
                     Some((_, fields)) => {
                         if !fields.contains(&(name, result)) {
@@ -775,23 +791,23 @@ impl PrettyContext {
         match pred.class {
             ClassName::Plus => {
                 write!(w, "Plus ")?;
-                self.write_type(w, &pred.types[0], true)?;
+                self.write_operand(w, &pred.types[0])?;
             }
             ClassName::IndexWrite => {
                 write!(w, "IndexWrite ")?;
-                self.write_type(w, &pred.types[0], true)?;
+                self.write_operand(w, &pred.types[0])?;
             }
             ClassName::Keyed => {
                 write!(w, "Keyed ")?;
-                self.write_type(w, &pred.types[0], true)?;
+                self.write_operand(w, &pred.types[0])?;
             }
             ClassName::Testable => {
                 write!(w, "Testable ")?;
-                self.write_type(w, &pred.types[0], true)?;
+                self.write_operand(w, &pred.types[0])?;
             }
             ClassName::Stringable => {
                 write!(w, "Stringable ")?;
-                self.write_type(w, &pred.types[0], true)?;
+                self.write_operand(w, &pred.types[0])?;
             }
             ClassName::FieldWrite => {
                 write!(w, "FieldWrite ")?;
@@ -799,20 +815,20 @@ impl PrettyContext {
                     if i > 0 {
                         write!(w, " ")?;
                     }
-                    self.write_type(w, t, true)?;
+                    self.write_operand(w, t)?;
                 }
             }
             ClassName::Literal => {
                 write!(w, "Literal ")?;
-                self.write_type(w, &pred.types[0], true)?;
+                self.write_operand(w, &pred.types[0])?;
             }
             ClassName::Indexable => {
                 write!(w, "Indexable ")?;
-                self.write_type(w, &pred.types[0], true)?;
+                self.write_operand(w, &pred.types[0])?;
                 write!(w, " ")?;
-                self.write_type(w, &pred.types[1], true)?;
+                self.write_operand(w, &pred.types[1])?;
                 write!(w, " ")?;
-                self.write_type(w, &pred.types[2], true)?;
+                self.write_operand(w, &pred.types[2])?;
             }
             ClassName::Strip => {
                 let test = pred.as_strip().and_then(|(_, _, test)| test);
@@ -821,7 +837,7 @@ impl PrettyContext {
                     // (The third names the test.)
                     if i != 2 {
                         write!(w, " ")?;
-                        self.write_type(w, t, true)?;
+                        self.write_operand(w, t)?;
                     }
                 }
             }
@@ -831,28 +847,50 @@ impl PrettyContext {
                 write!(w, "{}", if or_undefined { "OrUndefined" } else { "Chain" })?;
                 for t in &pred.types {
                     write!(w, " ")?;
-                    self.write_type(w, t, true)?;
+                    self.write_operand(w, t)?;
                 }
             }
             ClassName::Inject | ClassName::Await | ClassName::Spread | ClassName::Iterable => {
                 write!(w, "{}", pred.class)?;
                 for t in &pred.types {
                     write!(w, " ")?;
-                    self.write_type(w, t, true)?;
+                    self.write_operand(w, t)?;
                 }
             }
             ClassName::HasProp => match pred.as_has_prop() {
+                // A store of a `result`: `FieldWrite r "last" t`.
+                Some((recv, name, result)) if pred.stored => {
+                    write!(w, "FieldWrite ")?;
+                    self.write_operand(w, recv)?;
+                    let name = Type::Literal(LitValue::String(name.to_string()));
+                    write!(w, " ")?;
+                    self.write_operand(w, &name)?;
+                    write!(w, " ")?;
+                    self.write_operand(w, result)?;
+                }
                 Some((recv, name, result)) => self.write_has_props(w, recv, &[(name, result)])?,
                 None => {
                     write!(w, "HasProp")?;
                     for t in &pred.types {
                         write!(w, " ")?;
-                        self.write_type(w, t, true)?;
+                        self.write_operand(w, t)?;
                     }
                 }
             },
         }
         Ok(())
+    }
+
+    /// A type a constraint is on: in parentheses, if it doesn't read as
+    /// one operand without.
+    fn write_operand<W: Write>(&mut self, w: &mut W, ty: &Type) -> fmt::Result {
+        if prints_as_function(ty) || matches!(ty, Type::Union(_) | Type::Maybe(..)) {
+            write!(w, "(")?;
+            self.write_type(w, ty, false)?;
+            write!(w, ")")
+        } else {
+            self.write_type(w, ty, false)
+        }
     }
 
     /// `recv has {name: T, …}`: the properties a scheme reads from a
@@ -863,7 +901,7 @@ impl PrettyContext {
         recv: &Type,
         fields: &[(&str, &Type)],
     ) -> fmt::Result {
-        self.write_type(w, recv, true)?;
+        self.write_operand(w, recv)?;
         write!(w, " has {{")?;
         for (i, (name, ty)) in fields.iter().enumerate() {
             if i > 0 {

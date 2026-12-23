@@ -58,6 +58,32 @@ Error: Branches have different types: 'Undefined' and 'Boolean'
     │     
     │     Help: inty doesn't infer a union from branches; annotate the result (e.g. `/** const v: Undefined | Boolean */`) if one is meant
 ────╯
+Error: Property 'constructor' not found in type Number
+    ╭─[ crates/inty/tests/test_language.js:39:17 ]
+    │
+ 39 │                 get_full_type(actual) + ":|" + actual + "|, expected " +
+    │                 ──────┬──────  
+    │                       ╰──────── Property 'constructor' not found in type Number
+    │
+    ├─[ crates/inty/tests/test_language.js:39:17 ]
+    │
+ 12 │                 return o.constructor.name;
+    │                        ──────┬──────  
+    │                              ╰──────── required here, in the body of the function this uses
+────╯
+Error: Property 'constructor' not found in type Number
+    ╭─[ crates/inty/tests/test_language.js:39:17 ]
+    │
+ 39 │                 get_full_type(actual) + ":|" + actual + "|, expected " +
+    │                 ──────┬──────  
+    │                       ╰──────── Property 'constructor' not found in type Number
+    │
+    ├─[ crates/inty/tests/test_language.js:39:17 ]
+    │
+ 11 │             if (o.constructor && o.constructor.name)
+    │                                  ──────┬──────  
+    │                                        ╰──────── required here, in the body of the function this uses
+────╯
 
 Error: Type mismatch: expected 'Number', found 'Boolean'
      ╭─[ crates/inty/tests/test_language.js:107:5 ]
@@ -186,6 +212,41 @@ Error: Type mismatch: expected 'Number', found 'Boolean[]'
 ─────╯
 
 Error: Type 'Number' is not an instance of Indexable
+     ╭─[ crates/inty/tests/test_language.js:217:12 ]
+     │
+ 217 │     assert(a[0], 2, "++");
+     │            ──┬─  
+     │              ╰─── Type 'Number' is not an instance of Indexable
+─────╯
+Error: Type 'Number' is not an instance of Indexable
+     ╭─[ crates/inty/tests/test_language.js:228:9 ]
+     │
+ 228 │     r = a[0]++;
+     │         ──┬─  
+     │           ╰─── Type 'Number' is not an instance of Indexable
+─────╯
+Error: Type 'Number' is not an instance of Indexable
+     ╭─[ crates/inty/tests/test_language.js:229:23 ]
+     │
+ 229 │     assert(r === 1 && a[0] === 2);
+     │                       ──┬─  
+     │                         ╰─── Type 'Number' is not an instance of Indexable
+─────╯
+Error: Type 'Number' is not an instance of Indexable
+     ╭─[ crates/inty/tests/test_language.js:232:9 ]
+     │
+ 232 │     r = a[0]--;
+     │         ──┬─  
+     │           ╰─── Type 'Number' is not an instance of Indexable
+─────╯
+Error: Type 'Number' is not an instance of Indexable
+     ╭─[ crates/inty/tests/test_language.js:233:23 ]
+     │
+ 233 │     assert(r === 1 && a[0] === 0);
+     │                       ──┬─  
+     │                         ╰─── Type 'Number' is not an instance of Indexable
+─────╯
+Error: Type 'Number' is not an instance of Indexable
      ╭─[ crates/inty/tests/test_language.js:216:5 ]
      │
  216 │     a[0]++;
@@ -273,6 +334,13 @@ Error: Type mismatch: expected '{x: Number}', found '{get: () => Number, set: ()
      │ Note: Cannot unify expected '{x: Number}' with found '{get: () => Number, set: () => Number}'
 ─────╯
 
+Error: Property 'x' not found in type Number
+     ╭─[ crates/inty/tests/test_language.js:248:12 ]
+     │
+ 248 │     assert(b.x, 2, "new");
+     │            ─┬─  
+     │             ╰─── Property 'x' not found in type Number
+─────╯
 
 Error: Type mismatch: expected '{x: a | b}', found 'NewTarget'
      ╭─[ crates/inty/tests/test_language.js:247:13 ]

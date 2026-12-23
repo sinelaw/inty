@@ -26,6 +26,9 @@ const LIB: &str = r#"
  *   seen: Map<Number, {at: Map<Number, String>}>,
  *   flag: Boolean | Undefined,
  *   last: V | Null,
+ *   hook: Null | ((Number) => Undefined),
+ *   res: {ok: true, a: Number} | {ok: false, b: String},
+ *   both: {ok: Boolean, a: Number} | {ok: false, b: String},
  *   text: String,
  *   dict: Dict<Number>,
  * } */
@@ -182,6 +185,10 @@ fn a_tag_narrows_a_union() {
         "for (const o of a.ops) { if (o.t === \"del\") o.len + 1; }",
         "a.ops.map((o) => (o.t === \"ins\" ? o.text.length : o.len));",
         "const t = a.ops[0].t; if (t === \"ins\") { t.length; }",
+        "const r = a.res; if (r.ok) { r.a.toFixed(1); } else { r.b.length; }",
+        "const r = a.res; if (r.ok) return; r.b.length;",
+        "const r = a.res; if (!r.ok) { r.b.length; }",
+        "const r = a.res; if (!r || r.ok) return; r.b.length;",
     ]);
     refused(&[
         "a.ops[0].text;",
@@ -189,6 +196,10 @@ fn a_tag_narrows_a_union() {
         "const o = a.ops[0]; if (o.t !== \"ins\") o.text;",
         "const o = a.ops[0]; o.t = 5;",
         "a.ops[0].t * 2;",
+        "const r = a.res; if (r.ok) r.b;",
+        "const r = a.res; if (!r.ok) r.a;",
+        // Its `ok` may be false of either.
+        "const r = a.both; if (r.ok) return; r.b;",
     ]);
 }
 
@@ -238,6 +249,9 @@ fn an_optional_chain_and_a_default() {
         "a?.on(\"x\", (_e) => 5);",
         "a?.panel({ id: \"p\", count: () => 1, onClose: null });",
         "a?.on?.(\"x\", (_e) => {}, true);",
+        "a.hook?.(1);",
+        "a?.hook?.(1);",
+        "const h = a.hook; h?.(1);",
     ]);
     refused(&[
         "a.seen.get(1)?.at.get(2).toUpperCase();",
@@ -248,7 +262,105 @@ fn an_optional_chain_and_a_default() {
         "a?.on(5, () => {});",
         "a?.on?.(5, () => {});",
         "(a.maybe() ?? null).buf;",
+        "a.hook?.(\"s\");",
+        "a.hook?.();",
+        "a.hook(1);",
     ]);
+}
+
+// `f?.(x)` checks its arguments as `f(x)` does, literals included.
+#[test]
+fn an_optional_call_is_checked_as_a_call() {
+    let sum = |body: &str| {
+        errors(&format!(
+            "/** function g(f: Null | (((Number) => Undefined) => Undefined), \
+             p: Null | (({{a: Number, b: Number | Null}}) => Undefined), \
+             q: Null | ((Dict<String>) => Undefined), \
+             s: {{p: Null | (({{a: Number, b: Number | Null}}) => Undefined)}}) => Undefined */\n\
+             function g(f, p, q, s) {{ {body} }}\n"
+        ))
+    };
+    for good in [
+        "f?.((x) => x);",
+        "f?.(() => {});",
+        "p?.({ a: 1, b: null });",
+        "q?.({});",
+        "s.p?.({ a: 1, b: null });",
+        "s?.p?.({ a: 1, b: 2 });",
+    ] {
+        assert_eq!(sum(good), Vec::<String>::new(), "{good}");
+    }
+    for bad in [
+        "f?.(1);",
+        "f?.((x) => x.zz);",
+        "p?.({ a: 1 });",
+        "q?.({ a: 1 });",
+        "s.p?.({ a: null, b: null });",
+    ] {
+        assert!(!sum(bad).is_empty(), "{bad}");
+    }
+}
+
+// What a callback given to `then` by `?.` returns is what the promise holds.
+#[test]
+fn an_optional_call_of_then_gives_its_callback_s_value() {
+    let then = |src: &str| errors(&format!("const p = Promise.resolve(1);\n{src}"));
+    for good in [
+        "p.then?.((x) => \"a\").then((s) => s.toUpperCase());",
+        "p?.then?.((x) => x + 1)?.then?.((n) => n.toFixed(1));",
+    ] {
+        assert_eq!(then(good), Vec::<String>::new(), "{good}");
+    }
+    for bad in [
+        "p.then?.((x) => \"a\").then((s) => s.toFixed(1));",
+        "p?.then?.((x) => \"a\").then((s) => s.toFixed(1));",
+        "p?.then((x) => \"a\")?.then?.((s) => s.toFixed(1));",
+    ] {
+        assert!(!then(bad).is_empty(), "{bad}");
+    }
+}
+
+// A method called through `?.` is called on its object (`c.m?.()`), or,
+// read first and called alone, on nothing: `f?.()` throws as `f()` does.
+#[test]
+fn an_optional_call_of_a_method_needs_its_object() {
+    let class = "class C { constructor() { this.k = { a: 1 }; } m() { return this.k.a; } }\n\
+                 const c = new C();\n";
+    for good in ["c.m?.();", "c?.m?.();", "c?.m().toFixed(1);"] {
+        assert_eq!(errors(&format!("{class}{good}")), Vec::<String>::new());
+    }
+    for bad in ["const f = c?.m; f?.();", "const f = c.m; f?.();"] {
+        assert!(!errors(&format!("{class}{bad}")).is_empty(), "{bad}");
+    }
+}
+
+// What a step of a chain gives is as known to the next as it would be to
+// a chain begun there.
+#[test]
+fn a_step_after_a_call_in_a_chain() {
+    let src = "/** const n: Number | Null */\nconst n = null;\nconst s = [\"a\"];\n";
+    for good in [
+        "s?.map((x) => x.trim())[0].length;",
+        "s?.map((x) => x.trim())[0]?.length;",
+        "s?.map((x) => x.trim()).find((x) => x === \"a\")?.length;",
+        "s?.map((x) => n)[0]?.toFixed(1);",
+    ] {
+        assert_eq!(errors(&format!("{src}{good}")), Vec::<String>::new());
+    }
+    let bad = "s?.map((x) => n)[0].toFixed(1);";
+    assert!(!errors(&format!("{src}{bad}")).is_empty());
+}
+
+// Each thing a call's argument lacks is reported, not only the first.
+#[test]
+fn every_error_of_a_call_is_reported() {
+    let found = errors(
+        "const full = (u) => u.first.trim() + u.last.trim();\nfull({ id: 1 });\n\
+         const twice = (v) => { v.at(0); v.zz; v.yy; };\ntwice(\"s\");\n",
+    );
+    for name in ["first", "last", "zz", "yy"] {
+        assert!(found.iter().any(|e| e.contains(name)), "{name}: {found:#?}");
+    }
 }
 
 // `?.` stops at a head that is nothing, not at a field read by `.`:
@@ -335,7 +447,9 @@ fn a_declaration_reads_back_with_its_constraints() {
          export const some2 = (x) => { if (x !== null) { return x.a; } return 0; };\n\
          export const read = (x) => x?.a ?? null;\n\
          export const set = (o, k) => { o.k = k; };\n\
-         export const on = (o) => { o.on({ f: () => 1, xs: [1, 2] }); };\n",
+         export const on = (o) => { o.on({ f: () => 1, xs: [1, 2] }); };\n\
+         export const call = (f, x) => f?.(x);\n\
+         export const tag = (r) => { if (r.ok) return 0; return r.b.length; };\n",
     )
     .unwrap();
     let (env, mut state) = initial_env_with_stdlib().unwrap();
@@ -354,7 +468,17 @@ fn a_declaration_reads_back_with_its_constraints() {
         }
         state.take_errors().len()
     };
+    let stores = "/** const d: Dict<Number> */\nconst d = {};\n\
+                  /** const o: {k?: Number} */\nconst o = {};\n\
+                  /** const n: {k: Number | Null} */\nconst n = {k: null};\n\
+                  /** const u: Number | Undefined */\nconst u = undefined;\n\
+                  /** const r: {ok: true, a: Number} | {ok: false, b: String} */\n\
+                  const r = {ok: true, a: 1};\n";
+    let with = |src: &str| with(&format!("{stores}{src}"));
     for good in [
+        "set(d, 1); set(o, 1); set(n, 1); set(n, null);",
+        "call((x) => x + 1, 2).toFixed(1);",
+        "tag(r);",
         "kind({ t: \"a\", a: \"s\", b: 2 });",
         "some({ a: 1 });",
         "some2({ a: 1 });",
@@ -366,6 +490,11 @@ fn a_declaration_reads_back_with_its_constraints() {
         assert_eq!(with(good), 0, "{good}\n{lib}");
     }
     for bad in [
+        "set(d, u);",
+        "set(o, u);",
+        "set(n, u);",
+        "call((x) => x + 1, \"s\");",
+        "tag({ ok: false, a: 1 });",
         "kind({ t: \"a\" });",
         "some({ b: 1 });",
         "some2({ b: 1 });",

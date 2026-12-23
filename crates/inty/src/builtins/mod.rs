@@ -988,13 +988,16 @@ impl InferState {
         // type unconstrained.
         let mut constraints = std::mem::take(&mut self.pending_constraints);
         loop {
-            let before = constraints.len();
+            let mut all_deferred = true;
             let mut deferred = Vec::new();
             for constraint in constraints {
                 if self.is_deferred(&constraint.pred) {
                     deferred.push(constraint);
-                } else if let Err(e) = self.resolve_constraint(&constraint.pred, constraint.span) {
-                    self.constraint_failed(&constraint, e, &mut errors);
+                } else {
+                    all_deferred = false;
+                    if let Err(e) = self.resolve_constraint(&constraint.pred, constraint.span) {
+                        self.constraint_failed(&constraint, e, &mut errors);
+                    }
                 }
                 // Resolving can pose new constraints (a property read
                 // from a union's variable member).
@@ -1003,7 +1006,7 @@ impl InferState {
             if deferred.is_empty() {
                 return errors;
             }
-            if deferred.len() == before {
+            if all_deferred {
                 // Nothing pinned down the receivers of the property reads
                 // left: read them as fields of an object, as a direct
                 // access to an object would. That's a valid choice for a
@@ -1241,10 +1244,32 @@ impl InferState {
             for &i in ready.iter().rev() {
                 taken.push(self.pending_constraints.remove(i));
             }
-            for c in taken.into_iter().rev() {
-                self.resolve_constraint(&c.pred, c.span)?;
+            self.resolve_all(taken.into_iter().rev())?;
+        }
+    }
+
+    /// Resolve `constraints`, all of them known. The first error is
+    /// returned, as the error of what is being checked; any other is
+    /// recorded, where its constraint was posed (but not in a trial,
+    /// which has failed and is undone).
+    fn resolve_all(
+        &mut self,
+        constraints: impl Iterator<Item = crate::infer::PendingConstraint>,
+    ) -> Result<(), IntyError> {
+        let mut first = Ok(());
+        let mut others = Vec::new();
+        for c in constraints {
+            match (self.resolve_constraint(&c.pred, c.span), &first) {
+                (Ok(()), _) => {}
+                (Err(e), Ok(())) if self.quiet == 0 => first = Err(e),
+                (Err(e), Ok(())) => return Err(e),
+                (Err(e), Err(_)) => self.constraint_failed(&c, e, &mut others),
             }
         }
+        for (e, span) in others {
+            self.push_error_at(e, span);
+        }
+        first
     }
 
     /// Awaiting is idempotent: what one await gives, a second gives back
@@ -1313,10 +1338,7 @@ impl InferState {
             .into_iter()
             .partition(|c| c.pred.class == ClassName::Plus && !self.is_deferred(&c.pred));
         self.pending_constraints = rest;
-        for c in known {
-            self.resolve_constraint(&c.pred, c.span)?;
-        }
-        Ok(())
+        self.resolve_all(known.into_iter())
     }
 
     /// Read `HasProp(receiver, name, result)` as a field of an object:

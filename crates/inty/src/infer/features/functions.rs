@@ -5,7 +5,7 @@ use crate::fxhash::HashMap;
 use crate::ast::free_idents::free_identifiers_in_function_body;
 use crate::ast::{ExportDecl, Expr, Literal, Param, Stmt, TypeAnnotation, VarDeclarator, VarKind};
 use crate::span::Span;
-use crate::types::{LiteralFn, TVarName, Type, TypePred, TypeScheme};
+use crate::types::{ClassName, LiteralFn, TVarName, Type, TypePred, TypeScheme};
 
 use super::super::env::{Mutability, TypeEnv};
 use super::super::state::InferState;
@@ -233,6 +233,22 @@ fn hoisted_name_span(stmt: &Stmt, name: &str, span: Span) -> Span {
     }
     stmt.function_name_span()
         .unwrap_or_else(|| crate::ast::function_name_span(None, span, name))
+}
+
+/// What a call calls, typed (see [`InferState::infer_call_of`]).
+pub(in crate::infer) struct Callee<'a> {
+    /// As written, if one expression of the program is it.
+    pub expr: Option<&'a Expr>,
+    pub ty: Type,
+    /// The object a method is called on; `None` for a detached call.
+    pub receiver: Option<Type>,
+    /// The call's `this`, where the method's `HasProp`, still waiting for
+    /// the receiver, is to bind it.
+    pub deferred_this: Option<Type>,
+    /// What the call's result is checked against, if known.
+    pub expected_result: Option<Type>,
+    /// Where in `promise_results` the callee's own start.
+    pub promise_mark: usize,
 }
 
 impl InferState {
@@ -977,7 +993,34 @@ impl InferState {
                 .entry((callee_span.start, callee_span.end))
                 .or_insert_with(|| callee_type.clone());
         }
+        let callee = Callee {
+            expr: Some(callee),
+            ty: callee_type,
+            receiver: obj_type_for_this,
+            deferred_this,
+            expected_result,
+            promise_mark,
+        };
+        self.infer_call_of(env, callee, arguments, keywords, span)
+    }
 
+    /// The call of `callee`, already typed (see [`Self::infer_call`]).
+    pub(in crate::infer) fn infer_call_of(
+        &mut self,
+        env: &TypeEnv,
+        callee: Callee,
+        arguments: &[Expr],
+        keywords: &[(String, Expr)],
+        span: Span,
+    ) -> InferResult<Type> {
+        let Callee {
+            expr: callee,
+            ty: callee_type,
+            receiver: obj_type_for_this,
+            deferred_this,
+            expected_result,
+            promise_mark,
+        } = callee;
         // A callee of a type not known yet: the call gives it the shape
         // of a function, with a `this` nothing has said anything about.
         let callee_unknown =
@@ -1030,7 +1073,7 @@ impl InferState {
         // A member of `this` called in a method of an object whose members
         // aren't known yet (see `this_member_args`).
         let on_unfinished_this = !self.this_member_args.is_empty()
-            && matches!(callee, Expr::Member { object, .. } if matches!(object.as_ref(), Expr::This { .. }));
+            && matches!(callee, Some(Expr::Member { object, .. }) if matches!(object.as_ref(), Expr::This { .. }));
 
         // Fresh types for this and return
         let this_type = self.fresh_type_var();
@@ -1229,11 +1272,11 @@ impl InferState {
                     // a method of the receiver.
                     if let (
                         Type::Var(v @ TVarName::Flex(_)),
-                        Expr::Member {
+                        Some(Expr::Member {
                             property,
                             span: member_span,
                             ..
-                        },
+                        }),
                     ) = (this, callee)
                     {
                         self.record_origin(
@@ -1248,7 +1291,7 @@ impl InferState {
                 }
             }
         } else {
-            self.detached_this(span, &this_type, Some(callee))?;
+            self.detached_this(span, &this_type, callee)?;
         }
 
         self.settle_promise_results(promise_mark, arguments.len(), span)?;
@@ -2069,6 +2112,32 @@ impl InferState {
             for (at, arg) in args.iter().enumerate() {
                 if self.zonk_head(&arg.ty) == param {
                     found.push((i, at));
+                }
+            }
+        }
+        found
+    }
+
+    /// The variables pending method calls (of receivers not known yet)
+    /// pass as arguments: those of which [`Self::passed_on`] isn't empty.
+    pub(in crate::infer) fn all_passed_on(&mut self) -> crate::fxhash::HashSet<TVarName> {
+        let mut found = crate::fxhash::HashSet::default();
+        if !(self.pending_constraints.iter()).any(|c| c.pred.class == ClassName::Literal) {
+            return found;
+        }
+        for i in 0..self.pending_constraints.len() {
+            let pred = &self.pending_constraints[i].pred;
+            let method = match (pred.method_this(), pred.as_has_prop()) {
+                (Some(_), Some((_, _, method))) => method.clone(),
+                _ => continue,
+            };
+            let method = self.zonk_head(&method);
+            for arg in extract_callable(&method)
+                .into_iter()
+                .flat_map(|(_, args, _)| args)
+            {
+                if let Type::Var(v @ TVarName::Flex(_)) = self.zonk_head(&arg.ty) {
+                    found.insert(v);
                 }
             }
         }

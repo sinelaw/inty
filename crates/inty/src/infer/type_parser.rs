@@ -370,6 +370,14 @@ impl<'a> TypeParser<'a> {
                     ))
                 }
             };
+            // `FieldWrite T "p" U`: a `U` is stored in it.
+            self.skip_whitespace();
+            if !matches!(self.peek_char(), None | Some(',' | '=')) {
+                let value = self.parse_simple_type()?;
+                let mut stored = TypePred::has_prop(t.clone(), &name, value);
+                stored.stored = true;
+                self.preds.push(stored);
+            }
             self.preds.push(TypePred::field_write(t, &name));
             return Ok(());
         }

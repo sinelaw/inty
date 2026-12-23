@@ -467,6 +467,7 @@ pub(crate) fn narrow_type(
     let steps: Vec<PropName> = test.field.iter().cloned().map(PropName).collect();
     let narrowing = match &test.holds {
         TestedFor::Truthy => Narrowing::Truthy,
+        TestedFor::Falsy => Narrowing::Falsy,
         TestedFor::NotNull => Narrowing::IsNot(Type::Null),
         TestedFor::NotUndefined => Narrowing::IsNot(Type::Undefined),
         TestedFor::Is(lit) => Narrowing::Is(Type::Literal(lit.clone())),
@@ -501,6 +502,8 @@ fn strip_unknown(
     let holds = match (field, narrowing) {
         (None, Narrowing::NotNullish) => None,
         (_, Narrowing::Truthy) => Some(TestedFor::Truthy),
+        // (`!x` leaves nothing of an `x` to read: only its tag.)
+        (Some(_), Narrowing::Falsy) => Some(TestedFor::Falsy),
         (_, Narrowing::IsNot(Type::Null)) => Some(TestedFor::NotNull),
         (_, Narrowing::IsNot(Type::Undefined)) => Some(TestedFor::NotUndefined),
         // (Not a number: `xs.length === 0` would give every function that

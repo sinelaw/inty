@@ -470,6 +470,8 @@ pub struct NarrowingTest {
 pub enum TestedFor {
     /// `if (x)`.
     Truthy,
+    /// `if (!x.done)`.
+    Falsy,
     /// `x !== null`.
     NotNull,
     /// `x !== undefined`.
@@ -482,11 +484,13 @@ pub enum TestedFor {
 
 impl NarrowingTest {
     /// The names it is written by in a `where` clause, `Is x y "kind" "a"`.
-    pub(crate) const NAMES: [&str; 5] = ["Truthy", "NotNull", "NotUndefined", "Is", "IsNot"];
+    pub(crate) const NAMES: [&str; 6] =
+        ["Truthy", "Falsy", "NotNull", "NotUndefined", "Is", "IsNot"];
 
     pub fn name(&self) -> &'static str {
         match self.holds {
             TestedFor::Truthy => "Truthy",
+            TestedFor::Falsy => "Falsy",
             TestedFor::NotNull => "NotNull",
             TestedFor::NotUndefined => "NotUndefined",
             TestedFor::Is(_) => "Is",
@@ -527,6 +531,7 @@ impl NarrowingTest {
         };
         let holds = match (name, lit) {
             ("Truthy", None) => TestedFor::Truthy,
+            ("Falsy", None) => TestedFor::Falsy,
             ("NotNull", None) => TestedFor::NotNull,
             ("NotUndefined", None) => TestedFor::NotUndefined,
             ("Is", Some(lit)) => TestedFor::Is(lit),

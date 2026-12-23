@@ -125,7 +125,7 @@ function step(n) {
     bump_count(-n);
   }
 }
-/** function copy_into<a> where FieldWrite a "count", FieldWrite a "total", FieldWrite a "last", FieldWrite a "label", FieldWrite a "active", a has {count: Number, total: Number, last: Number, label: String, active: Boolean} => (a) => Undefined */
+/** function copy_into<a> where FieldWrite a "count" Number, FieldWrite a "total" Number, FieldWrite a "last" Number, FieldWrite a "label" String, FieldWrite a "active" Boolean => (a) => Undefined */
 function copy_into(other) {
   other.count = state.count;
   other.total = state.total;

@@ -1,5 +1,7 @@
 //! Checking several files in one run (`inty a.js b.js …`) finds the same
-//! errors in every order, and those a file checked by itself finds. A
+//! errors wherever a module is given, before or after what imports it, and
+//! those the importer checked by itself finds. (Two importers that disagree
+//! about a shared type are as two statements that do: the first decides.) A
 //! module that is both an entry and imported used to be closed when it was
 //! checked as an entry: what its importers had yet to decide (the type of
 //! what they `put` in its box) was taken as undecided, and the checks that
@@ -208,6 +210,22 @@ fn two_importers_decide_together() {
         check(&[("main.js", &good), ("app.js", app), ("user.js", user)]),
         vec![]
     );
+}
+
+// One value that doesn't fit fails several files' checks: each is
+// reported, whichever is made first.
+#[test]
+fn every_check_a_value_fails_is_reported_in_every_order() {
+    let app = "export const xs = [];\nfor (const v of xs) { v.last = 1; }\n";
+    let up = "import { xs } from \"./app.js\";\nfor (const v of xs) { v.toUpperCase(); }\n";
+    let main = "import { xs } from \"./app.js\";\nimport \"./up.js\";\nxs.push({ k: 1 });\n";
+    let found = check(&[("main.js", main), ("app.js", app), ("up.js", up)]);
+    for (file, says) in [("app.js", "last"), ("up.js", "toUpperCase")] {
+        assert!(
+            found.iter().any(|(f, e)| f == file && e.contains(says)),
+            "{file}: {found:#?}"
+        );
+    }
 }
 
 // An optional parameter one entry leaves out and the other gives.
