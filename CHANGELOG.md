@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### The same errors whatever the order of the files, and of the types
+
+- **Fixed (soundness).** `inty a.js b.js …` missed errors when a module was
+  given before a file that imports it: the checks waiting for what its
+  importers decide (the type of what they add to its array) were dropped.
+  Every order of the files now finds the same errors, which are those a
+  file checked alone finds.
+- **Fixed (soundness).** `o?.a.b` was accepted where `a` may be `null`: only
+  the read written `?.` stops at nothing.
+- **Fixed.** Only the first of the errors found at the end of a file was
+  reported, in the CLI, the language server and the Go backend.
+- **Fixed.** Programs refused only because a type was known later (the
+  parameter `app` of `(app) => { app.on("x", () => 5); }`), and accepted with
+  the type written there: a callback of fewer parameters, or whose value is
+  discarded (an `async` one too); an optional parameter left out; an object
+  or array literal with a callback, a `null` or a computed value; the tests
+  `if (v)`, `v !== null`, `v !== undefined` and `v.kind === "row"`; `v?.a`,
+  `v ?? null`, `if (a && b)`; and a store to a field declared `T | Null`.
+- **Fixed.** A parameter whose `length` is read and that is indexed and
+  iterated was taken for a record, and refused arrays and strings.
+- **Fixed.** `x?.m(1)` was refused where `m` takes a `Number`: a method called
+  by `?.` is now checked as any other call.
+- **Added.** `x?.kind === "row"` narrows `x`, as TypeScript's does.
+- **Fixed.** A declaration (`.d.js`) with a `Strip` constraint couldn't be
+  read back.
+- **Existing code this rejects:** what the first two found. The inferred type
+  of a function that tests a parameter may now say so (`<a> where Testable a,
+  Truthy a String => (a) => String` for a `(String) => String`): it takes a
+  `String | Null` too.
+
 ### A module's scope, and its exports, are its own
 
 - **Fixed (soundness).** An imported module saw what its importer had

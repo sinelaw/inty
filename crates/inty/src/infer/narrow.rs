@@ -27,11 +27,14 @@
 //! branches.
 
 use crate::span::Span;
-use crate::types::{LitValue, PropName, RowTail, RowType, Type, TypeId, TypeScheme};
+use crate::types::{
+    LitValue, NarrowingTest, PropName, RowTail, RowType, TestedFor, Type, TypeId, TypePred,
+    TypeScheme,
+};
 
 use super::env::TypeEnv;
 use crate::ast::SourceLanguage as Language;
-use crate::ast::{BinOp, Expr, Literal, UnaryOp};
+use crate::ast::{BinOp, ChainSegment, Expr, Literal, UnaryOp};
 
 /// A `Path` names something that can be narrowed: a local identifier, or
 /// a (possibly nested) property access off one.
@@ -243,7 +246,7 @@ pub fn test_facts(test: &Expr, atom: &dyn Fn(&Expr) -> Option<(Path, Narrowing)>
                 when_false: l.when_false,
             }
         }
-        _ => match path_from_expr(test) {
+        _ => match tested_path(test) {
             Some(path) => Facts::one(path, Narrowing::Truthy),
             None => Facts::default(),
         },
@@ -454,18 +457,65 @@ fn narrow_binding(
     }
 }
 
-/// `x != null` on a binding `x` whose type is still a variable `α`: in
-/// the branch, `x` is what an `α` holds besides nothing, the `σ` of
-/// `Strip α σ` (as in the model's `unwrap`). `None` for anything else.
+/// `ty`, known, where `test` holds: what a binding of it is narrowed
+/// to (see [`narrow_binding`], also for one that leaves nothing).
+pub(crate) fn narrow_type(
+    state: &super::state::InferState,
+    ty: &Type,
+    test: &NarrowingTest,
+) -> Type {
+    let steps: Vec<PropName> = test.field.iter().cloned().map(PropName).collect();
+    let narrowing = match &test.holds {
+        TestedFor::Truthy => Narrowing::Truthy,
+        TestedFor::NotNull => Narrowing::IsNot(Type::Null),
+        TestedFor::NotUndefined => Narrowing::IsNot(Type::Undefined),
+        TestedFor::Is(lit) => Narrowing::Is(Type::Literal(lit.clone())),
+        TestedFor::IsNot(lit) => Narrowing::IsNot(Type::Literal(lit.clone())),
+    };
+    let (before, after) = refine_value(state, ty, &steps, &narrowing);
+    if after == before || after.is_never() {
+        ty.clone()
+    } else {
+        after
+    }
+}
+
+/// A test of a binding `x` whose type is still a variable `α`, for
+/// nothing (`x != null`), for one of the two (`x !== null`), for truth
+/// (`if (x)`) or for its tag (`x.kind === "a"`): in the branch, `x` is what is left of an `α`, the `σ` of
+/// `Strip α σ` (as in the model's `unwrap`), decided once `α` is as it is
+/// for a known type. `None` for anything else.
 fn strip_unknown(
     state: &mut super::state::InferState,
     env: &TypeEnv,
     path: &Path,
     narrowing: &Narrowing,
 ) -> Option<TypeEnv> {
-    let (Narrowing::NotNullish, Path::Ident(name, span)) = (narrowing, path) else {
+    let (field, root) = match path {
+        Path::Member(object, field) => (Some(field), object.as_ref()),
+        root => (None, root),
+    };
+    let Path::Ident(name, span) = root else {
         return None;
     };
+    let holds = match (field, narrowing) {
+        (None, Narrowing::NotNullish) => None,
+        (_, Narrowing::Truthy) => Some(TestedFor::Truthy),
+        (_, Narrowing::IsNot(Type::Null)) => Some(TestedFor::NotNull),
+        (_, Narrowing::IsNot(Type::Undefined)) => Some(TestedFor::NotUndefined),
+        // (Not a number: `xs.length === 0` would give every function that
+        // asks it of a parameter a constraint, and `xs` two types. To
+        // narrow by a numeric tag, declare the union.)
+        (Some(_), Narrowing::Is(Type::Literal(LitValue::Number(_)))) => return None,
+        (Some(_), Narrowing::IsNot(Type::Literal(LitValue::Number(_)))) => return None,
+        (Some(_), Narrowing::Is(Type::Literal(lit))) => Some(TestedFor::Is(lit.clone())),
+        (Some(_), Narrowing::IsNot(Type::Literal(lit))) => Some(TestedFor::IsNot(lit.clone())),
+        _ => return None,
+    };
+    let test = holds.map(|holds| NarrowingTest {
+        field: field.map(|f| f.0.clone()),
+        holds,
+    });
     let key = state.key_of(*span, name);
     let scheme = env.lookup_key(&key)?.scheme.clone();
     if !scheme.is_mono() {
@@ -476,7 +526,11 @@ fn strip_unknown(
         return None;
     }
     let sigma = state.fresh_type_var();
-    state.add_constraint(crate::types::TypePred::strip(ty, sigma.clone()), *span);
+    let pred = match test {
+        None => TypePred::strip(ty, sigma.clone()),
+        Some(test) => TypePred::narrowed(ty, sigma.clone(), test),
+    };
+    state.add_constraint(pred, *span);
     Some(state.narrow_env(env, &key, TypeScheme::mono(sigma)))
 }
 
@@ -580,20 +634,31 @@ fn refinement(
         return None;
     }
 
-    let steps = path_steps(path);
-    let original_ty = resolve_for_narrowing(state, scheme.ty(), &steps);
+    let (exposed, new_ty) = refine_value(state, scheme.ty(), &path_steps(path), narrowing);
+    // Nothing ruled out: leave the binding (and a named type) alone.
+    (new_ty != exposed).then_some((key, exposed, new_ty))
+}
+
+/// `ty` resolved as far as `narrowing` of the value at `steps` looks, and
+/// what it is where `narrowing` holds.
+fn refine_value(
+    state: &super::state::InferState,
+    ty: &Type,
+    steps: &[PropName],
+    narrowing: &Narrowing,
+) -> (Type, Type) {
+    let original_ty = resolve_for_narrowing(state, ty, steps);
     let exposed = expose_named(state, &original_ty);
     // An unrolled named type's members are resolved as the type's were.
-    let exposed = resolve_for_narrowing(state, &exposed, &steps);
+    let exposed = resolve_for_narrowing(state, &exposed, steps);
     // A sum is refined as the union of its arms, which `Type::union`
     // makes a sum again from what is kept.
     let arms = match &exposed {
         Type::Maybe(..) => Type::Union(exposed.arms()),
         t => t.clone(),
     };
-    let new_ty = refine_at_path(&arms, &steps, narrowing, state.language);
-    // Nothing ruled out: leave the binding (and a named type) alone.
-    (new_ty != exposed).then_some((key, exposed, new_ty))
+    let new_ty = refine_at_path(&arms, steps, narrowing, state.language);
+    (exposed, new_ty)
 }
 
 /// A named (recursive) type unrolled one step when it is a union, so
@@ -981,6 +1046,8 @@ fn member_property_compatible(
                 row.is_open()
             }
         }
+        // Read by a `?.`, it gives `undefined`.
+        Type::Null | Type::Undefined => member_compatible(&Type::Undefined, narrowing, lang),
         // Variables/named/etc.: don't know the shape, keep the member.
         _ => true,
     }
@@ -1033,7 +1100,7 @@ fn typeof_path(e: &Expr) -> Option<Path> {
             op: UnaryOp::Typeof,
             argument,
             ..
-        } => path_from_expr(argument),
+        } => tested_path(argument),
         _ => None,
     }
 }
@@ -1085,6 +1152,23 @@ pub fn path_from_expr(e: &Expr) -> Option<Path> {
         }
         _ => None,
     }
+}
+
+/// The path whose value a test of `e` tests: `e`'s own, or that of a chain
+/// of `?.` reads (`x?.kind`), the path `x.kind` where it is `undefined` if
+/// `x` is nothing (see [`member_property_compatible`]).
+pub fn tested_path(e: &Expr) -> Option<Path> {
+    let Expr::OptionalChain { head, segments, .. } = e else {
+        return path_from_expr(e);
+    };
+    let mut path = path_from_expr(head)?;
+    for segment in segments {
+        let ChainSegment::Member { property, .. } = segment else {
+            return None;
+        };
+        path = Path::Member(Box::new(path), PropName(property.clone()));
+    }
+    Some(path)
 }
 
 /// Convenience: walk a `Type` looking for a row property at the given

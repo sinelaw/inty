@@ -356,7 +356,7 @@ function listMarker(t) {
   if (((n + 1) < t.length) && (!isBlankChar(t.charCodeAt(n + 1)))) return none;
   return {ok: true, ordered: true, start: value, width: n + 2, delim: d};
 }
-/** function tableCells<a, b, d, e, g, i, k, l, n, p, q, s, t, v, w, y, z, b1, c1, e1, f1, h1, j1> where Testable e, Testable l, a has {trim: {() => b | d}}, b has {startsWith: {(String) => e | g}, slice: {(Number) => b | i}, endsWith: {(String) => Boolean | k}, endsWith: {(String) => l | n}, slice: {(Number, Number) => b | p}, length: Number, charCodeAt: {(Number) => q | s}, slice: {(Number, Number) => t | v}, slice: {(Number) => c1 | e1}}, t has {trim: {() => w | y}}, w has {replaceAll: {(String, String) => z | b1}}, c1 has {trim: {() => f1 | h1}}, f1 has {replaceAll: {(String, String) => z | j1}} => (a) => z[] */
+/** function tableCells<a, b, d, e, g, i, j, l, m, o, q, r, t, u, w, x, z, a1, c1, d1, f1, g1, i1, k1> where Testable e, Testable j, Testable m, a has {trim: {() => b | d}}, b has {startsWith: {(String) => e | g}, slice: {(Number) => b | i}, endsWith: {(String) => j | l}, endsWith: {(String) => m | o}, slice: {(Number, Number) => b | q}, length: Number, charCodeAt: {(Number) => r | t}, slice: {(Number, Number) => u | w}, slice: {(Number) => d1 | f1}}, u has {trim: {() => x | z}}, x has {replaceAll: {(String, String) => a1 | c1}}, d1 has {trim: {() => g1 | i1}}, g1 has {replaceAll: {(String, String) => a1 | k1}} => (a) => a1[] */
 function tableCells(t) {
   let s = t.trim();
   if (s.startsWith("|")) s = s.slice(1);
@@ -375,7 +375,7 @@ function tableCells(t) {
   cells.push(s.slice(start).trim().replaceAll("\\|", "|"));
   return cells;
 }
-/** function tableAligns<a, c, d, f, g, i, k, m, n, p, r, s, u, v, x, y, a1, b1, d1, e1, g1, h1, j1, l1, m1, o1, p1, r1, t1> where Testable g, Testable n, Testable p1, a has {indexOf: {(String) => Number | c}, trim: {() => d | f}}, d has {startsWith: {(String) => g | i}, slice: {(Number) => d | k}, endsWith: {(String) => Boolean | m}, endsWith: {(String) => n | p}, slice: {(Number, Number) => d | r}, length: Number, charCodeAt: {(Number) => s | u}, slice: {(Number, Number) => v | x}, slice: {(Number) => e1 | g1}}, v has {trim: {() => y | a1}}, y has {replaceAll: {(String, String) => b1 | d1}}, e1 has {trim: {() => h1 | j1}}, h1 has {replaceAll: {(String, String) => b1 | l1}}, b1 has {length: Number, charCodeAt: {(Number) => m1 | o1}, startsWith: {(String) => p1 | r1}, endsWith: {(String) => p1 | t1}} => (a) => String[] */
+/** function tableAligns<a, c, d, f, g, i, k, l, n, o, q, s, t, v, w, y, z, b1, c1, e1, f1, h1, i1, k1, m1, n1, p1, q1, s1, t1, v1> where Testable g, Testable l, Testable o, Testable q1, Testable t1, a has {indexOf: {(String) => Number | c}, trim: {() => d | f}}, d has {startsWith: {(String) => g | i}, slice: {(Number) => d | k}, endsWith: {(String) => l | n}, endsWith: {(String) => o | q}, slice: {(Number, Number) => d | s}, length: Number, charCodeAt: {(Number) => t | v}, slice: {(Number, Number) => w | y}, slice: {(Number) => f1 | h1}}, w has {trim: {() => z | b1}}, z has {replaceAll: {(String, String) => c1 | e1}}, f1 has {trim: {() => i1 | k1}}, i1 has {replaceAll: {(String, String) => c1 | m1}}, c1 has {length: Number, charCodeAt: {(Number) => n1 | p1}, startsWith: {(String) => q1 | s1}, endsWith: {(String) => t1 | v1}} => (a) => String[] */
 function tableAligns(t) {
   if (t.indexOf("-") < 0) return [];
   const cells = tableCells(t);
@@ -409,7 +409,7 @@ function tableRow(cells, aligns, tag, out) {
   }
   out.push("</tr>\n");
 }
-/** function interrupts<a, b, d, e, g, i, j, l, m, o, q, s, u, v, w, y, a1, c1, e1, f1, h1> where a has {length: Number, charCodeAt: {(Number) => b | d}, charCodeAt: {(Number) => e | g}, charCodeAt: {(Number) => Number | i}, charCodeAt: {(Number) => j | l}, charCodeAt: {(Number) => m | o}, indexOf: {(String, Number) => Number | q}, startsWith: {(String) => Boolean | s}, charCodeAt: {(Number) => Number | u}, length: v, charCodeAt: {(Number) => w | y}, charCodeAt: {(Number) => Number | a1}, charCodeAt: {(Number) => Number | c1}, charCodeAt: {(Number) => Number | e1}, charCodeAt: {(Number) => f1 | h1}} => (a) => Boolean */
+/** function interrupts<a, b, d, e, g, i, j, l, m, o, q, r, t, v, w, x, z, b1, d1, f1, g1, i1> where Testable r, a has {length: Number, charCodeAt: {(Number) => b | d}, charCodeAt: {(Number) => e | g}, charCodeAt: {(Number) => Number | i}, charCodeAt: {(Number) => j | l}, charCodeAt: {(Number) => m | o}, indexOf: {(String, Number) => Number | q}, startsWith: {(String) => r | t}, charCodeAt: {(Number) => Number | v}, length: w, charCodeAt: {(Number) => x | z}, charCodeAt: {(Number) => Number | b1}, charCodeAt: {(Number) => Number | d1}, charCodeAt: {(Number) => Number | f1}, charCodeAt: {(Number) => g1 | i1}} => (a) => Boolean */
 function interrupts(t) {
   if ((((headingLevel(t) > 0) || isRule(t)) || (fenceLength(t) > 0)) || t.startsWith(">")) return true;
   /** const m: {delim: Number, ok: Boolean, ordered: Boolean, start: Number, width: Number} */

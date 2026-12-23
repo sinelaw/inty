@@ -26,7 +26,7 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.assignCheck` | `infer_assign`, `subsume` (the value subsumed into the variable's type; a rule of the system Sys.inty, not of HasType) |
 | `HasTypeS.cond` | `infer_conditional`, `infer_stmt_if`, `infer_binary` (a && b and a \|\| b are const t = a; t ? b : t, as the front end writes them) |
 | `HasTypeS.unop` | `infer_unary` |
-| `HasTypeS.binop` | `infer_binary`, `infer_add`, `infer_template_literal` (a template literal is its parts joined in turn, the model's strcat of a string and a value; the value must convert, `require_stringable`, which in the model is a primitive's type, where inty's also takes arrays and objects declaring a toString method) |
+| `HasTypeS.binop` | `infer_binary`, `infer_tested`, `infer_add`, `infer_template_literal` (a template literal is its parts joined in turn, the model's strcat of a string and a value; the value must convert, `require_stringable`, which in the model is a primitive's type, where inty's also takes arrays and objects declaring a toString method) |
 | `HasTypeS.ret` | `infer_stmt` |
 | `HasTypeS.throw_` | `infer_stmt` |
 | `HasTypeS.seq` | `infer_stmt_list`, `infer_stmt_list_inner`, `infer_sequence` |

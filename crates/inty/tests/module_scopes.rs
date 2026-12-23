@@ -35,15 +35,20 @@ fn check(files: &[(&str, &str)], entries: &[&str]) -> Vec<(String, String)> {
     let dir = project(files);
     let (env, mut state): (TypeEnv, InferState) = initial_env_with_stdlib().unwrap();
     let mut out = Vec::new();
-    for entry in entries {
-        let _ = inty::modules::check_entry(&mut state, env.clone(), &dir.0.join(entry));
+    let mut take = |state: &mut InferState| {
         for LocatedError { error, source } in state.take_located_errors() {
             let path = source.map(|s| s.path).unwrap_or_default();
             let file = path.rsplit('/').next().unwrap_or_default().to_string();
             out.push((file, error.to_string()));
         }
         state.set_current_source(None);
+    };
+    for entry in entries {
+        let _ = inty::modules::check_entry(&mut state, env.clone(), &dir.0.join(entry));
+        take(&mut state);
     }
+    inty::modules::finish_entries(&mut state);
+    take(&mut state);
     out
 }
 

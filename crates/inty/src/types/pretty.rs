@@ -802,6 +802,10 @@ impl PrettyContext {
                     self.write_type(w, t, true)?;
                 }
             }
+            ClassName::Literal => {
+                write!(w, "Literal ")?;
+                self.write_type(w, &pred.types[0], true)?;
+            }
             ClassName::Indexable => {
                 write!(w, "Indexable ")?;
                 self.write_type(w, &pred.types[0], true)?;
@@ -810,11 +814,27 @@ impl PrettyContext {
                 write!(w, " ")?;
                 self.write_type(w, &pred.types[2], true)?;
             }
-            ClassName::Inject
-            | ClassName::Strip
-            | ClassName::Await
-            | ClassName::Spread
-            | ClassName::Iterable => {
+            ClassName::Strip => {
+                let test = pred.as_strip().and_then(|(_, _, test)| test);
+                write!(w, "{}", test.map_or("Strip", |t| t.name()))?;
+                for (i, t) in pred.types.iter().enumerate() {
+                    // (The third names the test.)
+                    if i != 2 {
+                        write!(w, " ")?;
+                        self.write_type(w, t, true)?;
+                    }
+                }
+            }
+            ClassName::Chain => {
+                // `OrUndefined r c`: see `TypePred::or_undefined`.
+                let or_undefined = pred.types.len() == 2;
+                write!(w, "{}", if or_undefined { "OrUndefined" } else { "Chain" })?;
+                for t in &pred.types {
+                    write!(w, " ")?;
+                    self.write_type(w, t, true)?;
+                }
+            }
+            ClassName::Inject | ClassName::Await | ClassName::Spread | ClassName::Iterable => {
                 write!(w, "{}", pred.class)?;
                 for t in &pred.types {
                     write!(w, " ")?;
@@ -977,6 +997,8 @@ impl Display for ClassName {
             ClassName::HasProp => write!(f, "HasProp"),
             ClassName::Inject => write!(f, "Inject"),
             ClassName::Strip => write!(f, "Strip"),
+            ClassName::Literal => write!(f, "Literal"),
+            ClassName::Chain => write!(f, "Chain"),
             ClassName::Await => write!(f, "Await"),
             ClassName::Spread => write!(f, "Spread"),
         }

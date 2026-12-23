@@ -204,6 +204,9 @@ impl TidyEnv {
             class: pred.class,
             types: pred.types.iter().map(|t| self.tidy_type(t)).collect(),
             origin: pred.origin,
+            literal_args: pred.literal_args.clone(),
+            literal: pred.literal.clone(),
+            stored: pred.stored,
         }
     }
 
@@ -243,7 +246,6 @@ impl TidyEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::ty::ClassName;
 
     /// Tidying twice (with fresh envs) yields the same result —
     /// the canonical form is stable.
@@ -297,11 +299,7 @@ mod tests {
             vars: vec![TVarName::Flex(5), TVarName::Flex(1), TVarName::Flex(9)],
             pvars: vec![],
             body: QualType::with_preds(
-                vec![TypePred {
-                    class: ClassName::Plus,
-                    types: vec![Type::Var(TVarName::Flex(9))],
-                    origin: None,
-                }],
+                vec![TypePred::plus(Type::Var(TVarName::Flex(9)))],
                 Type::Func {
                     this_type: None,
                     params: vec![

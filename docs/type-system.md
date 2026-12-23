@@ -68,7 +68,9 @@ lastChar([1, 2, 3]); // Number[]: so does an array
 lastChar(42);        // error: a number has neither
 ```
 
-inference doesn't decide what `obj` is when it meets `obj.name` on a value whose type isn't known yet. It records the constraint and resolves it once the type is known: a string's or array's built-in property (each read gets its own copy of a built-in method's type, so `s.slice(i)` and `s.slice(i, j)` can both be called on the same parameter), or an object's field. A constraint still open when the function is generalised becomes part of its type, like `Plus` below; the receiver determines the result, so a constraint on a variable the environment fixes fixes its result too (see `fd_determined`). A receiver nothing ever pins down is read as an object with that field, which is what inty inferred for every property access before `HasProp`.
+inference doesn't decide what `obj` is when it meets `obj.name` on a value whose type isn't known yet. It records the constraint and resolves it once the type is known: a string's or array's built-in property (each read gets its own copy of a built-in method's type, so `s.slice(i)` and `s.slice(i, j)` can both be called on the same parameter), or an object's field. A constraint still open when the function is generalised becomes part of its type, like `Plus` below; the receiver determines the result, so a constraint on a variable the environment fixes fixes its result too (see `fd_determined`). A receiver nothing ever pins down is read as an object with that field, which is what inty inferred for every property access before `HasProp`. (One also read by position or iterated, `xs[0]`, `for (const x of xs)`, may be an array or a string as well: it is left undecided.)
+
+A call of a method not known yet (`app.on("x", () => 5)`, `app` a parameter) is checked once it is, as a call of a known one is: a callback literal may take fewer parameters than it is passed, and an expression body's value is discarded where the callback returns nothing; a parameter declared optional may be left out; an object or array literal is checked against the parameter, field by field, so `{onClose: null}` fits a `{onClose: Null | (() => Undefined)}`. The literal waits as the constraint `Literal τ`, `τ` the parameter's type. So does a store, `app.last = v`, whose value flows into the field. In a declaration (`.d.js`), which has no literals, `τ` is the literal's own type. (Not so for a call of a parameter itself, `(h) => h(() => 5)`: `h` is then a function of a `() => Number`.)
 
 An object spread (`{a: 1, ...o}`) takes the operand's fields over the ones before it. When the operand's type isn't known yet (a parameter nothing else constrains), which fields it writes over is decided at each use, once it is: a `Spread` constraint in the function's scheme, as `HasProp` is for a property read. So `function f(o) { return {a: 1, ...o}; }` accepts `f({})` (whose `a` is a `Number`), `f({a: 2})` and `f({a: "s"})` (whose `a` is a `String`), and `function g(o1, o2) { return {...o1, ...o2}; }` gives `g({a: "s"}, {a: 1}).a` the type `Number`. When the operand's shape is only partly known (a parameter whose fields are read), it may or may not have `a`, so the result's `a` is the literal's only if `o`'s `a`, when there is one, has the same type, and two such operands must agree on the fields neither names. An operand is an object: spreading a function is an error (a spread copies own properties, never a call signature).
 
@@ -124,7 +126,7 @@ const String;
 `T | Null` and `T | Undefined` are *sums*, as in the Lean model (`lean/Inty/Types.lean`, `Nullable` and `Optional`): a type of their own, holding either nothing or a `T`. However a union mentions `null` or `undefined`, it is the same sum — `T | Null | Undefined` is `Nullable (Optional T)` — and it prints as the union it reads as. A postfix `?` in a type annotation is `T | Undefined`.
 
 - **Putting a value in.** Where a sum is expected (an annotation, a parameter, a declared return), a `T`, the sum's nothing, or the sum itself is accepted. A value whose type isn't known yet waits, as the constraint `Inject τ (T | Null)`, until its type is (binding it to the sum would guess). A sum is never unified with what it holds: a `Number | Null` is not a `Number`, and a `Number` variable doesn't become one.
-- **Getting it out.** `x ?? d` is what `x` holds besides nothing, joined with `d`'s type; `x != null` (and the other tests below) narrows `x` to it in the branch. For an `x` whose type isn't known yet, that is the `σ` of the constraint `Strip τ σ`, which waits for `τ` (a sum gives its value, any other type itself). An `x` that is always nothing (`null ?? d`) is an error.
+- **Getting it out.** `x ?? d` is what `x` holds besides nothing, joined with `d`'s type; `x != null` (and the other tests below) narrows `x` to it in the branch. For an `x` whose type isn't known yet, that is the `σ` of the constraint `Strip τ σ`, which waits for `τ` (a sum gives its value, any other type itself). The other tests of an `x` whose type isn't known yet wait the same way, each a constraint named for it: `Truthy τ σ`, `NotNull τ σ`, `NotUndefined τ σ`, and of a field of `x`, `Is τ σ "kind" "row"` (`x.kind === "row"`) and `IsNot τ σ "kind" "row"`, where `σ` is what the test leaves of a `τ`. And `x?.p` is `Chain τ ρ σ`: `σ` is the read's `ρ`, or `ρ | Undefined` if a `τ` may be nothing. (Not waited for, so not narrowed until the type is known: a test of a longer path, `x.a.kind === "row"`, of a number, `x.length === 0`, by `typeof` or `Array.isArray`, and the cases of a `switch`. Annotate the parameter to narrow by them.) An `x` that is always nothing (`null ?? d`) is an error.
 
 ```javascript
 /** function getNum(arr: Number[]) => Number? */
@@ -226,6 +228,7 @@ This type-checks: inside the `if` branch, `shape` is narrowed to `{kind: "circle
 The other predicates that narrow:
 - `x === null` and `x !== undefined`, read by the *type* of the other operand, so a local `const undefined = 0` doesn't count;
 - `x == null` / `x != null`;
+- any of these tests of an optional chain, `x?.kind === "row"`, which is `undefined` for an `x` that is nothing: so it also says that `x` is something, and `x?.kind !== "row"` that it is nothing or another member;
 - truthiness (`if (x)`, `!x`), with each language's rules;
 - `&&`, `||` and `?:`, including their right operands (`q !== null && q.x > 0`);
 - a disjunction of tests of one path: `if (s.kind === "row" || s.kind === "col")` narrows `s` to those two members (and `s.kind !== "row" && s.kind !== "col"` does in its `else`).
@@ -505,7 +508,11 @@ inty doesn't ship npm-package types itself.
 Each module is checked once per run, and every importer sees the same
 module: its state (a mutable exported object) is shared, so two
 importers' uses of it must agree. A module's leftover constraints are
-solved when it has been checked, so an error in it is reported in it;
+solved when it has been checked, so an error in it is reported in it,
+but for those on what its importers may still decide (what they put in
+an array it exports a function to add to), which wait for them: in a run
+over several files, for the last of these, so that it finds the same
+errors in whatever order they are given;
 an integer-literal field its importers write a fraction into is a
 `Number`, as in one file. `inty a.js b.js …` checks several files in one
 run the same way.

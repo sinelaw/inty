@@ -245,6 +245,22 @@ impl InferState {
         Ok(())
     }
 
+    /// Say that the read of `receiver.property` just posed, of a receiver
+    /// not known yet, whose result is `result`, is a store's target.
+    fn mark_stored(&mut self, receiver: &Type, property: &str, result: &Type) {
+        if !matches!(self.zonk_head(receiver), Type::Var(TVarName::Flex(_))) {
+            return;
+        }
+        let posed = self.pending_constraints.iter_mut().rev().find(|c| {
+            c.pred
+                .as_has_prop()
+                .is_some_and(|(_, name, r)| name == property && r == result)
+        });
+        if let Some(c) = posed {
+            c.pred.stored = true;
+        }
+    }
+
     /// The type of an assignment's target (`x`, `r.p`, `c[i]`), whose
     /// receiver must take the store: an object's property (`FieldWrite`),
     /// an element of a container that isn't a string (`IndexWrite`).
@@ -296,6 +312,9 @@ impl InferState {
                     if let Some(value) = self.js_dict_value(&receiver) {
                         return Ok(if store_only { value } else { ty });
                     }
+                    if store_only {
+                        self.mark_stored(&receiver, property, &ty);
+                    }
                     // A store through a union (`p.onmessage = f`, `p` a
                     // worker or a port) stores to each arm's field: the
                     // value must fit all of them, one type.
@@ -332,7 +351,11 @@ impl InferState {
 
     /// The field `name` of the record `receiver` (or of the record a
     /// non-nominal alias names), presence and all.
-    fn record_field(&mut self, receiver: &Type, name: &str) -> Option<crate::types::FieldEntry> {
+    pub(crate) fn record_field(
+        &mut self,
+        receiver: &Type,
+        name: &str,
+    ) -> Option<crate::types::FieldEntry> {
         let receiver = match self.zonk_head(receiver) {
             Type::Named(id, args) if !self.is_nominal_type(id) => self.unroll_named(id, &args)?,
             t => t,
@@ -342,7 +365,7 @@ impl InferState {
 
     /// The value type `V` of a JavaScript `Dict<V>`, the type its entries
     /// store; `None` for any other type.
-    fn js_dict_value(&mut self, container: &Type) -> Option<Type> {
+    pub(crate) fn js_dict_value(&mut self, container: &Type) -> Option<Type> {
         if self.language != crate::ast::SourceLanguage::JavaScript {
             return None;
         }

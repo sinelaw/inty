@@ -901,14 +901,21 @@ pub fn check_module(
     path: &Path,
 ) -> Result<(TypeEnv, ExportTable), IntyError> {
     let mut visiting = HashSet::default();
-    let (module_env, exports) = load_module(state, starting_env, path, &mut visiting, false)?;
-    let module_env = module_env.map_schemes(|s| written_out(state, s));
+    let (module_env, exports) = load_module(state, starting_env, path, &mut visiting, Role::Alone)?;
+    let typed_env = module_env.clone();
+    let module_env = module_env.map_schemes(|s| {
+        let s = state.literals_typed(&typed_env, s);
+        written_out(state, &s)
+    });
     // A re-export's scheme is its target module's, as importers read it.
     let exports = exports
         .into_iter()
         .map(|e| ExportEntry {
             binding: match e.binding {
-                ExportBinding::Inline(s) => ExportBinding::Inline(written_out(state, &s)),
+                ExportBinding::Inline(s) => {
+                    let s = state.literals_typed(&typed_env, &s);
+                    ExportBinding::Inline(written_out(state, &s))
+                }
                 local => local,
             },
             ..e
@@ -935,6 +942,12 @@ fn written_out(state: &InferState, scheme: &TypeScheme) -> TypeScheme {
 /// as another entry, or imported by one — isn't checked again (`Ok(None)`),
 /// and one checked now is reused by later importers. Its schemes are as
 /// importers read them: graphs, read through `state`'s substitution.
+///
+/// A later entry may import this one, or a module it imports, and so
+/// still decide what their bindings leave open, exactly as an importer
+/// checked first would: what is pending on those waits, and the order the
+/// entries are given in doesn't matter. [`finish_entries`], called after
+/// the last one, decides it.
 pub fn check_entry(
     state: &mut InferState,
     starting_env: TypeEnv,
@@ -944,12 +957,42 @@ pub fn check_entry(
     if state.module_cache.contains_key(&canonical) || state.failed_modules.contains(&canonical) {
         return Ok(None);
     }
-    let checked = load_module(state, starting_env, path, &mut HashSet::default(), false)
-        .inspect_err(|_| {
-            state.failed_modules.insert(canonical.clone());
-        })?;
+    let checked = load_module(
+        state,
+        starting_env,
+        path,
+        &mut HashSet::default(),
+        Role::Entry,
+    )
+    .inspect_err(|_| {
+        state.failed_modules.insert(canonical.clone());
+    })?;
     state.module_cache.insert(canonical, checked.clone());
     Ok(Some(checked))
+}
+
+/// The end of a run that checked its entries with [`check_entry`]: no
+/// other module can decide what they left open any more, so what is still
+/// pending is checked, as at the end of a single file. Its errors are
+/// recorded in `state`, each against the file it is in.
+pub fn finish_entries(state: &mut InferState) {
+    state.settle_optional_params(true);
+    state.report_constraints(&HashSet::default());
+}
+
+/// How a module is loaded: with whose project's libs, and whether another
+/// module may still decide what its bindings leave open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// Imported: checked with its importer's libs, and left to its
+    /// importers.
+    Import,
+    /// One of a run's entries ([`check_entry`]): checked with its own
+    /// project's libs, and left to the later entries.
+    Entry,
+    /// Checked by itself ([`check_module`]), with its own project's libs:
+    /// nothing else decides anything of it.
+    Alone,
 }
 
 /// Load an imported module, once per run: a module imported again (by
@@ -975,7 +1018,7 @@ fn load_imported(
     let importer = state.current_source();
     let scope = std::mem::take(&mut state.type_aliases);
     let imports = std::mem::take(&mut state.type_scopes.imports);
-    let checked = load_module(state, starting_env, path, visiting, true);
+    let checked = load_module(state, starting_env, path, visiting, Role::Import);
     state.type_aliases = scope;
     state.type_scopes.imports = imports;
     match checked {
@@ -1101,15 +1144,15 @@ fn load_lib(state: &mut InferState, env: TypeEnv, path: &Path, source: &str) -> 
 /// Parse and infer a single module file, returning the inferred env and
 /// the module's effective export table (with re-exports resolved).
 ///
-/// An imported module (`imported`) leaves the numeric variables its
-/// bindings reach for its importers to decide; an entry module defaults
-/// them like everything else.
+/// A module another one may still import (see [`Role`]) leaves what its
+/// bindings reach for its importers to decide; one checked by itself has
+/// everything decided at its end.
 fn load_module(
     state: &mut InferState,
     starting_env: TypeEnv,
     path: &Path,
     visiting: &mut HashSet<PathBuf>,
-    imported: bool,
+    role: Role,
 ) -> Result<(TypeEnv, ExportTable), IntyError> {
     let builtin = path
         .to_str()
@@ -1142,10 +1185,11 @@ fn load_module(
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    // An entry module is checked with its project's libs (an imported one
-    // has them from its importer). Then resolve imports, infer, and
+    // An entry is checked with its project's libs (an imported module has
+    // them from its importer). Then resolve imports, infer, and
     // resolve re-exports. The cycle set is shared with both passes.
-    let starting_env = if imported {
+    let shared = role != Role::Alone;
+    let starting_env = if role == Role::Import {
         starting_env
     } else {
         with_project_libs(state, starting_env, path)
@@ -1153,7 +1197,7 @@ fn load_module(
     let env_with_imports =
         resolve_imports(state, starting_env.clone(), &program, &base_dir, visiting);
     let started = std::time::Instant::now();
-    let depth = std::mem::replace(&mut state.module_depth, usize::from(imported));
+    let depth = std::mem::replace(&mut state.module_depth, usize::from(shared));
     let inferred = state.infer_program_with_env(&env_with_imports, &program);
     let unassigned = std::mem::take(&mut state.unassigned_exports);
     state.module_depth = depth;
@@ -1174,17 +1218,15 @@ fn load_module(
     // what this module made of it must not decide it first).
     // (Asked only of constraints left pending: with none, the walk is
     // skipped, the module's bindings still counted for later ones.)
-    let keep = if imported && !state.pending_constraints.is_empty() {
+    let keep = if shared && !state.pending_constraints.is_empty() {
         state.importer_reachable_vars(&module_env)
     } else {
-        if imported {
+        if shared {
             state.note_imported_roots(&module_env);
         }
         Default::default()
     };
-    if let Err(e) = state.resolve_constraints_keeping(&keep) {
-        state.push_error(e);
-    }
+    state.report_constraints(&keep);
     if state.timings.is_some() {
         state
             .module_timings

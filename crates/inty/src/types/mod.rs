@@ -13,9 +13,10 @@ pub use pretty::{displayed_vars_of_scheme, PrettyContext};
 pub use subst::{Subst, Substitutable};
 pub use tidy::TidyEnv;
 pub use ty::{
-    is_safe_int, ClassName, FieldEntry, FuncParam, LitValue, ModuleType, Nothing, PVarId, PVarName,
-    Presence, PropName, Props, QualType, RowTail, RowType, TVarId, TVarName, Type, TypeDef, TypeId,
-    TypePred, TypeScheme, TypedArrayKind,
+    is_safe_int, ClassName, FieldEntry, FuncParam, HeldLiteral, LitValue, LiteralFn, ModuleType,
+    NarrowingTest, Nothing, PVarId, PVarName, Presence, PropName, Props, QualType, RowTail,
+    RowType, TVarId, TVarName, TestedFor, Type, TypeDef, TypeId, TypePred, TypeScheme,
+    TypedArrayKind,
 };
 pub use type_ast::TypeAst;
 

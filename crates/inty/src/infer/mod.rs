@@ -29,8 +29,9 @@ mod tests;
 
 pub use decorate::{decorate_with_classes, decorate_with_types};
 pub use env::{EnvFree, TypeEnv};
+pub(crate) use narrow::narrow_type;
 pub use narrow::{apply_narrowing, Narrowing, Path};
-pub(crate) use state::{ambiguous_type, AliasDef, OptionalSlot};
+pub(crate) use state::{ambiguous_type, with_callable_result, AliasDef, OptionalSlot};
 pub use state::{DeclTiming, InferConfig, InferState, InferWarning, PendingConstraint, TypeClass};
 pub use type_parser::{
     parse_type_annotation, parse_type_annotation_with_aliases, parse_type_annotation_with_pvars,
@@ -275,7 +276,10 @@ impl InferState {
         // The object literals passed to callees not known at the call, the
         // method calls whose callee's `this` is still unknown, then the
         // detached ones (see `generalize_seeded`).
-        self.settle_literal_args(None);
+        // (An imported module's may wait for its importers.)
+        if self.module_depth == 0 {
+            self.settle_literal_args(None);
+        }
         self.settle_receivers(None);
         self.settle_detached(None);
         // Optional parameters calls left open: fine either way, once the
@@ -1726,6 +1730,13 @@ impl InferState {
     }
 
     pub fn check_expr(&mut self, env: &TypeEnv, expr: &Expr, expected: &Type) -> InferResult<Type> {
+        if let Some((literal, ty)) = self.literal_part(expr) {
+            match literal {
+                Some(literal) => self.fit_function_literal(expr.span(), literal, &ty, expected)?,
+                None => self.subsume(expr.span(), &ty, expected)?,
+            }
+            return Ok(ty);
+        }
         let ty = self.check_expr_inner(env, expr, expected)?;
         // Recorded as `infer_expr` records what it synthesises (and that,
         // when checking fell back to synthesis, stays).
@@ -2270,7 +2281,21 @@ impl InferState {
     }
 
     /// Infer the type of an expression.
+    /// The part of the literal being checked that `expr` stands for (see
+    /// `crate::types::HeldLiteral`): which kind of function literal it is,
+    /// and its type.
+    fn literal_part(&self, expr: &Expr) -> Option<(Option<crate::types::LiteralFn>, Type)> {
+        let Expr::Ident { name, .. } = expr else {
+            return None;
+        };
+        let part = crate::types::HeldLiteral::part_named(name)?;
+        self.literal_parts.get(part).cloned()
+    }
+
     pub fn infer_expr(&mut self, env: &TypeEnv, expr: &Expr) -> InferResult<Type> {
+        if let Some((_, ty)) = self.literal_part(expr) {
+            return Ok(ty);
+        }
         let ty = self.infer_expr_inner(env, expr)?;
         if let Some(types) = self.expr_types.as_mut() {
             let span = expr.span();
@@ -2409,11 +2434,9 @@ impl InferState {
                 self.infer_nullish_coalesce(env, left, right, *span)
             }
 
-            Expr::OptionalChain {
-                head,
-                segments,
-                span,
-            } => self.infer_optional_chain(env, head, segments, *span),
+            Expr::OptionalChain { head, segments, .. } => {
+                self.infer_optional_chain(env, head, segments)
+            }
 
             Expr::Spread { span, .. } => {
                 // Spread is only legal inside an array literal element

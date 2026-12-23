@@ -10,7 +10,7 @@ use crate::types::{LitValue, Type, TypeScheme};
 use super::super::env::{Mutability, TypeEnv};
 use super::super::narrow::{
     apply_narrowing, is_singleton, narrow_from_declared, narrowing_is_dead, path_from_expr,
-    test_facts, typeof_fact, value_narrowing, Facts, Narrowing, Path,
+    test_facts, tested_path, typeof_fact, value_narrowing, Facts, Narrowing, Path,
 };
 use super::super::state::InferState;
 use super::super::InferResult;
@@ -346,7 +346,7 @@ impl InferState {
             _ => return None,
         };
         for (a, b) in [(left, right), (right, left)] {
-            let Some(path) = path_from_expr(a) else {
+            let Some(path) = tested_path(a) else {
                 continue;
             };
             let Some(single) = self.singleton_operand(env, b) else {
@@ -410,7 +410,7 @@ impl InferState {
         env: &TypeEnv,
         test: &Expr,
     ) -> InferResult<(TypeEnv, TypeEnv, Facts)> {
-        let test_type = self.infer_expr(env, test)?;
+        let test_type = self.infer_tested(env, test, true)?;
         self.require_testable(&test_type, test.span())?;
         let facts = test_facts(test, &|e| self.fact_of(env, e));
         let span = test.span();
@@ -1100,7 +1100,7 @@ impl InferState {
         // identifier or member chain). Used to narrow each case
         // body's env. Falls back to no narrowing for switches on
         // arbitrary expressions.
-        let disc_path = super::super::narrow::path_from_expr(discriminant);
+        let disc_path = tested_path(discriminant);
 
         let mut covered_literals: Vec<crate::types::LitValue> = Vec::new();
         let mut has_default = false;

@@ -805,7 +805,7 @@ function jsonString(s) {
   out.push("\"");
   return out.join("");
 }
-/** function usage(String) => Undefined */
+/** function usage<a> where Testable a, Truthy a String => (a) => Undefined */
 function usage(msg) {
   if (msg) process.stderr.write(("fastdiff: " + msg) + "\n");
   process.stderr.write("usage: fastdiff old.txt new.txt [--cleanup]\n");

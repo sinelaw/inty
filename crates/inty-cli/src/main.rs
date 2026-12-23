@@ -7,6 +7,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use inty::fxhash::HashSet;
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::{self, Read};
@@ -285,13 +286,14 @@ fn finish(state: InferState) {
 /// decorated program isn't printed.
 fn check_many(state: &mut InferState, env: TypeEnv, files: &[String], color: bool) -> ExitCode {
     let started = Instant::now();
-    let mut failed = 0;
+    // The files with errors.
+    let mut failed = BTreeSet::new();
     let mut checked = 0;
     for file in files {
         let path = std::path::Path::new(file);
         if Language::from_path(file).unwrap_or(Language::JavaScript) != Language::JavaScript {
             eprintln!("error: {file}: only JavaScript files can be checked together");
-            failed += 1;
+            failed.insert(file.clone());
             continue;
         }
         let result = inty::modules::check_entry(state, env.clone(), path);
@@ -315,7 +317,7 @@ fn check_many(state: &mut InferState, env: TypeEnv, files: &[String], color: boo
         }
         state.set_current_source(None);
         if !errors.is_empty() {
-            failed += 1;
+            failed.insert(file.clone());
             for located in errors {
                 let (p, text) = match &located.source {
                     Some(src) => (src.path.clone(), src.text.clone()),
@@ -325,16 +327,36 @@ fn check_many(state: &mut InferState, env: TypeEnv, files: &[String], color: boo
             }
         }
     }
-    if let Err(e) = state.resolve_constraints() {
-        failed += 1;
-        print_error_in("<program>", "", &state.sources, &e, color);
+    // What the files left for one another to decide. (An error may be in a
+    // module that is only imported.)
+    let mut failed_imports = BTreeSet::new();
+    inty::modules::finish_entries(state);
+    for located in state.take_located_errors() {
+        let (p, text) = match located.source {
+            Some(src) => (src.path, src.text),
+            None => ("<program>".to_string(), String::new()),
+        };
+        print_error_in(&p, &text, &state.sources, &located.error, color);
+        let same = |f: &&String| fs::canonicalize(f).ok() == fs::canonicalize(&p).ok();
+        match files.iter().find(same) {
+            Some(file) => failed.insert(file.clone()),
+            None => failed_imports.insert(p),
+        };
     }
     for warning in &state.warnings {
         print_warning_in("<program>", "", &state.sources, warning, color);
     }
     let modules = state.module_cache.len();
-    if failed > 0 {
-        eprintln!("{failed} of {} files had errors", files.len());
+    if !failed.is_empty() || !failed_imports.is_empty() {
+        let imports = match failed_imports.len() {
+            0 => String::new(),
+            n => format!(", and {n} of the modules they import"),
+        };
+        eprintln!(
+            "{} of {} files had errors{imports}",
+            failed.len(),
+            files.len()
+        );
         return ExitCode::from(1);
     }
     println!(
@@ -1090,16 +1112,12 @@ fn check_source(
     let module_env = infer_result.as_ref().ok().map(|(_, env)| env);
     let module_env = module_env.or(recovered.as_ref()).unwrap_or(&env);
     inty::frontends::finish_program(state, base, &program, module_env, lang, path);
+    if infer_result.is_ok() {
+        state.report_constraints(&Default::default());
+    }
     let collected = state.take_located_errors();
     match infer_result {
         Ok((_result_type, final_env)) => {
-            // Resolve type class constraints
-            if let Err(e) = state.resolve_constraints() {
-                errors.extend(collected);
-                errors.push(entry_error(e));
-                return Err(errors);
-            }
-
             if !collected.is_empty() {
                 errors.extend(collected);
                 return Err(errors);

@@ -89,9 +89,8 @@ pub fn compile(source: &str) -> std::result::Result<GoOutput, Vec<IntyError>> {
         let mut errors: Vec<IntyError> = state.take_errors();
         // An `Err` result is the head of `errors`.
         if result.is_ok() && errors.is_empty() {
-            if let Err(e) = state.resolve_constraints() {
-                errors.push(e);
-            }
+            state.report_constraints(&Default::default());
+            errors = state.take_errors();
         }
         if !errors.is_empty() {
             return Err(errors);

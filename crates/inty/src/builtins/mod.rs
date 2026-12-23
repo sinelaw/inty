@@ -6,9 +6,11 @@
 //! - Constraint solving for deferred type class predicates
 
 use crate::error::{IntyError, TypeError};
-use crate::infer::{InferState, TypeEnv};
+use crate::infer::{with_callable_result, InferState, TypeEnv};
 use crate::span::Span;
-use crate::types::{ClassName, Presence, PropName, RowType, TVarName, Type, TypePred, TypeScheme};
+use crate::types::{
+    ClassName, LiteralFn, Presence, PropName, RowType, TVarName, Type, TypePred, TypeScheme,
+};
 
 /// Create the initial type environment with built-in bindings.
 ///
@@ -921,19 +923,63 @@ impl InferState {
     /// aren't defaulted: an imported module's, which the bindings it
     /// leaves for its importers reach. Their uses there decide them, as
     /// in a single file.
-    /// Its error is rendered (`render_error`).
+    ///
+    /// The first error is returned (rendered), any others recorded
+    /// (`push_error`); [`Self::report_constraints`] records them all.
     pub fn resolve_constraints_keeping(
         &mut self,
         keep: &crate::fxhash::HashSet<TVarName>,
     ) -> Result<(), IntyError> {
-        self.resolve_constraints_unrendered(keep)
-            .map_err(|e| self.render_error(e))
+        let mut errors = self.unmet_constraints(keep).into_iter();
+        let Some((first, _)) = errors.next() else {
+            return Ok(());
+        };
+        for (e, span) in errors {
+            self.push_error_at(e, span);
+        }
+        Err(first)
     }
 
-    fn resolve_constraints_unrendered(
+    /// [`Self::resolve_constraints_keeping`], with every error recorded,
+    /// each against the file its constraint was posed in.
+    pub fn report_constraints(&mut self, keep: &crate::fxhash::HashSet<TVarName>) {
+        for (e, span) in self.unmet_constraints(keep) {
+            self.push_error_at(e, span);
+        }
+    }
+
+    /// A pending constraint that failed: its error, rendered and added to
+    /// `errors`. What it would have found out (an element, a field) is
+    /// `Error`, as what a failed statement declares is, and the others are
+    /// still checked.
+    fn constraint_failed(
+        &mut self,
+        c: &crate::infer::PendingConstraint,
+        e: IntyError,
+        errors: &mut Vec<(IntyError, Span)>,
+    ) {
+        errors.push((self.render_error(e), c.span));
+        for t in &c.pred.types[1..] {
+            // (A method's result is what its call gives.)
+            let head = self.zonk_head(t);
+            let given = match crate::infer::extract_callable(&head) {
+                Some((_, _, ret)) => self.zonk_head(&ret),
+                None => head,
+            };
+            if matches!(given, Type::Var(TVarName::Flex(_))) {
+                self.absorb_error(c.span, &given);
+            }
+        }
+    }
+
+    /// Resolve the pending constraints (see
+    /// [`Self::resolve_constraints_keeping`]): the errors of those that
+    /// don't hold, each with where its constraint was posed.
+    fn unmet_constraints(
         &mut self,
         keep: &crate::fxhash::HashSet<TVarName>,
-    ) -> Result<(), IntyError> {
+    ) -> Vec<(IntyError, Span)> {
+        let mut errors = Vec::new();
         self.constraint_removals += 1;
         // Resolving one constraint can make another's container concrete
         // (an `Indexable` whose container is still a variable is deferred),
@@ -947,15 +993,15 @@ impl InferState {
             for constraint in constraints {
                 if self.is_deferred(&constraint.pred) {
                     deferred.push(constraint);
-                } else {
-                    self.resolve_constraint(&constraint.pred, constraint.span)?;
+                } else if let Err(e) = self.resolve_constraint(&constraint.pred, constraint.span) {
+                    self.constraint_failed(&constraint, e, &mut errors);
                 }
                 // Resolving can pose new constraints (a property read
                 // from a union's variable member).
                 deferred.append(&mut self.pending_constraints);
             }
             if deferred.is_empty() {
-                return Ok(());
+                return errors;
             }
             if deferred.len() == before {
                 // Nothing pinned down the receivers of the property reads
@@ -984,12 +1030,26 @@ impl InferState {
                 // is converted to a string (`Stringable`: `${k}`, an
                 // array's `join`): made a record of the fields read, it
                 // has no `toString()` and wouldn't convert, though nothing
-                // says it isn't a string (`k.toLowerCase()`).
-                let operands: Vec<Type> = deferred
-                    .iter()
-                    .filter(|c| matches!(c.pred.class, ClassName::Plus | ClassName::Stringable))
-                    .flat_map(|c| c.pred.types.clone())
-                    .collect();
+                // says it isn't a string (`k.toLowerCase()`). And so do
+                // those of one that is iterated, or read or written by
+                // number: it is an array, a string or another sequence,
+                // which a record of the fields read isn't.
+                let mut operands: Vec<Type> = Vec::new();
+                for c in &deferred {
+                    match c.pred.class {
+                        ClassName::Plus | ClassName::Stringable => {
+                            operands.extend(c.pred.types.iter().cloned())
+                        }
+                        ClassName::Iterable => operands.push(c.pred.types[0].clone()),
+                        ClassName::Indexable
+                            if self.zonk_head(&c.pred.types[1]).widen_fresh_literals()
+                                == Type::Number =>
+                        {
+                            operands.push(c.pred.types[0].clone())
+                        }
+                        _ => {}
+                    }
+                }
                 let operands: Vec<Type> = operands.iter().map(|t| self.zonk_head(t)).collect();
                 // (Receivers are variables, but for a constraint resolving
                 // posed: a variable is equal only to itself, so they are
@@ -1005,6 +1065,32 @@ impl InferState {
                     Type::Var(v) => operand_vars.contains(v),
                     t => operands.contains(t),
                 };
+                // A slot nothing decided is the literal's passed for it.
+                let (literals, others): (Vec<_>, Vec<_>) = deferred.into_iter().partition(|c| {
+                    c.pred.class == ClassName::Literal
+                        && !matches!(
+                            self.zonk_head(&c.pred.types[0]),
+                            Type::Var(v) if keep.contains(&v)
+                        )
+                });
+                let deferred = others;
+                if !literals.is_empty() {
+                    for c in &literals {
+                        if let Err(e) = self.resolve_constraint(&c.pred, c.span) {
+                            self.constraint_failed(c, e, &mut errors);
+                        }
+                    }
+                    constraints = deferred;
+                    constraints.append(&mut self.pending_constraints);
+                    continue;
+                }
+                // One tested for nothing (or for truth), and otherwise only
+                // read as an object: the reads where the test holds are of
+                // it too.
+                if self.choose_undecided(&deferred, keep) {
+                    constraints = deferred;
+                    continue;
+                }
                 let mut defaulted = false;
                 let mut rest = Vec::new();
                 let mut seen_vars: crate::fxhash::HashSet<(TVarName, String)> =
@@ -1041,7 +1127,9 @@ impl InferState {
                                 }
                             };
                             if first {
-                                self.default_has_prop(&c)?;
+                                if let Err(e) = self.default_has_prop(&c) {
+                                    self.constraint_failed(&c, e, &mut errors);
+                                }
                             }
                             defaulted = true;
                         }
@@ -1071,7 +1159,7 @@ impl InferState {
                             )
                         })
                         .collect();
-                    return Ok(());
+                    return errors;
                 }
                 constraints = rest;
                 continue;
@@ -1140,6 +1228,8 @@ impl InferState {
                             | ClassName::Spread
                             | ClassName::Plus
                             | ClassName::Stringable
+                            | ClassName::Literal
+                            | ClassName::Chain
                     ) && (await_wrong[i] || !waits(c))
                 })
                 .collect();
@@ -1264,6 +1354,63 @@ impl InferState {
         Ok(())
     }
 
+    /// Decide values that are only tested (for nothing, or for truth), and
+    /// that nothing else decided (none in `keep`): `α`, of a pending
+    /// `Strip α σ`, is what the test leaves of it, `σ`. Any type that meets
+    /// the constraints is a valid choice for a type nothing else constrains
+    /// (see `default_has_prop`), and a record meets these: only those
+    /// where the constraints on `α` and `σ` are ones a record can meet are
+    /// chosen, the others left as they are. Whether any was.
+    fn choose_undecided(
+        &mut self,
+        deferred: &[crate::infer::PendingConstraint],
+        keep: &crate::fxhash::HashSet<TVarName>,
+    ) -> bool {
+        let mut strips: Vec<(TVarName, Type, Span)> = Vec::new();
+        let mut not_records: crate::fxhash::HashSet<TVarName> = Default::default();
+        for c in deferred {
+            let Type::Var(v) = self.zonk_head(&c.pred.types[0]) else {
+                continue;
+            };
+            match c.pred.class {
+                ClassName::Strip if !keep.contains(&v) => {
+                    strips.push((v, c.pred.types[1].clone(), c.span))
+                }
+                ClassName::Strip
+                | ClassName::Chain
+                | ClassName::HasProp
+                | ClassName::FieldWrite
+                | ClassName::Testable => {}
+                _ => {
+                    not_records.insert(v);
+                }
+            }
+        }
+        let mut chosen = false;
+        for (v, sigma, span) in strips {
+            let var = Type::Var(v);
+            let (tested, left) = (self.zonk_head(&var), self.zonk_head(&sigma));
+            let record = |t: &Type| match t {
+                Type::Var(v @ TVarName::Flex(_)) => !keep.contains(v) && !not_records.contains(v),
+                Type::Row(_) => crate::infer::extract_callable(t).is_none(),
+                _ => false,
+            };
+            if tested == left || !matches!(tested, Type::Var(_)) {
+                continue;
+            }
+            if !record(&tested) || !record(&left) {
+                continue;
+            }
+            let snap = self.snapshot_inference();
+            if self.quietly(|s| s.unify(span, &var, &left)).is_ok() {
+                chosen = true;
+            } else {
+                self.restore_snapshot(snap);
+            }
+        }
+        chosen
+    }
+
     /// A read's type not fitting the field it reads, said as a mismatch
     /// at that member of the receiver (the record the read asks for, and
     /// the receiver), with where each side came from: a read resolved
@@ -1336,6 +1483,8 @@ impl InferState {
                 | ClassName::Keyed
                 | ClassName::Testable
                 | ClassName::Stringable
+                | ClassName::Literal
+                | ClassName::Chain
         );
         if !deferred {
             return None;
@@ -1388,30 +1537,39 @@ impl InferState {
     /// exactly what reading `.name` from a value of that type directly
     /// would have given — a string's or array's built-in property (a
     /// fresh copy of a method's type per read), an object's field.
-    fn resolve_has_prop(
-        &mut self,
-        receiver: &Type,
-        name: &str,
-        result: &Type,
-        this: Option<&Type>,
-        span: Span,
-    ) -> Result<(), IntyError> {
+    fn resolve_has_prop(&mut self, pred: &TypePred, span: Span) -> Result<(), IntyError> {
+        let (receiver, name, result) = pred
+            .as_has_prop()
+            .expect("HasProp predicates are built by TypePred::has_prop");
+        let this = pred.method_this();
+        let literals = pred.literal_args.as_deref();
+        let stored = pred.stored;
         let receiver = self.zonk_head(receiver);
         if matches!(receiver, Type::Var(TVarName::Flex(_))) {
             return Ok(());
         }
+        let undecided =
+            |this: &mut Self, t: &Type| matches!(this.zonk_head(t), Type::Var(TVarName::Flex(_)));
+        if let (Type::Union(members), None, false) = (&receiver, this, stored) {
+            // A read nothing has decided the type of: what a direct one
+            // gives, the arms' fields joined (a tag, `"ins" | "del"`).
+            if undecided(self, result) && !members.iter().any(|m| undecided(self, m)) {
+                let found = self.infer_member_on_type(&receiver, name, span)?;
+                return self.unify(span, result, &found);
+            }
+        }
         if let Type::Union(members) = &receiver {
-            // Every arm must give `result`. (A direct read from a union
-            // joins the arms' fields into a union, but `result` may
-            // already be pinned to one of them, and unify's `Union ~ T`
-            // rule would accept that.) An arm whose type isn't known yet
-            // gets its own constraint.
+            // Every arm must give `result`, which is already pinned (to
+            // one of them, say: unify's `Union ~ T` rule would accept the
+            // join). An arm whose type isn't known yet gets its own
+            // constraint.
             for m in members {
-                match self.zonk_head(m) {
-                    m @ Type::Var(TVarName::Flex(_)) => {
-                        self.add_constraint(TypePred::has_prop(m, name, result.clone()), span)
-                    }
-                    m => self.resolve_has_prop(&m, name, result, None, span)?,
+                let mut arm = TypePred::has_prop(self.zonk_head(m), name, result.clone());
+                arm.stored = stored;
+                if undecided(self, m) {
+                    self.add_constraint(arm, span);
+                } else {
+                    self.resolve_has_prop(&arm, span)?;
                 }
             }
             if let Some(this) = this {
@@ -1454,7 +1612,7 @@ impl InferState {
             // unified — rather than equating the call's argument types
             // with the parameters.
             Some(this) => {
-                self.apply_deferred_call(span, result, &found)?;
+                self.apply_deferred_call(span, result, &found, literals)?;
                 let receiver = self.method_receiver(&receiver);
                 self.unify_this(span, this, &receiver)?;
                 // The method's own `this` is the receiver too, as in a
@@ -1464,6 +1622,23 @@ impl InferState {
                 let callee = self.zonk_head(&found);
                 if let Some((Some(callee_this), _, _)) = crate::infer::extract_callable(&callee) {
                     self.unify_this(span, &callee_this, &receiver)?;
+                }
+            }
+            // A store: the value fits the property, as in a direct one (a
+            // `T` where it is a `T | Null`). One declared optional is there
+            // now, and a `Dict<V>` holds `V`s: neither takes the
+            // `undefined` a read of it may give.
+            None if stored => {
+                let property = match self.js_dict_value(&receiver) {
+                    Some(value) => value,
+                    None => match self.record_field(&receiver, name) {
+                        Some(entry) => entry.ty,
+                        None => found,
+                    },
+                };
+                if let Err(mut e) = self.subsume(span, result, &property) {
+                    self.as_member_mismatch(&mut e, name, result, &receiver);
+                    return Err(e);
                 }
             }
             None => {
@@ -1490,15 +1665,22 @@ impl InferState {
     /// the call's argument types) with the method `callee` it turned out
     /// to call, the way `infer_call` relates a known callee with its
     /// arguments.
-    fn apply_deferred_call(
+    pub(crate) fn apply_deferred_call(
         &mut self,
         span: Span,
         site: &Type,
         callee: &Type,
+        literals: Option<&[Option<LiteralFn>]>,
     ) -> Result<(), IntyError> {
         use crate::infer::extract_callable;
         use crate::types::Presence;
-        let (site_z, callee_z) = (self.zonk_head(site), self.zonk_head(callee));
+        let site_z = self.zonk_head(site);
+        // (A parameter declared optional is filled or left out for this
+        // call only, as a direct one's is.)
+        let callee_z = match extract_callable(&site_z) {
+            Some((_, args, _)) => self.fill_optional_params(callee, args.len(), span),
+            None => self.zonk_head(callee),
+        };
         let (Some((_, args, site_ret)), Some((_, params, ret))) =
             (extract_callable(&site_z), extract_callable(&callee_z))
         else {
@@ -1510,16 +1692,9 @@ impl InferState {
             match (args.get(i), params.get(i)) {
                 (Some(a), Some(p)) => {
                     self.unify_presence(span, &a.presence, &p.presence)?;
-                    // Subsumption matters where the parameter is a union or
-                    // a `Number` (a number literal fits); elsewhere it is
-                    // unification, done directly (no snapshot).
-                    if matches!(
-                        self.zonk_head(&p.ty),
-                        Type::Union(_) | Type::Maybe(..) | Type::Number
-                    ) {
-                        self.subsume(span, &a.ty, &p.ty)?;
-                    } else {
-                        self.unify(span, &a.ty, &p.ty)?;
+                    match literals.and_then(|l| l.get(i).copied().flatten()) {
+                        Some(literal) => self.fit_function_literal(span, literal, &a.ty, &p.ty)?,
+                        None => self.subsume(span, &a.ty, &p.ty)?,
                     }
                 }
                 (Some(a), None) => self.unify_presence(span, &a.presence, &Presence::Abs)?,
@@ -1528,6 +1703,42 @@ impl InferState {
             }
         }
         self.unify(span, &site_ret, &ret)
+    }
+
+    /// A function literal of type `given`, typed before the method it is
+    /// passed to was known, fits the parameter `slot`, as it would have
+    /// been checked against it (`check_function_literal`): it may take
+    /// fewer parameters, its result is a value flowing into the slot's,
+    /// and an expression body's is discarded where the slot's is
+    /// `Undefined`.
+    pub(crate) fn fit_function_literal(
+        &mut self,
+        span: Span,
+        literal: LiteralFn,
+        given: &Type,
+        slot: &Type,
+    ) -> Result<(), IntyError> {
+        use crate::infer::extract_callable;
+        let given_z = self.zonk_head(given);
+        let mut slot_z = self.zonk_head(slot);
+        while let Type::Maybe(_, inner) = &slot_z {
+            slot_z = self.zonk_head(inner);
+        }
+        let (Some((_, _, result)), Some((_, _, wanted))) =
+            (extract_callable(&given_z), extract_callable(&slot_z))
+        else {
+            return self.subsume(span, given, slot);
+        };
+        // Its parameters first: they are the slot's, and say what the
+        // result is.
+        let as_wanted = with_callable_result(&given_z, wanted.clone());
+        self.subsume(span, &as_wanted, &slot_z)?;
+        let discarded =
+            literal == LiteralFn::Concise && matches!(self.zonk_head(&wanted), Type::Undefined);
+        if discarded {
+            return Ok(());
+        }
+        self.subsume(span, &result, &wanted)
     }
 
     /// `record[key]`. A literal key selects that field (which must exist).
@@ -1566,7 +1777,11 @@ impl InferState {
     /// Resolve a single type class constraint. An instance of a scheme's
     /// predicate (posed where a generic function is used) that fails says
     /// where the requirement is written too (`TypeError::RequiredBy`).
-    fn resolve_constraint(&mut self, pred: &TypePred, span: Span) -> Result<(), IntyError> {
+    pub(crate) fn resolve_constraint(
+        &mut self,
+        pred: &TypePred,
+        span: Span,
+    ) -> Result<(), IntyError> {
         self.resolve_constraint_here(pred, span)
             .map_err(|e| match (pred.origin, e) {
                 (Some(origin), IntyError::Type(inner))
@@ -1611,6 +1826,11 @@ impl InferState {
             ClassName::Keyed => self.resolve_keyed(&pred.types[0], span),
             ClassName::Testable => self.resolve_testable(&pred.types[0], span),
             ClassName::Stringable => self.resolve_stringable(&pred.types[0], span),
+            ClassName::Literal => self.resolve_literal(pred),
+            ClassName::Chain => match pred.types.as_slice() {
+                [read, result] => self.resolve_or_undefined(read, result, span),
+                types => self.resolve_chain(&types[0], &types[1], &types[2], span),
+            },
             ClassName::FieldWrite => {
                 let (recv, name) = pred
                     .as_field_write()
@@ -1618,18 +1838,14 @@ impl InferState {
                 let (recv, name) = (recv.clone(), name.to_string());
                 self.resolve_field_write(&recv, &name, span)
             }
-            ClassName::HasProp => {
-                let (recv, name, result) = pred
-                    .as_has_prop()
-                    .expect("HasProp predicates are built by TypePred::has_prop");
-                let (recv, result) = (recv.clone(), result.clone());
-                let this = pred.method_this().cloned();
-                self.resolve_has_prop(&recv, name, &result, this.as_ref(), span)
-            }
+            ClassName::HasProp => self.resolve_has_prop(pred, span),
             // A known type: subsume it into the sum, which poses the
             // constraint again if the type is still a variable.
             ClassName::Inject => self.subsume(span, &pred.types[0], &pred.types[1]),
-            ClassName::Strip => self.resolve_strip(&pred.types[0], &pred.types[1], span),
+            ClassName::Strip => match pred.as_strip() {
+                Some((ty, sigma, Some(test))) => self.resolve_narrowed(ty, sigma, test, span),
+                _ => self.resolve_strip(&pred.types[0], &pred.types[1], span),
+            },
             ClassName::Await => self.resolve_await(&pred.types[0], &pred.types[1], span),
             ClassName::Spread => {
                 self.resolve_spread(&pred.types[0], &pred.types[1], &pred.types[2], span)
@@ -1799,6 +2015,95 @@ impl InferState {
             .into()),
             _ => self.unify(span, sigma, ty),
         }
+    }
+
+    /// Resolve a [`ClassName::Literal`]: check the literal against its
+    /// slot, whose type may still be a variable, which is then the
+    /// literal's own type. (Its error is the literal's, not the call's
+    /// that decided the slot: recorded, the rest goes on.)
+    fn resolve_literal(&mut self, pred: &TypePred) -> Result<(), IntyError> {
+        let literal = pred.literal.clone().expect("a `Literal` has its literal");
+        // (But for its parts, it is written of literals alone: it reads
+        // nothing of an environment.)
+        let checked = self.with_literal_parts(pred, |state| {
+            state.check_argument(&TypeEnv::default(), &literal.expr, &pred.types[0])
+        });
+        match checked {
+            Err(e) if self.quiet == 0 => {
+                self.push_error_at(e, literal.expr.span());
+                Ok(())
+            }
+            checked => checked,
+        }
+    }
+
+    /// `scheme`, of a declaration, with each literal it holds for a slot
+    /// not known yet (a [`ClassName::Literal`]) given its own type, as the
+    /// slot's: a declaration is written in types, and has nowhere to put
+    /// the literal. A slot of a wider type, which the literal itself fits,
+    /// is then refused where the declaration is read, not here. `env` is
+    /// the module's.
+    pub(crate) fn literals_typed(&mut self, env: &TypeEnv, scheme: &TypeScheme) -> TypeScheme {
+        if !(scheme.body.preds.iter()).any(|p| p.class == ClassName::Literal) {
+            return scheme.clone();
+        }
+        let pending = std::mem::take(&mut self.pending_constraints);
+        let level = self.var_table.push_level();
+        let ty = self.instantiate(scheme);
+        while let Some(i) =
+            (self.pending_constraints.iter()).position(|c| c.pred.class == ClassName::Literal)
+        {
+            self.constraint_removals += 1;
+            let c = self.pending_constraints.remove(i);
+            let literal = c.pred.literal.clone().expect("a `Literal` has its literal");
+            let own = self.with_literal_parts(&c.pred, |state| {
+                state.infer_expr(&TypeEnv::default(), &literal.expr)
+            });
+            if let Err(e) = own.and_then(|own| self.unify(c.span, &c.pred.types[0], &own)) {
+                self.push_error_at(e, c.span);
+            }
+        }
+        self.var_table.pop_level(level);
+        let typed = self.generalize(env, &ty);
+        // (What the scheme's own constraints left, decided or not, is not
+        // the module's: they are the scheme's.)
+        let own = std::mem::replace(&mut self.pending_constraints, pending);
+        self.pending_constraints.extend(own);
+        self.constraint_removals += 1;
+        typed
+    }
+
+    /// Run `f` with the names of the literal's parts in `pred` standing for
+    /// values of their types (`InferState::literal_part`).
+    fn with_literal_parts<T>(&mut self, pred: &TypePred, f: impl FnOnce(&mut Self) -> T) -> T {
+        let literal = pred.literal.as_ref().expect("a `Literal` has its literal");
+        let parts = (literal.parts.iter().copied())
+            .zip(pred.types[1..].iter().cloned())
+            .collect();
+        let outer = std::mem::replace(&mut self.literal_parts, parts);
+        let result = f(self);
+        self.literal_parts = outer;
+        result
+    }
+
+    /// Resolve a [`TypePred::narrowed`]: `sigma` is `ty` narrowed by
+    /// `test`, now that `ty` is known, exactly as a binding of a known
+    /// type is (a test that leaves no type keeps it as it is, too). A
+    /// value flows from the one to the other: where `sigma` has been
+    /// decided meanwhile, what is left of `ty` fits it.
+    fn resolve_narrowed(
+        &mut self,
+        ty: &Type,
+        sigma: &Type,
+        test: crate::types::NarrowingTest,
+        span: Span,
+    ) -> Result<(), IntyError> {
+        if matches!(self.zonk_head(ty), Type::Var(TVarName::Flex(_))) {
+            self.add_constraint(TypePred::narrowed(ty.clone(), sigma.clone(), test), span);
+            return Ok(());
+        }
+        let narrowed = crate::infer::narrow_type(self, ty, &test);
+        self.subsume(span, &narrowed, sigma)
     }
 
     /// Resolve `Await τ σ` (see [`ClassName::Await`]): `σ` is what

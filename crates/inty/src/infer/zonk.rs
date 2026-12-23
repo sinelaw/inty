@@ -392,6 +392,9 @@ pub fn zonk_scheme(table: &mut VarTable, subst: &Subst, scheme: &TypeScheme) -> 
                     .map(|t| zonk_filtered(table, subst, t, &scheme.vars))
                     .collect(),
                 origin: p.origin,
+                literal_args: p.literal_args.clone(),
+                literal: p.literal.clone(),
+                stored: p.stored,
             })
             .collect(),
         ty: zonk_filtered(table, subst, &scheme.body.ty, &scheme.vars),

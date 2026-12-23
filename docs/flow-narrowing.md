@@ -271,6 +271,13 @@ after every constraint of the binding group has been collected, so it is
 deterministic. It is also sound: the unrefined type is always a valid
 type for the read.
 
+**Built since**, for a test of a parameter itself or of one of its
+fields: `Strip τ σ` and its kin (`Truthy`, `NotNull`, `NotUndefined`, `Is`,
+`IsNot`; docs/type-system.md, "Nullable / Optional Values") are this
+`Refine`, and are quantified with `τ` rather than dropped at
+generalisation, so `h` below narrows `q` at each call. What follows holds
+for the tests that aren't deferred (`typeof`, a longer path, a number).
+
 On principality, stated honestly:
 - Under this rule, the inferred type is the most general one.
 - A narrowing on a still-quantified variable doesn't produce a

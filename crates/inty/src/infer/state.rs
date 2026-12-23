@@ -590,16 +590,15 @@ pub struct InferState {
     /// when it is (`settle_receivers`), at the latest as a function that
     /// uses no `this`, or a method of the receiver (`PendingReceiver`).
     pub(crate) pending_receivers: Vec<PendingReceiver>,
-    /// Object literals passed to a callee not known yet (`app.t(key, {})`
-    /// in a callback, where `app` is a `const` declared further on), each
-    /// with where it is and the parameter it is passed for. Each is
-    /// checked against its parameter once that is known, as at a call of
-    /// a known function (`{}` fits a `Dict<String>`); synthesised first,
-    /// it was a record, which no `Dict` is. One whose parameter is still
-    /// unknown where it would be generalised, or at the end, is checked
-    /// then, against the parameter as it is (its own type, as before).
-    /// Settled by `settle_literal_args`.
-    pub(crate) pending_literal_args: Vec<(crate::infer::TypeEnv, crate::ast::Expr, Type)>,
+    /// Whether the expression about to be inferred is only tested for truth
+    /// (the test of an `if`, an operand of one's `&&`): then the type of an
+    /// `a && b` doesn't matter, only that its operands may be tested.
+    /// Taken by `infer_binary`.
+    pub(crate) only_tested: bool,
+    /// The parts of the literal being checked by a `ClassName::Literal`,
+    /// which kind of function literal each is, and their types
+    /// (`HeldLiteral`).
+    pub(crate) literal_parts: Vec<(Option<crate::types::LiteralFn>, Type)>,
     /// The `this` variables of functions whose bodies mention `this`
     /// (methods, by the rule that a body says whether a function is
     /// one): see `settle_receivers`.
@@ -1068,7 +1067,8 @@ impl InferState {
             promise_results: Vec::new(),
             pending_detached: Vec::new(),
             pending_receivers: Vec::new(),
-            pending_literal_args: Vec::new(),
+            only_tested: false,
+            literal_parts: Vec::new(),
             method_this_vars: Vec::new(),
             pending_optional_params: Vec::new(),
             resolution: Default::default(),
@@ -1154,6 +1154,20 @@ impl InferState {
         }
         self.errors.push(err);
         self.error_sources.push(self.current_source.clone());
+    }
+
+    /// [`Self::push_error`], attributed to the file `span` is in (the
+    /// current one, for a span no registered file has).
+    pub(crate) fn push_error_at(&mut self, err: IntyError, span: Span) {
+        let source = self.sources.locate(span).map(|(file, _)| file.clone());
+        match source {
+            Some(file) => {
+                let current = self.set_current_source(Some(file));
+                self.push_error(err);
+                self.set_current_source(current);
+            }
+            None => self.push_error(err),
+        }
     }
 
     /// After an `infer_program*` call returned an error, the environment
@@ -1881,6 +1895,9 @@ impl InferState {
                 class: p.class,
                 types: p.types.iter().map(|t| self.main_subst.flatten(t)).collect(),
                 origin: p.origin,
+                literal_args: p.literal_args.clone(),
+                literal: p.literal.clone(),
+                stored: p.stored,
             })
             .collect();
         TypeScheme {
@@ -3395,12 +3412,14 @@ impl InferState {
         decided
     }
 
-    /// Check the object literals passed to callees not known at the call
-    /// (`pending_literal_args`) whose parameter is known now, or that
-    /// `reached` reaches (the type being generalised: settled before it
-    /// is, as it is), or all when `reached` is `None` (the program done).
-    /// One parameter still unknown and not reached waits. Checking one may
-    /// make others wait, or decide theirs: until none is decided.
+    /// Check the object literals passed for parameters not known at the
+    /// call ([`ClassName::Literal`]) that `reached` reaches (the type being
+    /// generalised), or all when `reached` is `None` (the program done):
+    /// one whose parameter is still unknown gives it its own type. But not
+    /// one passed on to a method not known yet, which may still decide
+    /// it: a generalised function carries that one to its uses, which
+    /// know the method. Checking one may decide another's parameter: until
+    /// none is decided.
     pub(crate) fn settle_literal_args(
         &mut self,
         reached: Option<&crate::fxhash::HashSet<TVarName>>,
@@ -3411,24 +3430,29 @@ impl InferState {
             if let Err(e) = self.simplify_has_props() {
                 self.push_error(e);
             }
-            let mut decided = false;
-            let mut keep = Vec::new();
-            for (env, arg, param) in std::mem::take(&mut self.pending_literal_args) {
-                if let Type::Var(v) = self.zonk_head(&param) {
-                    if v.is_flex() && reached.is_some_and(|r| !r.contains(&v)) {
-                        keep.push((env, arg, param));
-                        continue;
-                    }
+            let mut found = None;
+            for i in 0..self.pending_constraints.len() {
+                let pred = &self.pending_constraints[i].pred;
+                if pred.class != ClassName::Literal {
+                    continue;
                 }
-                decided = true;
-                if let Err(e) = self.check_argument(&env, &arg, &param) {
-                    self.push_error(e);
+                let slot = pred.types[0].clone();
+                let settled = match (self.zonk_head(&slot), reached) {
+                    (Type::Var(v), Some(reached)) => {
+                        reached.contains(&v) && self.passed_on(&slot).is_empty()
+                    }
+                    _ => true,
+                };
+                if settled {
+                    found = Some(i);
+                    break;
                 }
             }
-            keep.append(&mut self.pending_literal_args);
-            self.pending_literal_args = keep;
-            if !decided || self.pending_literal_args.is_empty() {
-                break;
+            let Some(i) = found else { break };
+            self.constraint_removals += 1;
+            let c = self.pending_constraints.remove(i);
+            if let Err(e) = self.resolve_constraint(&c.pred, c.span) {
+                self.push_error_at(e, c.span);
             }
         }
     }
@@ -3510,7 +3534,11 @@ impl InferState {
             reached.retain(|v| !fixed.var(s, v));
             reached
         };
-        if !self.pending_literal_args.is_empty() {
+        let literals = self
+            .pending_constraints
+            .iter()
+            .any(|c| c.pred.class == ClassName::Literal);
+        if literals {
             let reached = reached(self);
             self.settle_literal_args(Some(&reached));
         }
@@ -3637,6 +3665,8 @@ impl InferState {
             // of an `xs[i]`) must not be shared by every instantiation.
             // Quantifying one can pull in further predicates, so iterate.
             let mut gen_var_set: crate::fxhash::HashSet<_> = gen_vars.iter().cloned().collect();
+            let in_type = gen_var_set.clone();
+            let mut pred_vars: Vec<Vec<TVarName>> = Vec::new();
             let mut gen_pvar_set: crate::fxhash::HashSet<_> = gen_pvars.iter().cloned().collect();
             let mut scheme_preds = Vec::new();
             // Each constraint's variables through the substitution
@@ -3681,6 +3711,7 @@ impl InferState {
                             .collect();
                         let pvars: Vec<crate::types::PVarName> =
                             reach.iter().flat_map(|r| r.pvars.iter().cloned()).collect();
+                        pred_vars.push(vars.clone());
                         for v in vars {
                             if v.is_flex()
                                 && self.zonk_head(&Type::Var(v.clone())) == Type::Var(v.clone())
@@ -3710,6 +3741,24 @@ impl InferState {
                 }
             }
             self.pending_constraints = remaining.into_iter().map(|(c, _)| c).collect();
+            // A narrowing whose result nothing mentions (`if (x) f();`)
+            // asks nothing of the value tested: a value flowing into a
+            // variable no one else decides always fits it.
+            while let Some(i) = scheme_preds.iter().position(|pred| {
+                let Some((_, Type::Var(left), Some(_))) = pred.as_strip() else {
+                    return false;
+                };
+                let left = self.root_name(left);
+                let mentions = pred_vars.iter().filter(|vars| vars.contains(&left)).count();
+                mentions == 1 && gen_var_set.contains(&left) && !in_type.contains(&left)
+            }) {
+                if let Some((_, Type::Var(left), _)) = scheme_preds[i].as_strip() {
+                    let left = self.root_name(left);
+                    gen_vars.retain(|v| *v != left);
+                }
+                scheme_preds.remove(i);
+                pred_vars.remove(i);
+            }
             // A write constraint, or a `Testable`, whose type is already
             // known is decided here, not carried in the scheme to be found
             // out at each use (lean/ROADMAP.md, phase 1). On a variable it
@@ -4877,9 +4926,24 @@ pub(in crate::infer) fn fd_determined(
             }
         }
         // the type → what it holds besides nothing; what awaiting it gives
-        (ClassName::Strip | ClassName::Await, [ty, sigma]) => {
+        (ClassName::Strip | ClassName::Await, [ty, sigma, ..]) => {
             if fixed(ty) {
                 vec![sigma]
+            } else {
+                vec![]
+            }
+        }
+        (ClassName::Chain, [read, result]) => {
+            if fixed(read) {
+                vec![result]
+            } else {
+                vec![]
+            }
+        }
+        // what is read, and what reading it gives → the chain's result
+        (ClassName::Chain, [carrier, read, result]) => {
+            if fixed(carrier) && fixed(read) {
+                vec![result]
             } else {
                 vec![]
             }
@@ -4985,6 +5049,30 @@ fn with_callable_arity(ty: &Type, n: usize) -> Type {
             row.props.edit(|props| {
                 if let Some(e) = props.get_mut(&key) {
                     e.ty = with_callable_arity(&e.ty, n);
+                }
+            });
+            Type::Row(row)
+        }
+        _ => ty.clone(),
+    }
+}
+
+/// A function type (or a callable record) with its result replaced.
+pub(crate) fn with_callable_result(ty: &Type, result: Type) -> Type {
+    match ty {
+        Type::Func {
+            this_type, params, ..
+        } => Type::Func {
+            this_type: this_type.clone(),
+            params: params.clone(),
+            ret: Box::new(result),
+        },
+        Type::Row(row) => {
+            let mut row = row.clone();
+            let key = crate::types::PropName(crate::types::CALLABLE_KEY.to_string());
+            row.props.edit(|props| {
+                if let Some(e) = props.get_mut(&key) {
+                    e.ty = with_callable_result(&e.ty, result);
                 }
             });
             Type::Row(row)

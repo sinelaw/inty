@@ -24,7 +24,7 @@ impl InferState {
         ) {
             self.infer_store_target(env, argument, span, false)?
         } else {
-            self.infer_expr(env, argument)?
+            self.infer_tested(env, argument, op == UnaryOp::Not)?
         };
 
         match op {
@@ -185,6 +185,18 @@ impl InferState {
         })
     }
 
+    /// [`Self::infer_expr`] of an expression that is `only_tested` for
+    /// truth (see `InferState::only_tested`).
+    pub(in crate::infer) fn infer_tested(
+        &mut self,
+        env: &TypeEnv,
+        expr: &Expr,
+        only_tested: bool,
+    ) -> InferResult<Type> {
+        self.only_tested = only_tested && matches!(expr, Expr::Binary { .. });
+        self.infer_expr(env, expr)
+    }
+
     /// Infer the type of a binary expression.
     pub(in crate::infer) fn infer_binary(
         &mut self,
@@ -194,8 +206,10 @@ impl InferState {
         right: &Expr,
         span: Span,
     ) -> InferResult<Type> {
-        let left_type = self.infer_expr(env, left)?;
-        if matches!(op, BinOp::And | BinOp::Or) {
+        let logical = matches!(op, BinOp::And | BinOp::Or);
+        let only_tested = std::mem::take(&mut self.only_tested) && logical;
+        let left_type = self.infer_tested(env, left, only_tested)?;
+        if logical {
             self.require_testable(&left_type, left.span())?;
         }
         // The right operand of `&&` runs only when the left is truthy,
@@ -216,7 +230,7 @@ impl InferState {
             }
             BinOp::And | BinOp::Or => {
                 let right_env = self.env_given(env, left, matches!(op, BinOp::And));
-                self.infer_expr(&right_env, right)?
+                self.infer_tested(&right_env, right, only_tested)?
             }
             _ => self.infer_expr(env, right)?,
         };
@@ -359,6 +373,11 @@ impl InferState {
                             part => self.union_of(span, &part, &r),
                         });
                     }
+                }
+                // (Only tested, there is nothing to agree on.)
+                if only_tested {
+                    self.require_testable(&right_type, right.span())?;
+                    return Ok(Type::Boolean);
                 }
                 let op_name = if matches!(op, BinOp::And) { "&&" } else { "||" };
                 if let Err(mut err) = self.subsume_either(span, &left_type, &right_type) {

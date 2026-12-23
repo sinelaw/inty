@@ -112,6 +112,9 @@ impl Analysis {
             lang,
             path,
         );
+        if infer_result.is_ok() {
+            state.report_constraints(&Default::default());
+        }
         let collected: Vec<IntyError> = state
             .take_located_errors()
             .into_iter()
@@ -120,9 +123,6 @@ impl Analysis {
             .collect();
         match infer_result {
             Ok((_ty, final_env)) => {
-                if let Err(e) = state.resolve_constraints() {
-                    errors.push(e);
-                }
                 errors.extend(collected);
                 Analysis {
                     errors,
