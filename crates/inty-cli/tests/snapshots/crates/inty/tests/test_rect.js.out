@@ -58,6 +58,32 @@ Error: Branches have different types: 'Undefined' and 'Boolean'
     │     
     │     Help: inty doesn't infer a union from branches; annotate the result (e.g. `/** const v: Undefined | Boolean */`) if one is meant
 ────╯
+Error: Property 'constructor' not found in type Number
+    ╭─[ crates/inty/tests/test_rect.js:37:17 ]
+    │
+ 37 │                 get_full_type(actual) + ":|" + actual + "|, expected " +
+    │                 ──────┬──────  
+    │                       ╰──────── Property 'constructor' not found in type Number
+    │
+    ├─[ crates/inty/tests/test_rect.js:37:17 ]
+    │
+ 10 │                 return o.constructor.name;
+    │                        ──────┬──────  
+    │                              ╰──────── required here, in the body of the function this uses
+────╯
+Error: Property 'constructor' not found in type Number
+    ╭─[ crates/inty/tests/test_rect.js:37:17 ]
+    │
+ 37 │                 get_full_type(actual) + ":|" + actual + "|, expected " +
+    │                 ──────┬──────  
+    │                       ╰──────── Property 'constructor' not found in type Number
+    │
+    ├─[ crates/inty/tests/test_rect.js:37:17 ]
+    │
+  9 │             if (o.constructor && o.constructor.name)
+    │                                  ──────┬──────  
+    │                                        ╰──────── required here, in the body of the function this uses
+────╯
 Error: Undefined variable: 'Rectangle'
     ╭─[ crates/inty/tests/test_rect.js:50:14 ]
     │

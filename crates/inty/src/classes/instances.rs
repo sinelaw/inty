@@ -89,7 +89,11 @@ pub fn instances_of(class: ClassName) -> &'static [InstanceDecl] {
         // Structural: any type with the property is an instance.
         ClassName::HasProp => &[],
         // Relations between a type and a sum, not catalogued shapes.
-        ClassName::Inject | ClassName::Strip | ClassName::Await => &[],
+        ClassName::Inject
+        | ClassName::Strip
+        | ClassName::Await
+        | ClassName::Literal
+        | ClassName::Chain => &[],
         // A merge of two rows, not a catalogued shape.
         ClassName::Spread => &[],
         // Structural (a record's `[Symbol.iterator]` field) as well as

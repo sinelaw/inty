@@ -23,12 +23,15 @@
 //! part of `a`'s type. If `a` isn't nullable, no `Undefined` is
 //! introduced — `?.` types identically to `.`. The whole chain is a
 //! single AST node so once any optional segment fires, the rest of
-//! the chain inherits the `Undefined` carry.
+//! the chain inherits the `Undefined` carry. A call in a chain is
+//! checked as any other (`infer_call_of`), on the object its callee was
+//! read from, if any.
 
 use crate::ast::{ChainSegment, Expr};
+use crate::infer::features::functions::Callee;
 use crate::infer::{InferResult, InferState, TypeEnv};
 use crate::span::Span;
-use crate::types::Type;
+use crate::types::{HeldLiteral, TVarName, Type, TypePred};
 
 impl InferState {
     /// Infer `a ?? b`.
@@ -47,6 +50,13 @@ impl InferState {
             return Ok(ty);
         }
         let right_ty = self.infer_expr(env, right)?;
+        // `a ?? null`, of an `a` not known yet: its value or `null`,
+        // whatever its value turns out to be.
+        if let (Type::Var(_), nothing @ (Type::Null | Type::Undefined)) =
+            (self.zonk_head(&value), self.zonk_head(&right_ty))
+        {
+            return Ok(Type::union([value, nothing]));
+        }
         // The two joined, as the branches of a conditional are; if they
         // don't join and both are known, what can come out: `a`'s value
         // or `b` (as `||` gives its left's truthy part or its right), so
@@ -87,29 +97,37 @@ impl InferState {
         env: &TypeEnv,
         head: &Expr,
         segments: &[ChainSegment],
-        span: Span,
     ) -> InferResult<Type> {
-        let head_ty = self.infer_expr(env, head)?;
-        let head_resolved = self.zonk(&head_ty);
-        let (mut current, head_was_nullable) = strip_nullish(&head_resolved);
-
-        // The chain's result is `T_last | Undefined` only when at
-        // least one optional segment encounters a nullable carrier
-        // (or the head was nullable AND the first segment is
-        // optional — otherwise the head's nullability would error
-        // at the first non-optional access). A non-nullable carrier
-        // makes `?.X` provably unreachable, so it doesn't widen.
+        // (Not this chain's calls': one's result may be `undefined` here.)
+        self.call_expected = None;
+        // Where what the function read last records starts, which its call
+        // settles (`p.then?.(f)`: see `settle_promise_results`).
+        let mut promise_mark = self.promise_results.len();
+        // A head read from an object (`o.f?.(x)`) is called on it.
+        let (outer_member, outer_index) = (
+            self.last_member_receiver.take(),
+            self.last_index_container.take(),
+        );
+        let recording = std::mem::replace(&mut self.recording_member_receiver, true);
+        let head_ty = self.infer_expr(env, head);
+        self.recording_member_receiver = recording;
+        let mut receiver = match head {
+            Expr::Member { .. } => self.last_member_receiver.take(),
+            Expr::ComputedMember { .. } => self.last_index_container.take(),
+            _ => None,
+        };
+        self.last_member_receiver = outer_member;
+        self.last_index_container = outer_index;
+        let mut current = head_ty?;
+        // The chain's result is `T_last | Undefined` only when at least one
+        // optional segment encounters a nullable carrier. A non-nullable
+        // carrier makes `?.X` provably unreachable, so it doesn't widen;
+        // one not known yet decides it once it is (`waiting`).
         let mut may_short_circuit = false;
-        let mut prev_was_nullable = head_was_nullable;
+        let mut waiting: Vec<(Type, Span)> = Vec::new();
 
-        for seg in segments {
-            // Peel any nullishness off the running carrier. After the
-            // first optional fires, subsequent steps see the
-            // non-null tail; non-optional steps inherit whether
-            // earlier optional fires occurred via
-            // `may_short_circuit`.
-            let (carrier, _) = strip_nullish(&current);
-
+        let mut rest = segments.iter().peekable();
+        while let Some(mut seg) = rest.next() {
             let optional = matches!(
                 seg,
                 ChainSegment::Member { optional: true, .. }
@@ -117,36 +135,81 @@ impl InferState {
                     | ChainSegment::Call { optional: true, .. }
             );
 
-            if optional && prev_was_nullable {
-                may_short_circuit = true;
-            }
+            // `?.` reads what its carrier holds besides nothing; `.` reads
+            // the carrier itself (`o?.a.b` stops at an `o` that is nothing,
+            // and throws at an `a` that is).
+            current = self.zonk_arms(&current);
+            let carrier = match current.clone() {
+                unknown @ Type::Var(TVarName::Flex(_)) if optional => {
+                    waiting.push((unknown.clone(), head.span()));
+                    self.strip_sum(head.span(), &unknown)?
+                }
+                _ if optional => {
+                    let (carrier, nullable) = strip_nullish(&current);
+                    may_short_circuit |= nullable;
+                    carrier
+                }
+                _ => current.clone(),
+            };
 
             match seg {
-                ChainSegment::Member {
-                    property,
-                    span: seg_span,
-                    ..
-                } => {
-                    current = self.infer_member_on_type(&carrier, property, *seg_span)?;
-                }
-                ChainSegment::Computed {
-                    property,
-                    span: seg_span,
-                    ..
-                } => {
-                    let key_ty = self.infer_expr(env, property)?;
-                    current = self.index_into_type(&carrier, &key_ty, *seg_span)?;
-                }
-                ChainSegment::Call {
-                    arguments,
-                    span: seg_span,
-                    ..
-                } => {
-                    let mut arg_types = Vec::with_capacity(arguments.len());
-                    for a in arguments {
-                        arg_types.push(self.infer_expr(env, a)?);
+                ChainSegment::Member { property, span, .. } => {
+                    // A method call, `o?.m(x)`, whose object isn't known
+                    // yet, waits for it as `o.m(x)` does.
+                    if let Some(ChainSegment::Call {
+                        arguments,
+                        optional: false,
+                        span: call_span,
+                    }) = rest.peek()
+                    {
+                        let part = self.literal_parts.len();
+                        let method = Expr::Member {
+                            object: Box::new(Expr::Ident {
+                                name: HeldLiteral::part_name(part),
+                                span: *span,
+                            }),
+                            property: property.clone(),
+                            span: *span,
+                        };
+                        self.literal_parts.push((None, carrier));
+                        let called = self.infer_call(env, &method, arguments, &[], *call_span);
+                        self.literal_parts.truncate(part);
+                        current = called?;
+                        // (The method, `o?.m`, is an expression too.)
+                        if let Some(types) = self.expr_types.as_mut() {
+                            if let Some(m) = types.get(&(span.start, span.end)).cloned() {
+                                types.insert((head.span().start, span.end), m);
+                            }
+                        }
+                        seg = rest.next().expect("just peeked");
+                        receiver = None;
+                    } else {
+                        promise_mark = self.promise_results.len();
+                        current = self.infer_member_on_type(&carrier, property, *span)?;
+                        receiver = Some(carrier);
                     }
-                    current = self.call_on_type(&carrier, &arg_types, *seg_span)?;
+                }
+                ChainSegment::Computed { property, span, .. } => {
+                    let key_ty = self.infer_expr(env, property)?;
+                    promise_mark = self.promise_results.len();
+                    current = self.index_into_type(&carrier, &key_ty, *span)?;
+                    receiver = Some(carrier);
+                }
+                // `f?.(x)`: the call `f(x)` of what `f` holds, or, of an
+                // `o.f?.(x)`, the method call.
+                ChainSegment::Call {
+                    arguments, span, ..
+                } => {
+                    let callee = Callee {
+                        expr: std::ptr::eq(seg, &segments[0]).then_some(head),
+                        ty: carrier,
+                        receiver: receiver.take(),
+                        deferred_this: None,
+                        expected_result: None,
+                        promise_mark,
+                    };
+                    current = self.infer_call_of(env, callee, arguments, &[], *span)?;
+                    promise_mark = self.promise_results.len();
                 }
             }
 
@@ -161,38 +224,63 @@ impl InferState {
                 };
                 types.insert((head.span().start, seg_span.end), current.clone());
             }
-
-            // The next segment sees the result of this step. It is
-            // nullable iff this step itself produced a nullable
-            // carrier (e.g. an `Array.prototype.find` call returning
-            // `T | Undefined`).
-            let (_, next_nullable) = strip_nullish(&current);
-            prev_was_nullable = next_nullable;
         }
 
-        let _ = span;
         if may_short_circuit {
-            Ok(join_with_undefined(&current))
+            return Ok(join_with_undefined(&current));
+        }
+        for (carrier, at) in waiting {
+            let result = self.fresh_type_var();
+            self.add_constraint(TypePred::chain(carrier, current, result.clone()), at);
+            current = result;
+        }
+        Ok(current)
+    }
+
+    /// Resolve `Chain τ r ρ` (see [`crate::types::ClassName::Chain`]).
+    pub(crate) fn resolve_chain(
+        &mut self,
+        carrier: &Type,
+        read: &Type,
+        result: &Type,
+        span: Span,
+    ) -> InferResult<()> {
+        let mut known = self.zonk_head(carrier);
+        if matches!(known, Type::Var(TVarName::Flex(_))) {
+            self.add_constraint(
+                TypePred::chain(carrier.clone(), read.clone(), result.clone()),
+                span,
+            );
+            return Ok(());
+        }
+        if let Type::Named(id, args) = &known {
+            if !self.is_nominal_type(*id) {
+                if let Some(unrolled) = self.unroll_named(*id, args) {
+                    known = self.zonk_head(&unrolled);
+                }
+            }
+        }
+        let read = self.zonk_head(read);
+        if strip_nullish(&known).1 {
+            self.resolve_or_undefined(&read, result, span)
         } else {
-            Ok(current)
+            self.subsume(span, &read, result)
         }
     }
 
-    /// Function call against a concrete carrier type. The carrier
-    /// must unify with `(arg_types) => result`.
-    fn call_on_type(
+    /// Resolve a [`TypePred::or_undefined`].
+    pub(crate) fn resolve_or_undefined(
         &mut self,
-        carrier: &Type,
-        arg_types: &[Type],
+        read: &Type,
+        result: &Type,
         span: Span,
-    ) -> InferResult<Type> {
-        let result = self.fresh_type_var();
-        // Expected callable shape — open callable row so the carrier
-        // can be any function-like value (plain function or
-        // constructor with statics). See state.rs::callable_row_open.
-        let expected = self.callable_row_open(None, arg_types.to_vec(), result.clone());
-        self.unify(span, carrier, &expected)?;
-        Ok(self.zonk_head_into(result))
+    ) -> InferResult<()> {
+        let read = self.zonk_head(read);
+        if matches!(read, Type::Var(TVarName::Flex(_))) {
+            self.add_constraint(TypePred::or_undefined(read, result.clone()), span);
+            return Ok(());
+        }
+        self.subsume(span, &join_with_undefined(&read), result)
     }
 }
 

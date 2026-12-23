@@ -11,7 +11,7 @@ use crate::fxhash::HashMap;
 
 use crate::error::TypeError;
 use crate::span::Span;
-use crate::types::{LitValue, Type, TypePred, TypedArrayKind};
+use crate::types::{LitValue, NarrowingTest, Type, TypePred, TypedArrayKind};
 
 use super::state::{ambiguous_type, AliasDef};
 
@@ -330,6 +330,16 @@ impl<'a> TypeParser<'a> {
         self.parse_simple_type()
     }
 
+    /// The `n` types a constraint is on.
+    fn parse_constraint_types(&mut self, n: usize) -> ParseResult<Vec<Type>> {
+        (0..n)
+            .map(|_| {
+                self.skip_whitespace();
+                self.parse_simple_type()
+            })
+            .collect()
+    }
+
     /// One constraint of a `where` clause: `Plus t`, `Indexable t t t`, `Iterable t t`, or `t has {name: T, …}` (one `HasProp` per field).
     fn parse_constraint(&mut self) -> ParseResult<()> {
         let rest = &self.input[self.pos..];
@@ -360,6 +370,14 @@ impl<'a> TypeParser<'a> {
                     ))
                 }
             };
+            // `FieldWrite T "p" U`: a `U` is stored in it.
+            self.skip_whitespace();
+            if !matches!(self.peek_char(), None | Some(',' | '=')) {
+                let value = self.parse_simple_type()?;
+                let mut stored = TypePred::has_prop(t.clone(), &name, value);
+                stored.stored = true;
+                self.preds.push(stored);
+            }
             self.preds.push(TypePred::field_write(t, &name));
             return Ok(());
         }
@@ -399,6 +417,45 @@ impl<'a> TypeParser<'a> {
             let sigma = self.parse_simple_type()?;
             self.preds.push(TypePred::await_value(ty, sigma));
             return Ok(());
+        }
+        for (name, arity) in [("Strip", 2), ("Chain", 3), ("OrUndefined", 2)] {
+            if keyword(name) {
+                self.pos += name.len();
+                let types = self.parse_constraint_types(arity)?;
+                self.preds.push(match types.as_slice() {
+                    [carrier, read, result] => {
+                        TypePred::chain(carrier.clone(), read.clone(), result.clone())
+                    }
+                    [read, result] if name == "OrUndefined" => {
+                        TypePred::or_undefined(read.clone(), result.clone())
+                    }
+                    [ty, sigma] => TypePred::strip(ty.clone(), sigma.clone()),
+                    _ => unreachable!("as many as `arity`"),
+                });
+                return Ok(());
+            }
+        }
+        // `Truthy t u`, `NotNull t u "f"`, `Is t u "kind" "a"`.
+        for name in NarrowingTest::NAMES {
+            if keyword(name) {
+                self.pos += name.len();
+                let types = self.parse_constraint_types(2)?;
+                let mut tested = Vec::new();
+                self.skip_whitespace();
+                while !matches!(self.peek_char(), None | Some(',' | '=')) {
+                    tested.push(self.parse_simple_type()?);
+                    self.skip_whitespace();
+                }
+                let Some(test) = NarrowingTest::read(name, &tested) else {
+                    return Err(self.error(format!(
+                        "expected `{name} T U`, then the name of a field, a string, and the \
+                         literal of an `Is` or `IsNot`"
+                    )));
+                };
+                self.preds
+                    .push(TypePred::narrowed(types[0].clone(), types[1].clone(), test));
+                return Ok(());
+            }
         }
         if keyword("Iterable") {
             self.pos += "Iterable".len();

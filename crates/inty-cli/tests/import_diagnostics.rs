@@ -133,6 +133,36 @@ fn several_files_share_the_modules_they_import() {
     assert!(stderr.contains("c.js:2"), "{stderr}");
 }
 
+// A module checked before the file that decides what is in its box: the
+// check of what it reads was dropped, in this order only.
+#[test]
+fn the_order_of_the_files_changes_no_error() {
+    let dir = tmp_dir();
+    write(
+        &dir,
+        "box.js",
+        "const box = [];\nexport const put = (x) => { box.push(x); };\n\
+         export const go = () => { for (const i of box) i.name.toUpperCase(); };\n",
+    );
+    let main = |value: &str| {
+        let text = format!("import {{ put, go }} from \"./box.js\";\nput({value});\ngo();\n");
+        write(&dir, "main.js", &text);
+    };
+    let orders: [&[&str]; 3] = [&["box.js", "main.js"], &["main.js", "box.js"], &["main.js"]];
+    main("{ name: 5 }");
+    for order in orders {
+        let (ok, stdout, stderr) = run_inty_args(&dir, order);
+        assert!(!ok, "{order:?}: {stdout}{stderr}");
+        assert!(stderr.contains("toUpperCase"), "{order:?}: {stderr}");
+        assert!(stderr.contains("box.js:3"), "{order:?}: {stderr}");
+    }
+    main("{ name: \"a\" }");
+    for order in orders {
+        let (ok, stdout, stderr) = run_inty_args(&dir, order);
+        assert!(ok, "{order:?}: {stdout}{stderr}");
+    }
+}
+
 #[test]
 fn timings_report_modules_and_declarations() {
     let dir = tmp_dir();

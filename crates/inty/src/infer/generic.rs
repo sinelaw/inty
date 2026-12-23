@@ -142,6 +142,9 @@ impl InferState {
                 class: p.class,
                 types: p.types.iter().map(|t| copy.ty(self, t)).collect(),
                 origin: p.origin,
+                literal_args: p.literal_args.clone(),
+                literal: p.literal.clone(),
+                stored: p.stored,
             })
             .collect();
         let ty = copy.ty(self, &scheme.body.ty);

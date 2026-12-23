@@ -276,3 +276,45 @@ fn importing_a_module_of_element_trees_checks_quickly() {
         "checking took {elapsed:?}: an import writes an element tree out in full again"
     );
 }
+
+/// The time `src` takes to check, without errors.
+fn checking(src: String) -> Duration {
+    let start = Instant::now();
+    let errors = inty::worker::run_with_inference_stack("inty-checking-time", move || {
+        let program = inty::frontends::javascript::parse(&src).expect("parses");
+        let (env, mut state) = inty::stdlib::initial_env_with_stdlib().expect("stdlib");
+        let _ = state.infer_program_with_env(&env, &program);
+        state.report_constraints(&Default::default());
+        let errors = state.take_errors();
+        errors.iter().map(|e| e.to_string()).collect::<Vec<_>>()
+    });
+    assert!(errors.is_empty(), "{errors:?}");
+    start.elapsed()
+}
+
+/// Each operand of a long `&&` runs where those before it held, which is
+/// said once: said again for every operand, the narrowings of a parameter
+/// grew with the square of the length, and the checking time faster.
+#[test]
+fn a_long_condition_on_a_parameter_checks_quickly() {
+    let fields: Vec<String> = (0..200).map(|i| format!("a.k{i}")).collect();
+    let took = checking(format!(
+        "const f = (a) => {{ if ({}) {{ 1; }} }};\nconst g = (a) => {{ if (!({})) return; a.k0; }};\n",
+        fields.join(" && "),
+        fields.join(" && ")
+    ));
+    assert!(took < Duration::from_secs(10), "checking took {took:?}");
+}
+
+/// Literals passed to a method of a parameter are held until its type is
+/// known; a wrapper of a wrapper holds twice as many.
+#[test]
+fn literals_held_through_wrappers_check_quickly() {
+    let mut src = vec!["const f0 = (a) => { a.on(\"x\", {cb: () => 1, z: null}); };".to_string()];
+    for i in 1..10 {
+        let j = i - 1;
+        src.push(format!("const f{i} = (a) => {{ f{j}(a); f{j}(a); }};"));
+    }
+    let took = checking(src.join("\n"));
+    assert!(took < Duration::from_secs(10), "checking took {took:?}");
+}

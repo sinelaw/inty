@@ -58,6 +58,32 @@ Error: Branches have different types: 'Undefined' and 'Boolean'
     │     
     │     Help: inty doesn't infer a union from branches; annotate the result (e.g. `/** const v: Undefined | Boolean */`) if one is meant
 ────╯
+Error: Property 'constructor' not found in type Number
+    ╭─[ crates/inty/tests/test_builtin.js:41:17 ]
+    │
+ 41 │                 get_full_type(actual) + ":|" + actual + "|, expected " +
+    │                 ──────┬──────  
+    │                       ╰──────── Property 'constructor' not found in type Number
+    │
+    ├─[ crates/inty/tests/test_builtin.js:41:17 ]
+    │
+ 14 │                 return o.constructor.name;
+    │                        ──────┬──────  
+    │                              ╰──────── required here, in the body of the function this uses
+────╯
+Error: Property 'constructor' not found in type Number
+    ╭─[ crates/inty/tests/test_builtin.js:41:17 ]
+    │
+ 41 │                 get_full_type(actual) + ":|" + actual + "|, expected " +
+    │                 ──────┬──────  
+    │                       ╰──────── Property 'constructor' not found in type Number
+    │
+    ├─[ crates/inty/tests/test_builtin.js:41:17 ]
+    │
+ 13 │             if (o.constructor && o.constructor.name)
+    │                                  ──────┬──────  
+    │                                        ╰──────── required here, in the body of the function this uses
+────╯
 Error: Undefined variable: 'arguments'
     ╭─[ crates/inty/tests/test_builtin.js:77:24 ]
     │
@@ -167,6 +193,41 @@ Error: Type mismatch: expected '{}', found 'Number[]'
 ─────╯
 
 Error: Property 'x' not found in type {}
+     ╭─[ crates/inty/tests/test_builtin.js:117:12 ]
+     │
+ 117 │     assert(a.x, 1, "Object");
+     │            ─┬─  
+     │             ╰─── Property 'x' not found in type {}
+─────╯
+Error: Property 'y' not found in type {}
+     ╭─[ crates/inty/tests/test_builtin.js:122:12 ]
+     │
+ 122 │     assert(a.y, 3, "defineProperty");
+     │            ─┬─  
+     │             ╰─── Property 'y' not found in type {}
+─────╯
+Error: Property 'z' not found in type {}
+     ╭─[ crates/inty/tests/test_builtin.js:125:12 ]
+     │
+ 125 │     assert(a.z, 4, "get");
+     │            ─┬─  
+     │             ╰─── Property 'z' not found in type {}
+─────╯
+Error: Property 'z' not found in type {}
+     ╭─[ crates/inty/tests/test_builtin.js:126:5 ]
+     │
+ 126 │     a.z = 5;
+     │     ─┬─  
+     │      ╰─── Property 'z' not found in type {}
+─────╯
+Error: Property 'z_val' not found in type {}
+     ╭─[ crates/inty/tests/test_builtin.js:127:12 ]
+     │
+ 127 │     assert(a.z_val, 5, "set");
+     │            ───┬───  
+     │               ╰───── Property 'z_val' not found in type {}
+─────╯
+Error: Property 'x' not found in type {}
      ╭─[ crates/inty/tests/test_builtin.js:116:5 ]
      │
  116 │     a.x = 1;
@@ -266,6 +327,20 @@ Error: Type mismatch: expected 'Number', found 'Boolean'
      │ Note: Cannot unify expected 'Number' with found 'Boolean'
 ─────╯
 
+Error: Type 'Number' is not an instance of Indexable
+     ╭─[ crates/inty/tests/test_builtin.js:307:44 ]
+     │
+ 307 │     a.sort(function(a, b) { return (a[0] > b[0]) - (a[0] < b[0]) } );
+     │                                            ──┬─  
+     │                                              ╰─── Type 'Number' is not an instance of Indexable
+─────╯
+Error: Type 'Number' is not an instance of Indexable
+     ╭─[ crates/inty/tests/test_builtin.js:307:53 ]
+     │
+ 307 │     a.sort(function(a, b) { return (a[0] > b[0]) - (a[0] < b[0]) } );
+     │                                                     ──┬─  
+     │                                                       ╰─── Type 'Number' is not an instance of Indexable
+─────╯
 Error: Type 'Number' is not an instance of Indexable
      ╭─[ crates/inty/tests/test_builtin.js:307:37 ]
      │
@@ -469,6 +544,13 @@ Error: Arity mismatch: the function takes 5 arguments, but 4 are passed
      │ Help: a parameter declared `name?: T` may be left out; a callback may take fewer parameters than it is passed
 ─────╯
 Error: Type 'Null | String[]' is not an instance of Indexable
+     ╭─[ crates/inty/tests/test_builtin.js:660:12 ]
+     │
+ 660 │     assert(a[1], "bbbbb");
+     │            ──┬─  
+     │              ╰─── Type 'Null | String[]' is not an instance of Indexable
+─────╯
+Error: Type 'Null | String[]' is not an instance of Indexable
      ╭─[ crates/inty/tests/test_builtin.js:659:12 ]
      │
  659 │     assert(a[0], "bbbbbc");
@@ -543,6 +625,29 @@ Error: Type mismatch: expected 'String', found 'Number'
 ─────╯
 
 
+Error: Type mismatch: expected '{message: a | b}', found ''c'
+     ╭─[ crates/inty/tests/test_builtin.js:763:9 ]
+     │
+ 763 │         check_error_pos(e, expected_error, tab[1], tab[2], level);
+     │         ───────┬───────  
+     │                ╰───────── Type mismatch: expected '{message: a | b}', found ''c'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:763:9 ]
+     │
+ 586 │         throw_error("unexpected line or column number. error=|" + e.message +
+     │                                                                   ────┬────  
+     │                                                                       ╰────── required here, in the body of the function this uses
+     │ 
+ 763 │         check_error_pos(e, expected_error, tab[1], tab[2], level);
+     │         ───────┬───────  
+     │                ╰───────── Expected type: from property access '.message'
+     │ 
+     │ Help: a caught exception may be any value that was thrown, so it can be passed on, tested and rethrown, but not used as a number, string or record; `String(e)` gives its text
+     │ 
+     │ Note: Cannot unify expected '{message: a | b}' with found ''c'
+─────╯
+
+
 Error: Type mismatch: expected '{stack: a | b}', found ''c'
      ╭─[ crates/inty/tests/test_builtin.js:763:9 ]
      │
@@ -612,6 +717,23 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:796:11 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:796:11 ]
+     │
+ 796 │     tab = get_string_pos('\n  Error@("hello");');
+     │           ───────┬──────  
+     │                  ╰──────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:796:11 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
      │ 
@@ -647,8 +769,42 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:803:5 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:803:5 ]
+     │
+ 803 │     eval_error('\n  1 + 2 @* poisoned_number;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:803:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:804:5 ]
+     │
+ 804 │     eval_error('\n  1 + "café" @* poisoned_number;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:804:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
      │ 
      │ Note: Cannot unify expected 'Number' with found 'String'
 ─────╯
@@ -681,8 +837,42 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:805:5 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:805:5 ]
+     │
+ 805 │     eval_error('\n  1 + 2 @** poisoned_number;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:805:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:806:5 ]
+     │
+ 806 │     eval_error('\n  2 * @+ poisoned_number;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:806:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
      │ 
      │ Note: Cannot unify expected 'Number' with found 'String'
 ─────╯
@@ -715,8 +905,42 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:807:5 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:807:5 ]
+     │
+ 807 │     eval_error('\n  2 * @- poisoned_number;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:807:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:808:5 ]
+     │
+ 808 │     eval_error('\n  2 * @~ poisoned_number;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:808:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
      │ 
      │ Note: Cannot unify expected 'Number' with found 'String'
 ─────╯
@@ -749,8 +973,42 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:809:5 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:809:5 ]
+     │
+ 809 │     eval_error('\n  2 * @++ poisoned_number;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:809:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:810:5 ]
+     │
+ 810 │     eval_error('\n  2 * @-- poisoned_number;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:810:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
      │ 
      │ Note: Cannot unify expected 'Number' with found 'String'
 ─────╯
@@ -783,8 +1041,42 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:811:5 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:811:5 ]
+     │
+ 811 │     eval_error('\n  2 * poisoned_number @++;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:811:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:812:5 ]
+     │
+ 812 │     eval_error('\n  2 * poisoned_number @--;', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:812:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
      │ 
      │ Note: Cannot unify expected 'Number' with found 'String'
 ─────╯
@@ -835,8 +1127,42 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:818:5 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:818:5 ]
+     │
+ 818 │     eval_error('var obj = { get a() { throw Error("test"); } }\n 1 + obj @. a;',
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:818:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:820:5 ]
+     │
+ 820 │     eval_error('var obj = { set a(b) { throw Error("test"); } }\n obj @. a = 1;',
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:820:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
      │ 
      │ Note: Cannot unify expected 'Number' with found 'String'
 ─────╯
@@ -869,8 +1195,42 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:824:5 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:824:5 ]
+     │
+ 824 │     eval_error('\n  1 + @not_def', ReferenceError, 0);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:824:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:827:5 ]
+     │
+ 827 │     eval_error('1 + (@not_def = 1)', ReferenceError, 0);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:827:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
      │ 
      │ Note: Cannot unify expected 'Number' with found 'String'
 ─────╯
@@ -903,8 +1263,42 @@ Error: Type mismatch: expected 'Number', found 'String'
      ├─[ crates/inty/tests/test_builtin.js:828:5 ]
      │
  572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:828:5 ]
+     │
+ 828 │     eval_error('1 + (@not_def += 2)', ReferenceError, 0);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:828:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
      │         ────┬────  
      │             ╰────── required here, in the body of the function this uses
+     │ 
+     │ Note: Cannot unify expected 'Number' with found 'String'
+─────╯
+
+
+Error: Type mismatch: expected 'Number', found 'String'
+     ╭─[ crates/inty/tests/test_builtin.js:829:5 ]
+     │
+ 829 │     eval_error('var a;\n 1 + (a @+= poisoned_number);', Error, 1);
+     │     ─────┬────  
+     │          ╰────── Type mismatch: expected 'Number', found 'String'
+     │
+     ├─[ crates/inty/tests/test_builtin.js:829:5 ]
+     │
+ 572 │     s = str.slice(0, p) + str.slice(p + 1);
+     │                           ────┬────  
+     │                               ╰────── required here, in the body of the function this uses
      │ 
      │ Note: Cannot unify expected 'Number' with found 'String'
 ─────╯

@@ -17,7 +17,7 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.var` | `infer_expr`, `instantiate` |
 | `HasTypeS.func` | `infer_function`, `infer_function_with_this`, `infer_body_return_type` |
 | `HasTypeS.funcCheck` | `check_function_literal`, `infer_function_expecting`, `infer_body_return_type_expecting` |
-| `HasTypeS.app` | `infer_call`, `check_argument` |
+| `HasTypeS.app` | `infer_call`, `infer_call_of`, `check_argument` |
 | `HasTypeS.appOpt` | `infer_call` (a call of a function whose last parameters have defaults, which may leave them out: a parameter left out is undefined, and the function's body applies its default) |
 | `HasTypeS.let_` | `infer_stmt_var`, `infer_stmt_function_decl`, `generalize` (a module's import is the exporting module's binding) |
 | `HasTypeS.letrec` | `infer_function_group`, `infer_group_bodies`, `infer_group_with_deps`, `infer_ready_groups`, `generalize` (a group of mutually recursive function declarations, monomorphic inside, generalised as one after) |
@@ -26,7 +26,7 @@ named here that inty hasn't, or an inference function of inty's
 | `HasTypeS.assignCheck` | `infer_assign`, `subsume` (the value subsumed into the variable's type; a rule of the system Sys.inty, not of HasType) |
 | `HasTypeS.cond` | `infer_conditional`, `infer_stmt_if`, `infer_binary` (a && b and a \|\| b are const t = a; t ? b : t, as the front end writes them) |
 | `HasTypeS.unop` | `infer_unary` |
-| `HasTypeS.binop` | `infer_binary`, `infer_add`, `infer_template_literal` (a template literal is its parts joined in turn, the model's strcat of a string and a value; the value must convert, `require_stringable`, which in the model is a primitive's type, where inty's also takes arrays and objects declaring a toString method) |
+| `HasTypeS.binop` | `infer_binary`, `infer_tested`, `infer_add`, `infer_template_literal` (a template literal is its parts joined in turn, the model's strcat of a string and a value; the value must convert, `require_stringable`, which in the model is a primitive's type, where inty's also takes arrays and objects declaring a toString method) |
 | `HasTypeS.ret` | `infer_stmt` |
 | `HasTypeS.throw_` | `infer_stmt` |
 | `HasTypeS.seq` | `infer_stmt_list`, `infer_stmt_list_inner`, `infer_sequence` |

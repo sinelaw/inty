@@ -104,6 +104,44 @@ fn resolve_scheme(entry: &ExportEntry, env: &TypeEnv) -> Option<TypeScheme> {
     }
 }
 
+/// `scheme` with what a test leaves of a value (`Strip a b` and its kin)
+/// the value's own type, and what `a?.p` gives that of `a.p`: a value the
+/// tests rule nothing out of, one of those the constraints admit.
+fn with_tests_undone(scheme: &TypeScheme) -> TypeScheme {
+    use crate::types::{ClassName, Subst, TypePred};
+    let mut scheme = scheme.clone();
+    let mut done = 0;
+    while let Some(pred) = scheme.body.preds.get(done) {
+        let same = match (pred.class, pred.types.as_slice()) {
+            (ClassName::Strip, [value, left, ..]) => Some((left, value)),
+            (ClassName::Chain, [.., read, result]) => Some((result, read)),
+            _ => None,
+        };
+        let bound = match same {
+            Some((a, b)) if a == b => None,
+            Some((Type::Var(v), t) | (t, Type::Var(v)))
+                if scheme.vars.contains(v) && !t.free_vars().contains(v) =>
+            {
+                Some((v.clone(), t.clone()))
+            }
+            _ => None,
+        };
+        done += 1;
+        let Some((v, t)) = bound else { continue };
+        let mut subst = Subst::empty();
+        subst.insert(v.clone(), t);
+        let preds: Vec<TypePred> = (scheme.body.preds.iter())
+            .map(|p| TypePred {
+                types: p.types.iter().map(|t| subst.apply(t)).collect(),
+                ..p.clone()
+            })
+            .collect();
+        scheme.vars.retain(|w| *w != v);
+        scheme.body = QualType::with_preds(preds, subst.apply(&scheme.body.ty));
+    }
+    scheme
+}
+
 /// `scheme` with each `HasProp`-constrained quantified variable replaced
 /// by an open object type with those fields — `a has {x: b} => (a) => b`
 /// becomes `({x: b | c}) => b`. Declarations can't carry predicates (see
@@ -115,6 +153,7 @@ fn resolve_scheme(entry: &ExportEntry, env: &TypeEnv) -> Option<TypeScheme> {
 fn with_has_props_as_rows(scheme: &TypeScheme) -> TypeScheme {
     use crate::types::{FieldEntry, PropName, RowType, Subst};
     use std::collections::BTreeMap;
+    let scheme = &with_tests_undone(scheme);
     let mut fields: Vec<(TVarName, BTreeMap<PropName, FieldEntry>)> = Vec::new();
     for pred in &scheme.body.preds {
         let Some((Type::Var(v), name, result)) = pred.as_has_prop() else {
@@ -239,6 +278,9 @@ fn declarable(scheme: &TypeScheme) -> TypeScheme {
             class: p.class,
             types: p.types.iter().map(close_call_tails).collect(),
             origin: p.origin,
+            literal_args: p.literal_args.clone(),
+            literal: p.literal.clone(),
+            stored: p.stored,
         })
         .collect();
     let mut used = ty.free_vars();

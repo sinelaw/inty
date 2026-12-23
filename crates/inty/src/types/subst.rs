@@ -1345,6 +1345,9 @@ impl Substitutable for TypePred {
             class: self.class,
             types: self.types.iter().map(|t| t.apply_subst(subst)).collect(),
             origin: self.origin,
+            literal_args: self.literal_args.clone(),
+            literal: self.literal.clone(),
+            stored: self.stored,
         }
     }
 

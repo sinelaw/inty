@@ -360,6 +360,22 @@ pub enum ClassName {
     /// Promise]`: a forgotten call or `await`). It waits while `a` is a
     /// variable.
     Stringable,
+    /// `Literal a p…`: an `a` takes the object or array literal written at
+    /// the constraint (`TypePred::literal`), whose parts that aren't
+    /// literals themselves are `p…`s. Posed for one passed to a parameter
+    /// not known yet: of a callee declared further on (`app.t(key, {})` in
+    /// a callback), or of a method of a receiver not known yet, directly
+    /// or through a function that passes it on (`panel(app, {onClose:
+    /// null})`, where `panel` calls `app.ui.panel`). Once `a` is known, the
+    /// literal is checked against it, as at a call of a known function
+    /// (`{}` fits a `Dict<String>`, `null` a `(() => Undefined) | Null`);
+    /// if nothing decides it, it is the literal's own type.
+    Literal,
+    /// `Chain a r c`: `a?.p`, where the read `.p` of what `a` holds besides
+    /// nothing gives an `r`, is a `c`: `r | Undefined` if an `a` may be
+    /// nothing, else `r`. Posed when `a`'s type is still a variable, for
+    /// which it waits.
+    Chain,
 }
 
 impl ClassName {
@@ -384,7 +400,9 @@ impl ClassName {
             | ClassName::Inject
             | ClassName::Plus
             | ClassName::Testable
-            | ClassName::Stringable => &[0],
+            | ClassName::Stringable
+            | ClassName::Literal
+            | ClassName::Chain => &[0],
             ClassName::Spread => &[0, 1, 2][..arity.min(3)],
         }
     }
@@ -400,11 +418,152 @@ pub struct TypePred {
     /// call that fails is reported there, and "required by" here.
     /// Not part of the predicate's identity.
     pub origin: Option<crate::span::Span>,
+    /// Of a method call's `HasProp` ([`TypePred::has_method`]), which of
+    /// its arguments are function literals: once the method is known,
+    /// they are checked against its parameters as a function literal
+    /// passed to a known one is (`apply_deferred_call`). `None` when none
+    /// is.
+    pub literal_args: Option<std::sync::Arc<[Option<LiteralFn>]>>,
+    /// The literal of a [`ClassName::Literal`].
+    pub literal: Option<std::sync::Arc<HeldLiteral>>,
+    /// Of a `HasProp`, whether the property is stored to and not read (`o.p
+    /// = v`): what it gives is then the type of the value stored, which
+    /// flows into the property.
+    pub stored: bool,
+}
+
+/// An object or array literal held until the type it is checked against is
+/// known (see [`ClassName::Literal`]). Its parts, the values in it that
+/// aren't literals themselves, were typed where it is written: each is a
+/// name in `expr` ([`HeldLiteral::part_name`]), standing for a value of the
+/// constraint's type at that position after the slot.
+#[derive(Clone, Debug)]
+pub struct HeldLiteral {
+    pub expr: crate::ast::Expr,
+    /// Which parts are function literals.
+    pub parts: Vec<Option<LiteralFn>>,
+}
+
+impl HeldLiteral {
+    /// The name of part `i`: one no program can write.
+    pub fn part_name(i: usize) -> String {
+        format!("\0{i}")
+    }
+
+    /// The part `name` is the name of, if it is one.
+    pub fn part_named(name: &str) -> Option<usize> {
+        name.strip_prefix('\0')?.parse().ok()
+    }
+}
+
+/// A test that narrows a value whose type isn't known yet (see
+/// [`TypePred::narrowed`]): of the value `x` itself, or of a field `x.f`
+/// of it, which tells which of a union's records it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NarrowingTest {
+    pub field: Option<String>,
+    pub holds: TestedFor,
+}
+
+/// What a [`NarrowingTest`] says of what it tests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestedFor {
+    /// `if (x)`.
+    Truthy,
+    /// `if (!x.done)`.
+    Falsy,
+    /// `x !== null`.
+    NotNull,
+    /// `x !== undefined`.
+    NotUndefined,
+    /// `x === lit`.
+    Is(LitValue),
+    /// `x !== lit`.
+    IsNot(LitValue),
+}
+
+impl NarrowingTest {
+    /// The names it is written by in a `where` clause, `Is x y "kind" "a"`.
+    pub(crate) const NAMES: [&str; 6] =
+        ["Truthy", "Falsy", "NotNull", "NotUndefined", "Is", "IsNot"];
+
+    pub fn name(&self) -> &'static str {
+        match self.holds {
+            TestedFor::Truthy => "Truthy",
+            TestedFor::Falsy => "Falsy",
+            TestedFor::NotNull => "NotNull",
+            TestedFor::NotUndefined => "NotUndefined",
+            TestedFor::Is(_) => "Is",
+            TestedFor::IsNot(_) => "IsNot",
+        }
+    }
+
+    /// The test as the last types of its predicate: its name, the field
+    /// it is of, and the literal it compares with.
+    fn encoded(&self) -> Vec<Type> {
+        let string = |s: &str| Type::Literal(LitValue::String(s.to_string()));
+        let mut types = vec![string(self.name())];
+        types.extend(self.field.as_deref().map(string));
+        if let TestedFor::Is(lit) | TestedFor::IsNot(lit) = &self.holds {
+            types.push(Type::Literal(lit.clone()));
+        }
+        types
+    }
+
+    fn decoded(types: &[Type]) -> Option<Self> {
+        match types {
+            [Type::Literal(LitValue::String(name)), rest @ ..] => Self::read(name, rest),
+            _ => None,
+        }
+    }
+
+    /// The test called `name`, with the field and literal written after
+    /// it (a literal compared with is always a field's: a value that is
+    /// one literal has no parts to tell apart).
+    pub(crate) fn read(name: &str, rest: &[Type]) -> Option<Self> {
+        let (field, lit) = match rest {
+            [] => (None, None),
+            [Type::Literal(LitValue::String(field))] => (Some(field.clone()), None),
+            [Type::Literal(LitValue::String(field)), Type::Literal(lit)] => {
+                (Some(field.clone()), Some(lit.clone()))
+            }
+            _ => return None,
+        };
+        let holds = match (name, lit) {
+            ("Truthy", None) => TestedFor::Truthy,
+            ("Falsy", None) => TestedFor::Falsy,
+            ("NotNull", None) => TestedFor::NotNull,
+            ("NotUndefined", None) => TestedFor::NotUndefined,
+            ("Is", Some(lit)) => TestedFor::Is(lit),
+            ("IsNot", Some(lit)) => TestedFor::IsNot(lit),
+            _ => return None,
+        };
+        Some(NarrowingTest { field, holds })
+    }
+}
+
+/// A function literal passed as an argument (see
+/// [`TypePred::literal_args`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiteralFn {
+    /// With a block body, or a `function`.
+    Block,
+    /// An arrow whose body is an expression: where the result is
+    /// `Undefined`, its value is discarded.
+    Concise,
 }
 
 impl PartialEq for TypePred {
     fn eq(&self, other: &Self) -> bool {
-        self.class == other.class && self.types == other.types
+        self.class == other.class
+            && self.types == other.types
+            && self.stored == other.stored
+            && self.literal_args == other.literal_args
+            && match (&self.literal, &other.literal) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 
@@ -417,6 +576,9 @@ impl TypePred {
             class: ClassName::Plus,
             types: vec![ty],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -425,6 +587,9 @@ impl TypePred {
             class: ClassName::Indexable,
             types: vec![container, index, element],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -434,6 +599,9 @@ impl TypePred {
             class: ClassName::Iterable,
             types: vec![container, element],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -443,6 +611,9 @@ impl TypePred {
             class: ClassName::FieldWrite,
             types: vec![receiver, Type::Literal(LitValue::String(name.to_string()))],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -462,6 +633,9 @@ impl TypePred {
             class: ClassName::Testable,
             types: vec![ty],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -471,6 +645,9 @@ impl TypePred {
             class: ClassName::Stringable,
             types: vec![ty],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -479,6 +656,9 @@ impl TypePred {
             class: ClassName::Keyed,
             types: vec![object],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -487,6 +667,9 @@ impl TypePred {
             class: ClassName::IndexWrite,
             types: vec![container],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -499,6 +682,9 @@ impl TypePred {
                 result,
             ],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -508,6 +694,9 @@ impl TypePred {
             class: ClassName::Inject,
             types: vec![sub, sup],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -517,6 +706,28 @@ impl TypePred {
             class: ClassName::Strip,
             types: vec![ty, sigma],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
+        }
+    }
+
+    /// `Strip` as a test of `ty` other than for nothing at all leaves it:
+    /// `sigma` is what `ty` is where `test` holds (`if (x)`, `x !== null`).
+    pub fn narrowed(ty: Type, sigma: Type, test: NarrowingTest) -> Self {
+        let mut pred = Self::strip(ty, sigma);
+        pred.types.extend(test.encoded());
+        pred
+    }
+
+    /// `(ty, sigma, test)` of a `Strip` predicate (`None`: `x != null`).
+    pub fn as_strip(&self) -> Option<(&Type, &Type, Option<NarrowingTest>)> {
+        match (self.class, self.types.as_slice()) {
+            (ClassName::Strip, [ty, sigma]) => Some((ty, sigma, None)),
+            (ClassName::Strip, [ty, sigma, test @ ..]) => {
+                Some((ty, sigma, Some(NarrowingTest::decoded(test)?)))
+            }
+            _ => None,
         }
     }
 
@@ -526,6 +737,9 @@ impl TypePred {
             class: ClassName::Await,
             types: vec![ty, sigma],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
         }
     }
 
@@ -536,6 +750,45 @@ impl TypePred {
             class: ClassName::Spread,
             types: vec![operand, so_far, result],
             origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
+        }
+    }
+
+    /// The rest of a [`Self::chain`] whose carrier may be nothing: `read |
+    /// Undefined` is a `result`. It waits for `read`, which may turn out
+    /// to hold `undefined` itself.
+    pub fn or_undefined(read: Type, result: Type) -> Self {
+        let mut pred = Self::chain(read, result.clone(), result);
+        pred.types.pop();
+        pred
+    }
+
+    /// `Chain carrier read result`: `carrier?.p` is a `result`.
+    pub fn chain(carrier: Type, read: Type, result: Type) -> Self {
+        TypePred {
+            class: ClassName::Chain,
+            types: vec![carrier, read, result],
+            origin: None,
+            literal_args: None,
+            literal: None,
+            stored: false,
+        }
+    }
+
+    /// `Literal slot`: a `slot` takes `literal`, whose parts are of the
+    /// types `parts`.
+    pub fn literal(slot: Type, literal: HeldLiteral, parts: Vec<Type>) -> Self {
+        let mut types = vec![slot];
+        types.extend(parts);
+        TypePred {
+            class: ClassName::Literal,
+            types,
+            origin: None,
+            literal_args: None,
+            literal: Some(std::sync::Arc::new(literal)),
+            stored: false,
         }
     }
 
@@ -547,6 +800,19 @@ impl TypePred {
         let mut pred = Self::has_prop(receiver, name, result);
         pred.types.push(this);
         pred
+    }
+
+    /// Say that argument `at` of a [`Self::has_method`]'s call is the
+    /// function literal `literal`.
+    pub fn mark_literal_arg(&mut self, at: usize, literal: LiteralFn) {
+        let mut args = self
+            .literal_args
+            .as_deref()
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
+        args.resize(args.len().max(at + 1), None);
+        args[at] = Some(literal);
+        self.literal_args = Some(args.into());
     }
 
     /// `(receiver, name, result)` of a `HasProp` predicate.

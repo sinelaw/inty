@@ -7,8 +7,8 @@ function priceLabel(price) {
     else       { return "free"; }
 }
 
-// Inty infers `priceLabel(String) => String` — the `+` inside fixes
-// `price` to a String. Calling with the literal `0` then errors at
+// Inty infers that `price`, where it is truthy, is a `String` — the `+`
+// inside says so. Calling with the literal `0` then errors at
 // the call site:
 // var lbl = priceLabel(0);   // error!
 //

@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Checks wait for the files, and the types, that decide them
+
+- **Fixed (soundness).** `inty a.js b.js …` missed errors when a module was
+  given before a file that imports it: the checks waiting for what its
+  importers decide (the type of what they add to its array) were dropped.
+  Where a module is given no longer matters. (The order of two files that
+  share a module still does, as that of two statements in a file does: the
+  first to add to its array decides the element's type, and the other is
+  where the error is. `{k: 1}` added before a `{k: Number | Null}` is one;
+  after it, it isn't.)
+- **Fixed (soundness).** A method read by `?.` and called alone (`const f =
+  o?.m; f?.()`) was accepted, though it reads `this`, which is `undefined`.
+- **Fixed (soundness).** `o?.a.b` was accepted where `a` may be `null`: only
+  the read written `?.` stops at nothing.
+- **Fixed.** Of several errors found at once, at a call (an argument without
+  two of the properties the function reads) or at the end of a file, only
+  the first was reported.
+- **Fixed.** Programs refused only because a type was known later (the
+  parameter `app` of `(app) => { app.on("x", () => 5); }`), and accepted with
+  the type written there: a callback of fewer parameters, or whose value is
+  discarded (an `async` one too); an optional parameter left out; an object
+  or array literal with a callback, a `null` or a computed value; the tests
+  `if (v)`, `v !== null`, `v !== undefined`, `v.kind === "row"` and `if (v.ok)`; `v?.a`,
+  `v ?? null`, `if (a && b)`; and a store to a field declared `T | Null`.
+- **Fixed.** A parameter whose `length` is read and that is indexed and
+  iterated was taken for a record, and refused arrays and strings.
+- **Fixed.** `x?.m(1)` was refused where `m` takes a `Number`, and `f?.({a: 1,
+  b: null})` where `b` may be a number: a call by `?.` is now checked as any
+  other.
+- **Added.** `x?.kind === "row"` narrows `x`, as TypeScript's does.
+- **Fixed.** A declaration (`.d.js`) with a `Strip` constraint couldn't be
+  read back, and one of a function that stores (`o.last = v`) took a
+  `Number | Undefined` for a `Dict<Number>`: it now says what is stored,
+  `FieldWrite a "last" b`.
+- **Existing code this rejects:** what the first two found. The inferred type
+  of a function that tests a parameter may now say so (`<a> where Testable a,
+  Truthy a String => (a) => String` for a `(String) => String`): it takes a
+  `String | Null` too.
+
 ### A module's scope, and its exports, are its own
 
 - **Fixed (soundness).** An imported module saw what its importer had

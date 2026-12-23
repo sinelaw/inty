@@ -5,7 +5,7 @@ use crate::fxhash::HashMap;
 use crate::ast::free_idents::free_identifiers_in_function_body;
 use crate::ast::{ExportDecl, Expr, Literal, Param, Stmt, TypeAnnotation, VarDeclarator, VarKind};
 use crate::span::Span;
-use crate::types::{TVarName, Type, TypePred, TypeScheme};
+use crate::types::{ClassName, LiteralFn, TVarName, Type, TypePred, TypeScheme};
 
 use super::super::env::{Mutability, TypeEnv};
 use super::super::state::InferState;
@@ -233,6 +233,22 @@ fn hoisted_name_span(stmt: &Stmt, name: &str, span: Span) -> Span {
     }
     stmt.function_name_span()
         .unwrap_or_else(|| crate::ast::function_name_span(None, span, name))
+}
+
+/// What a call calls, typed (see [`InferState::infer_call_of`]).
+pub(in crate::infer) struct Callee<'a> {
+    /// As written, if one expression of the program is it.
+    pub expr: Option<&'a Expr>,
+    pub ty: Type,
+    /// The object a method is called on; `None` for a detached call.
+    pub receiver: Option<Type>,
+    /// The call's `this`, where the method's `HasProp`, still waiting for
+    /// the receiver, is to bind it.
+    pub deferred_this: Option<Type>,
+    /// What the call's result is checked against, if known.
+    pub expected_result: Option<Type>,
+    /// Where in `promise_results` the callee's own start.
+    pub promise_mark: usize,
 }
 
 impl InferState {
@@ -915,15 +931,19 @@ impl InferState {
                             );
                         }
                     }
-                    self.add_constraint(
-                        TypePred::has_method(
-                            obj_type_applied.clone(),
-                            property,
-                            method_type.clone(),
-                            this.clone(),
-                        ),
-                        *member_span,
+                    let mut method = TypePred::has_method(
+                        obj_type_applied.clone(),
+                        property,
+                        method_type.clone(),
+                        this.clone(),
                     );
+                    // Checked against the method's parameters once it is
+                    // known, as they would be now.
+                    let literals: Vec<_> = arguments.iter().map(literal_fn).collect();
+                    if literals.iter().any(Option::is_some) {
+                        method.literal_args = Some(literals.into());
+                    }
+                    self.add_constraint(method, *member_span);
                     deferred_this = Some(this);
                     (method_type, Some(obj_type_applied))
                 } else if let Some(method_type) =
@@ -973,7 +993,34 @@ impl InferState {
                 .entry((callee_span.start, callee_span.end))
                 .or_insert_with(|| callee_type.clone());
         }
+        let callee = Callee {
+            expr: Some(callee),
+            ty: callee_type,
+            receiver: obj_type_for_this,
+            deferred_this,
+            expected_result,
+            promise_mark,
+        };
+        self.infer_call_of(env, callee, arguments, keywords, span)
+    }
 
+    /// The call of `callee`, already typed (see [`Self::infer_call`]).
+    pub(in crate::infer) fn infer_call_of(
+        &mut self,
+        env: &TypeEnv,
+        callee: Callee,
+        arguments: &[Expr],
+        keywords: &[(String, Expr)],
+        span: Span,
+    ) -> InferResult<Type> {
+        let Callee {
+            expr: callee,
+            ty: callee_type,
+            receiver: obj_type_for_this,
+            deferred_this,
+            expected_result,
+            promise_mark,
+        } = callee;
         // A callee of a type not known yet: the call gives it the shape
         // of a function, with a `this` nothing has said anything about.
         let callee_unknown =
@@ -1026,7 +1073,7 @@ impl InferState {
         // A member of `this` called in a method of an object whose members
         // aren't known yet (see `this_member_args`).
         let on_unfinished_this = !self.this_member_args.is_empty()
-            && matches!(callee, Expr::Member { object, .. } if matches!(object.as_ref(), Expr::This { .. }));
+            && matches!(callee, Some(Expr::Member { object, .. }) if matches!(object.as_ref(), Expr::This { .. }));
 
         // Fresh types for this and return
         let this_type = self.fresh_type_var();
@@ -1079,7 +1126,37 @@ impl InferState {
         // variadic semantics will see an arity error from the unify
         // above; callers that want a single-arg function fed from an
         // array's element will type-check correctly.
-        for (i, (arg, param)) in arguments.iter().zip(param_vars.iter()).enumerate() {
+        //
+        // A literal whose parameter isn't known yet is checked after the
+        // other arguments: they may say what it is (`watch(app, (e) =>
+        // …)`, where `watch` passes the callback on to a method of `app`),
+        // as it is where the parameter's type is written.
+        let waits = |state: &mut Self, arg: &Expr, param: &Type| {
+            !callee_unknown
+                && !on_unfinished_this
+                && matches!(
+                    arg,
+                    Expr::Function { .. } | Expr::Object { .. } | Expr::Array { .. }
+                )
+                && matches!(state.zonk_head(param), Type::Var(TVarName::Flex(_)))
+        };
+        let (last, first): (Vec<usize>, Vec<usize>) =
+            (0..arguments.len()).partition(|&i| waits(self, &arguments[i], &param_vars[i]));
+        let first_literal = last.first().copied().filter(|_| !first.is_empty());
+        for i in first.into_iter().chain(last) {
+            let (arg, param) = (&arguments[i], &param_vars[i]);
+            if first_literal == Some(i) {
+                self.simplify_has_props()?;
+            }
+            // One passed on to a method not known yet is a function literal
+            // passed to that method.
+            if let Some(literal) = literal_fn(arg) {
+                for (constraint, at) in self.passed_on(param) {
+                    self.pending_constraints[constraint]
+                        .pred
+                        .mark_literal_arg(at, literal);
+                }
+            }
             match arg {
                 Expr::Spread {
                     argument,
@@ -1100,20 +1177,17 @@ impl InferState {
                         waiting.push((env.clone(), arg.clone(), param.clone()));
                     }
                 }
-                // A callee not known yet: checked against its parameter
-                // once that is (see `pending_literal_args`). Only a literal
-                // of literals: inferring one makes no type variable, so
-                // it is typed the same whenever and at whatever level it
-                // is checked. (Not while speculating, which would undo the
-                // parameter and not the wait.)
-                Expr::Object { .. }
-                    if callee_unknown
-                        && self.quiet == 0
-                        && literal_of_literals(arg)
-                        && matches!(self.zonk_head(param), Type::Var(TVarName::Flex(_))) =>
+                // A callee not known yet, or one that passes the argument on
+                // to a method not known yet: checked against its parameter
+                // once that is (see `ClassName::Literal`).
+                Expr::Object { .. } | Expr::Array { .. }
+                    if matches!(self.zonk_head(param), Type::Var(TVarName::Flex(_)))
+                        && ((callee_unknown
+                            && matches!(arg, Expr::Object { .. })
+                            && literal_of_literals(arg))
+                            || (holds(arg) && !self.passed_on(param).is_empty())) =>
                 {
-                    self.pending_literal_args
-                        .push((env.clone(), arg.clone(), param.clone()));
+                    self.hold_literal(env, arg, param)?;
                 }
                 Expr::Object { .. } => self.check_argument(env, arg, param)?,
                 _ if self.closed_row_keys(env, arg).is_some() => {
@@ -1198,11 +1272,11 @@ impl InferState {
                     // a method of the receiver.
                     if let (
                         Type::Var(v @ TVarName::Flex(_)),
-                        Expr::Member {
+                        Some(Expr::Member {
                             property,
                             span: member_span,
                             ..
-                        },
+                        }),
                     ) = (this, callee)
                     {
                         self.record_origin(
@@ -1217,7 +1291,7 @@ impl InferState {
                 }
             }
         } else {
-            self.detached_this(span, &this_type, Some(callee))?;
+            self.detached_this(span, &this_type, callee)?;
         }
 
         self.settle_promise_results(promise_mark, arguments.len(), span)?;
@@ -1322,7 +1396,7 @@ impl InferState {
     /// object literal fills or leaves out the expected record's optional
     /// fields for this call only, as a call does a function's optional
     /// parameters.
-    pub(in crate::infer) fn check_argument(
+    pub(crate) fn check_argument(
         &mut self,
         env: &TypeEnv,
         arg: &Expr,
@@ -1949,6 +2023,127 @@ impl InferState {
         }
     }
 
+    /// Hold `literal`, passed for the parameter `slot` (not known yet),
+    /// until that is known (see [`crate::types::ClassName::Literal`]).
+    fn hold_literal(&mut self, env: &TypeEnv, literal: &Expr, slot: &Type) -> InferResult<()> {
+        let mut parts = Vec::new();
+        let expr = self.hold_parts(env, literal, &mut parts)?;
+        let (kinds, types): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        // The parts flow into the slot: they are generalised with it, or
+        // not at all, as they would be were it known.
+        if let Type::Var(v) = self.zonk_head(slot) {
+            if let Some(level) = self.var_table.level_of(v.id()) {
+                for t in &types {
+                    self.lower_levels(t, level);
+                }
+            }
+        }
+        let held = crate::types::HeldLiteral { expr, parts: kinds };
+        self.add_constraint(TypePred::literal(slot.clone(), held, types), literal.span());
+        Ok(())
+    }
+
+    /// `expr`, a value in a literal being held, with each value in it that
+    /// isn't a literal typed here, and named (`HeldLiteral::part_name`).
+    fn hold_parts(
+        &mut self,
+        env: &TypeEnv,
+        expr: &Expr,
+        parts: &mut Vec<(Option<LiteralFn>, Type)>,
+    ) -> InferResult<Expr> {
+        use crate::ast::PropDef;
+        match expr {
+            _ if literal_of_literals(expr) => Ok(expr.clone()),
+            Expr::Object { properties, span } if holds(expr) => {
+                let mut held = properties.clone();
+                for p in &mut held {
+                    if let PropDef::Property { value, .. } = p {
+                        *value = self.hold_parts(env, value, parts)?;
+                    }
+                }
+                Ok(Expr::Object {
+                    properties: held,
+                    span: *span,
+                })
+            }
+            Expr::Array { elements, span } if holds(expr) => {
+                let mut held = elements.clone();
+                for e in held.iter_mut().flatten() {
+                    *e = self.hold_parts(env, e, parts)?;
+                }
+                Ok(Expr::Array {
+                    elements: held,
+                    span: *span,
+                })
+            }
+            _ => {
+                let ty = self.infer_expr(env, expr)?;
+                let name = crate::types::HeldLiteral::part_name(parts.len());
+                parts.push((literal_fn(expr), ty));
+                Ok(Expr::Ident {
+                    name,
+                    span: expr.span(),
+                })
+            }
+        }
+    }
+
+    /// The pending method calls (of receivers not known yet) that pass
+    /// `param`, a parameter not known yet either, as an argument: each as
+    /// its place in `pending_constraints`, and the argument's position.
+    pub(in crate::infer) fn passed_on(&mut self, param: &Type) -> Vec<(usize, usize)> {
+        let param = self.zonk_head(param);
+        if !matches!(param, Type::Var(TVarName::Flex(_))) {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        for i in 0..self.pending_constraints.len() {
+            let pred = &self.pending_constraints[i].pred;
+            if pred.method_this().is_none() {
+                continue;
+            }
+            let Some((_, _, method)) = pred.as_has_prop() else {
+                continue;
+            };
+            let method = method.clone();
+            let Some((_, args, _)) = extract_callable(&self.zonk_head(&method)) else {
+                continue;
+            };
+            for (at, arg) in args.iter().enumerate() {
+                if self.zonk_head(&arg.ty) == param {
+                    found.push((i, at));
+                }
+            }
+        }
+        found
+    }
+
+    /// The variables pending method calls (of receivers not known yet)
+    /// pass as arguments: those of which [`Self::passed_on`] isn't empty.
+    pub(in crate::infer) fn all_passed_on(&mut self) -> crate::fxhash::HashSet<TVarName> {
+        let mut found = crate::fxhash::HashSet::default();
+        if !(self.pending_constraints.iter()).any(|c| c.pred.class == ClassName::Literal) {
+            return found;
+        }
+        for i in 0..self.pending_constraints.len() {
+            let pred = &self.pending_constraints[i].pred;
+            let method = match (pred.method_this(), pred.as_has_prop()) {
+                (Some(_), Some((_, _, method))) => method.clone(),
+                _ => continue,
+            };
+            let method = self.zonk_head(&method);
+            for arg in extract_callable(&method)
+                .into_iter()
+                .flat_map(|(_, args, _)| args)
+            {
+                if let Type::Var(v @ TVarName::Flex(_)) = self.zonk_head(&arg.ty) {
+                    found.insert(v);
+                }
+            }
+        }
+        found
+    }
+
     /// The callee of a call passing `given` arguments, as the call sees
     /// it: a parameter whose presence isn't decided (one declared
     /// optional, `b?: T`) is filled (when an argument is passed) or
@@ -1959,7 +2154,7 @@ impl InferState {
     /// (`pending_optional_params`): if it is decided later, it must
     /// agree; if it is still undecided where it would be generalised,
     /// the call decides it as it did before.
-    fn fill_optional_params(&mut self, callee: &Type, given: usize, span: Span) -> Type {
+    pub(crate) fn fill_optional_params(&mut self, callee: &Type, given: usize, span: Span) -> Type {
         use crate::types::{Presence, PropName, CALLABLE_KEY};
         let head = self.zonk_head(callee);
         let fill = |state: &mut Self, f: &Type| -> Option<Type> {
@@ -3408,6 +3603,22 @@ fn annotation_names(
 /// The expression of a concise arrow body (`(x) => expr`), which the
 /// parser lowers to a block ending in a `return` spanning the same
 /// source as the block.
+/// What kind of function literal `arg` is, if one whose type is its
+/// context's to say (one with no annotation of its own).
+fn literal_fn(arg: &Expr) -> Option<LiteralFn> {
+    match arg {
+        Expr::Function {
+            type_annotation: None,
+            body,
+            ..
+        } => Some(match concise_body(body) {
+            Some(_) => LiteralFn::Concise,
+            None => LiteralFn::Block,
+        }),
+        _ => None,
+    }
+}
+
 fn concise_body(body: &Stmt) -> Option<(&Expr, Span)> {
     match body {
         Stmt::Block { body, span } => match body.last() {
@@ -3732,6 +3943,29 @@ fn definitely_returns(stmt: &Stmt, exhaustive: &crate::fxhash::HashSet<crate::sp
                     .last()
                     .is_some_and(|c| c.consequent.last().is_some_and(returns))
         }
+        _ => false,
+    }
+}
+
+/// Whether an object or array literal can be held until what it is checked
+/// against is known (`hold_literal`): one of plain fields or elements. (A
+/// `function` in one may read the object as `this`, and a spread or a
+/// computed key says which fields it has only by its type.)
+fn holds(e: &Expr) -> bool {
+    use crate::ast::{PropDef, PropKey};
+    match e {
+        Expr::Array { elements, .. } => (elements.iter())
+            .all(|e| (e.as_ref()).is_some_and(|e| !matches!(e, Expr::Spread { .. }))),
+        Expr::Object { properties, .. } => properties.iter().all(|p| match p {
+            PropDef::Property {
+                key: PropKey::Ident(_) | PropKey::String(_),
+                value,
+                type_annotation: None,
+                type_ast: None,
+                ..
+            } => !matches!(value, Expr::Function { arrow: false, .. }),
+            _ => false,
+        }),
         _ => false,
     }
 }

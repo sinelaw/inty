@@ -136,6 +136,10 @@ checked in all:
 All checks passed: 19 files (21 modules checked, 16 as imports) in 1.45s
 ```
 
+A module may be given before the files that import it, or after: what it
+leaves for them to decide is settled after the last
+(`crates/inty/tests/file_orders.rs` checks projects in every order).
+
 ## Source snapshots
 
 Each module's text is read once per run (the module cache), and
