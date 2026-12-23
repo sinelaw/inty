@@ -13,7 +13,7 @@ use crate::error::TypeError;
 use crate::span::Span;
 use crate::types::{LitValue, Type, TypePred, TypedArrayKind};
 
-use super::state::{ambiguous_type, AliasDef, AliasVisibility};
+use super::state::{ambiguous_type, AliasDef};
 
 /// Result type for type annotation parsing.
 pub type ParseResult<T> = Result<T, Box<TypeError>>;
@@ -1306,15 +1306,8 @@ impl<'a> TypeParser<'a> {
                 }
                 if let Some(aliases) = self.aliases {
                     if let Some(def) = aliases.get(ident).cloned() {
-                        match &def.visibility {
-                            AliasVisibility::Known => {}
-                            AliasVisibility::NotImported(uses) => uses
-                                .lock()
-                                .expect("no use panics while noted")
-                                .push(self.span_of(at)),
-                            AliasVisibility::Ambiguous(modules) => {
-                                return Err(self.error_at(at, ambiguous_type(ident, modules)));
-                            }
+                        if let Some(modules) = &def.ambiguous {
+                            return Err(self.error_at(at, ambiguous_type(ident, modules)));
                         }
                         let saved_pos = self.pos;
                         self.skip_whitespace();
@@ -1443,7 +1436,7 @@ impl<'a> TypeParser<'a> {
                         at,
                         format!(
                             "unknown type '{0}' — declare it with `/** type {0} = ... */`, \
-                         or make it a type parameter: `/** function f<{0}>(x: {0}) => ... */` \
+                         import it with `/** import type {{ {0} }} from \"./….js\" */`, or make it a type parameter: `/** function f<{0}>(x: {0}) => ... */` \
                          or `/** const f: <{0}>(x: {0}) => ... */`",
                             ident
                         ),

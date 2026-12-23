@@ -23,18 +23,28 @@
   narrowed in JavaScript, as Python's does.
 - **Fixed.** `inty bundle` and `inty declarations` wrote their output, and
   succeeded, on modules with type errors.
+- **Added.** `/** import type { Row, Pair as Two } from "./rows.js" */`
+  imports types by name, as TypeScript's does: aliases and classes, with no
+  value and nothing loaded at run time. Two modules' types of one name can
+  both be used, one renamed.
 - **Fixed.** Type names were the whole run's, the last declared winning: a
   module that imported a type's module could get another's type of that
   name, from a module it doesn't import. Two modules each with a `class
   Row` were an error ("expected 'Row', found 'Row'"), as was a function
   with the name of another module's class, and a class with the name of a
-  library's type. A name is now the module's own, else the class it is
-  imported as, else a type of what it imports, else a library's, else that
-  of the one module that declares it.
-- **Existing code this rejects**, besides what throws: a type name that two
-  modules declare, in a module that imports both or neither, is ambiguous,
-  where the last one loaded was taken. `docs/type-system.md`, "Which
-  module's type a name is".
+  library's type. A name is now the module's own or one it imports with
+  `import type`, else the class it is imported as, else a type of what it
+  imports, else a library's.
+- **Existing code this rejects**, besides what throws:
+  - A type of a module that isn't imported, known before when that module
+    was checked earlier in the run (so not in an editor, or in another
+    order), is unknown. Import it: `/** import type { Row } from "./a.js"
+    */`.
+  - A type name that two modules declare, in a module that imports both, is
+    ambiguous, where the last one loaded was taken. `import type` says
+    which.
+
+  `docs/type-system.md`, "Which module's type a name is".
 - **Fixed.** The same wrong annotation at the same place in two imported
   modules was reported for the first only. A module that failed was reported
   again by each module that re-exports it, and could be said to import

@@ -942,43 +942,33 @@ pub struct AliasDef {
     /// name, and whether it is a method), found where the class's type is
     /// written out whole, for a message naming it. Empty otherwise.
     pub param_places: Vec<Option<(String, bool)>>,
-    /// How the name came to be in scope here.
-    pub visibility: AliasVisibility,
+    /// Several modules declare it (these), and nothing here says which
+    /// one's is meant: naming it is an error (see `modules::TypeScopes`).
+    pub ambiguous: Option<std::sync::Arc<Vec<String>>>,
 }
 
 impl AliasDef {
-    /// Make it an unknown type, `Error`, whatever its arguments.
-    pub(crate) fn unknown(&mut self) {
-        self.body = Type::Error;
-        (self.nominal_id, self.rec_id) = (None, None);
-        self.open_arity = true;
-        self.visibility = AliasVisibility::Known;
+    /// A type that isn't known, for a reason reported elsewhere: `Error`,
+    /// whatever its arguments.
+    pub(crate) fn unknown() -> Self {
+        Self {
+            params: Vec::new(),
+            body: Type::Error,
+            nominal_id: None,
+            rec_id: None,
+            open_arity: true,
+            class: false,
+            param_places: Vec::new(),
+            ambiguous: None,
+        }
     }
-}
-
-/// How a type name (an alias's, a class's) came to be in a JavaScript
-/// module's scope (see `modules::TypeScopes`).
-#[derive(Debug, Clone, Default)]
-pub enum AliasVisibility {
-    /// This module declares it, or a library does, or the one module this
-    /// one imports that declares it.
-    #[default]
-    Known,
-    /// The one module checked so far that declares it, which this one
-    /// doesn't import. Each use is noted: a module checked later that
-    /// declares the name too makes them ambiguous.
-    NotImported(std::sync::Arc<std::sync::Mutex<Vec<crate::span::Span>>>),
-    /// Several modules declare it (these), and nothing says which one's is
-    /// meant: naming it is an error.
-    Ambiguous(std::sync::Arc<Vec<String>>),
 }
 
 /// The error for naming type `name`, which each of `modules` declares.
 pub(crate) fn ambiguous_type(name: &str, modules: &[String]) -> String {
     format!(
-        "type '{name}' is ambiguous: {} each declare one, and this module declares none and \
-         doesn't say which is meant. Import the module whose type it is (and not the others), \
-         declare it here, or give the types different names",
+        "type '{name}' is ambiguous: {} each declare one. Say which is meant: `/** import type \
+         {{ {name} }} from \"…\" */`, of the module that declares it",
         modules.join(" and ")
     )
 }
@@ -3019,7 +3009,7 @@ impl InferState {
         let mut aliases: Vec<(String, Vec<u32>, Type)> = self
             .type_aliases
             .iter()
-            .filter(|(_, d)| !matches!(d.visibility, AliasVisibility::Ambiguous(_)))
+            .filter(|(_, d)| d.ambiguous.is_none())
             .filter(|(_, d)| d.nominal_id.is_none() && d.rec_id.is_none() && !d.open_arity)
             .filter(|(_, d)| matches!(d.body, Type::Row(_) | Type::Union(_) | Type::Maybe(..)))
             .map(|(n, d)| (n.clone(), d.params.clone(), d.body.clone()))

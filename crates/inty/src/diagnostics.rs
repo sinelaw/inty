@@ -343,6 +343,7 @@ fn write_error_with<W: Write>(
                 ("Unterminated comment".to_string(), *span, None)
             }
             LexError::InvalidNumber { span } => ("Invalid number literal".to_string(), *span, None),
+            LexError::MalformedTypeImport { span } => (e.to_string(), *span, None),
         },
 
         IntyError::Parse(e) => match e {

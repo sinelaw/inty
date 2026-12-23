@@ -30,7 +30,7 @@ mod tests;
 pub use decorate::{decorate_with_classes, decorate_with_types};
 pub use env::{EnvFree, TypeEnv};
 pub use narrow::{apply_narrowing, Narrowing, Path};
-pub(crate) use state::{ambiguous_type, AliasDef, AliasVisibility, OptionalSlot};
+pub(crate) use state::{ambiguous_type, AliasDef, OptionalSlot};
 pub use state::{DeclTiming, InferConfig, InferState, InferWarning, PendingConstraint, TypeClass};
 pub use type_parser::{
     parse_type_annotation, parse_type_annotation_with_aliases, parse_type_annotation_with_pvars,
@@ -538,7 +538,7 @@ impl InferState {
                     open_arity: false,
                     class: false,
                     param_places: Vec::new(),
-                    visibility: Default::default(),
+                    ambiguous: None,
                 },
             );
         }
@@ -642,7 +642,7 @@ impl InferState {
                     open_arity: false,
                     class: false,
                     param_places: Vec::new(),
-                    visibility: Default::default(),
+                    ambiguous: None,
                 },
             );
         }
@@ -802,7 +802,7 @@ impl InferState {
                     open_arity: true,
                     class: true,
                     param_places: Vec::new(),
-                    visibility: Default::default(),
+                    ambiguous: None,
                 },
             );
         }

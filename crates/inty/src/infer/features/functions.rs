@@ -2984,7 +2984,7 @@ impl InferState {
                         open_arity: false,
                         class: true,
                         param_places,
-                        visibility: Default::default(),
+                        ambiguous: None,
                     },
                 );
             }
@@ -3165,7 +3165,7 @@ impl InferState {
                     open_arity: false,
                     class: false,
                     param_places: vec![],
-                    visibility: Default::default(),
+                    ambiguous: None,
                 };
                 shadowed.push((name.clone(), self.type_aliases.insert(name, alias)));
             }

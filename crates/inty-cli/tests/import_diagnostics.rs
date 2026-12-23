@@ -187,7 +187,7 @@ fn a_relative_entry_path_finds_the_project_config_above_it() {
 }
 
 /// A class that fails to check (an error in a method) is unknown to the
-/// modules checked after it, not a type that fits nothing: an annotation
+/// modules that import it, not a type that fits nothing: an annotation
 /// naming it there gives no error of its own.
 #[test]
 fn a_class_that_failed_to_check_is_unknown_elsewhere() {
@@ -203,7 +203,7 @@ fn a_class_that_failed_to_check_is_unknown_elsewhere() {
     write(
         &dir,
         "g.js",
-        "export class G {\n  constructor(h) {\n    /** this.h: Promise<H> */\n    this.h = h;\n  }\n  \
+        "/** import type { H } from \"./h.js\" */\nexport class G {\n  constructor(h) {\n    /** this.h: Promise<H> */\n    this.h = h;\n  }\n  \
          go() { return this.h.then((x) => x.g.length + x.bad()); }\n}\n",
     );
     let (ok, stdout, stderr) = run_inty_args(&dir, &["h.js", "g.js"]);
@@ -296,7 +296,7 @@ fn a_class_whose_method_fails_is_unknown_where_named() {
     write(
         &dir,
         "g.js",
-        "/** function f(h: H) => Number */\nexport function f(h) { return h.g.length; }\n",
+        "/** import type { H } from \"./h.js\" */\n/** function f(h: H) => Number */\nexport function f(h) { return h.g.length; }\n",
     );
     let (ok, stdout, stderr) = run_inty_args(&dir, &["h.js", "g.js"]);
     assert!(!ok, "{stdout}{stderr}");

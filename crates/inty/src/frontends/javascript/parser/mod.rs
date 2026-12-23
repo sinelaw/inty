@@ -240,6 +240,7 @@ impl Parser {
             type_aliases: Vec::new(),
             class_brands: std::mem::take(&mut self.class_brands),
             class_decls: std::mem::take(&mut self.class_decls),
+            type_imports: Vec::new(),
             typescript_syntax: self.typescript_syntax,
             language: crate::ast::SourceLanguage::JavaScript,
         })
@@ -5112,7 +5113,8 @@ pub fn parse_at(source: &str, base: usize) -> Result<Program> {
     use crate::frontends::javascript::lexer::Scanner;
 
     let scanner = Scanner::new(source);
-    let (mut tokens, mut type_annotations, mut type_aliases) = scanner.tokenize()?;
+    let (mut tokens, mut type_annotations, mut type_aliases, mut type_imports) =
+        scanner.tokenize()?;
     if base != 0 {
         let shift = |s: &mut crate::span::Span| {
             s.start += base;
@@ -5127,12 +5129,17 @@ pub fn parse_at(source: &str, base: usize) -> Result<Program> {
             shift(&mut a.span);
             a.content_start = a.content_start.map(|c| c + base);
         }
+        for i in &mut type_imports {
+            shift(&mut i.span);
+            i.names.iter_mut().for_each(|n| shift(&mut n.span));
+        }
     }
 
     let mut parser = Parser::with_source(tokens, type_annotations, source.to_string());
     parser.base = base;
     let mut program = parser.parse_program()?;
     program.type_aliases = type_aliases;
+    program.type_imports = type_imports;
     Ok(program)
 }
 

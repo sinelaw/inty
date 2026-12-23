@@ -29,6 +29,7 @@
 //! - `export { a, b as c } from "./foo.js";`
 //! - `export * from "./foo.js";`       (excludes default, per ESM spec)
 //! - `export * as ns from "./foo.js";`
+//! - `/** import type { T, U as V } from "./foo.js" */` (types only)
 //!
 //! A module is checked in the environment of the run's libraries (its
 //! entry's project's) and its own imports, never its importer's: an ES
@@ -83,7 +84,7 @@ use std::path::{Path, PathBuf};
 
 use crate::ast::{ExportDecl, ExportFromKind, Expr, ImportSpecifier, Program, Stmt};
 use crate::error::IntyError;
-use crate::infer::{ambiguous_type, AliasDef, AliasVisibility, InferState, TypeEnv};
+use crate::infer::{ambiguous_type, AliasDef, InferState, TypeEnv};
 use crate::types::{ModuleType, Type, TypeScheme};
 
 /// One entry of a module's export table.
@@ -112,22 +113,19 @@ pub type ExportTable = Vec<ExportEntry>;
 /// The type names of each module (`/** type T = … */`, its classes), and
 /// the scope of them a module is checked with.
 ///
-/// An alias has no value, so JavaScript can't import one by name, and a
-/// module may name a type of a module it can't import (which would be a
-/// cycle). So what a type name in a module means is, in order:
+/// What a type name in a module means depends on that module and those it
+/// imports alone. It is, in order:
 ///
-/// 1. what the module declares itself;
+/// 1. what the module declares itself, or imports by name (`/** import
+///    type { T } from "./m.js" */`);
 /// 2. the class an import binds to that name (`import { T }`, `import { C
 ///    as T }`, `import T`), through whatever re-exports it;
-/// 3. what a module it imports, for whatever, declares or re-exports;
-/// 4. what a library declares (`--lib`, `inty.json`, the standard one);
-/// 5. what any module of the run declares, if checked before it.
+/// 3. what a module it imports values of, or all of (`import "./m.js"`),
+///    declares or re-exports;
+/// 4. what a library declares (`--lib`, `inty.json`, the standard one).
 ///
 /// Where one step finds several declarations, the name is ambiguous there,
-/// and naming it an error: none is picked. In step 5 that is asked of
-/// every module of the run: one checked later that declares the name too
-/// makes the uses before it ambiguous, so the order modules are checked
-/// in never decides which type a name is.
+/// and naming it an error: none is picked.
 #[derive(Debug, Default)]
 pub struct TypeScopes {
     /// The libraries' types, for the project being checked; `None` until
@@ -135,8 +133,8 @@ pub struct TypeScopes {
     libs: Option<HashMap<String, AliasDef>>,
     /// The types known before any project's libraries.
     global: Option<HashMap<String, AliasDef>>,
-    /// Every type declared, by name.
-    declared: HashMap<String, Vec<DeclaredType>>,
+    /// Every type the run's modules declare.
+    declared: Vec<DeclaredType>,
     /// What each module of the run links its importers to.
     modules: HashMap<PathBuf, ModuleLinks>,
     /// What the names the module being checked imports are.
@@ -173,36 +171,30 @@ struct ModuleLinks {
 #[derive(Debug, Default)]
 struct Imports {
     modules: Vec<PathBuf>,
-    /// The binding each imported name is of; `None` when that isn't known.
+    /// The binding each imported name is of; `None` when that isn't known
+    /// (which was reported).
     names: HashMap<String, Option<Origin>>,
-    /// A module it imports failed, so what that declares isn't known.
-    failed: bool,
+    /// The types imported by name.
+    types: HashMap<String, AliasDef>,
 }
 
-/// A declared type: its name in the module that declares it, and which of
-/// `TypeScopes::declared` of that name.
-type TypeRef = (String, usize);
+/// A declared type: its place in `TypeScopes::declared`.
+type TypeRef = usize;
 
 /// A type a module declares.
 #[derive(Debug)]
 struct DeclaredType {
     module: String,
     def: AliasDef,
-    /// Where modules that don't import this one name it.
-    uses: std::sync::Arc<std::sync::Mutex<Vec<crate::span::Span>>>,
 }
 
 impl TypeScopes {
-    fn get(&self, (name, i): &TypeRef) -> &DeclaredType {
-        &self.declared[name][*i]
-    }
-
     /// What a name that several modules may give is, or `None` for none.
     fn one_of(&self, found: &[TypeRef]) -> Option<AliasDef> {
-        let mut def = self.get(found.first()?).def.clone();
+        let mut def = self.declared[*found.first()?].def.clone();
         if found.len() > 1 {
-            let modules = found.iter().map(|t| self.get(t).module.clone()).collect();
-            def.visibility = AliasVisibility::Ambiguous(std::sync::Arc::new(modules));
+            let modules = found.iter().map(|t| self.declared[*t].module.clone());
+            def.ambiguous = Some(std::sync::Arc::new(modules.collect()));
         }
         Some(def)
     }
@@ -212,34 +204,36 @@ impl TypeScopes {
         self.modules.get(module)?.classes.get(name)
     }
 
+    /// The types the module at `path` gives as `name`: the class it
+    /// exports so, or else those it declares or re-exports (several being
+    /// ambiguous).
+    fn types_of(&self, path: &Path, name: &str) -> Vec<TypeRef> {
+        let Some(links) = self.modules.get(path) else {
+            return Vec::new();
+        };
+        if let Some(class) = links.exports.get(name).and_then(|o| self.class(o)) {
+            return vec![*class];
+        }
+        let mut found = Vec::new();
+        for (_, ty) in links.offered.iter().filter(|(n, _)| n == name) {
+            if !found.contains(ty) {
+                found.push(*ty);
+            }
+        }
+        found
+    }
+
     /// The scope of type names of a module with the imports `imports`.
     fn scope(&self, imports: &Imports) -> HashMap<String, AliasDef> {
         // 4.
         let mut scope = self.libs.clone().unwrap_or_default();
-        // 5. (Not for a name an import binds: that says what it is.)
-        for (name, declared) in &self.declared {
-            if scope.contains_key(name) || imports.names.contains_key(name) {
-                continue;
-            }
-            let all: Vec<TypeRef> = (0..declared.len()).map(|i| (name.clone(), i)).collect();
-            let Some(mut def) = self.one_of(&all) else {
-                continue;
-            };
-            if imports.failed {
-                // It may be the failed module's: unknown.
-                def.unknown();
-            } else if let [only] = declared.as_slice() {
-                def.visibility = AliasVisibility::NotImported(only.uses.clone());
-            }
-            scope.insert(name.clone(), def);
-        }
         // 3.
         let mut offered: HashMap<&str, Vec<TypeRef>> = HashMap::default();
         for links in imports.modules.iter().filter_map(|m| self.modules.get(m)) {
             for (name, ty) in &links.offered {
                 let found = offered.entry(name).or_default();
                 if !found.contains(ty) {
-                    found.push(ty.clone());
+                    found.push(*ty);
                 }
             }
         }
@@ -248,12 +242,18 @@ impl TypeScopes {
                 scope.insert(name.to_string(), def);
             }
         }
-        // 2.
+        // 2. (One not known may be a class: not what another step has.)
         for (name, origin) in &imports.names {
-            if let Some(class) = origin.as_ref().and_then(|o| self.class(o)) {
-                scope.insert(name.clone(), self.get(class).def.clone());
+            let def = match origin {
+                Some(origin) => self.class(origin).and_then(|c| self.one_of(&[*c])),
+                None => Some(AliasDef::unknown()),
+            };
+            if let Some(def) = def {
+                scope.insert(name.clone(), def);
             }
         }
+        // 1. (Its own declarations are added as it is checked.)
+        scope.extend(imports.types.iter().map(|(n, d)| (n.clone(), d.clone())));
         scope
     }
 }
@@ -300,8 +300,7 @@ pub(crate) fn top_level_classes(program: &Program) -> Vec<&String> {
 }
 
 /// Record the types `program`, the module at `module` (just checked),
-/// declares. A use of one of the names that took another module's, not
-/// imported, is ambiguous now.
+/// declares.
 fn declare_module_types(state: &mut InferState, module: &Path, shown: &str, program: &Program) {
     if state.type_scopes.modules.contains_key(module) {
         return;
@@ -314,44 +313,24 @@ fn declare_module_types(state: &mut InferState, module: &Path, shown: &str, prog
         }
     }
     let mut links = ModuleLinks::default();
-    let mut errors = Vec::new();
     for name in names {
         let Some(def) = state.type_aliases.get(name).cloned() else {
             continue;
         };
-        let is_class = def.class && classes.contains(&name);
-        let declared = state.type_scopes.declared.entry(name.clone()).or_default();
-        declared.push(DeclaredType {
-            module: shown.to_string(),
-            def,
-            uses: Default::default(),
-        });
-        let ty: TypeRef = (name.clone(), declared.len() - 1);
-        if is_class {
-            links.classes.insert(name.clone(), ty.clone());
+        let ty: TypeRef = state.type_scopes.declared.len();
+        if def.class && classes.contains(&name) {
+            links.classes.insert(name.clone(), ty);
         }
         links.offered.push((name.clone(), ty));
-        let modules: Vec<String> = declared.iter().map(|d| d.module.clone()).collect();
-        for other in declared.iter() {
-            let uses = std::mem::take(&mut *other.uses.lock().expect("no use panics while noted"));
-            errors.extend(
-                uses.into_iter()
-                    .map(|span| (span, ambiguous_type(name, &modules))),
-            );
-        }
+        state.type_scopes.declared.push(DeclaredType {
+            module: shown.to_string(),
+            def,
+        });
     }
     state
         .type_scopes
         .modules
         .insert(module.to_path_buf(), links);
-    errors.sort_by_key(|(span, _)| span.start);
-    for (span, message) in errors {
-        // In the module that has the use, checked before this one.
-        let user = state.sources.locate(span).map(|(file, _)| file.clone());
-        let checking = state.set_current_source(user);
-        state.push_error(crate::error::TypeError::TypeAnnotationParse { message, span }.into());
-        state.set_current_source(checking);
-    }
 }
 
 /// Resolve an export entry to a concrete scheme. Returns `None` only if
@@ -407,7 +386,11 @@ fn open_module(
     let message = match resolve_path(base_dir, source) {
         Err(msg) => format!("cannot resolve {what} {source:?}: {msg}"),
         Ok(path) if visiting.contains(&path) => {
-            format!("circular {what} involving {}", path.display())
+            format!(
+                "circular {what} involving {}: a module is checked after those it imports, \
+                 whether values or types. Move what both use to a module of its own",
+                path.display()
+            )
         }
         Ok(path) => {
             let (env, exports) = load_imported(state, libs.clone(), &path, visiting)?;
@@ -635,7 +618,7 @@ fn compute_export_table(
         .filter(|(.., reexported)| *reexported)
         .filter_map(|(name, origin, _)| {
             let class = scopes.class(origin.as_ref()?)?;
-            Some((name.clone(), class.clone()))
+            Some((name.clone(), *class))
         })
         .collect();
     let own = scopes.modules.get(module).map(|l| l.offered.clone());
@@ -643,8 +626,8 @@ fn compute_export_table(
     for (path, ..) in &stars {
         for (name, ty) in scopes.modules.get(path).iter().flat_map(|l| &l.offered) {
             let has = own.iter().any(|(n, _)| n == name);
-            if !has && !types.contains(&(name.clone(), ty.clone())) {
-                types.push((name.clone(), ty.clone()));
+            if !has && !types.contains(&(name.clone(), *ty)) {
+                types.push((name.clone(), *ty));
             }
         }
     }
@@ -689,9 +672,8 @@ fn namespace_scheme(
 
 /// What is left of checking the entry program at `path`, once inferred in
 /// the environment `frontends::program_env` made of `base` (`module_env`
-/// is what that left): the modules it re-exports are checked, and its
-/// types are declared to the modules of the run. (What `load_module` does
-/// for a module.)
+/// is what that left): the modules it re-exports are checked. (What
+/// `load_module` does for a module.)
 pub fn finish_entry(
     state: &mut InferState,
     base: TypeEnv,
@@ -701,7 +683,6 @@ pub fn finish_entry(
 ) {
     let libs = with_project_libs(state, base, path);
     let module = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    declare_module_types(state, &module, &path.display().to_string(), program);
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut visiting = HashSet::default();
     visiting.insert(module.clone());
@@ -751,7 +732,6 @@ pub fn resolve_imports(
         {
             let opened = open_module(state, &libs, base_dir, ("import", source, *span), visiting);
             let Some((resolved_path, module_env, exports)) = opened else {
-                imports.failed = true;
                 for spec in specifiers {
                     env = env.extend(spec_local(spec).clone(), error_scheme());
                     imports.names.insert(spec_local(spec).clone(), None);
@@ -808,9 +788,86 @@ pub fn resolve_imports(
             }
         }
     }
+    import_types(state, &libs, program, base_dir, visiting, &mut imports);
     state.type_aliases = state.type_scopes.scope(&imports);
     state.type_scopes.imports = imports;
     env
+}
+
+/// Resolve `program`'s `/** import type { T } from "./m.js" */`s into
+/// `imports`. The modules are checked as those it imports values of are;
+/// a name that can't be resolved is an error, and an unknown type.
+fn import_types(
+    state: &mut InferState,
+    libs: &TypeEnv,
+    program: &Program,
+    base_dir: &Path,
+    visiting: &mut HashSet<PathBuf>,
+    imports: &mut Imports,
+) {
+    let classes = top_level_classes(program);
+    let mut types = HashMap::default();
+    // What each name is imported as: a class a value import binds, a type.
+    let mut bound: HashMap<&str, Vec<TypeRef>> = HashMap::default();
+    for (name, origin) in &imports.names {
+        if let Some(class) = origin.as_ref().and_then(|o| state.type_scopes.class(o)) {
+            bound.insert(name, vec![*class]);
+        }
+    }
+    for import in &program.type_imports {
+        let source = import.source.as_str();
+        let request = ("type import", source, import.span);
+        let opened = open_module(state, libs, base_dir, request, visiting);
+        for name in &import.names {
+            let (imported, local) = (name.imported.as_str(), name.local.as_str());
+            let scopes = &state.type_scopes;
+            let found = match &opened {
+                Some((path, ..)) => scopes.types_of(path, imported),
+                None => Vec::new(),
+            };
+            // The module, or one it re-exports, failed: reported.
+            let failed = opened.as_ref().is_none_or(|(path, ..)| {
+                let links = scopes.modules.get(path);
+                links.is_none_or(|l| l.incomplete)
+            });
+            let def = scopes.one_of(&found);
+            let own = program.type_aliases.iter().any(|a| a.name == local)
+                || classes.iter().any(|c| *c == local);
+            let problem = if own {
+                Some(format!(
+                    "type '{local}' is imported, and declared in this module too: import it \
+                     under another name (`{imported} as …`)"
+                ))
+            } else if let Some(def) = &def {
+                match (&def.ambiguous, bound.get(local)) {
+                    (Some(modules), _) => Some(ambiguous_type(imported, modules)),
+                    (None, Some(other)) if *other != found => Some(format!(
+                        "two types are imported as '{local}': import one under another name \
+                         (`{imported} as …`)"
+                    )),
+                    _ => None,
+                }
+            } else if failed {
+                None
+            } else {
+                Some(format!("module {source:?} has no type named '{imported}'"))
+            };
+            let def = match (def, &problem) {
+                (Some(def), None) => def,
+                _ => AliasDef::unknown(),
+            };
+            if let Some(message) = problem {
+                let span = name.span;
+                state.push_error(crate::error::TypeError::Module { message, span }.into());
+            }
+            if !found.is_empty() {
+                bound.insert(local, found);
+            }
+            types.insert(local.to_string(), def);
+        }
+    }
+    drop(bound);
+    imports.types = types;
 }
 
 /// The local name an import specifier binds.

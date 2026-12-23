@@ -113,7 +113,7 @@ fn format_comment(source: &str, start: usize, comment: &str, width: usize) -> Op
 fn read_types(comment: &str) -> Option<Vec<(String, std::result::Result<Type, String>)>> {
     let raw = comment.strip_prefix("/**")?.strip_suffix("*/")?;
     let cleaned = clean_doc_body(raw);
-    let doc = read_doc_annotation(raw, &cleaned, 3, 0)?;
+    let doc = read_doc_annotation(raw, &cleaned, 3, 0).ok()??;
     let mut out = Vec::new();
     for a in &doc.annotations {
         out.push((

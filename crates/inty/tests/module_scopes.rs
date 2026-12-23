@@ -1,7 +1,7 @@
 //! A module's scope is its own: neither the values nor the type names
-//! (aliases, classes) of another reach it unless it imports them, but for
-//! a type name exactly one module declares; one that several do is an
-//! error to name without saying which, whatever order they are checked in.
+//! (aliases, classes) of another reach it unless it imports them, whatever
+//! else is checked in the run; a type name two modules it imports declare
+//! is an error to use without saying which (`import type`).
 //! Found asking how the Fresh editor's aliases cross its imports.
 
 use inty::error::LocatedError;
@@ -124,25 +124,211 @@ fn an_alias_two_imports_declare_is_ambiguous() {
     );
 }
 
-// A module may name a type of one it doesn't import, checked before it;
-// if two declare it, that is an error at the use, in any order.
+// What a file's type names mean was asked of the whole run: with `a.js`
+// checked before it, this passed.
 #[test]
-fn the_order_modules_are_checked_in_never_picks_a_type() {
+fn a_type_of_a_module_not_imported_is_unknown_whatever_is_checked() {
     let user = (
         "m.js",
         "/** const r: Row */\nconst r = { a: 1 };\nexport { r };",
     );
-    clean(&[ROW_A, user], &["a.js", "m.js"]);
     let files = [ROW_A, ROW_B, user];
     for order in [
-        ["a.js", "b.js", "m.js"],
-        ["b.js", "a.js", "m.js"],
-        ["a.js", "m.js", "b.js"],
+        &["m.js"][..],
+        &["a.js", "m.js"],
+        &["m.js", "a.js"],
+        &["a.js", "b.js", "m.js"],
     ] {
-        one_error(&files, &order, "m.js", AMBIGUOUS);
+        one_error(
+            &files,
+            order,
+            "m.js",
+            &["unknown type 'Row'", "import type"],
+        );
     }
 }
 
+/// Uses `Row` as `a.js` declares it.
+const USE_ROW: &str = "/** const r: Row */\nconst r = { a: 1 };\nexport { r };";
+
+#[test]
+fn a_type_is_imported_by_name() {
+    for import in [
+        "/** import type { Row } from \"./a.js\" */",
+        "/** import type {Row,} from './a.js'; */",
+        "/**\n * import type {\n *   Row, // the row\n * } from \"./a.js\"\n */",
+        // Through what re-exports it, and twice.
+        "/** import type { Row } from \"./star.js\" */",
+        "/** import type { Row } from \"./a.js\" */\n/** import type { Row } from \"./star.js\" */",
+        // Over what a module imported for its values declares.
+        "/** import type { Row } from \"./a.js\" */\nimport { u } from \"./b.js\"; void u;",
+    ] {
+        let main = format!("{import}\n{USE_ROW}");
+        let files = [
+            ROW_A,
+            ROW_B,
+            ("star.js", "export * from \"./a.js\";"),
+            ("main.js", &main),
+        ];
+        clean(&files, &["main.js"]);
+        clean(&files, &["b.js", "main.js"]);
+        assert_eq!(check_alone(&files, "main.js"), Vec::<String>::new());
+    }
+}
+
+// Two aliases of one name couldn't both be named.
+#[test]
+fn an_imported_type_can_be_renamed() {
+    let main = "/** import type { Row } from \"./a.js\" */\n\
+                /** import type { Row as Other } from \"./b.js\" */\n\
+                /** function f(r: Row, o: Other) => Number */\n\
+                function f(r, o) { return r.a + o.b; }\n\
+                export const n = f({ a: 1 }, { b: 2 });";
+    clean(&[ROW_A, ROW_B, ("main.js", main)], &["main.js"]);
+}
+
+#[test]
+fn every_kind_of_type_is_imported() {
+    clean(
+        &[
+            (
+                "a.js",
+                "/** type Pair<A, B> = {l: A, r: B} */\n\
+                 /** type Tree = {kids: Tree[]} */\n\
+                 /** nominal type Id = Number */\n\
+                 class Foo { constructor() { this.a = 1; } }\n\
+                 export const id = Id(1); export const foo = new Foo();\n\
+                 export { Foo as Bar }; export default Foo;",
+            ),
+            (
+                "main.js",
+                "/** import type { Pair as P, Tree, Id, Foo, Bar, default as D } from \"./a.js\" */\n\
+                 /** import type E from \"./a.js\" */\n\
+                 import { id, foo } from \"./a.js\";\n\
+                 /** function f(p: P<Id, String>, t: Tree) => String */\n\
+                 function f(p, t) { return t.kids.length > 0 ? p.r : \"\"; }\n\
+                 /** function g(a: Foo, b: Bar, c: D, d: E) => Number */\n\
+                 function g(a, b, c, d) { return a.a + b.a + c.a + d.a; }\n\
+                 export const s = f({ l: id, r: \"s\" }, { kids: [] });\n\
+                 export const n = g(foo, foo, foo, foo);",
+            ),
+        ],
+        &["main.js"],
+    );
+}
+
+// It binds the types it names, and nothing else.
+#[test]
+fn a_type_import_binds_no_value_and_no_other_type() {
+    let files = [
+        CLASS_A,
+        (
+            "two.js",
+            "/** type One = {a: Number} */\n/** type Two = {b: One} */\nexport const x = 1;",
+        ),
+        (
+            "value.js",
+            "/** import type { Row } from \"./a.js\" */\nexport const r = new Row();",
+        ),
+        (
+            "wrong.js",
+            "/** import type { Row } from \"./a.js\" */\n/** const r: Row */\nexport const r = { b: 1 };",
+        ),
+        (
+            "other.js",
+            "/** import type { Two } from \"./two.js\" */\n\
+             /** const t: Two */\nconst t = { b: { a: 1 } };\n\
+             /** const o: One */\nconst o = { a: 1 };\nexport { t, o };",
+        ),
+    ];
+    for (entry, want) in [
+        ("value.js", "Undefined variable 'Row'"),
+        ("wrong.js", "expected Row, found {b: Number}"),
+        ("other.js", "unknown type 'One'"),
+    ] {
+        one_error_each_way(&files, entry, entry, &[want]);
+    }
+}
+
+#[test]
+fn a_type_import_that_means_nothing_or_two_things_is_an_error() {
+    let files = [
+        ROW_A,
+        ROW_B,
+        CLASS_C,
+        (
+            "star.js",
+            "export * from \"./a.js\";\nexport * from \"./b.js\";",
+        ),
+    ];
+    for (main, want) in [
+        (
+            "/** import type { Nope } from \"./a.js\" */\n/** const x: Nope */\nexport const x = 1;",
+            "module \"./a.js\" has no type named 'Nope'",
+        ),
+        (
+            // A value's name isn't a type's.
+            "/** import type { t } from \"./a.js\" */",
+            "no type named 't'",
+        ),
+        (
+            "/** import type { Row } from \"./gone.js\" */\n/** const x: Row */\nexport const x = 1;",
+            "cannot resolve type import",
+        ),
+        (
+            "/** import type { Row } from \"./star.js\" */",
+            "'Row' is ambiguous: ",
+        ),
+        (
+            "/** import type { Row } from \"./a.js\" */\n/** type Row = {z: Number} */",
+            "declared in this module too",
+        ),
+        (
+            "/** import type { Row } from \"./a.js\" */\nclass Row { constructor() { this.z = 1; } }\nvoid Row;",
+            "declared in this module too",
+        ),
+        (
+            "/** import type { Row } from \"./a.js\" */\n/** import type { Row } from \"./b.js\" */",
+            "two types are imported as 'Row'",
+        ),
+        (
+            "/** import type { Row } from \"./a.js\" */\nimport { Row } from \"./c.js\"; void Row;",
+            "two types are imported as 'Row'",
+        ),
+        (
+            "/** import type { X } from \"./main.js\" */",
+            "circular type import",
+        ),
+    ] {
+        let mut files = files.to_vec();
+        files.push(("main.js", main));
+        one_error_each_way(&files, "main.js", "main.js", &[want]);
+    }
+}
+
+// A module is checked after those it imports the types of, too.
+#[test]
+fn a_cycle_through_a_type_import_is_an_error_from_either_end() {
+    let files = [
+        (
+            "x.js",
+            "/** import type { Y } from \"./y.js\" */\n/** const x: Y */\nexport const x = { a: 1 };",
+        ),
+        (
+            "y.js",
+            "import { x } from \"./x.js\";\n/** type Y = {a: Number} */\nexport const y = x;",
+        ),
+    ];
+    one_error_each_way(
+        &files,
+        "x.js",
+        "y.js",
+        &["circular import", "whether values or types"],
+    );
+    one_error_each_way(&files, "y.js", "x.js", &["circular type import"]);
+}
+
+const CLASS_C: (&str, &str) = ("c.js", "export class Row { constructor() { this.c = 1; } }");
 const CLASS_A: (&str, &str) = (
     "a.js",
     "export class Row { constructor() { this.a = 1; } }\nexport const t = 1;",
@@ -383,26 +569,25 @@ fn what_an_entry_re_exports_is_checked() {
     assert_eq!(all.len(), 3, "{all:#?}");
 }
 
-// The entry's types count as those of any module of the run.
+// A module's types don't reach those it imports, however it is checked.
 #[test]
-fn an_entry_checked_alone_or_with_others_is_checked_the_same() {
+fn an_importers_types_are_not_in_scope_in_what_it_imports() {
     one_error_each_way(
         &[
-            ROW_A,
             (
                 "m.js",
                 "/** const r: Row */\nconst r = { a: 1 };\nexport { r };",
             ),
             (
                 "main.js",
-                "import { t } from \"./a.js\"; import { r } from \"./m.js\";\n\
-                 /** type Row = {c: Number} */\n\
-                 /** const own: Row */\nconst own = { c: t };\nexport { own, r };",
+                "import { r } from \"./m.js\";\n\
+                 /** type Row = {a: Number} */\n\
+                 /** const own: Row */\nconst own = { a: 1 };\nexport { own, r };",
             ),
         ],
         "main.js",
         "m.js",
-        &["'Row' is ambiguous", "a.js", "main.js"],
+        &["unknown type 'Row'"],
     );
 }
 
@@ -592,7 +777,7 @@ fn a_failed_module_is_reported_once() {
         ("x.js", bad),
         ("e1.js", "export * from \"./x.js\";"),
         ("e2.js", "import { t } from \"./x.js\"; export const k = t;"),
-        ("m.js", "/** const r: Row */\nexport const r = { a: 1 };"),
+        ("m.js", "/** import type { Row } from \"./x.js\" */\n/** const r: Row */\nexport const r = { a: 1 };"),
         (
             "both.js",
             "import { t } from \"./e1.js\"; import { t as s } from \"./x.js\"; export const q = t + s;",
@@ -600,10 +785,10 @@ fn a_failed_module_is_reported_once() {
         ("parse.js", "/** type Row = {b: Number} */\nexport const p = ;"),
         ("s1.js", "export * from \"./parse.js\";"),
         ("s2.js", "import { p } from \"./s1.js\"; export const k = p;"),
-        // `Row` may be `parse.js`'s: not `x.js`'s.
+        // Its types aren't known: nothing more is said of them.
         (
             "s3.js",
-            "import { p } from \"./parse.js\";\n/** const r: Row */\nconst r = { b: p };\nexport { r };",
+            "import { p } from \"./parse.js\";\n/** import type { Row } from \"./s1.js\" */\n/** const r: Row */\nconst r = { b: p };\nexport { r };",
         ),
     ];
     let nope = &["no export named \"nope\""];

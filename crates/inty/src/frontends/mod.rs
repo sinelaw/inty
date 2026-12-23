@@ -105,6 +105,8 @@ pub fn program_env(
         Language::JavaScript => Ok(match path {
             Some(path) => {
                 let base = crate::modules::with_project_libs(state, base, path);
+                // (One that imports this program is a cycle.)
+                visiting.insert(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
                 crate::modules::resolve_imports(state, base, program, &base_dir(), &mut visiting)
             }
             None => base,

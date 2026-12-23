@@ -202,6 +202,9 @@ pub struct Program {
     /// from `/** type Foo<T> = body */` doc comments. Inference
     /// loads them into the alias env before checking statements.
     pub type_aliases: Vec<TypeAlias>,
+    /// The types it imports from other modules, by name (`/** import type
+    /// { T } from "./m.js" */`).
+    pub type_imports: Vec<TypeImport>,
     /// Names of top-level factory functions that a frontend lowered a
     /// `class` to and which should be branded *nominally*: inference
     /// rewrites each one's inferred return row into a fresh brand so two
@@ -551,6 +554,26 @@ pub struct TypeAlias {
     /// Source offset of `body`'s first byte, as
     /// [`TypeAnnotation::content_start`].
     pub content_start: Option<usize>,
+}
+
+/// `/** import type { T, U as V } from "./m.js" */`: names for types of
+/// another module, which is checked but, at run time, not loaded.
+/// `import type T from "./m.js"` is `import type { default as T }`.
+#[derive(Debug, Clone)]
+pub struct TypeImport {
+    pub names: Vec<TypeImportName>,
+    pub source: String,
+    pub span: Source,
+}
+
+/// One type of a [`TypeImport`].
+#[derive(Debug, Clone)]
+pub struct TypeImportName {
+    /// Its name in the module.
+    pub imported: String,
+    /// Its name here.
+    pub local: String,
+    pub span: Source,
 }
 
 /// Expression AST node

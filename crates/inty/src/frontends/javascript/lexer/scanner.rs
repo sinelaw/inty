@@ -2,11 +2,16 @@
 
 use super::doc_annotation::{clean_doc_body, read_doc_annotation};
 use super::token::{Span, Spanned, Token};
-use crate::ast::{AnnotationKind, TypeAlias, TypeAnnotation};
+use crate::ast::{AnnotationKind, TypeAlias, TypeAnnotation, TypeImport};
 use crate::error::{LexError, Result};
 
 /// The tokens of a source, with its type annotations and aliases.
-pub type Tokenized = (Vec<Spanned<Token>>, Vec<TypeAnnotation>, Vec<TypeAlias>);
+pub type Tokenized = (
+    Vec<Spanned<Token>>,
+    Vec<TypeAnnotation>,
+    Vec<TypeAlias>,
+    Vec<TypeImport>,
+);
 
 /// The lexer/scanner for mquickjs source code.
 pub struct Scanner<'a> {
@@ -19,6 +24,7 @@ pub struct Scanner<'a> {
     /// Inference parses each alias body lazily so the parameter
     /// names can bind to fresh type variables per alias.
     type_aliases: Vec<TypeAlias>,
+    type_imports: Vec<TypeImport>,
     /// Whether the last token allows a regex to follow (for disambiguation)
     last_token_allows_regex: bool,
     /// For each template literal whose substitution is being scanned
@@ -66,6 +72,7 @@ impl<'a> Scanner<'a> {
             current_pos: 0,
             type_annotations: Vec::new(),
             type_aliases: Vec::new(),
+            type_imports: Vec::new(),
             last_token_allows_regex: true, // At start of file, / is regex
             template_braces: Vec::new(),
             last_ident: None,
@@ -86,7 +93,12 @@ impl<'a> Scanner<'a> {
             }
         }
 
-        Ok((tokens, self.type_annotations, self.type_aliases))
+        Ok((
+            tokens,
+            self.type_annotations,
+            self.type_aliases,
+            self.type_imports,
+        ))
     }
 
     /// Type aliases collected by the scanner. Available alongside
@@ -415,10 +427,11 @@ impl<'a> Scanner<'a> {
                                     let raw = &self.source[body_start..body_start + len];
                                     let cleaned = clean_doc_body(raw);
                                     if let Some(doc) =
-                                        read_doc_annotation(raw, &cleaned, body_start, start)
+                                        read_doc_annotation(raw, &cleaned, body_start, start)?
                                     {
                                         self.type_annotations.extend(doc.annotations);
                                         self.type_aliases.extend(doc.aliases);
+                                        self.type_imports.extend(doc.imports);
                                         let comment_end = body_start + len + 2;
                                         self.annotation_comments
                                             .push(Span::new(start, comment_end));
@@ -1505,7 +1518,7 @@ mod tests {
         // A comma in a string literal type, or after an arrow inside type
         // arguments, doesn't end the declarator.
         let src = "/** const c: \"a, b\"[], d: Pair<() => Number, String>, e: Number */";
-        let (_, annotations, _) = Scanner::new(src).tokenize().unwrap();
+        let (_, annotations, ..) = Scanner::new(src).tokenize().unwrap();
         let read: Vec<(&str, &str)> = annotations
             .iter()
             .map(|a| (a.name.as_str(), a.content.as_str()))
@@ -1522,7 +1535,7 @@ mod tests {
 
     #[test]
     fn an_empty_comment_ends_where_it_ends() {
-        let (tokens, annotations, _) = Scanner::new("a /**/ b /** const c: Number */")
+        let (tokens, annotations, ..) = Scanner::new("a /**/ b /** const c: Number */")
             .tokenize()
             .unwrap();
         let idents: Vec<_> = tokens
@@ -1540,7 +1553,7 @@ mod tests {
     #[test]
     fn test_type_annotation() {
         let scanner = Scanner::new("/** var x: Number */ var x = 42;");
-        let (tokens, annotations, _) = scanner.tokenize().unwrap();
+        let (tokens, annotations, ..) = scanner.tokenize().unwrap();
         assert!(tokens.iter().any(|t| t.value == Token::Var));
         assert!(tokens
             .iter()
@@ -1601,7 +1614,7 @@ mod tests {
     #[test]
     fn jsdoc_at_type_attaches_to_next_field() {
         let src = "var o = { /** @type {Number} */ count: null };";
-        let (_tokens, annotations, _) = Scanner::new(src).tokenize().unwrap();
+        let (_tokens, annotations, ..) = Scanner::new(src).tokenize().unwrap();
         let jsdoc_anns: Vec<_> = annotations
             .iter()
             .filter(|a| a.kind == AnnotationKind::JsDoc)
@@ -1710,5 +1723,95 @@ mod tests {
         );
         // A superscript digit is numeric but not an identifier part.
         assert!(Scanner::new("x²").tokenize().is_err());
+    }
+
+    fn type_imports(comment: &str) -> Result<Vec<String>> {
+        let (.., imports) = Scanner::new(comment).tokenize()?;
+        Ok(imports
+            .iter()
+            .map(|i| {
+                let names: Vec<_> = i
+                    .names
+                    .iter()
+                    .map(|n| {
+                        let at = &comment[n.span.start..n.span.end];
+                        format!("{}={}@{at}", n.imported, n.local)
+                    })
+                    .collect();
+                format!("{} from {}", names.join(","), i.source)
+            })
+            .collect())
+    }
+
+    #[test]
+    fn reads_type_imports() {
+        for (comment, want) in [
+            (
+                "/** import type { A } from \"./m.js\" */",
+                "A=A@A from ./m.js",
+            ),
+            (
+                "/** import type {A as B, C, } from './m.js' ; */",
+                "A=B@A as B,C=C@C from ./m.js",
+            ),
+            (
+                "/** import type D from \"./m.js\" */",
+                "default=D@D from ./m.js",
+            ),
+            ("/** import type {} from \"./m.js\" */", " from ./m.js"),
+            (
+                "/**\n * import type {\n *   A, // a comment\n * } from \"./m.js\"\n */",
+                "A=A@A from ./m.js",
+            ),
+        ] {
+            assert_eq!(type_imports(comment).unwrap(), [want], "{comment}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_type_import_is_an_error_where_it_goes_wrong() {
+        for (comment, at) in [
+            ("/** import type { A from \"./m.js\" */", "from"),
+            ("/** import type { A } \"./m.js\" */", "\"./m.js"),
+            ("/** import type { A } from ./m.js */", "./m.js"),
+            ("/** import type { A } from \"./m.js */", "\"./m.js"),
+            ("/** import type { A } from \"\" */", "\"\" */"),
+            ("/** import type { A } from \"./m.js\" x */", "x */"),
+            ("/** import type * as ns from \"./m.js\" */", "* as"),
+            ("/** import type { 1 } from \"./m.js\" */", "1 }"),
+            (
+                "/** import type { A as default } from \"./m.js\" */",
+                "A as",
+            ),
+        ] {
+            let error = type_imports(comment).unwrap_err();
+            let crate::error::IntyError::Lex(LexError::MalformedTypeImport { span }) = error else {
+                panic!("{comment}: {error}");
+            };
+            let end = comment.len() - 2;
+            assert!(
+                comment[span.start.min(end)..].starts_with(at),
+                "{comment}: {span:?}"
+            );
+        }
+    }
+
+    // A comment that only starts like one is a comment.
+    #[test]
+    fn prose_about_imports_is_no_type_import() {
+        for comment in [
+            "/** import type definitions from the server */",
+            "/** import type checking */",
+            "/** import type */",
+            "/** import the types { A } from \"./m.js\" */",
+            "/**\n * import type { A } is how a type is imported\n */",
+            "// import type { A from",
+        ] {
+            assert_eq!(
+                type_imports(comment).unwrap(),
+                Vec::<String>::new(),
+                "{comment}"
+            );
+        }
     }
 }
