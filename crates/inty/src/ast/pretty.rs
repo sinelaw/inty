@@ -1262,7 +1262,7 @@ pub(crate) fn async_body(body: &Stmt) -> (bool, &Stmt) {
 /// A generator's body, as written, when `body` is the one the parser
 /// lowers it to (`{ return GENERATOR(() => { … }); }`, see
 /// `crate::types::GENERATOR`), with `true`; else `body`, with `false`.
-fn generator_body(body: &Stmt) -> (bool, &Stmt) {
+pub(crate) fn generator_body(body: &Stmt) -> (bool, &Stmt) {
     if let Stmt::Block { body: stmts, .. } = body {
         if let [Stmt::Return {
             argument: Some(Expr::Call {

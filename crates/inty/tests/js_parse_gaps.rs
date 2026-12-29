@@ -250,3 +250,108 @@ fn a_generator_s_return_value_is_its_last_next_s() {
         "toFixed",
     );
 }
+
+#[test]
+fn a_pattern_storing_to_places_is_a_statement() {
+    ok("const o = { x: 1, y: 2 };\n([o.x, o.y] = [o.y, o.x]);\nif (o.x) [o.x] = [3];\n");
+    let needle = "inside an expression: write it as a";
+    fails(
+        "const o = { get x() { return 1; } };\nconst t = [o.x] = [2];\n",
+        needle,
+    );
+    fails(
+        "const o = { get x() { return 1; } };\nconst f = () => [o.x] = [2];\n",
+        needle,
+    );
+    assert!(parse("const o = { x: 1 };\n[o.x] = [2], o.x = 3;\n").is_err());
+    assert!(parse("const o = { x: 1 };\nfor ([o.x] of [[1]]) {}\n").is_err());
+    fails(
+        "const k = 1;\nconst t = [k] = [2];\n",
+        "AssignmentToConstant",
+    );
+}
+
+#[test]
+fn a_nested_class_has_its_own_statics_and_instance() {
+    // Not the enclosing function's or class's.
+    let nested = "switch (k) { case 1: class B { static f() { return 1; } } B.f(); } return 2;";
+    ok(&format!("function outer(k) {{ {nested} }}\nouter(1);\n"));
+    fails(
+        &format!("function outer(k) {{ {nested} }}\nouter.f();\n"),
+        "PropertyNotFound { prop: \"f\"",
+    );
+    ok(&format!(
+        "class A {{ static g() {{ return \"s\"; }} m(k) {{ {nested} }} }}\nA.g().length + new A().m(1);\n"
+    ));
+    ok("class C { constructor() { this.a = 1; this.m();\n\
+          class D { constructor() { this.q = 1; this.q += 1; } }\n\
+          this.a += new D().q; } m() {} }\nnew C();\n");
+    // A static that makes an object whose methods use `this`.
+    ok(
+        "class C { static make() { return { n: 1, inc() { this.n += 1; return this; } }; } }\n\
+        const n = C.make().inc().n + 1;\n",
+    );
+}
+
+#[test]
+fn a_class_is_called_by_new_alone_in_its_own_body() {
+    for src in [
+        "class C { constructor() { this.a = 1; } static make() { return C(); } }",
+        "class C { constructor() { this.a = 1; } make() { return C(); } }",
+    ] {
+        assert!(check(src).is_err(), "{src}");
+    }
+    ok(
+        "class A { b() { return new B(); } }\nclass B { a() { return new A(); } }\n\
+        new A().b().a().b();\n",
+    );
+}
+
+#[test]
+fn a_constructor_s_names_are_its_own() {
+    fails(
+        "class C { constructor(n) { this.n = n; for (var i = 0; i < 1; i++) this.n += i; } m() { return i; } }",
+        "which the constructor also declares",
+    );
+    // The parser's own local isn't a name the source uses.
+    ok("const $instance$ = 5, $instance$0 = 6, $field$1 = 7;\n\
+        class C { constructor() { this.a = 1; this.m(); }\n\
+          m() { this.a += $instance$ + $instance$0 + $field$1; } }\nnew C();\n");
+    // The class body's fields are set first, wherever they are written.
+    ok("class C { constructor() { this.a = 1; this.m(); } b = 2; m() { return this.b; } }");
+}
+
+#[test]
+fn a_copy_of_an_instance_has_no_prototype() {
+    for src in [
+        "class V { constructor(x) { this.x = x; } s(k) { this.x *= k; } static of(x) { return new V(x); } }\n\
+         const v = { ...V.of(2) };\nv.s(3);\n",
+        "class C { static m() { return 1; } static k() { return 1; } }\nconst { m, ...r } = C;\nr.k();\n",
+        "class C { constructor() { this.a = 1; const { a, ...r } = this; r.m(); } m() { return 1; } }",
+    ] {
+        assert!(check(src).is_err(), "{src}");
+    }
+    ok("const { x, ...q } = { x: 1, y: 2, f() { return 1; } };\nconst n = q.f() + q.y;\n");
+}
+
+#[test]
+fn yield_star_gives_what_a_new_generator_returns() {
+    let g = "function* g() { yield 1; return \"s\"; }\n";
+    ok(&format!(
+        "{g}function* b() {{ const r = yield* g(); yield r.length; }}\n"
+    ));
+    // One that already ended gives `undefined`.
+    for b in [
+        "function* b() { const it = g(); yield* it; const r = yield* it; r.length; }",
+        "const it = g(); g = () => it;\nfunction* b() { const r = yield* g(); r.length; }",
+    ] {
+        fails(&format!("{g}{b}\n"), "length");
+    }
+    ok("function* f(n) { if (n < 1) return 1; yield n; const r = yield* f(n - 1); return r * n; }");
+    ok(
+        "function* walk(n) { yield n; n > 0 && (yield* walk(n - 1)); }\n\
+        for (const x of walk(3)) x.toFixed(1);\n",
+    );
+    ok("function* some(it, c) { c > 0 && (yield* it); }\n\
+        for (const x of some([1], 1)) x.toFixed(1);\n");
+}

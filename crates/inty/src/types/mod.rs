@@ -139,7 +139,7 @@ pub const YIELD_STAR: &str = "\x04yield_star\x04";
 /// for checking only: a back end doesn't run it.
 pub const STATICS: &str = "\x04statics\x04";
 
-/// The local holding a class's instance once its constructor has set every
+/// What the name starts with of the local holding a class's instance once its constructor has set every
 /// field, for the statements that then use it as `this`. (A name JavaScript
 /// takes, as `$field$0` is: `inty bundle` emits it.)
 pub const INSTANCE_LOCAL: &str = "$instance$";

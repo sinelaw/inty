@@ -266,7 +266,7 @@ impl Server {
         let pos = params.text_document_position_params;
         let doc = self.documents.get(&pos.text_document.uri)?;
         let offset = position_to_byte(&doc.text, pos.position)?;
-        let (def_span, _) = doc.analysis.resolution.binding_at(offset)?;
+        let (def_span, _) = doc.analysis.named_at(offset)?;
         Some(GotoDefinitionResponse::Scalar(Location {
             uri: pos.text_document.uri,
             range: span_to_range(&doc.text, def_span),
@@ -279,7 +279,7 @@ impl Server {
     ) -> Option<PrepareRenameResponse> {
         let doc = self.documents.get(&params.text_document.uri)?;
         let offset = position_to_byte(&doc.text, params.position)?;
-        let (_, hit_span) = doc.analysis.resolution.binding_at(offset)?;
+        let (_, hit_span) = doc.analysis.named_at(offset)?;
         Some(PrepareRenameResponse::Range(span_to_range(
             &doc.text, hit_span,
         )))
@@ -295,12 +295,12 @@ impl Server {
             return None;
         }
 
-        let (def_span, _) = doc.analysis.resolution.binding_at(offset)?;
+        let (def_span, _) = doc.analysis.named_at(offset)?;
         let def = doc.analysis.resolution.def_at(def_span)?;
         let def_name = def.name.clone();
         // A binding the parser made (a derived class's base instance,
         // named with a character source can't hold) isn't renamed.
-        if def_name.contains('\x04') || def_name == inty::types::INSTANCE_LOCAL {
+        if def_name.contains('\x04') {
             return None;
         }
 

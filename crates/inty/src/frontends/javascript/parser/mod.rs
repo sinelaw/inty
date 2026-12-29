@@ -32,6 +32,18 @@ enum Pattern {
     Place(Box<Expr>),
 }
 
+impl Pattern {
+    fn has_place(&self) -> bool {
+        match self {
+            Pattern::Place(_) => true,
+            Pattern::Default(inner, ..) => inner.has_place(),
+            Pattern::Object(entries, ..) => entries.iter().any(|(_, p, _)| p.has_place()),
+            Pattern::Array(elements, ..) => elements.iter().any(Pattern::has_place),
+            Pattern::Ident(..) | Pattern::Hole => false,
+        }
+    }
+}
+
 /// `source === undefined ? default : source`: what a destructuring
 /// default means. `source` is always a read of a synthesised temp (a
 /// property or an index), so reading it twice is safe. The new nodes get
@@ -82,6 +94,14 @@ pub struct Parser {
     /// Counter for synthesised temp names (used when desugaring
     /// destructuring patterns into a sequence of simple declarators).
     temp_counter: usize,
+    /// The source's names that start with `$`, which the parser's own (as
+    /// `$field$0`) mustn't be.
+    dollar_names: crate::fxhash::HashSet<String>,
+    /// Where the expression of the statement being parsed starts, past its
+    /// parentheses (a token's index).
+    statement_start: Option<usize>,
+    /// The pattern there, when it stores to places (`[o.x] = e`).
+    places_at_start: Option<Span>,
     /// How many enclosing `async` functions we're currently inside of.
     /// `await` is legal only when this is > 0.
     async_depth: usize,
@@ -148,6 +168,13 @@ impl Parser {
         type_annotations: Vec<TypeAnnotation>,
         source: String,
     ) -> Self {
+        let dollar_names = tokens
+            .iter()
+            .filter_map(|t| match &t.value {
+                Token::Ident(n) if n.starts_with('$') => Some(n.clone()),
+                _ => None,
+            })
+            .collect();
         Self {
             tokens,
             pos: 0,
@@ -155,6 +182,9 @@ impl Parser {
             annotation_pos: 0,
             no_in: false,
             temp_counter: 0,
+            dollar_names,
+            statement_start: None,
+            places_at_start: None,
             async_depth: 0,
             next_fn_is_async: false,
             next_fn_is_generator: false,
@@ -1313,6 +1343,7 @@ impl Parser {
         // class-body fields written above it): a derived constructor's
         // `this.x = …` before its `super(…)` is an error.
         let mut ctor_fields_start = 0;
+        let mut ctor_fields_end = None;
         // Each field's settings, in the order JavaScript runs them: the
         // class-body fields' initialisers, then the constructor's
         // `this.NAME = …` lines. (name, value, span, and a constructor
@@ -1809,6 +1840,7 @@ impl Parser {
                     }
                     after = after.max(end);
                 }
+                ctor_fields_end = Some(field_sets.len());
             } else {
                 method_props.push(PropDef::Method {
                     key: PropKey::Ident(key_name),
@@ -1829,6 +1861,18 @@ impl Parser {
         self.class_depth = self.class_depth.saturating_sub(1);
         let end = self.prev_span().end;
         let span = Span::new(start, end);
+
+        // The class body's fields are set before the constructor's
+        // statements run, wherever they are written.
+        if let Some(at) = ctor_fields_end {
+            let later = field_sets.split_off(at);
+            for (before, _) in &mut ctor_stmts {
+                *before += later.len();
+            }
+            let start = ctor_fields_start;
+            ctor_fields_start += later.len();
+            field_sets.splice(start..start, later);
+        }
 
         // The class lowers to a factory taking the constructor's
         // parameters, its methods inside it, so a method would see them;
@@ -2128,8 +2172,7 @@ impl Parser {
                 continue;
             }
             class_fields::rewrite(&mut value, &set, &name)?;
-            let local = format!("$field${}", self.temp_counter);
-            self.temp_counter += 1;
+            let local = self.unused_name("$field$");
             body_stmts.push(Stmt::Var {
                 kind: VarKind::Const,
                 declarations: vec![VarDeclarator {
@@ -2166,6 +2209,7 @@ impl Parser {
         // `this` otherwise (`this.m()`, `f(this)`, `this.x++`, a closure),
         // `this` is the instance, in a local of its own.
         let mut on_instance: Vec<Stmt> = Vec::new();
+        let instance_local = self.unused_name(crate::types::INSTANCE_LOCAL);
         for (_, mut st) in ctor_stmts {
             if on_instance.is_empty() {
                 let mut read = st.clone();
@@ -2180,7 +2224,7 @@ impl Parser {
                     Err(_) => {}
                 }
             }
-            class_fields::on_instance(&mut st, &name)?;
+            class_fields::on_instance(&mut st, &name, &instance_local)?;
             on_instance.push(st);
         }
 
@@ -2262,7 +2306,9 @@ impl Parser {
                     _ => false,
                 })
             };
-            if let Some((field, at)) = class_fields::instance_store(&on_instance, &has) {
+            if let Some((field, at)) =
+                class_fields::instance_store(&on_instance, &instance_local, &has)
+            {
                 return Err(ParseError::Unsupported {
                     feature: format!(
                         "a field of class `{name}` first set inside another statement: set it in \
@@ -2289,7 +2335,7 @@ impl Parser {
             body_stmts.push(Stmt::Var {
                 kind: VarKind::Const,
                 declarations: vec![VarDeclarator {
-                    name: crate::types::INSTANCE_LOCAL.to_string(),
+                    name: instance_local.clone(),
                     init: Some(instance),
                     type_annotation: None,
                     type_ast: None,
@@ -2301,7 +2347,7 @@ impl Parser {
             body_stmts.extend(on_instance);
             body_stmts.push(Stmt::Return {
                 argument: Some(Expr::Ident {
-                    name: crate::types::INSTANCE_LOCAL.to_string(),
+                    name: instance_local.clone(),
                     span: at,
                 }),
                 span: at,
@@ -2469,6 +2515,17 @@ impl Parser {
             proto: true,
             span,
         })
+    }
+
+    /// A name the source doesn't have, starting with `prefix`.
+    fn unused_name(&mut self, prefix: &str) -> String {
+        loop {
+            let name = format!("{prefix}{}", self.temp_counter);
+            self.temp_counter += 1;
+            if !self.dollar_names.contains(&name) {
+                return name;
+            }
+        }
     }
 
     fn check_private(&self) -> bool {
@@ -3330,6 +3387,11 @@ impl Parser {
 
             // Check for for-in/of
             if self.check(&Token::In) || self.check_word("of") {
+                if matches!(expr, Expr::Array { .. } | Expr::Object { .. })
+                    && Self::expr_to_pattern(&expr).is_some_and(|p| p.has_place())
+                {
+                    return Err(ParseError::InvalidAssignmentTarget { span: expr.span() }.into());
+                }
                 let is_of = self.check_word("of");
                 self.advance();
 
@@ -3612,7 +3674,16 @@ impl Parser {
 
     fn parse_expression_statement(&mut self) -> Result<Stmt> {
         let start = self.current_span().start;
-        let expression = self.parse_expression()?;
+        let mut first = self.pos;
+        while self.tokens.get(first).map(|t| &t.value) == Some(&Token::LParen) {
+            first += 1;
+        }
+        let outer = (self.statement_start, self.places_at_start.take());
+        self.statement_start = Some(first);
+        let expression = self.parse_expression();
+        let places = self.places_at_start;
+        (self.statement_start, self.places_at_start) = outer;
+        let expression = expression?;
         self.consume_semicolon();
 
         // Destructuring assignment statement: `[a, b] = e` / `({a} = e)`.
@@ -3635,6 +3706,11 @@ impl Parser {
                     });
                 }
             }
+        }
+
+        // (`[o.x] = e, f();` isn't one.)
+        if let Some(span) = places {
+            return Err(ParseError::InvalidAssignmentTarget { span }.into());
         }
 
         Ok(Stmt::Expr {
@@ -3683,6 +3759,7 @@ impl Parser {
             return self.parse_arrow_function();
         }
 
+        let start = self.pos;
         let expr = self.parse_conditional_expression()?;
 
         if let Some(op) = self.assignment_op() {
@@ -3692,9 +3769,29 @@ impl Parser {
                 // *destructuring assignment* (`[a, b] = e`, `({a} = e)`),
                 // desugared at statement level. Allow it through here when
                 // the literal is a valid pattern; reject everything else.
-                let is_destructuring = matches!(op, AssignOp::Assign)
-                    && matches!(expr, Expr::Array { .. } | Expr::Object { .. })
-                    && Self::expr_to_pattern(&expr).is_some();
+                // A pattern that stores to places (`[o.x] = e`) is taken as
+                // a statement only, whose stores are each checked.
+                let pattern = match (&op, &expr) {
+                    (AssignOp::Assign, Expr::Array { .. } | Expr::Object { .. }) => {
+                        Self::expr_to_pattern(&expr)
+                    }
+                    _ => None,
+                };
+                let places = pattern.as_ref().is_some_and(Pattern::has_place);
+                if places {
+                    if self.statement_start != Some(start) {
+                        return Err(ParseError::Unsupported {
+                            feature: "an assignment whose pattern stores to a place (`[o.x, \
+                                      a[i]] = …`) inside an expression: write it as a \
+                                      statement of its own"
+                                .to_string(),
+                            span,
+                        }
+                        .into());
+                    }
+                    self.places_at_start = Some(span);
+                }
+                let is_destructuring = pattern.is_some();
                 if !is_destructuring {
                     return Err(ParseError::InvalidAssignmentTarget { span }.into());
                 }

@@ -182,6 +182,16 @@ impl Analysis {
         }
     }
 
+    /// The binding at `offset` (its declaration, and the name there), if
+    /// the source shows that name there: not one the front end made up (a
+    /// class's `$field$N`, a pattern's temporary).
+    pub fn named_at(&self, offset: usize) -> Option<(Span, Span)> {
+        let (def_span, hit_span) = self.resolution.binding_at(offset)?;
+        let def = self.resolution.def_at(def_span)?;
+        (self.text.get(hit_span.start..hit_span.end) == Some(def.name.as_str()))
+            .then_some((def_span, hit_span))
+    }
+
     /// The type at `byte_offset`, as inference recorded it, for the word
     /// there:
     ///

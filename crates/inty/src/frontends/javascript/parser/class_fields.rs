@@ -218,7 +218,7 @@ pub(super) fn rewrite(
             rewrite(argument, fields, class)
         }
         Expr::Assign { left, right, .. } => {
-            if is_this_place(left) {
+            if is_this_place(left) || is_this_pattern(left) {
                 return Err(unsupported(
                     class,
                     "storing to a field of `this` inside an expression",
@@ -346,6 +346,9 @@ pub(super) fn rewrite_stmt(
             left, right, body, ..
         } => {
             if let ForInLhs::Expr(e) = left {
+                if is_this_place(e) || is_this_pattern(e) {
+                    return Err(unsupported(class, "storing to a field of `this`", e.span()));
+                }
                 rewrite(e, fields, class)?;
             }
             rewrite(right, fields, class)?;
@@ -398,7 +401,8 @@ pub(super) fn rewrite_stmt(
 /// Take a constructor's statement that sets fields inside an expression
 /// apart, into `this.f = …;` lines of their own: `this.a = this.b = e;` is
 /// `this.b = e; this.a = this.b;`, and `const x = this.a = e, y = f;` is
-/// `this.a = e; const x = this.a; const y = f;`. Any other statement is
+/// `this.a = e; const x = this.a; const y = f;`; `this.a = e, this.b = f;`
+/// is two lines. Any other statement is
 /// given back as it is.
 pub(super) fn split_this_sets(stmt: Stmt) -> Vec<Stmt> {
     match stmt {
@@ -443,7 +447,31 @@ pub(super) fn split_this_sets(stmt: Stmt) -> Vec<Stmt> {
             }
             out
         }
+        Stmt::Expr {
+            expression: Expr::Sequence { expressions, .. },
+            ..
+        } if expressions.iter().any(is_this_set) => expressions
+            .into_iter()
+            .flat_map(|expression| {
+                let span = expression.span();
+                split_this_sets(Stmt::Expr { expression, span })
+            })
+            .collect(),
         other => vec![other],
+    }
+}
+
+/// Whether the pattern `e` stores to a property of `this`.
+fn is_this_pattern(e: &Expr) -> bool {
+    let place = |e: &Expr| is_this_place(e) || is_this_pattern(e);
+    match e {
+        Expr::Array { elements, .. } => elements.iter().flatten().any(place),
+        Expr::Object { properties, .. } => properties
+            .iter()
+            .any(|p| matches!(p, PropDef::Property { value, .. } if place(value))),
+        Expr::Assign { left, .. } => place(left),
+        Expr::Spread { argument, .. } => place(argument),
+        _ => false,
     }
 }
 
@@ -485,15 +513,15 @@ fn split_value(e: Expr, out: &mut Vec<Stmt>) -> Expr {
 }
 
 /// A constructor statement that runs once every field is set: its `this`
-/// is the instance, complete, in [`crate::types::INSTANCE_LOCAL`]. It may
+/// is the instance, complete, in `local`. It may
 /// not `return`, as [`rewrite_stmt`] says.
-pub(super) fn on_instance(stmt: &mut Stmt, class: &str) -> Result<()> {
+pub(super) fn on_instance(stmt: &mut Stmt, class: &str, local: &str) -> Result<()> {
     if let Some(ret) = crate::ast::visit::own_return(stmt) {
         return Err(returns(class, ret.span()));
     }
     crate::ast::visit::own_this(stmt, &mut |e| {
         *e = Expr::Ident {
-            name: crate::types::INSTANCE_LOCAL.to_string(),
+            name: local.to_string(),
             span: e.span(),
         };
     });
@@ -504,6 +532,7 @@ pub(super) fn on_instance(stmt: &mut Stmt, class: &str) -> Result<()> {
 /// instance that it doesn't have, by `has`.
 pub(super) fn instance_store<'a>(
     stmts: &'a [Stmt],
+    local: &str,
     has: &impl Fn(&str) -> bool,
 ) -> Option<(&'a str, Span)> {
     let mut found = None;
@@ -517,7 +546,7 @@ pub(super) fn instance_store<'a>(
         else {
             return;
         };
-        let on_instance = matches!(object.as_ref(), Expr::Ident { name, .. } if name == crate::types::INSTANCE_LOCAL);
+        let on_instance = matches!(object.as_ref(), Expr::Ident { name, .. } if name == local);
         if on_instance && !has(property) && found.is_none() {
             found = Some((property.as_str(), *span));
         }
@@ -538,11 +567,16 @@ fn returns(class: &str, span: Span) -> crate::error::IntyError {
 }
 
 /// The names a constructor statement declares in the constructor's own
-/// scope (its `var`/`let`/`const` and `function` declarations).
+/// scope (its `var`/`let`/`const` and `function` declarations, and the
+/// `var`s of the blocks and loops in it).
 pub(super) fn declared_names(stmt: &Stmt) -> Vec<String> {
     match stmt {
         Stmt::Var { declarations, .. } => declarations.iter().map(|d| d.name.clone()).collect(),
         Stmt::FunctionDecl { name, .. } => vec![name.clone()],
-        _ => Vec::new(),
+        _ => {
+            let mut names = Vec::new();
+            crate::ast::visit::nested_vars(stmt, &mut names);
+            names
+        }
     }
 }

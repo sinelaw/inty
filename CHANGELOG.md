@@ -14,8 +14,17 @@
 - **Added.** An assignment's pattern stores to places: `[a[0], a[1]] = [a[1],
   a[0]]`, `({ p: o.x } = v)`.
 - **Added.** `return e` in a generator, which then gives a `Generator<T, R>`:
-  its last `next()` gives the `R`, as does `yield*` of it.
+  its last `next()` gives the `R`, as does `yield*` of a new one.
 - **Fixed.** `.012 / x` was read as the start of a regex.
+- **Fixed (soundness).** A spread of an instance made by its class's own
+  method (`{ ...a.copy() }`), and a rest pattern of any instance or class
+  (`const { a, ...r } = new C()`), kept the methods of the prototype, which
+  the copy doesn't have. A class called without `new` in its own body, a
+  `var` of a block in the constructor read by a method, and `const k = 1;
+  f([k] = [2])` were accepted.
+- **Fixed.** Fields written in a class's body after its constructor were set
+  after it ran, and `for (this.f of xs)` in a constructor was bundled as an
+  assignment to a constant.
 
 ### Checks wait for the files, and the types, that decide them
 

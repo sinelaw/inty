@@ -4,7 +4,7 @@
 //! the AST doesn't compile until the walk visits what it holds.
 
 use super::{
-    ChainSegment, ExportDecl, Expr, ForInLhs, ForInit, Param, PropDef, Stmt, VarDeclarator,
+    ChainSegment, ExportDecl, Expr, ForInLhs, ForInit, Param, PropDef, Stmt, VarDeclarator, VarKind,
 };
 
 /// Call `f` on every expression in `stmts`, outer before inner, in
@@ -415,6 +415,17 @@ pub fn own_this_in_expr(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
     }
 }
 
+/// Whether a function of `params` and `body` uses its own `this`.
+pub fn has_own_this(params: &[Param], body: &Stmt) -> bool {
+    let mut found = false;
+    let mut find = |_: &mut Expr| found = true;
+    for d in params.iter().filter_map(|p| p.default.as_ref()) {
+        own_this_in_expr(&mut d.clone(), &mut find);
+    }
+    own_this(&mut body.clone(), &mut find);
+    found
+}
+
 /// The first `return` in `stmt` that is the enclosing function's (not one
 /// of a function nested in it).
 pub fn own_return(stmt: &Stmt) -> Option<&Stmt> {
@@ -467,5 +478,71 @@ fn find_return<'a>(stmt: &'a Stmt, want: &impl Fn(&Option<Expr>) -> bool) -> Opt
         | Stmt::Empty { .. }
         | Stmt::Break { .. }
         | Stmt::Continue { .. } => None,
+    }
+}
+
+/// Add to `names` those the `var`s in `stmt` declare in the enclosing
+/// function: `stmt`'s own, and those of the blocks, branches and loops in
+/// it, not of a function nested in it.
+pub fn nested_vars(stmt: &Stmt, names: &mut Vec<String>) {
+    let declared = |decls: &[VarDeclarator], names: &mut Vec<String>| {
+        let vars = decls.iter().filter(|d| matches!(d.kind, VarKind::Var));
+        names.extend(vars.map(|d| d.name.clone()));
+    };
+    match stmt {
+        Stmt::Var { declarations, .. } => declared(declarations, names),
+        Stmt::Block { body, .. } => body.iter().for_each(|s| nested_vars(s, names)),
+        Stmt::If {
+            consequent,
+            alternate,
+            ..
+        } => {
+            nested_vars(consequent, names);
+            if let Some(alternate) = alternate {
+                nested_vars(alternate, names);
+            }
+        }
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::Labeled { body, .. } => {
+            nested_vars(body, names)
+        }
+        Stmt::For { init, body, .. } => {
+            if let Some(ForInit::VarDecl(decls)) = init {
+                declared(decls, names);
+            }
+            nested_vars(body, names);
+        }
+        Stmt::ForIn { left, body, .. } | Stmt::ForOf { left, body, .. } => {
+            if let ForInLhs::VarDecl(name, _, _, VarKind::Var) = left {
+                names.push(name.clone());
+            }
+            nested_vars(body, names);
+        }
+        Stmt::Try {
+            block,
+            handler,
+            finalizer,
+            ..
+        } => {
+            nested_vars(block, names);
+            if let Some(handler) = handler {
+                nested_vars(&handler.body, names);
+            }
+            if let Some(finalizer) = finalizer {
+                nested_vars(finalizer, names);
+            }
+        }
+        Stmt::Switch { cases, .. } => cases
+            .iter()
+            .flat_map(|c| &c.consequent)
+            .for_each(|s| nested_vars(s, names)),
+        Stmt::Expr { .. }
+        | Stmt::Return { .. }
+        | Stmt::Throw { .. }
+        | Stmt::FunctionDecl { .. }
+        | Stmt::Export { .. }
+        | Stmt::Import { .. }
+        | Stmt::Empty { .. }
+        | Stmt::Break { .. }
+        | Stmt::Continue { .. } => {}
     }
 }

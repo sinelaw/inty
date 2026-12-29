@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/yield-star-ended-generator-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'length' not found in type String | Undefined: the value may be undefined
+   ╭─[ crates/inty-cli/tests/soundness/yield-star-ended-generator-wrong.js:4:65 ]
+   │
+ 4 │ function* b() { const it = a(); yield* it; const r = yield* it; r.length; }
+   │                                                                 ────┬───  
+   │                                                                     ╰───── Property 'length' not found in type String | Undefined: the value may be undefined
+   │ 
+   │ Help: test it first (`if (x !== undefined) x.length`) or give a default (`(x ?? fallback).length`); to test a property, copy it into a `const` and test that
+───╯

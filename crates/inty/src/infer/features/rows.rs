@@ -797,7 +797,11 @@ impl InferState {
                 // here too.
                 // A method that never mentions `this` uses none: it can
                 // be called on the object or taken off it.
-                let this = if crate::ast::free_idents::mentions_this_in_stmt(body) {
+                // (A class's, by its own `this`: a static one has none, but
+                // may make an object whose methods do.)
+                let reads_this = crate::ast::free_idents::mentions_this_in_stmt(body)
+                    && (!*proto || crate::ast::visit::has_own_this(params, body));
+                let this = if reads_this {
                     this_ty.clone()
                 } else {
                     Type::ArrowThis
@@ -1145,6 +1149,22 @@ impl InferState {
                     row.tail = rest.tail;
                 }
                 Type::Var(w) if w != v => row.tail = RowTail::Open(w),
+                // The rest is a recursive record: a class's instance, whose
+                // methods give it, that the class's own body made.
+                Type::Named(id, args) => match self.unroll_named(id, &args) {
+                    Some(rest @ Type::Row(_)) => {
+                        let Type::Row(rest) = rest else {
+                            unreachable!("a row");
+                        };
+                        row.props.edit(|props| {
+                            for (k, e) in rest.props.iter() {
+                                props.entry(k.clone()).or_insert_with(|| e.clone());
+                            }
+                        });
+                        row.tail = rest.tail;
+                    }
+                    _ => break,
+                },
                 _ => break,
             }
         }
@@ -1687,6 +1707,9 @@ impl InferState {
     ) -> InferResult<Type> {
         let source_ty = self.infer_expr(env, source)?;
         let row = self.coerce_to_row(&source_ty, span)?;
+        // As a spread, it copies own properties only: no member of a
+        // class's prototype, no static, no call signature.
+        let row = self.merge_spread(span, RowType::empty_closed(), row)?;
         let mut new_props = row.props.clone();
         new_props.edit(|props| {
             for key in excluded {

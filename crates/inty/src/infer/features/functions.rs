@@ -374,10 +374,20 @@ impl InferState {
         // constructor.
         let this_type = if arrow {
             Type::ArrowThis
+        } else if name.is_some() && self.class_decls.contains(&span) {
+            // A class is called by `new` alone, in its own body too.
+            Type::NewTarget
         } else {
             self.fresh_type_var()
         };
-        self.infer_function_with_this(
+        // A class's static members (its body's first statement, see
+        // `infer_statics_marker`) are its own, whatever it is nested in.
+        let statics = static_members(body).map(|m| self.unknown_statics(m));
+        let class = statics.is_some();
+        if class {
+            self.class_statics.push(statics);
+        }
+        let inferred = self.infer_function_with_this(
             env,
             name,
             params,
@@ -386,7 +396,12 @@ impl InferState {
             return_type_ast,
             this_type,
             span,
-        )
+        );
+        if !class {
+            return inferred;
+        }
+        let statics = self.class_statics.pop().flatten();
+        Ok(self.with_statics(inferred?, statics))
     }
 
     /// Infer the type of a function expression with a pre-specified
@@ -1505,17 +1520,76 @@ impl InferState {
         }
     }
 
+    /// Whether `e` is a new generator, one no `next()` was called on: a
+    /// call of a generator function by the name it is declared with (never
+    /// reassigned). `Some(true)` if that function returns a value.
+    fn made_by_generator(&self, e: &Expr) -> Option<bool> {
+        let Expr::Call { callee, .. } = e else {
+            return None;
+        };
+        let Expr::Ident { name, span } = callee.as_ref() else {
+            return None;
+        };
+        let id = self.resolution.local_at(*span, name)?;
+        let returns = *self.generator_functions.get(&id)?;
+        self.resolution.is_stable(id).then_some(returns)
+    }
+
+    /// Record each `yield*` in `e`, an expression whose value nothing
+    /// reads, whose own value isn't read either (`c && (yield* it);`).
+    pub(in crate::infer) fn note_dropped_yields(&mut self, e: &Expr) {
+        use crate::ast::BinOp;
+        match e {
+            Expr::Call { callee, span, .. } => {
+                if matches!(callee.as_ref(), Expr::Ident { name, .. } if name == crate::types::YIELD_STAR)
+                {
+                    self.dropped_yields.insert((span.start, span.end));
+                }
+            }
+            Expr::Binary {
+                op: BinOp::And | BinOp::Or,
+                right,
+                ..
+            }
+            | Expr::NullishCoalesce { right, .. } => self.note_dropped_yields(right),
+            Expr::Conditional {
+                consequent,
+                alternate,
+                ..
+            } => {
+                self.note_dropped_yields(consequent);
+                self.note_dropped_yields(alternate);
+            }
+            Expr::Sequence { expressions, .. } => {
+                expressions.iter().for_each(|e| self.note_dropped_yields(e))
+            }
+            _ => {}
+        }
+    }
+
     /// What `yield* it` gives: what `it`, if a `Generator`, returned; else
-    /// `undefined`. Where `it`'s type isn't known yet (it may be a
-    /// generator returning anything), a type nothing is known of, which no
-    /// use can take for another.
-    fn yield_star_value(&mut self, it: &Type) -> Type {
+    /// `undefined`. A `Generator` that already ended gives `undefined` too,
+    /// so its `R` is all there is only where `it` is a new one (`made`, by
+    /// [`Self::made_by_generator`]). Where `it`'s type isn't known yet (it
+    /// may be a generator returning anything), a type nothing is known of,
+    /// which no use can take for another.
+    fn yield_star_value(&mut self, it: &Type, made: Option<bool>) -> Type {
+        if made == Some(false) {
+            return Type::Undefined;
+        }
         let id = self
             .stdlib_aliases
             .get("Generator")
             .and_then(|def| def.nominal_id);
         match self.zonk_head(it) {
-            Type::Named(n, args) if Some(n) == id && args.len() == 2 => self.zonk_head(&args[1]),
+            Type::Named(n, args) if Some(n) == id && args.len() == 2 => {
+                let returned = self.zonk_head(&args[1]);
+                if made.is_some() {
+                    returned
+                } else {
+                    Type::union(vec![returned, Type::Undefined])
+                }
+            }
             Type::Var(_) if id.is_some() => Type::Var(self.fresh_skolem()),
             _ => Type::Undefined,
         }
@@ -1523,7 +1597,7 @@ impl InferState {
 
     /// `STATICS({…})`, a class's static members (see
     /// [`crate::types::STATICS`]): the record they make is kept for the
-    /// class whose factory this is in (`infer_group_bodies`). `None` for
+    /// class whose factory this is in (`infer_function`). `None` for
     /// any other call.
     pub(in crate::infer) fn infer_statics_marker(
         &mut self,
@@ -1700,11 +1774,26 @@ impl InferState {
                 }
                 (_, [iterable]) => {
                     let it = self.infer_expr(env, iterable)?;
+                    let made = self.made_by_generator(iterable);
+                    // A call of a generator that returns a value gives a
+                    // `Generator`, also in its own body, where its type
+                    // isn't known yet.
+                    if made == Some(true)
+                        && matches!(self.zonk_head(&it), Type::Var(TVarName::Flex(_)))
+                    {
+                        let (element, returns) = (self.fresh_type_var(), self.fresh_type_var());
+                        if let Some(generator) = self.generator_type(element, returns) {
+                            self.unify(iterable.span(), &it, &generator)?;
+                        }
+                    }
                     let each = self.fresh_type_var();
                     self.require_iterable(&it, &each, iterable.span())?;
                     let each = self.zonk_head(&each);
                     self.subsume(iterable.span(), &each, &element)?;
-                    return Ok(self.yield_star_value(&it));
+                    if self.dropped_yields.contains(&(span.start, span.end)) {
+                        return Ok(Type::Undefined);
+                    }
+                    return Ok(self.yield_star_value(&it, made));
                 }
                 _ => {
                     for a in arguments {
@@ -3126,9 +3215,7 @@ impl InferState {
                     continue;
                 }
                 let func_var = hoisted_scheme.ty().clone();
-                let statics = static_members(body).map(|m| self.unknown_statics(m));
-                self.class_statics.push(statics);
-                let inferred = self.infer_function(
+                let func_type = self.infer_function(
                     &hoisted,
                     Some(name),
                     params,
@@ -3137,9 +3224,7 @@ impl InferState {
                     return_type_ast,
                     hoisted_is_arrow(stmt),
                     span,
-                );
-                let statics = self.class_statics.pop().flatten();
-                let func_type = self.with_statics(inferred?, statics);
+                )?;
                 self.unify(span, &func_var, &func_type)?;
                 // Key the recorded type by the *name* offset so the LSP
                 // resolver (which returns the name span for go-to-def)
@@ -3421,7 +3506,7 @@ impl InferState {
     ) -> InferResult<TypeEnv> {
         let mut new_env = env.clone();
         for stmt in stmts {
-            if let Some((name, _, _, type_annotation, return_type_ast, _)) =
+            if let Some((name, _, body, type_annotation, return_type_ast, _)) =
                 function_decl_parts(stmt)
             {
                 let key_span = hoisted_key_span(stmt).expect("a hoisted function");
@@ -3438,6 +3523,12 @@ impl InferState {
                     Some((scheme, _)) => scheme,
                     None => TypeScheme::mono(self.fresh_type_var()),
                 };
+                if let (true, body) = crate::ast::pretty::generator_body(body) {
+                    if let Some(id) = self.resolution.local_at(key_span, name) {
+                        let returns = crate::ast::visit::own_return_value(body).is_some();
+                        self.generator_functions.insert(id, returns);
+                    }
+                }
                 let key = self.key_of(key_span, name);
                 new_env = self.rebind(
                     &new_env,
