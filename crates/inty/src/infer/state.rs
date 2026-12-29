@@ -626,6 +626,15 @@ pub struct InferState {
     /// under an annotation, an external `class X;`): the only bases an
     /// external class may extend.
     pub(in crate::infer) ambient: crate::fxhash::HashSet<crate::infer::env::Key>,
+    /// For each function declaration being inferred, innermost last: the
+    /// record of its static members, if it is a class's factory with some
+    /// (see [`crate::types::STATICS`]).
+    pub(in crate::infer) class_statics: Vec<Option<Type>>,
+    /// Where the `yield*`s are whose value nothing reads.
+    pub(in crate::infer) dropped_yields: crate::fxhash::HashSet<(usize, usize)>,
+    /// The program's generator functions, by the binding each declares, and
+    /// whether each returns a value.
+    pub(in crate::infer) generator_functions: HashMap<crate::ast::resolve::BindingId, bool>,
     /// The element type of each generator whose body is being inferred,
     /// innermost last: what a `yield` in it gives (see
     /// [`crate::types::GENERATOR`]).
@@ -1079,6 +1088,9 @@ impl InferState {
             local_types: HashMap::default(),
             forward_locals: HashMap::default(),
             ambient: crate::fxhash::HashSet::default(),
+            class_statics: Vec::new(),
+            generator_functions: HashMap::default(),
+            dropped_yields: Default::default(),
             generator_elements: Vec::new(),
             this_member_args: Vec::new(),
             escaped_locals: Default::default(),

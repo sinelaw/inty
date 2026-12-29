@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/assignment-pattern-places-wrong.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'Number', found 'String'
+   ╭─[ crates/inty-cli/tests/soundness/assignment-pattern-places-wrong.js:4:15 ]
+   │
+ 4 │ ({ p: o.x, q: o.y } = { p: 1, q: "s" });
+   │               ─┬─  
+   │                ╰─── Type mismatch: expected 'Number', found 'String'
+   │ 
+   │ Note: Cannot unify expected 'Number' with found 'String'
+───╯
+

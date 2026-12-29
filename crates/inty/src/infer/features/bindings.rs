@@ -238,7 +238,23 @@ impl InferState {
             // We don't check this because we can't statically determine the property
             Expr::ComputedMember { .. } => {}
 
-            // Other expressions (destructuring, etc.) - no special checks
+            // A pattern, in an expression (`f([a, b] = e)`): each name.
+            Expr::Array { elements, .. } => {
+                for e in elements.iter().flatten() {
+                    self.check_assignment_target(env, e, span)?;
+                }
+            }
+            Expr::Object { properties, .. } => {
+                for p in properties {
+                    if let PropDef::Property { value, .. } = p {
+                        self.check_assignment_target(env, value, span)?;
+                    }
+                }
+            }
+            Expr::Assign { left, .. } => self.check_assignment_target(env, left, span)?,
+            Expr::Spread { argument, .. } => self.check_assignment_target(env, argument, span)?,
+
+            // Other expressions - no special checks
             _ => {}
         }
 

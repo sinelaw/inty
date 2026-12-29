@@ -118,6 +118,16 @@ pub fn emit_bundle(
             });
         }
 
+        // Likewise a class's static members (see `inty::types::STATICS`).
+        if module.program.statements.iter().any(|st| {
+            inty::ast::free_idents::free_identifiers_in_stmt(st).contains(inty::types::STATICS)
+        }) {
+            return Err(EmitError::Unsupported {
+                message: "a class with static members can't be bundled yet".to_string(),
+                path: path.clone(),
+            });
+        }
+
         let is_entry = path == entry;
         if is_entry {
             // The entry module's body runs in the outer IIFE so its

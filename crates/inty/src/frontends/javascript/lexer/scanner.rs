@@ -266,6 +266,8 @@ impl<'a> Scanner<'a> {
                     .unwrap_or(false)
                 {
                     let token = self.scan_number_after_dot(start)?;
+                    // A `/` after it divides, as after any number.
+                    self.update_regex_context(&token);
                     return Ok(Spanned::new(token, Span::new(start, self.current_pos)));
                 }
                 Token::Dot

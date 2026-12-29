@@ -188,3 +188,50 @@ fn quickjs_round_trip() {
         assert_eq!(answer, 42);
     });
 }
+
+/// A class's static members would be lost in its lowering, so it isn't
+/// bundled.
+#[test]
+fn rejects_static_members() {
+    let dir = make_tempdir("statics");
+    let entry = write(
+        &dir,
+        "app.js",
+        "class C { static f() { return 1; } }\nC.f();\n",
+    );
+    let err = inty_bundle::bundle(&entry).expect_err("static members aren't bundled");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(err.to_string().contains("static members"), "{err}");
+}
+
+/// A constructor that uses its complete instance, bundled, still runs.
+#[test]
+fn a_constructor_s_use_of_its_instance_runs() {
+    use rquickjs::{Context, Runtime};
+
+    let dir = make_tempdir("instance");
+    write(
+        &dir,
+        "lib.js",
+        "export class C {\n\
+           constructor(n) { this.n = n; const k = this.k = [n, 2]; this.go(); [k[0], k[1]] = [k[1], k[0]]; }\n\
+           go() { this.n += 1; }\n\
+         }\n",
+    );
+    let entry = write(
+        &dir,
+        "app.js",
+        "import { C } from \"./lib.js\";\nconst c = new C(3);\n\
+         globalThis.__test = c.n * 100 + c.k[0] * 10 + c.k[1];\n",
+    );
+    let out = inty_bundle::bundle(&entry).expect("bundle ok");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let runtime = Runtime::new().expect("rquickjs runtime");
+    let ctx = Context::full(&runtime).expect("context");
+    ctx.with(|ctx| {
+        ctx.eval::<(), _>(out.code.as_bytes()).expect("eval bundle");
+        let result: i32 = ctx.eval(b"globalThis.__test".as_slice()).expect("read");
+        assert_eq!(result, 423);
+    });
+}

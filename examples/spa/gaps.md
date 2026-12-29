@@ -41,7 +41,7 @@ what changed and why.
 | — | Bare-specifier imports (`@hotwired/stimulus`, `controllers/foo`) | *resolved* (`inty.json` paths/baseUrl) |
 | — | `Date` global                                         | *resolved* (single pragmatic signature) |
 | — | Arrow `this` inheritance / `let` per-iteration / `var` function-scope | **out of scope** (see "By design" below) |
-| — | `class extends` (of an external base: *resolved*) / `super.m()` / static methods | **out of scope** (see "By design" below) |
+| — | `class extends` (of an external base: *resolved*) / `super.m()` / static fields (static methods: *resolved*) | **out of scope** (see "By design" below) |
 
 ## Resolved
 
@@ -251,7 +251,7 @@ to one is rejected; and a class is called only with `new`. See
 
 Not covered, by design: `extends` of a checked class (one with a body;
 an external base is extended, see docs/type-system.md, "Extending an
-external base"), `super.method()`, static methods and setters.
+external base"), `super.method()`, static fields and setters.
 
 ### 14b. No `async`/`await` *(resolved)*
 
@@ -290,7 +290,7 @@ the types produced.
    rest/spread, patterns in function parameters. All pure parser work.
 4. **Inference polish** (gaps 7, 8, 9) — smaller scope but each one
    removes a footgun.
-5. **Class extras** (gap 14a continued) — static methods.
+5. **Class extras** (gap 14a continued) — static methods *(done)*.
 
 ## Gaps found by checking all of Rosadore's `web/` (2026-12)
 
@@ -468,10 +468,10 @@ link, no dynamic dispatch through `prototype`. Consequently:
    record extended, and no checked method runs on it.)
  * `super.method()` — same root. (`super(…)` in a derived
    constructor is the base's `new`.)
- * `static` class members — modelling `Foo.bar` requires
-   function-with-properties (a function value that also carries a
-   row of static fields). We reject `static` at parse time with a
-   pointer here. The supported form of `extends` of a checked class is
+ * `static` class fields — `static n = 1` is a binding with the
+   class's name in front: declare a `const` or `let` beside the class.
+   (Static methods and getters are taken: the class is a callable row
+   with them.) The supported form of `extends` of a checked class is
    a factory holding the base's object: see "Classes" in
    [docs/type-system.md](../../docs/type-system.md).
  * `Object.prototype` / `Array.prototype` patching — user code
@@ -508,5 +508,4 @@ false positives it produces are strict-but-sound.
 
 If any of these become interesting enough to reconsider, the
 minimum additions required are listed above: nominal class types
-for inheritance, function-with-properties for static members,
-`this`-aware inference for arrow rebinding.
+for inheritance, `this`-aware inference for arrow rebinding.

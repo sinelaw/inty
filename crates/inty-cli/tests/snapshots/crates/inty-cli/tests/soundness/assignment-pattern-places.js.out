@@ -1,0 +1,22 @@
+$ inty crates/inty-cli/tests/soundness/assignment-pattern-places.js
+exit: 0
+--- stdout
+/** const a: Number[] */
+const a = [1, 2];
+{
+  /** var $destr$0: Number[] */
+  var $destr$0 = [a[1], a[0]];
+  a[0] = $destr$0[0];
+  a[1] = $destr$0[1];
+}
+/** const o: {s: String, x: Number} */
+const o = {x: 1, s: "a"};
+{
+  /** var $destr$1: {p: Number, q: String} */
+  var $destr$1 = {p: 0.5 / a[0], q: "b"};
+  o.x = $destr$1.p;
+  o.s = $destr$1.q;
+}
+((o.x + o.s.length) + a[0]).toFixed(1);
+All checks passed: crates/inty-cli/tests/soundness/assignment-pattern-places.js (2 symbols) in <time>
+--- stderr

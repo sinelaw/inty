@@ -254,6 +254,8 @@ impl InferState {
             std::mem::take(&mut self.forward_locals),
             std::mem::take(&mut self.escaped_locals),
             std::mem::take(&mut self.local_decl_spans),
+            std::mem::take(&mut self.generator_functions),
+            std::mem::take(&mut self.dropped_yields),
         );
         // What the program leaves behind — a module's exports, the
         // top-level symbols — has each binding's own type, not one
@@ -320,6 +322,8 @@ impl InferState {
             self.forward_locals,
             self.escaped_locals,
             self.local_decl_spans,
+            self.generator_functions,
+            self.dropped_yields,
         ) = outer_locals;
         // The reads before initialisation that throw.
         self.maybe_unassigned = outer_unassigned;
@@ -1267,9 +1271,11 @@ impl InferState {
                 // one level deeper, as OCaml checks a top-level phrase, so
                 // what it leaves unreached (a detached call's `this`) is
                 // the next generalisation's to settle.
-                Stmt::Expr { expression, .. } if !program_value => self
-                    .deeper(|this| this.infer_discarded(&current_env, expression))
-                    .map(|ty| (ty, current_env.clone())),
+                Stmt::Expr { expression, .. } if !program_value => {
+                    self.note_dropped_yields(expression);
+                    self.deeper(|this| this.infer_discarded(&current_env, expression))
+                        .map(|ty| (ty, current_env.clone()))
+                }
                 _ => self.infer_stmt(&current_env, stmt),
             };
             if let Some((started, nested)) = timed {
@@ -2485,6 +2491,7 @@ impl InferState {
             Stmt::Empty { .. } => Ok((Type::Undefined, env.clone())),
 
             Stmt::Expr { expression, .. } => {
+                self.note_dropped_yields(expression);
                 let ty = self.infer_expr(env, expression)?;
                 Ok((ty, self.after_sole_write(env, stmt)))
             }

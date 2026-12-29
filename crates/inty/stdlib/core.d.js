@@ -81,10 +81,15 @@ const Array;
 // method) gives an `Iterator<T>` of what it yields: `for … of`, a spread
 // and `Array.from` iterate it, and `next()` steps it by hand. Annotate
 // one as `/** function g(…) => Iterator<T> */`.
-// `next()`'s `value` is a `T`, or `undefined` once it is done (a
-// generator returns no value: only a bare `return` ends one). `done` is a
+// `next()`'s `value` is a `T`, or `undefined` once it is done. `done` is a
 // plain `Boolean`, which doesn't narrow `value`: test the value itself.
 /** type Iterator<T> = {next: () => {done: Boolean, value: T | Undefined}, [Symbol.iterator]: T} */
+// One that returns a value (`return e;`), an `R`, gives a `Generator<T, R>`:
+// `next()` gives the `R` once, when it is done, and `undefined` after. What
+// iterates it doesn't see the `R`; `yield* g()` has it as its value. A type
+// of its own (nominal), so that it isn't taken for an `Iterator<T>`, whose
+// `yield*` has no value.
+/** nominal type Generator<T, R> = {next: () => {done: Boolean, value: T | R | Undefined}, [Symbol.iterator]: T} */
 
 // Raw binary data, as `fetch`, `WebSocket` and WebAssembly memory hand
 // it out; read and write it through a typed-array view.

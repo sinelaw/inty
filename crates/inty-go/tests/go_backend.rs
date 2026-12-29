@@ -740,3 +740,10 @@ fn a_generator_is_reported_as_unsupported() {
         assert!(err.contains("a generator (`function*`, `yield`)"), "{err}");
     }
 }
+
+/// Nor are a class's static members.
+#[test]
+fn a_static_member_is_reported_as_unsupported() {
+    let err = compile_err("class C { static f() { return 1; } }\nconsole.log(String(C.f()));");
+    assert!(err.contains("a class with static members"), "{err}");
+}
