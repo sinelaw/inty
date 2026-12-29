@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/destructuring-optional-no-default.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'toFixed' not found in type Number | Undefined: the value may be undefined
+   ╭─[ crates/inty-cli/tests/soundness/destructuring-optional-no-default.js:3:66 ]
+   │
+ 3 │ const f = (o /*: { a?: Number } */) => { const { a } = o; return a.toFixed(1); };
+   │                                                                  ────┬────  
+   │                                                                      ╰────── Property 'toFixed' not found in type Number | Undefined: the value may be undefined
+   │ 
+   │ Help: test it first (`if (x !== undefined) x.toFixed`) or give a default (`(x ?? fallback).toFixed`); to test a property, copy it into a `const` and test that
+───╯

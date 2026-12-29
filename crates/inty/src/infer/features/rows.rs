@@ -2023,6 +2023,17 @@ impl InferState {
                 if let Some(entry) = self.lookup_entry_in_row_tail(row, property) {
                     return self.read_field_entry(&entry, span);
                 }
+                // `f.toString()`: a function's source text.
+                if language == SourceLanguage::JavaScript
+                    && property == "toString"
+                    && matches!(row.tail, crate::types::RowTail::Closed)
+                    && row.props.keys().any(crate::types::is_callable_key)
+                {
+                    return Ok(crate::builtins::with_receiver(
+                        Type::simple_func(vec![], Type::String),
+                        Type::Row(row.clone()),
+                    ));
+                }
                 // If property still not found and row is closed, the
                 // unification fall-through below will report it.
             }

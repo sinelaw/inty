@@ -1,0 +1,21 @@
+$ inty crates/inty-cli/tests/soundness/shorthand-get-set.js
+exit: 0
+--- stdout
+/** const get: () => Number */
+/** const set: (Number) => Number */
+const get = () => {
+  return 1;
+}, set = (x) => {
+  return x + 1;
+};
+/** const o: {get: () => Number, set: (Number) => Number} */
+/** const p: {set: (Number) => Number, readonly size: Number} */
+/** const q: {get: Number, set: () => Number} */
+const o = {get: get, set: set}, p = {set: set, get size() {
+  return 2;
+}}, q = {get: 1, set() {
+  return 3;
+}};
+console.log(((((o.get() + o.set(1)) + p.set(1)) + p.size) + q.get) + q.set());
+All checks passed: crates/inty-cli/tests/soundness/shorthand-get-set.js (5 symbols) in <time>
+--- stderr

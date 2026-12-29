@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/typed-array-detached.js
+exit: 1
+--- stdout
+--- stderr
+Error: `indexOf` is a method (it reads `this`), so calling it detached passes `this` = undefined
+   ╭─[ crates/inty-cli/tests/soundness/typed-array-detached.js:3:63 ]
+   │
+ 3 │ const u = new Uint8Array(3); const {indexOf} = u; console.log(indexOf(1));
+   │                                                               ─────┬────  
+   │                                                                    ╰────── `indexOf` is a method (it reads `this`), so calling it detached passes `this` = undefined
+   │ 
+   │ Help: call it on its object (`o.m()`), or give it no `this`: an arrow function, or a function that doesn't mention `this`, can be called either way
+───╯

@@ -1,0 +1,20 @@
+$ inty crates/inty-cli/tests/soundness/array-entries.js
+exit: 0
+--- stdout
+/** const xs: String[] */
+const xs = ["a", "bb"];
+/** let n: Number */
+let n = 0;
+/** const $destr$0: [Number, String] */
+for (const $destr$0 of xs.entries()) {
+  /** const $destr$1: [Number, String] */
+  /** const i: Number */
+  /** const x: String */
+  const $destr$1 = $destr$0, i = $destr$1[0], x = $destr$1[1];
+  n += i * x.length;
+}
+/** const i: Number */
+for (const i of xs.keys()) n += i;
+console.log([...xs.keys()].length + n);
+All checks passed: crates/inty-cli/tests/soundness/array-entries.js (2 symbols) in <time>
+--- stderr

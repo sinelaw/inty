@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Arrays, typed arrays and `Object.assign`
+
+- **Added.** An array's `entries()` and `keys()`.
+- **Added.** A typed array's `map`, `filter`, `forEach`, `some`, `every`,
+  `find`, `findIndex`, `reduce`, `indexOf`, `includes` and `copyWithin`;
+  `fill`'s start and end; `set` of a `Number[]`; and `Float32Array.from(it,
+  f)`, for each kind.
+- **Added.** `Object.assign(target, source)` of a record gives the source's
+  fields too (docs/type-system.md, `Object.assign`, says when, and its limit).
+- **Fixed (soundness).** `Object.assign` checks that a source's field fits
+  the target's field that it is stored over, when both types are known; and
+  refuses to store a function's `name` or `length`.
+- **Fixed (soundness).** A typed array's method taken off its array
+  (`const f = a.slice`) can't be called.
+- **Added.** A function's `toString()`.
+- **Added.** Annotations inside a `const f: <a>(x: a) => …` function may name
+  its type parameters.
+- **Fixed.** `history.pushState` and `replaceState` may leave out the URL.
+- **Fixed.** An inline annotation on an arrow's parameter, on a parameter
+  with a default and on a destructured one (`(p /*: T */) => …`) is read.
+- **Fixed.** `const {a = 1} = o` of an optional `a?: Number` binds a
+  `Number`.
+- **Fixed.** `{ get, set }` and `{ set, … }`: shorthand properties named as an
+  accessor's keyword.
+- **Fixed.** Checking two records spread from records that they also hold no
+  longer runs forever.
+
 ### More of the browser
 
 - **Added.** The window's members by their bare names: `innerWidth`,

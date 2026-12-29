@@ -1,0 +1,43 @@
+$ inty crates/inty-cli/tests/soundness/spread-rows-share-tail-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'side' not found in type {u: {a, far: Number, near: Number}}
+    ╭─[ crates/inty-cli/tests/soundness/spread-rows-share-tail-wrong.js:11:13 ]
+    │
+ 11 │ console.log(kit({ far: 5 }, { s: "", side: "x" })[1].u.near);
+    │             ─┬─  
+    │              ╰─── Property 'side' not found in type {u: {a, far: Number, near: Number}}
+    │
+    ├─[ crates/inty-cli/tests/soundness/spread-rows-share-tail-wrong.js:11:13 ]
+    │
+  9 │   return [mk({ u: F, ...C, s: "a" }), mk({ u: { ...F, near: 2 }, ...C, s: "b" })];
+    │                                                                  ──┬─  
+    │                                                                    ╰─── required here, in the body of the function this uses
+────╯
+Error: Property 'side' not found in type {u: {a, far: Number, near: Number}}
+    ╭─[ crates/inty-cli/tests/soundness/spread-rows-share-tail-wrong.js:11:13 ]
+    │
+ 11 │ console.log(kit({ far: 5 }, { s: "", side: "x" })[1].u.near);
+    │             ─┬─  
+    │              ╰─── Property 'side' not found in type {u: {a, far: Number, near: Number}}
+    │
+    ├─[ crates/inty-cli/tests/soundness/spread-rows-share-tail-wrong.js:11:13 ]
+    │
+  9 │   return [mk({ u: F, ...C, s: "a" }), mk({ u: { ...F, near: 2 }, ...C, s: "b" })];
+    │                      ──┬─  
+    │                        ╰─── required here, in the body of the function this uses
+────╯
+Error: Property 'toFixed' not found in type String
+    ╭─[ crates/inty-cli/tests/soundness/spread-rows-share-tail-wrong.js:11:13 ]
+    │
+ 11 │ console.log(kit({ far: 5 }, { s: "", side: "x" })[1].u.near);
+    │             ─┬─  
+    │              ╰─── Property 'toFixed' not found in type String
+    │
+    ├─[ crates/inty-cli/tests/soundness/spread-rows-share-tail-wrong.js:11:13 ]
+    │
+  8 │   C.side.toFixed(1);
+    │   ───────┬──────  
+    │          ╰──────── required here, in the body of the function this uses
+────╯

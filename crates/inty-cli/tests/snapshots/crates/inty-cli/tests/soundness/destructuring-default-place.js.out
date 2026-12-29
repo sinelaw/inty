@@ -1,0 +1,20 @@
+$ inty crates/inty-cli/tests/soundness/destructuring-default-place.js
+exit: 0
+--- stdout
+/** const src: {a: Number} */
+const src = {a: 1};
+/** const o: Number[] */
+const o = [0];
+/** const k: () => Number */
+const k = () => {
+  src.a = 7;
+  return 0;
+};
+{
+  /** var $destr$0: {a: Number} */
+  var $destr$0 = src;
+  o[k()] = ($destr$0.a === undefined) ? 1 : $destr$0.a;
+}
+console.log(o[0]);
+All checks passed: crates/inty-cli/tests/soundness/destructuring-default-place.js (3 symbols) in <time>
+--- stderr

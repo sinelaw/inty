@@ -1,0 +1,47 @@
+$ inty crates/inty-cli/tests/soundness/typed-array-methods.js
+exit: 0
+--- stdout
+/** const a: Float32Array */
+const a = new Float32Array([3, 1, 2]);
+a.fill(1, 0, 2).copyWithin(0, 1);
+/** const b: Float32Array */
+/** const c: Float32Array */
+const b = a.map((x, i) => {
+  return x * i;
+}), c = b.filter((x) => {
+  return x > 0;
+});
+/** let sum: Number */
+let sum = 0;
+c.forEach((x) => {
+  sum += x;
+});
+/** const first: Number | Undefined */
+/** const at: Number */
+const first = c.find((x) => {
+  return x > 1;
+}), at = c.findIndex((x) => {
+  return x > 1;
+});
+/** const n: Number */
+const n = ((c.reduce((s, x) => {
+  return s + x;
+}, 0) + a.indexOf(1)) + at) + ((first === undefined) ? 0 : first);
+/** const seen: Boolean */
+const seen = (c.some((x) => {
+  return x > 1;
+}) && c.every((x) => {
+  return x > 0;
+})) && (!c.includes(7));
+a.set([1, 2], 1);
+a.set(new Float32Array([1]));
+/** const d: Float32Array */
+/** const e: Float64Array */
+const d = Float32Array.from([1, 2], (x) => {
+  return x * 2;
+}), e = Float64Array.from(["a", "bb"], (s) => {
+  return s.length;
+});
+console.log(((n + d[0]) + e[1]).toFixed(1), seen);
+All checks passed: crates/inty-cli/tests/soundness/typed-array-methods.js (10 symbols) in <time>
+--- stderr

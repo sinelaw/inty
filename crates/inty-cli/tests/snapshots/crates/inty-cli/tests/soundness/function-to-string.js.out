@@ -1,0 +1,12 @@
+$ inty crates/inty-cli/tests/soundness/function-to-string.js
+exit: 0
+--- stdout
+/** function f<a>(a) => a */
+function f(x) {
+  return x;
+}
+console.log((f.toString().length > 0) && (() => {
+  return 1;
+}).toString().includes("1"));
+All checks passed: crates/inty-cli/tests/soundness/function-to-string.js (1 symbol) in <time>
+--- stderr

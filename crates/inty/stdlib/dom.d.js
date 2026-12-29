@@ -368,8 +368,8 @@ const ImageData;
         back: (this: History<T>) => Undefined,
         forward: (this: History<T>) => Undefined,
         go: (this: History<T>, Number) => Undefined,
-        pushState: (this: History<T>, T, String, String) => Undefined,
-        replaceState: (this: History<T>, T, String, String) => Undefined
+        pushState: (this: History<T>, state: T, unused: String, url?: String) => Undefined,
+        replaceState: (this: History<T>, state: T, unused: String, url?: String) => Undefined
     } */
 
 /** const document: <T>{

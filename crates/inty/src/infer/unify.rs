@@ -1230,6 +1230,12 @@ impl InferState {
         }
     }
 
+    /// Whether the tail `v` is still free.
+    fn is_free_tail(&mut self, v: TVarId) -> bool {
+        let root = self.var_table.find_if_present(v).unwrap_or(v);
+        self.var_table.bound(root).is_none()
+    }
+
     /// Whether two rows have the same tail (the same variable's class).
     fn same_tail(&mut self, r1: &RowType, r2: &RowType) -> bool {
         match (&r1.tail, &r2.tail) {
@@ -1326,7 +1332,15 @@ impl InferState {
                 Ok(())
             }
 
-            (RowTail::Open(v1), RowTail::Open(v2)) if v1 == v2 => Ok(()),
+            // One tail for both. The fields only one side lists, if any, are
+            // the tail's (below, for one that is free).
+            (RowTail::Open(v1), RowTail::Open(v2))
+                if v1 == v2
+                    && !(matches!(v1, TVarName::Flex(id) if self.is_free_tail(*id))
+                        && !r1.props.keys().eq(r2.props.keys())) =>
+            {
+                Ok(())
+            }
 
             (RowTail::Open(TVarName::Flex(id)), RowTail::Closed) => {
                 // Bind the row variable to an empty row
@@ -1394,6 +1408,19 @@ impl InferState {
                         TVarName::Flex(root1),
                         Type::Row(RowType::open_entries(extra, rest)),
                     );
+                }
+                // The fields, just unified, may have bound the tails so
+                // that the two rows now end in the same one (each holds a
+                // record both were spread from): one row each, as at
+                // `unify_rows`. Extended by a fresh tail each, the shared
+                // one would come to end in itself.
+                if root1 != root2 {
+                    let end = self.row_end_root(r1);
+                    if end.is_some() && end == self.row_end_root(r2) {
+                        let flat1 = self.flat_row(r1.clone());
+                        let flat2 = self.flat_row(r2.clone());
+                        return self.unify_flat_rows(span, &flat1, &flat2);
+                    }
                 }
                 self.unify_open_tails(span, r1, r2, root1, root2)
             }

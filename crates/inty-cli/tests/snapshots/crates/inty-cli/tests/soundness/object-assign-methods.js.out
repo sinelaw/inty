@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/object-assign-methods.js
+exit: 0
+--- stdout
+const c = {n: 0, up() {
+  this.n += 1;
+  return this.n;
+}};
+const d = Object.assign(c, {name: "c"});
+console.log(d.up(), c.up());
+All checks passed: crates/inty-cli/tests/soundness/object-assign-methods.js (2 symbols) in <time>
+--- stderr
