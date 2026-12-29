@@ -144,6 +144,17 @@ pub const STATICS: &str = "\x04statics\x04";
 /// takes, as `$field$0` is: `inty bundle` emits it.)
 pub const INSTANCE_LOCAL: &str = "$instance$";
 
+/// Prefix of the locals holding the fields that a constructor's arrow
+/// functions read before the instance is complete: `xs.map(i => i + this.n)`
+/// is `const SHARED_FIELDn = {n: $field$0};` and `xs.map(i => i +
+/// SHARED_FIELDn.n)`, and the instance's `n` is `SHARED_FIELDn.n`. A property, not a
+/// `const`, since the field may be stored to before the function runs: it
+/// has one type, the field's (a `const`'s would be generalised), and a
+/// test of it says nothing for later. For checking only: the function
+/// would read the value of this object, not the instance's, so `inty
+/// bundle` and `inty-go` refuse it (see [`crate::ast::visit::shares_field`]).
+pub const SHARED_FIELD: &str = "$\x04shared_field\x04";
+
 /// Prefix for private-field sentinel keys produced by the class-body
 /// lowering of `#name`. Starts with `\x02` so JS source can't tokenise
 /// it; the parser emits these names from `Token::PrivateIdent` only.

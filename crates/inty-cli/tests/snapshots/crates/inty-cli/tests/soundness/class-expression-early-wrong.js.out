@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/class-expression-early-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: 'P' is used before its declaration has run (temporal dead zone): running this throws a ReferenceError
+   ╭─[ crates/inty-cli/tests/soundness/class-expression-early-wrong.js:3:15 ]
+   │
+ 3 │ const p = new P();
+   │               ┬  
+   │               ╰── 'P' is used before its declaration has run (temporal dead zone): running this throws a ReferenceError
+───╯

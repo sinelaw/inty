@@ -304,7 +304,27 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
             callee, arguments, ..
         } => {
             write!(w, "new ")?;
-            write_expr(w, callee, true)?;
+            // `new (f())()`: without the parentheses `new` takes `f` and
+            // its arguments.
+            let mut head = callee.as_ref();
+            let calls = loop {
+                match head {
+                    Expr::Call { .. } | Expr::OptionalChain { .. } | Expr::New { .. } => {
+                        break true
+                    }
+                    Expr::Member { object, .. } | Expr::ComputedMember { object, .. } => {
+                        head = object
+                    }
+                    _ => break false,
+                }
+            };
+            if calls {
+                write!(w, "(")?;
+                write_expr(w, callee, false)?;
+                write!(w, ")")?;
+            } else {
+                write_expr(w, callee, true)?;
+            }
             write!(w, "(")?;
             for (i, arg) in arguments.iter().enumerate() {
                 if i > 0 {

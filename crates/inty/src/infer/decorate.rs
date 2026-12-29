@@ -459,8 +459,9 @@ impl<'a> Decorator<'a> {
                             name,
                             body,
                             span: decl_span,
+                            name_span,
                             ..
-                        } => self.note_class(name, body, *decl_span, None, env),
+                        } => self.note_class(name, body, *decl_span, *name_span, env),
                         ExportDecl::Default {
                             value:
                                 Expr::Function {
@@ -877,6 +878,16 @@ impl Decorator<'_> {
                 text.insert_str(rel, &format!("/** {annotation} */{newline}{before}"));
             } else {
                 text.insert_str(rel, &format!("/** {annotation} */ "));
+            }
+        }
+        // A class expression without a name of its own is declared by one
+        // (`$class$0`, or what it is stored as).
+        if let Some(rest) = text.strip_prefix("class").filter(|_| name_span.is_some()) {
+            let own = rest.trim_start().strip_prefix(name).is_some_and(|r| {
+                !r.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+            });
+            if !own {
+                text = format!("class {name}{rest}");
             }
         }
         self.classes.insert(span, text);

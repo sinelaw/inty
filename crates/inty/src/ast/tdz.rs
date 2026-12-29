@@ -1430,7 +1430,9 @@ impl<'a> Walker<'a> {
                         },
                     ..
                 } => {
-                    self.declare(names, name, None);
+                    // (`const P = class { … }` is in its dead zone before.)
+                    let kind = s.is_constant_class().then_some(VarKind::Const);
+                    self.declare(names, name, kind);
                 }
                 Stmt::Import { specifiers, .. } => {
                     for s in specifiers {
@@ -1590,6 +1592,22 @@ impl<'a> Walker<'a> {
                 self.export(v);
             }
         }
+    }
+
+    /// `const NAME = class { … }`, which is declared as a function: `v`
+    /// leaves its dead zone here.
+    fn constant_class(
+        &mut self,
+        v: VarId,
+        name: &'a str,
+        params: &'a [Param],
+        body: &'a Stmt,
+        scope: &Rc<Scope>,
+    ) {
+        let f = self.function(Some(name), params, body, scope);
+        self.bound(v, Some(f));
+        self.hold(v, vec![Value::Function(f)]);
+        self.assign(v);
     }
 
     /// An importer may read `v`, and call what it holds, when the program
@@ -1819,8 +1837,13 @@ impl<'a> Walker<'a> {
             Stmt::Var { declarations, .. } => self.declarators(declarations, false, scope),
             Stmt::Export { declaration, .. } => match declaration {
                 ExportDecl::Var { declarations, .. } => self.declarators(declarations, true, scope),
-                ExportDecl::Function { name, .. } => {
+                ExportDecl::Function {
+                    name, params, body, ..
+                } => {
                     if let Some(v) = lookup(scope, name) {
+                        if stmt.is_constant_class() {
+                            self.constant_class(v, name, params, body, scope);
+                        }
                         self.export(v);
                     }
                 }
@@ -1839,7 +1862,13 @@ impl<'a> Walker<'a> {
                 }
                 ExportDecl::From { .. } => {}
             },
-            Stmt::FunctionDecl { .. } => {}
+            Stmt::FunctionDecl {
+                name, params, body, ..
+            } => {
+                if let Some(v) = lookup(scope, name).filter(|_| stmt.is_constant_class()) {
+                    self.constant_class(v, name, params, body, scope);
+                }
+            }
             Stmt::If {
                 test,
                 consequent,

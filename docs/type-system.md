@@ -312,9 +312,17 @@ in an initialiser (or the value of a constructor's `this.f = …`) `this`
 may only be read as `this.f`, of a field set before it, and reads the
 value that field was set to. Reading a later field, calling a method
 (`this.m()`, which may read one), passing `this` on, or a function that
-uses `this` is rejected. The exception is an initialiser that is a whole
-arrow function, `f = () => this.n`: it runs later, on the finished
-instance, and is typed as a method of the instance (its own property).
+uses `this` is rejected. There are two exceptions. An initialiser that is a
+whole arrow function, `f = () => this.n`, runs later, on the finished
+instance, and is typed as a method of the instance (its own property). Any
+other arrow function (`xs.map(i => this.n * i)`, `const add = v =>
+this.xs.push(v)`) may read `this.n`, a field set before it that no later
+line of the constructor sets again. It may run at once or after a method
+has stored to the field, so `this.n` in it has the field's own type, and a
+test of the field outside it says nothing inside. It may not store to a
+field, call `this.m()` or pass `this` on, and in a class that extends a base
+it may not use `this`. (`inty bundle` and `inty-go` don't take a class with
+such a function yet.)
 
 Fields written in the class body are set before the constructor runs,
 wherever they are. The constructor's other statements run where they stand: before the last
@@ -340,6 +348,20 @@ class S {
   reset() { this.n = 0; }
 }
 ```
+
+**Class expressions.** `api.Sound = class { … }`, `const Point = class { …
+}`, `return class { … }`, `define("x", class extends Base { … })` and the
+like are the class declared just before the statement it is in, whose name
+stands in the expression: making a class runs nothing, so it makes no
+difference where in the statement it is made. `const Point = class { … }`
+declares `Point` itself, a constant. Another anonymous class is named, in
+types and messages, after what it is stored as (`Sound`) if the file uses
+that name for nothing else, and `$class$0` or so if it does. A class
+expression with a name of its own is refused when the file uses the name
+outside the class. So is one in a parameter's default, the head of a `for` or a
+`case`, whose scope the declaration would be outside of. A class's own name can't be
+assigned to inside the class. An annotation can't name the instances of a
+class called `$class$0`: declare the class, or write `const P = class { … }`.
 
 **Static members.** A `static` method (an `async` or generator one too) or
 getter is a member of the class itself, not of its instances: the class is

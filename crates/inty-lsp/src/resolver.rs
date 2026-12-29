@@ -536,7 +536,14 @@ impl Resolution {
         match expr {
             Expr::Ident { name, span } => {
                 if let Some(def_span) = self.lookup(scope, name) {
-                    self.record_ref(*span, def_span);
+                    // (A class expression is an identifier over the whole
+                    // class, its own declaration: not a use of the name.)
+                    let is_the_class = span.start <= def_span.start
+                        && def_span.end <= span.end
+                        && *span != def_span;
+                    if !is_the_class {
+                        self.record_ref(*span, def_span);
+                    }
                 }
             }
             Expr::Lit { .. } | Expr::This { .. } | Expr::NewTarget { .. } => {}
@@ -899,6 +906,17 @@ mod tests {
         .name_span();
         let uses = r.uses_of(def_span);
         assert_eq!(uses.len(), 2);
+    }
+
+    /// Renaming a class expression edits its name, not the whole class.
+    #[test]
+    fn a_class_expression_is_no_use_of_its_name() {
+        let src = "const api = { C: class Own { again() { return new Own(); } } };";
+        let r = build(src);
+        let at = src.find("Own").unwrap();
+        let uses = r.uses_of(Span::new(at, at + 3));
+        assert_eq!(uses.len(), 1, "{uses:?}");
+        assert_eq!(&src[uses[0].start..uses[0].end], "Own");
     }
 
     #[test]

@@ -184,9 +184,10 @@ pub(in crate::infer) fn hoisted_key_span(stmt: &Stmt) -> Option<Span> {
     }
 }
 
-/// `function f` can be reassigned; a function-valued `const` cannot.
+/// `function f` can be reassigned; a function-valued `const` cannot, nor a
+/// class-valued one.
 fn hoisted_mutability(stmt: &Stmt) -> super::super::env::Mutability {
-    if const_function_decl(stmt).is_some() {
+    if const_function_decl(stmt).is_some() || stmt.is_constant_class() {
         super::super::env::Mutability::Immutable
     } else {
         super::super::env::Mutability::Mutable
@@ -737,9 +738,12 @@ impl InferState {
         // shadows it (`function f(f) { return f; }` returns the argument).
         // A named function expression's own name is immutable: assigning
         // to it is a `TypeError` in strict mode. A declaration's name is
-        // the enclosing scope's, which can be reassigned.
+        // the enclosing scope's, which can be reassigned. A class's own
+        // name is a constant in the class, declaration or not.
         if let Some(fn_name) = name {
-            let mutability = if self.resolution.constant_at(span, fn_name) {
+            let constant =
+                self.resolution.constant_at(span, fn_name) || self.resolution.is_class(span);
+            let mutability = if constant {
                 Mutability::Immutable
             } else {
                 Mutability::Mutable

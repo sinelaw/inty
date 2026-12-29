@@ -30,8 +30,8 @@
 
 // DOM events. There are no overloads keyed by the event name, so every
 // listener gets one event shape, `DomEvent<T>`: the fields of the
-// pointer, mouse, wheel, keyboard, input, focus, touch, drag and
-// clipboard events together, the way every element here has one shape.
+// pointer, mouse, wheel, keyboard, input, focus, touch, drag, clipboard,
+// media query and gamepad events together, the way every element here has one shape.
 // A field the event at hand doesn't have reads as `undefined` at
 // runtime (`e.key` of a pointer event), so read the fields the event
 // you listen for has. `T` is the element-like type of `target`,
@@ -55,6 +55,13 @@
     radiusX: Number, radiusY: Number, force: Number
 } */
 
+// A game controller, as `navigator.getGamepads()` gives it.
+/** type Gamepad = {
+    readonly id: String, readonly index: Number, readonly connected: Boolean, readonly mapping: String, readonly timestamp: Number,
+    readonly axes: Number[],
+    readonly buttons: {readonly pressed: Boolean, readonly touched: Boolean, readonly value: Number}[]
+} */
+
 /** type DomEvent<T> = {
     type: String, target: T, currentTarget: T, bubbles: Boolean, cancelable: Boolean,
     defaultPrevented: Boolean, isTrusted: Boolean, timeStamp: Number,
@@ -74,7 +81,9 @@
     getModifierState: (String) => Boolean,
     data: String | Null, inputType: String,
     touches: Touch<T>[], targetTouches: Touch<T>[], changedTouches: Touch<T>[],
-    dataTransfer: DataTransfer | Null, clipboardData: DataTransfer | Null
+    dataTransfer: DataTransfer | Null, clipboardData: DataTransfer | Null,
+    // A media query's `change`; `gamepadconnected`.
+    matches: Boolean, media: String, gamepad: Gamepad
 } */
 
 /** type Event<T> = DomEvent<T> */
@@ -92,6 +101,9 @@
 // Canvas 2D (`canvas.getContext("2d")`). A style is a CSS colour or a
 // gradient.
 /** type CanvasGradient = {addColorStop: (this: CanvasGradient, Number, String) => Undefined} */
+/** type ImageData = {readonly width: Number, readonly height: Number, readonly data: Uint8Array} */
+/** const ImageData: (width: Number, height: Number) => ImageData */
+const ImageData;
 /** type CanvasRenderingContext2D<T> = {
     canvas: T,
     fillStyle: String | CanvasGradient, strokeStyle: String | CanvasGradient,
@@ -124,8 +136,9 @@
     createLinearGradient: (this: CanvasRenderingContext2D<T>, Number, Number, Number, Number) => CanvasGradient,
     createRadialGradient: (this: CanvasRenderingContext2D<T>, Number, Number, Number, Number, Number, Number) => CanvasGradient,
     drawImage: (this: CanvasRenderingContext2D<T>, image: T, dx: Number, dy: Number, dw?: Number, dh?: Number) => Undefined,
-    getImageData: (this: CanvasRenderingContext2D<T>, Number, Number, Number, Number) => {width: Number, height: Number, data: Uint8Array},
-    putImageData: (this: CanvasRenderingContext2D<T>, {width: Number, height: Number, data: Uint8Array}, Number, Number) => Undefined
+    getImageData: (this: CanvasRenderingContext2D<T>, Number, Number, Number, Number) => ImageData,
+    createImageData: (this: CanvasRenderingContext2D<T>, width: Number, height: Number) => ImageData,
+    putImageData: (this: CanvasRenderingContext2D<T>, ImageData, Number, Number) => Undefined
 } */
 
 // A rectangle on screen (`getBoundingClientRect`, a Range's rects).
@@ -207,6 +220,7 @@
     onclick: (DomEvent<T>) => Undefined, oninput: (DomEvent<T>) => Undefined, onchange: (DomEvent<T>) => Undefined,
     onkeydown: (DomEvent<T>) => Undefined, onkeyup: (DomEvent<T>) => Undefined,
     onsubmit: (DomEvent<T>) => Undefined, onload: (DomEvent<T>) => Undefined,
+    onerror: ((DomEvent<T>) => Undefined) | Null,
     onmousedown: (DomEvent<T>) => Undefined, onmouseup: (DomEvent<T>) => Undefined,
     onmousemove: (DomEvent<T>) => Undefined, onmouseenter: (DomEvent<T>) => Undefined,
     onmouseleave: (DomEvent<T>) => Undefined, ondblclick: (DomEvent<T>) => Undefined,
@@ -255,6 +269,10 @@
     remove: () => Undefined, replaceWith: (T) => Undefined,
     getBoundingClientRect: () => DOMRect,
     getClientRects: () => DOMRect[],
+    // `where` is "beforebegin", "afterbegin", "beforeend" or "afterend".
+    insertAdjacentHTML: (where: String, html: String) => Undefined,
+    insertAdjacentText: (where: String, text: String) => Undefined,
+    insertAdjacentElement: (where: String, element: T) => T | Null,
     scrollIntoView: (options?: Boolean | {behavior?: String, block?: String, inline?: String}) => Undefined,
     checkVisibility: (options?: {checkOpacity?: Boolean, checkVisibilityCSS?: Boolean}) => Boolean,
     focus: (options?: {preventScroll?: Boolean, focusVisible?: Boolean}) => Undefined,
@@ -284,7 +302,7 @@
     defer: Boolean
     ,
     width: Number, height: Number,
-    getContext: (String) => CanvasRenderingContext2D<T> | Null,
+    getContext: (kind: String, options?: {alpha?: Boolean, desynchronized?: Boolean, colorSpace?: String, willReadFrequently?: Boolean}) => CanvasRenderingContext2D<T> | Null,
     toDataURL: () => String,
     setPointerCapture: (Number) => Undefined, releasePointerCapture: (Number) => Undefined,
     hasPointerCapture: (Number) => Boolean,
@@ -295,6 +313,9 @@
     setRangeText: (replacement: String, start?: Number, end?: Number, selectMode?: String) => Undefined,
     files: {length: Number, item: (Number) => {name: String, size: Number, type: String, lastModified: Number, text: () => Promise<String>} | Null},
     play: () => Promise<Undefined>, pause: () => Undefined, currentTime: Number, paused: Boolean,
+    // An image's.
+    alt: String, crossOrigin: String | Null, complete: Boolean, naturalWidth: Number, naturalHeight: Number,
+    decode: () => Promise<Undefined>,
     title: String, placeholder: String, type: String, name: String, href: String,
     draggable: Boolean, contentEditable: String
 } */
@@ -311,6 +332,15 @@
     addEventListener: (String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined,
     removeEventListener: (String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined,
     dispatchEvent: (T) => Boolean
+} */
+
+// A media query (`matchMedia("(pointer: coarse)")`). Its `change` event
+// has `matches` and `media` too.
+/** type MediaQueryList<T> = {
+    readonly matches: Boolean, readonly media: String,
+    onchange: ((DomEvent<T>) => Undefined) | Null,
+    addEventListener: (String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined,
+    removeEventListener: (String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined
 } */
 
 // Host objects whose methods are called on them (a detached call throws
@@ -355,7 +385,11 @@
         hidden: Boolean,
         hasFocus: () => Boolean,
         visibilityState: String,
-        fonts: {ready: Promise<{status: String}>},
+        fonts: {
+            ready: Promise<{status: String}>, status: String,
+            load: (font: String, text?: String) => Promise<{family: String, style: String, weight: String, status: String}[]>,
+            check: (font: String, text?: String) => Boolean
+        },
         querySelector: (String) => T | Null,
         querySelectorAll: (String) => T[],
         addEventListener: (String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined,
@@ -406,11 +440,49 @@ const document;
         confirm: (String) => Boolean,
         prompt: (message: String, default?: String) => String | Null,
         open: (url?: String, target?: String, features?: String) => {closed: Boolean, close: () => Undefined, focus: () => Undefined} | Null,
-        matchMedia: (String) => {matches: Boolean, addEventListener: (String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined},
+        matchMedia: (String) => MediaQueryList<T>,
         onpopstate: (T) => Undefined,
         origin: String
     } */
 const window;
+
+// The window's own members by their bare names. (Those whose names a
+// program is likely to mean for something else, `name`, `open`, `origin`,
+// `status`, are read off `window` only, so that a misspelt or forgotten
+// variable isn't taken for one.)
+/** const innerWidth: Number */
+const innerWidth;
+
+/** const innerHeight: Number */
+const innerHeight;
+
+/** const devicePixelRatio: Number */
+const devicePixelRatio;
+
+/** const scrollX: Number */
+const scrollX;
+
+/** const scrollY: Number */
+const scrollY;
+
+/** const scrollTo: (Number, Number) => Undefined */
+const scrollTo;
+
+/** const scrollBy: (Number, Number) => Undefined */
+const scrollBy;
+
+/** const addEventListener: <T>(String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined */
+const addEventListener;
+
+/** const removeEventListener: <T>(String, (DomEvent<T>) => Undefined, options?: ListenerOptions | Boolean) => Undefined */
+const removeEventListener;
+
+/** const matchMedia: <T>(String) => MediaQueryList<T> */
+const matchMedia;
+
+// `new Image()`: an `img` element.
+/** const Image: <T>(width?: Number, height?: Number) => Element<T> */
+const Image;
 
 // History API as a top-level global. Mirrors `window.history`. inty
 // has no module-level reference identity, so the two appear as
@@ -431,6 +503,12 @@ const history;
     } */
 const Reflect;
 
+/** type WakeLockSentinel = {
+    readonly released: Boolean, readonly type: String,
+    release: () => Promise<Undefined>, onrelease: (({type: String}) => Undefined) | Null,
+    addEventListener: (String, ({type: String}) => Undefined) => Undefined
+} */
+
 // Browser navigator. Subset of the most-used capability flags and
 // permission-gated subsystems; everything is non-nullable in inty's
 // type system, so callers that branch on availability must do so at
@@ -441,6 +519,12 @@ const Reflect;
         languages: String[],
         onLine: Boolean,
         maxTouchPoints: Number,
+        hardwareConcurrency: Number,
+        // A pad that isn't there is `null`, and the list may be empty: test
+        // one with `if (pad)`.
+        getGamepads: () => (Gamepad | Null)[],
+        // Only in a secure page, and not in every browser.
+        wakeLock?: {request: (kind?: String) => Promise<WakeLockSentinel>},
         clipboard: {
             writeText: (String) => Promise<Undefined>,
             readText: () => Promise<String>
@@ -536,7 +620,9 @@ const ResizeObserver;
 
 // Web Audio. As with elements, every node has one shape (`AudioNode<M>`,
 // `M` the messages of an `AudioWorkletNode`'s port): the fields of the
-// gain, analyser, buffer-source, oscillator and worklet nodes together.
+// gain, analyser, buffer-source, oscillator, filter, delay, panner,
+// compressor, wave-shaper, convolver, script-processor and worklet nodes
+// together.
 /** type AudioParam = {
     value: Number, defaultValue: Number,
     setValueAtTime: (value: Number, time: Number) => Undefined,
@@ -551,6 +637,7 @@ const ResizeObserver;
     copyToChannel: (source: Float32Array, channel: Number, offset?: Number) => Undefined,
     copyFromChannel: (target: Float32Array, channel: Number, offset?: Number) => Undefined
 } */
+/** type AudioProcessingEvent = {playbackTime: Number, inputBuffer: AudioBuffer, outputBuffer: AudioBuffer} */
 /** type AudioNode<M> = {
     numberOfInputs: Number, numberOfOutputs: Number, channelCount: Number,
     connect: (destination: AudioNode<M>, output?: Number, input?: Number) => AudioNode<M>,
@@ -566,6 +653,17 @@ const ResizeObserver;
     start: (when?: Number, offset?: Number, duration?: Number) => Undefined,
     stop: (when?: Number) => Undefined,
     onended: () => Undefined,
+    // A filter's `Q`, a delay's, a stereo panner's, a compressor's.
+    Q: AudioParam, delayTime: AudioParam, pan: AudioParam,
+    threshold: AudioParam, knee: AudioParam, ratio: AudioParam, attack: AudioParam, release: AudioParam,
+    readonly reduction: Number,
+    // A constant source's.
+    offset: AudioParam,
+    // A wave shaper's, a convolver's, a script processor's.
+    curve: Float32Array | Null, oversample: String,
+    normalize: Boolean,
+    readonly bufferSize: Number, onaudioprocess: ((AudioProcessingEvent) => Undefined) | Null,
+    onprocessorerror: (({type: String, message: String}) => Undefined) | Null,
     port: MessagePort<M>,
     parameters: {get: (String) => AudioParam | Undefined}
 } */
@@ -576,6 +674,11 @@ const ResizeObserver;
     close: () => Promise<Undefined>,
     createGain: () => AudioNode<M>, createAnalyser: () => AudioNode<M>,
     createBufferSource: () => AudioNode<M>, createOscillator: () => AudioNode<M>,
+    createBiquadFilter: () => AudioNode<M>, createDelay: (maxSeconds?: Number) => AudioNode<M>,
+    createStereoPanner: () => AudioNode<M>, createDynamicsCompressor: () => AudioNode<M>,
+    createWaveShaper: () => AudioNode<M>, createConvolver: () => AudioNode<M>,
+    createConstantSource: () => AudioNode<M>,
+    createScriptProcessor: (bufferSize?: Number, inputs?: Number, outputs?: Number) => AudioNode<M>,
     createMediaStreamSource: (MediaStream) => AudioNode<M>,
     createBuffer: (channels: Number, length: Number, sampleRate: Number) => AudioBuffer,
     decodeAudioData: (ArrayBuffer) => Promise<AudioBuffer>,

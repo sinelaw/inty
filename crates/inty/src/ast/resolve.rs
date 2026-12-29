@@ -127,9 +127,26 @@ pub struct Resolution {
     global: Vec<bool>,
     names: Vec<String>,
     occurrences: HashMap<(usize, usize), Vec<BindingId>>,
+    /// The classes' declarations.
+    classes: Vec<Span>,
 }
 
 impl Resolution {
+    /// This, knowing which functions are classes (`Program::class_decls`).
+    pub fn with_classes(mut self, classes: &[Span]) -> Resolution {
+        self.classes = classes.to_vec();
+        self.classes.sort_by_key(|s| (s.start, s.end));
+        self
+    }
+
+    /// Whether the function declared at `span` is a class.
+    pub fn is_class(&self, span: Span) -> bool {
+        let key = (span.start, span.end);
+        self.classes
+            .binary_search_by_key(&key, |s| (s.start, s.end))
+            .is_ok()
+    }
+
     /// Resolve a program's statements. `hidden_writes` names variables
     /// the parser saw assigned in code it didn't keep (`"*"`: anything).
     pub fn of_program(stmts: &[Stmt], language: SourceLanguage) -> Resolution {
@@ -159,6 +176,7 @@ impl Resolution {
             global,
             names,
             occurrences: w.occurrences,
+            classes: Vec::new(),
         }
     }
 
@@ -459,6 +477,14 @@ impl Walker {
             match stmt {
                 // A Lua `function f` runs where it stands (see `stmt`).
                 Stmt::FunctionDecl { .. } if self.lua => {}
+                Stmt::FunctionDecl { name, span, .. }
+                | Stmt::Export {
+                    declaration: ExportDecl::Function { name, span, .. },
+                    ..
+                } if stmt.is_constant_class() => {
+                    let id = self.bind_lex(name, Kind::Const);
+                    self.register(*span, id);
+                }
                 Stmt::FunctionDecl { name, span, .. }
                 | Stmt::Export {
                     declaration: ExportDecl::Function { name, span, .. },

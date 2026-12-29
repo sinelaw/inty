@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/class-in-constructor-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'n' not found in type {proto readonly get: (this: {…}) => a}
+   ╭─[ crates/inty-cli/tests/soundness/class-in-constructor-wrong.js:6:5 ]
+   │
+ 6 │     class In { get() { return this.n; } }
+   │     ──────────────────┬──────────────────  
+   │                       ╰──────────────────── Property 'n' not found in type {proto readonly get: (this: {…}) => a}
+───╯

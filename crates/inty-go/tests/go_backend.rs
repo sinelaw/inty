@@ -747,3 +747,12 @@ fn a_static_member_is_reported_as_unsupported() {
     let err = compile_err("class C { static f() { return 1; } }\nconsole.log(String(C.f()));");
     assert!(err.contains("a class with static members"), "{err}");
 }
+
+/// Nor a constructor's function that reads a field early.
+#[test]
+fn a_constructors_early_closure_is_reported_as_unsupported() {
+    let err = compile_err(
+        "class C { constructor() { this.n = 1; this.g = [() => this.n]; } }\nconst c = new C();",
+    );
+    assert!(err.contains("before the last field is set"), "{err}");
+}

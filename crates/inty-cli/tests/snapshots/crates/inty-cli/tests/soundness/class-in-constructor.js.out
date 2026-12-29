@@ -1,0 +1,30 @@
+$ inty crates/inty-cli/tests/soundness/class-in-constructor.js
+exit: 0
+--- stdout
+class Outer {
+  constructor(n) {
+    class Tick { constructor(k) { this.k = k; } next() { return this.k + 1; } }
+    this.first = new Tick(n).next();
+    const Tock = class { constructor(k) { this.k = k; } next() { return this.k + 2; } };
+    this.make = [k => { class In { constructor() { this.z = k; } } return new In().z; }];
+    this.last = new Tock(this.first).next();
+  }
+}
+class $class$10 { static make() { return 5; } }
+/** const made: Number */
+const made = $class$10.make();
+/** const later: () => Number */
+const later = () => {
+  return new Late().m();
+};
+class Late { /** function m() => Number */ m() { return 1; } }
+class $class$13 { /** function m() => Boolean */ m() { return true; } }
+outer: while (new $class$13().m()) {
+  while (true) break outer;
+}
+class $class$15 { /** function m() => Number */ m() { return 1; } }
+class $class$17 { /** function m() => Number */ m() { return 2; } }
+const api = {default: $class$15, new: $class$17};
+((((new Outer(1).last + made) + later()) + new api.default().m()) + new api.new().m()).toFixed(1);
+All checks passed: crates/inty-cli/tests/soundness/class-in-constructor.js (9 symbols) in <time>
+--- stderr

@@ -81,6 +81,13 @@ pub fn emit_program(program: &Program, state: &mut InferState) -> Result<String>
     {
         return Err(unsupported("a class with static members", stmt.span()));
     }
+    // Nor a function reading a field before the instance is complete.
+    if let Some(span) = inty::ast::visit::shares_field(&program.statements) {
+        return Err(unsupported(
+            "a constructor's function using `this` before the last field is set",
+            span,
+        ));
+    }
     let types = state
         .expr_types
         .take()

@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/browser-image-wrong.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'String', found '3'
+   ╭─[ crates/inty-cli/tests/soundness/browser-image-wrong.js:4:1 ]
+   │
+ 4 │ i.src = 3;
+   │ ────┬────  
+   │     ╰────── Type mismatch: expected 'String', found '3'
+   │ 
+   │ Note: Cannot unify expected 'String' with found '3'
+───╯
+

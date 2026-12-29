@@ -82,6 +82,71 @@ fn static_name(member: &PropDef) -> &str {
     }
 }
 
+/// Whether a class can be declared by the name `n`, a property's or a
+/// variable's: not a word JavaScript keeps, nor a private member's.
+fn declarable(n: &str) -> bool {
+    let word = !n.starts_with(|c: char| c.is_ascii_digit())
+        && !n.is_empty()
+        && n.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    #[rustfmt::skip]
+    let kept = [
+        "arguments", "async", "await", "break", "case", "catch", "class", "const", "continue",
+        "debugger", "default", "delete", "do", "else", "enum", "eval", "export", "extends",
+        "false", "finally", "for", "function", "get", "if", "implements", "import", "in",
+        "Infinity", "instanceof", "interface", "let", "NaN", "new", "null", "of", "package",
+        "private", "protected", "public", "return", "set", "static", "super", "switch", "this",
+        "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield",
+    ];
+    word && !kept.contains(&n)
+}
+
+/// Declare, in a class's factory, the locals through which arrow functions
+/// read the fields `scope` says they do (see
+/// [`crate::types::SHARED_FIELD`]), and make them the instance's own.
+fn share_fields(
+    scope: &mut class_fields::Scope,
+    last: &mut crate::fxhash::HashMap<String, PropDef>,
+    annotations: &crate::fxhash::HashMap<String, TypeAnnotation>,
+    body: &mut Vec<Stmt>,
+) {
+    for field in scope.shared.take() {
+        let Some(PropDef::Property { value, span, .. }) = last.get_mut(&field) else {
+            unreachable!("a field set to a value");
+        };
+        // Shared already: its value is the shared one.
+        if matches!(value, Expr::Member { .. }) {
+            continue;
+        }
+        let at = *span;
+        let own = std::mem::replace(value, class_fields::shared_field(&field, at));
+        let object = Expr::Object {
+            properties: vec![PropDef::Property {
+                key: PropKey::Ident(field.clone()),
+                value: own,
+                type_annotation: annotations.get(&field).cloned(),
+                type_ast: None,
+                span: at,
+            }],
+            span: at,
+        };
+        // Zero-width: no position in the source is this local.
+        let end = Span::new(at.end, at.end);
+        body.push(Stmt::Var {
+            kind: VarKind::Const,
+            declarations: vec![VarDeclarator {
+                name: class_fields::shared_local(&field),
+                init: Some(object),
+                type_annotation: None,
+                type_ast: None,
+                kind: VarKind::Const,
+                span: end,
+            }],
+            span: end,
+        });
+    }
+}
+
 /// The parser for mquickjs source code.
 pub struct Parser {
     tokens: Vec<Spanned<Token>>,
@@ -145,6 +210,17 @@ pub struct Parser {
     /// The spans of the factory functions `class` declarations lowered to
     /// (`Program::class_decls`).
     class_decls: Vec<Span>,
+    /// The declarations of the class expressions read so far in the
+    /// statement being parsed: they go before it (see
+    /// [`Self::parse_class_expression`]).
+    class_expressions: Vec<Stmt>,
+    /// Why a class expression isn't taken here, if it isn't.
+    no_class_expression: Option<&'static str>,
+    /// What the value starting at a token (its index) is stored as
+    /// (`o.NAME = class { … }`): the name of an anonymous class there.
+    value_name: Option<(usize, String)>,
+    /// The names taken for class expressions.
+    class_expression_names: crate::fxhash::HashSet<String>,
     /// Whether TypeScript-only syntax was taken (`Program::typescript_syntax`).
     typescript_syntax: bool,
     /// Original source text. Used to slice byte ranges out of the source
@@ -195,6 +271,10 @@ impl Parser {
             class_brands: Vec::new(),
             dynamic_imports: Vec::new(),
             class_decls: Vec::new(),
+            class_expressions: Vec::new(),
+            no_class_expression: None,
+            value_name: None,
+            class_expression_names: crate::fxhash::HashSet::default(),
             typescript_syntax: false,
             source,
             base: 0,
@@ -241,7 +321,7 @@ impl Parser {
         let mut statements = Vec::new();
 
         while !self.is_at_end() {
-            statements.push(self.parse_statement()?);
+            self.parse_statement_into(&mut statements)?;
         }
         // A `/** this.x: T */` annotation types a field only above a
         // constructor's `this.x = …` line: one anywhere else would be
@@ -296,7 +376,270 @@ impl Parser {
 
     // ========== Statement Parsing ==========
 
+    /// Parse a statement, after the declarations of the classes its
+    /// expressions hold (see [`Self::parse_class_expression`]).
+    fn parse_statement_into(&mut self, out: &mut Vec<Stmt>) -> Result<()> {
+        let outer = std::mem::take(&mut self.class_expressions);
+        let refused = self.no_class_expression.take();
+        let stmt = self.parse_one_statement()?;
+        self.no_class_expression = refused;
+        out.append(&mut self.class_expressions);
+        self.class_expressions = outer;
+        out.push(stmt);
+        Ok(())
+    }
+
+    /// Parse a statement that isn't in a list (the body of an `if` or of a
+    /// loop).
     fn parse_statement(&mut self) -> Result<Stmt> {
+        let mut stmts = Vec::new();
+        self.parse_statement_into(&mut stmts)?;
+        let stmt = stmts.pop().expect("a statement");
+        if stmts.is_empty() {
+            return Ok(stmt);
+        }
+        let span = stmt.span();
+        stmts.push(stmt);
+        Ok(Stmt::Block { body: stmts, span })
+    }
+
+    /// Parse with class expressions refused, for `why`: a class there would
+    /// be declared outside a scope it may read.
+    fn without_class_expressions<T>(
+        &mut self,
+        why: &'static str,
+        parse: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let outer = self.no_class_expression.replace(why);
+        let parsed = parse(self);
+        self.no_class_expression = outer;
+        parsed
+    }
+
+    /// `class { … }` (or `class N { … }`, `class extends B { … }`) in an
+    /// expression: declared just before the statement it is in, and read
+    /// here by its name. Making a class runs nothing (inty takes no static
+    /// field, static block or computed member), so making it earlier in
+    /// the statement changes nothing, as long as every name it can read is
+    /// in scope there (see `no_class_expression`).
+    ///
+    /// Its name is its own, or for an anonymous class what it is stored as
+    /// (`o.NAME = class { … }`) where the source has no other use of that,
+    /// so that the declaration is in no one's way.
+    fn parse_class_expression(&mut self) -> Result<Expr> {
+        let start = self.current_span().start;
+        let at = self.pos;
+        if let Some(why) = self.no_class_expression {
+            return Err(ParseError::Unsupported {
+                feature: format!(
+                    "a class expression in {why}: declare the class (`class C {{ … }}`) in a \
+                     statement before"
+                ),
+                span: self.current_span(),
+            }
+            .into());
+        }
+        let stored_as = match self.value_name.take() {
+            Some((i, name)) if i == at => Some(name),
+            _ => None,
+        };
+        let own = match self.tokens.get(at + 1).map(|t| &t.value) {
+            Some(Token::Ident(name)) => Some(name.clone()),
+            _ => None,
+        };
+        let name = match &own {
+            Some(name) => name.clone(),
+            None => stored_as
+                // (`Promise` is what an `async` body lowers to a call of.)
+                .filter(|n| n != "Promise" && declarable(n) && !self.names_elsewhere(n, at, at))
+                .unwrap_or_else(|| self.unused_name("$class$")),
+        };
+        self.class_expression_names.insert(name.clone());
+        let mut decl = self.parse_class_declaration_named(own.is_none().then(|| name.clone()))?;
+        let span = Span::new(start, self.prev_span().end);
+        if let Some(own) = &own {
+            // The name is in scope in the class only: where the source has
+            // it elsewhere, it is something else's.
+            if own == "Promise" || self.names_elsewhere(own, at, self.pos) {
+                return Err(ParseError::Unsupported {
+                    feature: format!(
+                        "a class expression named `{own}`, a name used outside the class too \
+                         (where it isn't this class): leave its name out, or declare the class"
+                    ),
+                    span,
+                }
+                .into());
+            }
+        }
+        match &mut decl {
+            // An anonymous class: no position in the source is its name.
+            Stmt::FunctionDecl { name_span, .. } if own.is_none() => {
+                *name_span = Some(Span::new(start, start));
+            }
+            Stmt::FunctionDecl { .. } => {}
+            _ => {
+                return Err(ParseError::UnexpectedToken {
+                    found: ";".to_string(),
+                    expected: "a class body".to_string(),
+                    span,
+                }
+                .into())
+            }
+        }
+        self.class_expressions.push(decl);
+        Ok(Expr::Ident { name, span })
+    }
+
+    /// Whether the comma at `comma` is in a `case`'s test (`case 0, B:`),
+    /// not between an object's properties.
+    fn in_case_test(&self, comma: usize) -> bool {
+        let mut depth = 0usize;
+        for t in self.tokens[..comma].iter().rev() {
+            match &t.value {
+                Token::RParen | Token::RBracket | Token::RBrace | Token::TemplateTail(_) => {
+                    depth += 1
+                }
+                Token::LParen | Token::LBracket | Token::LBrace | Token::TemplateHead(_) => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Token::Case if depth == 0 => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The token after the class at the token `class`.
+    fn after_class(&self, class: usize) -> Option<&Token> {
+        let mut depth = 0usize;
+        for (i, t) in self.tokens.iter().enumerate().skip(class) {
+            match &t.value {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 && t.value == Token::RBrace {
+                        return self.tokens.get(i + 1).map(|t| &t.value);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Whether the source has `name` outside the tokens `from..to`, other
+    /// than as a property's (`o.name`, `{name: …}`), or a class expression
+    /// took it.
+    fn names_elsewhere(&self, name: &str, from: usize, to: usize) -> bool {
+        let is = |i: usize, t: &Token| self.tokens.get(i).is_some_and(|x| &x.value == t);
+        let used = self.tokens.iter().enumerate().any(|(i, t)| {
+            matches!(&t.value, Token::Ident(n) if n == name)
+                && !(from..to).contains(&i)
+                && !(i > 0 && (is(i - 1, &Token::Dot) || is(i - 1, &Token::QuestionDot)))
+                && !(i > 0
+                    && is(i + 1, &Token::Colon)
+                    && (is(i - 1, &Token::LBrace)
+                        || is(i - 1, &Token::Comma) && !self.in_case_test(i - 1)))
+        });
+        let inside = |span: Span| {
+            let at = |i: usize| self.tokens.get(i).map(|t| t.span.start);
+            from < to
+                && at(from).is_some_and(|s| s <= span.start)
+                && at(to).is_none_or(|e| span.end <= e)
+        };
+        let word = |text: &str| {
+            text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                .any(|w| w == name)
+        };
+        used || self
+            .type_annotations
+            .iter()
+            .any(|a| !inside(a.span) && (a.name == name || word(&a.content)))
+            || from == to && self.class_expression_names.contains(name)
+    }
+
+    /// `NAME = class { … }`, the whole of a `const` declarator without an
+    /// annotation: the class itself is `NAME`, a constant (see
+    /// [`Stmt::is_constant_class`]). `None`, nothing read, for any other.
+    fn parse_constant_class(&mut self) -> Result<Option<Stmt>> {
+        let continues = |t: &Token| {
+            // `class { … }.make()`: the value is something made of the class.
+            use Token::*;
+            matches!(
+                t,
+                Dot | QuestionDot
+                    | LParen
+                    | LBracket
+                    | TemplateHead(_)
+                    | TemplateNoSub(_)
+                    | Question
+                    | QuestionQuestion
+                    | And
+                    | Or
+                    | Plus
+                    | Minus
+                    | Star
+                    | StarStar
+                    | Slash
+                    | Percent
+                    | Lt
+                    | Gt
+                    | LtEq
+                    | GtEq
+                    | EqEq
+                    | NotEq
+                    | EqEqEq
+                    | NotEqEq
+                    | BitAnd
+                    | BitOr
+                    | BitXor
+                    | LShift
+                    | RShift
+                    | URShift
+                    | In
+                    | Instanceof
+            )
+        };
+        let Token::Ident(name) = self.current().clone() else {
+            return Ok(None);
+        };
+        let next = |i: usize| self.tokens.get(self.pos + i).map(|t| &t.value);
+        let own = matches!(next(3), Some(Token::Ident(n)) if *n != name);
+        if next(1) != Some(&Token::Eq) || next(2) != Some(&Token::Class) || own {
+            return Ok(None);
+        }
+        if self.after_class(self.pos + 2).is_some_and(continues) {
+            return Ok(None);
+        }
+        let at = self.current_span();
+        self.advance();
+        // (Its annotation, if any, is this one's to take, not the class's.)
+        if let Some(ann) = self.try_get_type_annotation(self.current_span(), &name) {
+            return Err(ParseError::Unsupported {
+                feature: format!(
+                    "an annotation on the class `{name}` (`const {name} = class {{ … }}`): \
+                     annotate its members"
+                ),
+                span: ann.span,
+            }
+            .into());
+        }
+        self.advance();
+        let named = matches!(
+            self.tokens.get(self.pos + 1).map(|t| &t.value),
+            Some(Token::Ident(_))
+        );
+        let mut decl = self.parse_class_declaration_named((!named).then_some(name))?;
+        if let Stmt::FunctionDecl { name_span, .. } = &mut decl {
+            *name_span = Some(at);
+        }
+        Ok(Some(decl))
+    }
+
+    fn parse_one_statement(&mut self) -> Result<Stmt> {
         match self.current() {
             Token::Var => self.parse_var_declaration(VarKind::Var),
             // `let` is parsed as `var`. inty doesn't yet model per-block
@@ -370,7 +713,7 @@ impl Parser {
 
         let mut body = Vec::new();
         while !self.check(&Token::RBrace) && !self.is_at_end() {
-            body.push(self.parse_statement()?);
+            self.parse_statement_into(&mut body)?;
         }
 
         let end_span = self.current_span();
@@ -388,6 +731,16 @@ impl Parser {
         self.advance();
 
         let mut declarations = Vec::new();
+
+        if kind == VarKind::Const {
+            if let Some(class) = self.parse_constant_class()? {
+                if !self.consume_if(&Token::Comma) {
+                    self.consume_semicolon();
+                    return Ok(class);
+                }
+                self.class_expressions.push(class);
+            }
+        }
 
         loop {
             // A destructuring pattern at the start of a declarator desugars
@@ -834,6 +1187,45 @@ impl Parser {
         }
     }
 
+    /// `export` (at `start`) of the class `decl`.
+    fn exported_class(&self, start: usize, decl: Stmt) -> Result<Stmt> {
+        let declaration = match decl {
+            Stmt::FunctionDecl {
+                name,
+                params,
+                body,
+                type_annotation,
+                name_span,
+                span,
+                ..
+            } => ExportDecl::Function {
+                name,
+                params,
+                body,
+                type_annotation,
+                name_span,
+                span,
+            },
+            Stmt::Var {
+                kind,
+                declarations,
+                span,
+            } => ExportDecl::Var {
+                kind,
+                declarations,
+                span,
+            },
+            other => panic!(
+                "class declaration did not desugar to a function or a declaration: {:?}",
+                other
+            ),
+        };
+        Ok(Stmt::Export {
+            declaration,
+            span: Span::new(start, self.prev_span().end),
+        })
+    }
+
     fn parse_var_declarator(&mut self, kind: VarKind) -> Result<VarDeclarator> {
         let start = self.current_span().start;
 
@@ -843,6 +1235,7 @@ impl Parser {
         let type_annotation = self.try_get_type_annotation(self.current_span(), &name);
 
         let init = if self.consume_if(&Token::Eq) {
+            self.value_name = Some((self.pos, name.clone()));
             Some(self.parse_assignment_expression()?)
         } else {
             None
@@ -998,6 +1391,20 @@ impl Parser {
             Token::Const => {
                 // export const x = 1;
                 self.advance();
+                // `export const Name = class { … };`, as `export class` is.
+                if let Some(class) = self.parse_constant_class()? {
+                    if self.check(&Token::Comma) {
+                        return Err(ParseError::Unsupported {
+                            feature: "a class in an `export const` of several names: export \
+                                      each in a statement of its own"
+                                .to_string(),
+                            span: self.current_span(),
+                        }
+                        .into());
+                    }
+                    self.consume_semicolon();
+                    return self.exported_class(start, class);
+                }
                 let mut declarations = Vec::new();
                 loop {
                     let decl = self.parse_var_declarator(VarKind::Const)?;
@@ -1024,41 +1431,7 @@ impl Parser {
             // external class's declaration, as `export const` is.
             Token::Class => {
                 let decl = self.parse_class_declaration()?;
-                let declaration = match decl {
-                    Stmt::FunctionDecl {
-                        name,
-                        params,
-                        body,
-                        type_annotation,
-                        name_span,
-                        span,
-                        ..
-                    } => ExportDecl::Function {
-                        name,
-                        params,
-                        body,
-                        type_annotation,
-                        name_span,
-                        span,
-                    },
-                    Stmt::Var {
-                        kind,
-                        declarations,
-                        span,
-                    } => ExportDecl::Var {
-                        kind,
-                        declarations,
-                        span,
-                    },
-                    other => panic!(
-                        "class declaration did not desugar to a function or a declaration: {:?}",
-                        other
-                    ),
-                };
-                Ok(Stmt::Export {
-                    declaration,
-                    span: Span::new(start, self.prev_span().end),
-                })
+                self.exported_class(start, decl)
             }
             // `export async function foo() { ... }` — the `async` token is
             // followed by `function`. Hand off to the same export-function
@@ -2112,12 +2485,19 @@ impl Parser {
         // Set the fields one by one, as JavaScript does, each value kept
         // in a local, and build the instance from the last value of each:
         // `const $field$0 = …; …; return {x: $field$0, …, methods};`.
-        let mut set: crate::fxhash::HashMap<String, class_fields::SetField> =
-            crate::fxhash::HashMap::default();
+        let mut scope = class_fields::Scope {
+            // (A derived class's field may be its base's, whose type it
+            // keeps: only inference knows it.)
+            closures: base.is_none(),
+            ..Default::default()
+        };
+        for (i, (field, ..)) in field_sets.iter().enumerate() {
+            scope.last_set.insert(field.clone(), i);
+        }
         let mut order: Vec<String> = Vec::new();
         let mut last: crate::fxhash::HashMap<String, PropDef> = crate::fxhash::HashMap::default();
         if base.is_some() {
-            set.insert(
+            scope.set.insert(
                 class_fields::BASE_FIELDS.to_string(),
                 class_fields::SetField::Value(crate::types::SUPER_LOCAL.to_string()),
             );
@@ -2125,13 +2505,17 @@ impl Parser {
             // the instance it is the class's own, which may read a field
             // not set yet.
             for member in &member_names {
-                set.insert(member.clone(), class_fields::SetField::Member);
+                scope
+                    .set
+                    .insert(member.clone(), class_fields::SetField::Member);
             }
         }
         let mut ctor_stmts = ctor_stmts.into_iter().peekable();
         for (i, (field, mut value, at, line_annotation)) in field_sets.into_iter().enumerate() {
+            scope.at = i;
             while let Some((_, mut st)) = ctor_stmts.next_if(|(before, _)| *before == i) {
-                class_fields::rewrite_stmt(&mut st, &set, &name)?;
+                class_fields::rewrite_stmt(&mut st, &scope, &name)?;
+                share_fields(&mut scope, &mut last, &field_annotations, &mut body_stmts);
                 body_stmts.push(st);
             }
             if !order.contains(&field) {
@@ -2168,10 +2552,11 @@ impl Parser {
                         span: at,
                     },
                 );
-                set.insert(field, class_fields::SetField::Arrow);
+                scope.set.insert(field, class_fields::SetField::Arrow);
                 continue;
             }
-            class_fields::rewrite(&mut value, &set, &name)?;
+            class_fields::rewrite(&mut value, &scope, &name)?;
+            share_fields(&mut scope, &mut last, &field_annotations, &mut body_stmts);
             let local = self.unused_name("$field$");
             body_stmts.push(Stmt::Var {
                 kind: VarKind::Const,
@@ -2200,7 +2585,9 @@ impl Parser {
                     span: at,
                 },
             );
-            set.insert(field, class_fields::SetField::Value(local));
+            scope
+                .set
+                .insert(field, class_fields::SetField::Value(local));
         }
 
         // The statements after the last field is set: they run on the
@@ -2208,12 +2595,13 @@ impl Parser {
         // their locals, as those before it do; from the first that uses
         // `this` otherwise (`this.m()`, `f(this)`, `this.x++`, a closure),
         // `this` is the instance, in a local of its own.
+        scope.closures = false;
         let mut on_instance: Vec<Stmt> = Vec::new();
         let instance_local = self.unused_name(crate::types::INSTANCE_LOCAL);
         for (_, mut st) in ctor_stmts {
             if on_instance.is_empty() {
                 let mut read = st.clone();
-                match class_fields::rewrite_stmt(&mut read, &set, &name) {
+                match class_fields::rewrite_stmt(&mut read, &scope, &name) {
                     Ok(()) => {
                         body_stmts.push(read);
                         continue;
@@ -2823,6 +3211,10 @@ impl Parser {
     /// corresponding destructuring into `prefix_stmts`, which callers
     /// prepend to the function body.
     fn parse_parameters_with_prefix(&mut self) -> Result<(Vec<Param>, Vec<Stmt>)> {
+        self.without_class_expressions("a parameter's default", Self::parse_parameter_list)
+    }
+
+    fn parse_parameter_list(&mut self) -> Result<(Vec<Param>, Vec<Stmt>)> {
         let mut params = Vec::new();
         let mut prefix = Vec::new();
 
@@ -3214,6 +3606,10 @@ impl Parser {
     }
 
     fn parse_for_statement(&mut self) -> Result<Stmt> {
+        self.without_class_expressions("the head of a `for`", Self::parse_for)
+    }
+
+    fn parse_for(&mut self) -> Result<Stmt> {
         let start = self.current_span().start;
         self.expect(&Token::For)?;
         self.expect(&Token::LParen)?;
@@ -3572,7 +3968,7 @@ impl Parser {
             let case_start = self.current_span().start;
 
             let test = if self.consume_if(&Token::Case) {
-                Some(self.parse_expression()?)
+                Some(self.without_class_expressions("a `case`", Self::parse_expression)?)
             } else {
                 self.expect(&Token::Default)?;
                 None
@@ -3586,7 +3982,7 @@ impl Parser {
                 && !self.check(&Token::RBrace)
                 && !self.is_at_end()
             {
-                consequent.push(self.parse_statement()?);
+                self.parse_statement_into(&mut consequent)?;
             }
 
             let case_end = consequent
@@ -3663,7 +4059,12 @@ impl Parser {
         let label = self.expect_ident()?;
         self.expect(&Token::Colon)?;
 
-        let body = Box::new(self.parse_statement()?);
+        // The classes made in the statement are declared before the label,
+        // which has to be the loop's.
+        let mut stmts = Vec::new();
+        self.parse_statement_into(&mut stmts)?;
+        let body = Box::new(stmts.pop().expect("a statement"));
+        self.class_expressions.append(&mut stmts);
 
         Ok(Stmt::Labeled {
             label,
@@ -3798,6 +4199,9 @@ impl Parser {
             }
 
             self.advance();
+            if let Expr::Member { property, .. } = &expr {
+                self.value_name = Some((self.pos, property.clone()));
+            }
             let right = self.parse_assignment_expression()?;
 
             return Ok(Expr::Assign {
@@ -4403,6 +4807,8 @@ impl Parser {
 
             Token::TemplateNoSub(_) | Token::TemplateHead(_) => self.parse_template_literal(),
 
+            Token::Class => self.parse_class_expression(),
+
             _ => {
                 let span = self.current_span();
                 Err(ParseError::UnexpectedToken {
@@ -4691,6 +5097,9 @@ impl Parser {
 
         // Regular property
         self.expect(&Token::Colon)?;
+        if let PropKey::Ident(name) = &key {
+            self.value_name = Some((self.pos, name.clone()));
+        }
         let value = self.parse_assignment_expression()?;
 
         Ok(PropDef::Property {
@@ -4937,10 +5346,15 @@ impl Parser {
             ))
         } else {
             let expr_start = self.current_span().start;
+            let outer = std::mem::take(&mut self.class_expressions);
+            let refused = self.no_class_expression.take();
             let expr = self.parse_assignment_expression()?;
+            self.no_class_expression = refused;
             let expr_end = self.prev_span().end;
             let return_span = Span::new(expr_start, expr_end);
             let mut stmts = prefix;
+            stmts.append(&mut self.class_expressions);
+            self.class_expressions = outer;
             stmts.push(Stmt::Return {
                 argument: Some(expr),
                 span: return_span,
