@@ -11,6 +11,10 @@
   last field is set (`this.b = xs.map(i => this.n * i)`), where `f` is set
   before it and by no later line. (Not in a class that extends a base; `inty
   bundle` and `inty-go` don't take a class with one.)
+- **Added.** A class declared in a constructor, whose methods use their own
+  `this`.
+- **Fixed (soundness).** A class's own name can't be assigned to inside the
+  class.
 
 ### Classes, generators and swaps as programs write them
 

@@ -359,7 +359,9 @@ types and messages, after what it is stored as (`Sound`) if the file uses
 that name for nothing else, and `$class$0` or so if it does. A class
 expression with a name of its own is refused when the file uses the name
 outside the class. So is one in a parameter's default, the head of a `for` or a
-`case`, whose scope the declaration would be outside of.
+`case`, whose scope the declaration would be outside of. A class's own name can't be
+assigned to inside the class. An annotation can't name the instances of a
+class called `$class$0`: declare the class, or write `const P = class { … }`.
 
 **Static members.** A `static` method (an `async` or generator one too) or
 getter is a member of the class itself, not of its instances: the class is

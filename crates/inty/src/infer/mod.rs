@@ -245,7 +245,8 @@ impl InferState {
         // the enclosing one's resolution is put back afterwards.)
         let outer_resolution = std::mem::replace(
             &mut self.resolution,
-            crate::ast::resolve::Resolution::of_program(&program.statements, program.language),
+            crate::ast::resolve::Resolution::of_program(&program.statements, program.language)
+                .with_classes(&program.class_decls),
         );
         // Declaration ids are the program's own: another program's (a
         // module inferred mid-way) must neither see nor clobber them.

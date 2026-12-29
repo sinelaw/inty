@@ -459,8 +459,9 @@ impl<'a> Decorator<'a> {
                             name,
                             body,
                             span: decl_span,
+                            name_span,
                             ..
-                        } => self.note_class(name, body, *decl_span, None, env),
+                        } => self.note_class(name, body, *decl_span, *name_span, env),
                         ExportDecl::Default {
                             value:
                                 Expr::Function {

@@ -82,6 +82,25 @@ fn static_name(member: &PropDef) -> &str {
     }
 }
 
+/// Whether a class can be declared by the name `n`, a property's or a
+/// variable's: not a word JavaScript keeps, nor a private member's.
+fn declarable(n: &str) -> bool {
+    let word = !n.starts_with(|c: char| c.is_ascii_digit())
+        && !n.is_empty()
+        && n.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '$');
+    #[rustfmt::skip]
+    let kept = [
+        "arguments", "async", "await", "break", "case", "catch", "class", "const", "continue",
+        "debugger", "default", "delete", "do", "else", "enum", "eval", "export", "extends",
+        "false", "finally", "for", "function", "get", "if", "implements", "import", "in",
+        "Infinity", "instanceof", "interface", "let", "NaN", "new", "null", "of", "package",
+        "private", "protected", "public", "return", "set", "static", "super", "switch", "this",
+        "throw", "true", "try", "typeof", "undefined", "var", "void", "while", "with", "yield",
+    ];
+    word && !kept.contains(&n)
+}
+
 /// Declare, in a class's factory, the locals through which arrow functions
 /// read the fields `scope` says they do (see
 /// [`crate::types::SHARED_FIELD`]), and make them the instance's own.
@@ -432,7 +451,7 @@ impl Parser {
             Some(name) => name.clone(),
             None => stored_as
                 // (`Promise` is what an `async` body lowers to a call of.)
-                .filter(|n| n != "Promise" && !self.names_elsewhere(n, at, at))
+                .filter(|n| n != "Promise" && declarable(n) && !self.names_elsewhere(n, at, at))
                 .unwrap_or_else(|| self.unused_name("$class$")),
         };
         self.class_expression_names.insert(name.clone());
@@ -441,7 +460,7 @@ impl Parser {
         if let Some(own) = &own {
             // The name is in scope in the class only: where the source has
             // it elsewhere, it is something else's.
-            if self.names_elsewhere(own, at, self.pos) {
+            if own == "Promise" || self.names_elsewhere(own, at, self.pos) {
                 return Err(ParseError::Unsupported {
                     feature: format!(
                         "a class expression named `{own}`, a name used outside the class too \
@@ -471,6 +490,46 @@ impl Parser {
         Ok(Expr::Ident { name, span })
     }
 
+    /// Whether the comma at `comma` is in a `case`'s test (`case 0, B:`),
+    /// not between an object's properties.
+    fn in_case_test(&self, comma: usize) -> bool {
+        let mut depth = 0usize;
+        for t in self.tokens[..comma].iter().rev() {
+            match &t.value {
+                Token::RParen | Token::RBracket | Token::RBrace | Token::TemplateTail(_) => {
+                    depth += 1
+                }
+                Token::LParen | Token::LBracket | Token::LBrace | Token::TemplateHead(_) => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                Token::Case if depth == 0 => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The token after the class at the token `class`.
+    fn after_class(&self, class: usize) -> Option<&Token> {
+        let mut depth = 0usize;
+        for (i, t) in self.tokens.iter().enumerate().skip(class) {
+            match &t.value {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 && t.value == Token::RBrace {
+                        return self.tokens.get(i + 1).map(|t| &t.value);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// Whether the source has `name` outside the tokens `from..to`, other
     /// than as a property's (`o.name`, `{name: …}`), or a class expression
     /// took it.
@@ -482,7 +541,8 @@ impl Parser {
                 && !(i > 0 && (is(i - 1, &Token::Dot) || is(i - 1, &Token::QuestionDot)))
                 && !(i > 0
                     && is(i + 1, &Token::Colon)
-                    && (is(i - 1, &Token::LBrace) || is(i - 1, &Token::Comma)))
+                    && (is(i - 1, &Token::LBrace)
+                        || is(i - 1, &Token::Comma) && !self.in_case_test(i - 1)))
         });
         let inside = |span: Span| {
             let at = |i: usize| self.tokens.get(i).map(|t| t.span.start);
@@ -505,12 +565,53 @@ impl Parser {
     /// annotation: the class itself is `NAME`, a constant (see
     /// [`Stmt::is_constant_class`]). `None`, nothing read, for any other.
     fn parse_constant_class(&mut self) -> Result<Option<Stmt>> {
+        let continues = |t: &Token| {
+            // `class { … }.make()`: the value is something made of the class.
+            use Token::*;
+            matches!(
+                t,
+                Dot | QuestionDot
+                    | LParen
+                    | LBracket
+                    | TemplateHead(_)
+                    | TemplateNoSub(_)
+                    | Question
+                    | QuestionQuestion
+                    | And
+                    | Or
+                    | Plus
+                    | Minus
+                    | Star
+                    | StarStar
+                    | Slash
+                    | Percent
+                    | Lt
+                    | Gt
+                    | LtEq
+                    | GtEq
+                    | EqEq
+                    | NotEq
+                    | EqEqEq
+                    | NotEqEq
+                    | BitAnd
+                    | BitOr
+                    | BitXor
+                    | LShift
+                    | RShift
+                    | URShift
+                    | In
+                    | Instanceof
+            )
+        };
         let Token::Ident(name) = self.current().clone() else {
             return Ok(None);
         };
         let next = |i: usize| self.tokens.get(self.pos + i).map(|t| &t.value);
         let own = matches!(next(3), Some(Token::Ident(n)) if *n != name);
         if next(1) != Some(&Token::Eq) || next(2) != Some(&Token::Class) || own {
+            return Ok(None);
+        }
+        if self.after_class(self.pos + 2).is_some_and(continues) {
             return Ok(None);
         }
         let at = self.current_span();
@@ -3958,7 +4059,12 @@ impl Parser {
         let label = self.expect_ident()?;
         self.expect(&Token::Colon)?;
 
-        let body = Box::new(self.parse_statement()?);
+        // The classes made in the statement are declared before the label,
+        // which has to be the loop's.
+        let mut stmts = Vec::new();
+        self.parse_statement_into(&mut stmts)?;
+        let body = Box::new(stmts.pop().expect("a statement"));
+        self.class_expressions.append(&mut stmts);
 
         Ok(Stmt::Labeled {
             label,

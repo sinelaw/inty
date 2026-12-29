@@ -309,7 +309,9 @@ fn write_expr(w: &mut impl Write, expr: &Expr, needs_parens: bool) -> fmt::Resul
             let mut head = callee.as_ref();
             let calls = loop {
                 match head {
-                    Expr::Call { .. } | Expr::OptionalChain { .. } => break true,
+                    Expr::Call { .. } | Expr::OptionalChain { .. } | Expr::New { .. } => {
+                        break true
+                    }
                     Expr::Member { object, .. } | Expr::ComputedMember { object, .. } => {
                         head = object
                     }

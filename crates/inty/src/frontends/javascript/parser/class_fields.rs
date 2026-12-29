@@ -455,13 +455,8 @@ fn rewrite_stmt_in(stmt: &mut Stmt, fields: &Scope, class: &str, closure: bool) 
             Ok(())
         }
         Stmt::Labeled { body, .. } => rewrite_stmt(body, fields, class),
-        Stmt::FunctionDecl { .. } => {
-            if crate::ast::free_idents::mentions_this_in_stmt(stmt) {
-                Err(unsupported(class, "`this` inside a function", stmt.span()))
-            } else {
-                Ok(())
-            }
-        }
+        // Its `this`, and that of a class's members, is its own.
+        Stmt::FunctionDecl { .. } => Ok(()),
         Stmt::Return { argument, .. } if closure => match argument {
             Some(e) => rewrite(e, fields, class),
             None => Ok(()),

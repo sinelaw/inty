@@ -290,3 +290,34 @@ fn new_of_a_call_keeps_its_parentheses() {
     assert!(out.contains("new (f())().m()"), "{out}");
     assert!(checks(&out), "the printed program checks:\n{out}");
 }
+
+/// What class expressions are printed as is a program: an exported one keeps
+/// its name, a word JavaScript keeps is no class's name, and a label stays
+/// on its loop.
+#[test]
+fn a_printed_class_expression_is_a_program() {
+    let out = print("export const P = class { m() { return 1; } };\nnew P().m();\n");
+    assert!(out.contains("class P {"), "{out}");
+    assert!(checks(&out), "the printed program checks:\n{out}");
+
+    let out =
+        print("const api = { default: class { m() { return 1; } } };\nnew api.default().m();\n");
+    assert!(!out.contains("class default"), "{out}");
+    assert!(checks(&out), "the printed program checks:\n{out}");
+
+    let out = print(
+        "l: while (new (class { m() { return true; } })().m()) { while (true) continue l; }\n",
+    );
+    assert!(out.contains("l: while"), "{out}");
+    assert!(checks(&out), "the printed program checks:\n{out}");
+}
+
+/// `new` of an instance's member's value keeps its parentheses.
+#[test]
+fn new_of_an_instances_class_keeps_its_parentheses() {
+    let src = "class A { constructor() { this.B = class { m() { return 1; } }; } }\n\
+               new (new A().B)().m();\n";
+    let out = print(src);
+    assert!(out.contains("new (new A().B)()"), "{out}");
+    assert!(checks(&out), "the printed program checks:\n{out}");
+}
