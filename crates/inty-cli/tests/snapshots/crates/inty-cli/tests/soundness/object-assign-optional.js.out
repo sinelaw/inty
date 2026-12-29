@@ -1,0 +1,10 @@
+$ inty crates/inty-cli/tests/soundness/object-assign-optional.js
+exit: 0
+--- stdout
+/** const f: (s: {name: String, age?: Number}) => Number | Undefined */
+const f = (s) => {
+  return Object.assign({}, s).age;
+};
+console.log(f({name: "a"}));
+All checks passed: crates/inty-cli/tests/soundness/object-assign-optional.js (1 symbol) in <time>
+--- stderr

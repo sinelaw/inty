@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/object-assign-function-name.js
+exit: 1
+--- stdout
+--- stderr
+Error: Type mismatch: expected 'a property `name` that can be assigned', found 'a function's own `name`, which is read-only'
+   ╭─[ crates/inty-cli/tests/soundness/object-assign-function-name.js:3:39 ]
+   │
+ 3 │ const f = Object.assign((x) => x + 1, {name: "abc"}); console.log(f(1));
+   │                                       ──────┬──────  
+   │                                             ╰──────── Type mismatch: expected 'a property `name` that can be assigned', found 'a function's own `name`, which is read-only'
+───╯

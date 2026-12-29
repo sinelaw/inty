@@ -84,7 +84,7 @@ pub fn string_method_type(state: &mut InferState, method: &str) -> Option<Type> 
 /// off a value and then called on its own (`const g = s.slice; g()`)
 /// is then a free call with `this` undefined — the TypeError it is in
 /// JavaScript — like a detached user-defined method.
-fn with_receiver(ty: Type, receiver: Type) -> Type {
+pub(crate) fn with_receiver(ty: Type, receiver: Type) -> Type {
     use crate::types::{PropName, CALLABLE_KEY};
     match ty {
         Type::Func {
@@ -389,8 +389,21 @@ pub fn regex_method_type(state: &mut InferState, method: &str) -> Option<Type> {
 }
 
 /// The members of a typed array (`Int32Array`, …) that inty knows. A
-/// typed array has a fixed length, so it has no `push`/`pop`.
+/// typed array has a fixed length, so it has no `push`/`pop`. Its methods
+/// read `this`, so they can't be called detached.
 pub fn typed_array_member_type(
+    state: &mut InferState,
+    kind: crate::types::TypedArrayKind,
+    member: &str,
+) -> Option<Type> {
+    let ty = typed_array_member(state, kind, member)?;
+    Some(match member {
+        "buffer" => ty,
+        _ => with_receiver(ty, Type::TypedArray(kind)),
+    })
+}
+
+fn typed_array_member(
     state: &mut InferState,
     kind: crate::types::TypedArrayKind,
     member: &str,
@@ -479,12 +492,13 @@ pub fn typed_array_member_type(
                 this,
             )
         }
-        // `set(source, offset?)`: copy another array of the same kind in.
+        // `set(source, offset?)`: copy another array of the same kind in,
+        // or numbers.
         "set" => {
             let p = state.fresh_pvar();
             Type::simple_func_with_params(
                 vec![
-                    FuncParam::required(this),
+                    FuncParam::required(Type::union(vec![this, Type::array(Type::Number)])),
                     FuncParam::optional(p, Type::Number),
                 ],
                 Type::Undefined,

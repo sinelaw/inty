@@ -44,6 +44,14 @@ impl Pattern {
     }
 }
 
+/// Where a name the desugaring makes for a pattern's value with a default
+/// is declared: just before the default. (At the pattern's own start, its
+/// type would be recorded as that of the name bound there.)
+fn before(default: &Expr) -> Span {
+    let at = default.span().start;
+    Span::new(at.saturating_sub(1), at)
+}
+
 /// `source === undefined ? default : source`: what a destructuring
 /// default means. `source` is always a read of a synthesised temp (a
 /// property or an index), so reading it twice is safe. The new nodes get
@@ -892,7 +900,7 @@ impl Parser {
                     type_annotation: None,
                     type_ast: None,
                     kind,
-                    span: *span,
+                    span: before(default),
                 });
                 let read = Expr::Ident {
                     name: temp,
@@ -1089,9 +1097,14 @@ impl Parser {
     fn desugar_pattern_assign(&mut self, pattern: &Pattern, source: Expr, stmts: &mut Vec<Stmt>) {
         match pattern {
             Pattern::Hole => {}
+            // A place is evaluated before the source is read, so that one is
+            // read where the value is stored.
+            Pattern::Default(inner, default, span) if matches!(**inner, Pattern::Place(_)) => {
+                self.desugar_pattern_assign(inner, with_default(source, default, *span), stmts)
+            }
             Pattern::Default(inner, default, span) => {
                 let temp = self.fresh_temp_name();
-                stmts.push(Self::temp_var(&temp, source, *span));
+                stmts.push(Self::temp_var(&temp, source, before(default)));
                 let read = Expr::Ident {
                     name: temp,
                     span: *span,

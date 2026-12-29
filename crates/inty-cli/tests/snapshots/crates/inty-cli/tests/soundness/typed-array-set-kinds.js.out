@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/typed-array-set-kinds.js
+exit: 0
+--- stdout
+/** const a: Uint8Array */
+const a = new Uint8Array(4);
+a.set([1, 2], 1);
+a.set(new Uint8Array(2));
+/** const xs: Number[] */
+const xs = [1].map((x) => {
+  return x;
+});
+a.set(xs);
+console.log(a[0]);
+All checks passed: crates/inty-cli/tests/soundness/typed-array-set-kinds.js (2 symbols) in <time>
+--- stderr

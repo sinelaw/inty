@@ -1230,6 +1230,12 @@ impl InferState {
         }
     }
 
+    /// Whether the tail `v` is still free.
+    fn is_free_tail(&mut self, v: TVarId) -> bool {
+        let root = self.var_table.find_if_present(v).unwrap_or(v);
+        self.var_table.bound(root).is_none()
+    }
+
     /// Whether two rows have the same tail (the same variable's class).
     fn same_tail(&mut self, r1: &RowType, r2: &RowType) -> bool {
         match (&r1.tail, &r2.tail) {
@@ -1326,7 +1332,15 @@ impl InferState {
                 Ok(())
             }
 
-            (RowTail::Open(v1), RowTail::Open(v2)) if v1 == v2 => Ok(()),
+            // One tail for both. The fields only one side lists, if any, are
+            // the tail's (below, for one that is free).
+            (RowTail::Open(v1), RowTail::Open(v2))
+                if v1 == v2
+                    && !(matches!(v1, TVarName::Flex(id) if self.is_free_tail(*id))
+                        && !r1.props.keys().eq(r2.props.keys())) =>
+            {
+                Ok(())
+            }
 
             (RowTail::Open(TVarName::Flex(id)), RowTail::Closed) => {
                 // Bind the row variable to an empty row

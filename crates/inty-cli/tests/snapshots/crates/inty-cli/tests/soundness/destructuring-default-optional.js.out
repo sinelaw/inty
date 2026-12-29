@@ -4,9 +4,9 @@ exit: 0
 /** const f: ({a?: Number, s?: String}) => String */
 const f = (o) => {
   /** const $destr$0: {a?: Number, s?: String} */
-  /** const $destr$1: Number */
+  /** const $destr$1: Number | Undefined */
   /** const a: Number */
-  /** const $destr$2: String */
+  /** const $destr$2: String | Undefined */
   /** const s: String */
   const $destr$0 = o, $destr$1 = $destr$0.a, a = ($destr$1 === undefined) ? 1 : $destr$1, $destr$2 = $destr$0.s, s = ($destr$2 === undefined) ? "x" : $destr$2;
   return a.toFixed(1) + s.toUpperCase();

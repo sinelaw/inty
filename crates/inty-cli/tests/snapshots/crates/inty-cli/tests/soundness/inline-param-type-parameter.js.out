@@ -1,0 +1,10 @@
+$ inty crates/inty-cli/tests/soundness/inline-param-type-parameter.js
+exit: 0
+--- stdout
+/** const f: <a>(x: a) => a */
+const f = (x) => {
+  return x;
+};
+console.log(f(1), f("s"));
+All checks passed: crates/inty-cli/tests/soundness/inline-param-type-parameter.js (1 symbol) in <time>
+--- stderr

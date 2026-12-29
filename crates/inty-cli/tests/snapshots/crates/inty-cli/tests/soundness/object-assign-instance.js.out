@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/object-assign-instance.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'String', found 'Number'
+   ╭─[ crates/inty-cli/tests/soundness/object-assign-instance.js:4:37 ]
+   │
+ 4 │ console.log(Object.assign({x: "s"}, new C()).x.toUpperCase());
+   │                                     ───┬───  
+   │                                        ╰───── Type mismatch: expected 'String', found 'Number'
+   │ 
+   │ Note: Cannot unify expected 'String' with found 'Number'
+───╯
+

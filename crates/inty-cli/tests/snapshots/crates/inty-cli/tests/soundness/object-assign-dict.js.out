@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/object-assign-dict.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'String', found 'Number'
+   ╭─[ crates/inty-cli/tests/soundness/object-assign-dict.js:3:84 ]
+   │
+ 3 │ /** const d: Dict<Number> */ const d = {x: 1}; console.log(Object.assign({x: "s"}, d).x.toUpperCase());
+   │                                                                                    ┬  
+   │                                                                                    ╰── Type mismatch: expected 'String', found 'Number'
+   │ 
+   │ Note: Cannot unify expected 'String' with found 'Number'
+───╯
+

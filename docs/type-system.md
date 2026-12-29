@@ -851,7 +851,9 @@ Not a `Dict<V>` or another plain object (`for … of` throws on one): iterate `O
 
 ### `Object.assign`
 
-`Object.assign(target, source)` gives the target. Where the target's fields are all known (a record, not a class's instance), a field that both have must fit the target's, and the result has the source's other fields too. The target's own type doesn't change: read the new fields from the result.
+`Object.assign(target, source)` gives the target. Where the target's fields are all known (a record, not a class's instance), and so are the source's, a field that both have must fit the target's. When the source is a record or an instance, the result has its other fields too. (It has the target's own type when a method of the target reads `this`.)
+
+A limit: the target's own type doesn't change, so another name for the same object doesn't know of the new fields. After `const r = Object.assign(t, {b: 2})`, `Object.assign(t, {b: "s"})` isn't refused, and `r.b` is then a string that inty takes for a `Number`. Use the result in place of the target. Nothing is checked where the source or the target is a value of unknown type.
 
 ### Generators
 

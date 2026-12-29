@@ -2029,7 +2029,10 @@ impl InferState {
                     && matches!(row.tail, crate::types::RowTail::Closed)
                     && row.props.keys().any(crate::types::is_callable_key)
                 {
-                    return Ok(Type::simple_func(vec![], Type::String));
+                    return Ok(crate::builtins::with_receiver(
+                        Type::simple_func(vec![], Type::String),
+                        Type::Row(row.clone()),
+                    ));
                 }
                 // If property still not found and row is closed, the
                 // unification fall-through below will report it.

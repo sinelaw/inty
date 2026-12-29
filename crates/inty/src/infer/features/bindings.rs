@@ -887,6 +887,15 @@ impl InferState {
                 self.bump_var_id_to(max + 1);
             }
             polymorphic_annotation = !var_map.is_empty() && preds.is_empty();
+            if polymorphic_annotation {
+                let names = var_map.iter();
+                self.annotation_type_params.insert(
+                    annotation_span,
+                    names
+                        .map(|(name, id)| (name.clone(), TVarName::Flex(*id)))
+                        .collect(),
+                );
+            }
             // `<a> where Plus a => …`: the declared scheme's constraints,
             // taken into it when the binding is generalised.
             for pred in preds {
@@ -1035,7 +1044,9 @@ impl InferState {
                 super::super::env::Binding::immutable(scheme.clone()),
             );
             this.declared_function = matches!(init, Expr::Function { .. });
-            let checked = this.check_expr(&self_env, init, &rigid_ty);
+            let checked = this.with_type_params(ann_span, &scheme, &skolems, |this| {
+                this.check_expr(&self_env, init, &rigid_ty)
+            });
             this.declared_function = false;
             checked?;
             this.simplify_has_props()?;

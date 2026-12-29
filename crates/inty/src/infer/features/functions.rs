@@ -900,24 +900,6 @@ impl InferState {
         })())
     }
 
-    /// Whether `arg` is an ordinary array, as far as is known here.
-    /// Leaves nothing inferred: the call checks the argument itself.
-    fn is_plain_array(&mut self, env: &TypeEnv, arg: Option<&Expr>) -> bool {
-        match arg {
-            None | Some(Expr::Spread { .. }) => false,
-            Some(Expr::Array { .. }) => true,
-            Some(arg) => {
-                let snap = self.snapshot_inference();
-                let plain = match self.quietly(|s| s.infer_expr(env, arg)) {
-                    Ok(ty) => self.head_is(&ty, |t| matches!(t, Type::Array(_))),
-                    Err(_) => false,
-                };
-                self.restore_snapshot(snap);
-                plain
-            }
-        }
-    }
-
     /// Infer the type of a function call.
     pub(in crate::infer) fn infer_call(
         &mut self,
@@ -1030,21 +1012,6 @@ impl InferState {
                     self.record_get(&obj_type_applied, property, arguments, keywords)
                 {
                     (method_type?, Some(obj_type_applied))
-                } else if matches!(obj_type_applied, Type::TypedArray(_))
-                    && property == "set"
-                    && self.is_plain_array(env, arguments.first())
-                {
-                    // `ta.set(xs, offset?)` with an ordinary `Number[]`,
-                    // rather than another typed array.
-                    let offset = self.fresh_pvar();
-                    let method_type = Type::simple_func_with_params(
-                        vec![
-                            crate::types::FuncParam::required(Type::array(Type::Number)),
-                            crate::types::FuncParam::optional(offset, Type::Number),
-                        ],
-                        Type::Undefined,
-                    );
-                    (method_type, Some(obj_type_applied))
                 } else {
                     // Get method type from the object without re-inferring
                     let method_type =
@@ -1399,12 +1366,13 @@ impl InferState {
 
     /// `Object.assign(target, source)` with a `target` whose fields are all
     /// known (a record, not a class's instance): the target, with the fields
-    /// of `source` too. A field that both have is stored over the target's,
-    /// so it must fit that one.
+    /// of `source` too, when that is a record. A field that both have is
+    /// stored over the target's, so it must fit that one.
     ///
-    /// With any other target the result has the target's own type, as the
-    /// library declares. `None` for any other call (or an `Object` the
-    /// program binds itself).
+    /// The result has the target's own type, as the library declares, with
+    /// any other target, and with one that has methods reading `this`: they
+    /// are typed for the fields it had. `None` for any other call (or an
+    /// `Object` the program binds itself).
     fn infer_object_assign(
         &mut self,
         env: &TypeEnv,
@@ -1435,45 +1403,99 @@ impl InferState {
             let target = self.infer_expr(env, &arguments[0])?;
             let source = self.infer_expr(env, &arguments[1])?;
             let span = arguments[1].span();
-            let (Type::Row(into), Type::Row(from)) = (self.zonk(&target), self.zonk(&source))
-            else {
+            let Type::Row(into) = self.zonk(&target) else {
                 return Ok(target);
             };
             if !matches!(into.tail, RowTail::Closed) {
                 return Ok(target);
             }
+            let callable = into.props.keys().any(crate::types::is_callable_key);
             let mut props = into.props.clone().into_map().as_ref().clone();
-            for (name, field) in from.props.iter() {
-                if name.0 == crate::types::CALLABLE_KEY
-                    || self.main_subst.resolve_presence(&field.own) == Presence::Abs
-                {
-                    continue;
-                }
-                let there = self.main_subst.resolve_presence(&field.presence);
-                match props.get(name).cloned() {
-                    _ if there == Presence::Abs => {}
-                    Some(old)
-                        if self.main_subst.resolve_presence(&old.presence) != Presence::Abs =>
+            let mut adds = false;
+            for from in self.assigned_records(&source, &into) {
+                for (name, field) in from.props.iter() {
+                    if name.0 == crate::types::CALLABLE_KEY
+                        || self.main_subst.resolve_presence(&field.own) == Presence::Abs
                     {
-                        self.unify_presence(span, &old.writable, &Presence::Pre)?;
-                        self.subsume(span, &field.ty, &old.ty)?;
+                        continue;
                     }
-                    _ if there == Presence::Pre => {
-                        props.insert(
-                            name.clone(),
-                            FieldEntry {
-                                presence: Presence::Pre,
-                                ty: field.ty.clone(),
-                                writable: Presence::Pre,
-                                own: Presence::Pre,
-                            },
-                        );
+                    let there = self.main_subst.resolve_presence(&field.presence);
+                    if there == Presence::Abs {
+                        continue;
                     }
-                    _ => {}
+                    if callable && matches!(name.0.as_str(), "name" | "length") {
+                        return Err(crate::error::TypeError::TypeMismatch {
+                            expected: format!("a property `{}` that can be assigned", name.0),
+                            found: format!("a function's own `{}`, which is read-only", name.0),
+                            span,
+                        }
+                        .into());
+                    }
+                    match into.props.get(name) {
+                        Some(old)
+                            if self.main_subst.resolve_presence(&old.presence) != Presence::Abs =>
+                        {
+                            self.unify_presence(span, &old.writable, &Presence::Pre)?;
+                            self.subsume(span, &field.ty, &old.ty)?;
+                        }
+                        _ => {
+                            adds = true;
+                            props.insert(
+                                name.clone(),
+                                FieldEntry {
+                                    presence: field.presence.clone(),
+                                    ty: field.ty.clone(),
+                                    writable: Presence::Pre,
+                                    own: Presence::Pre,
+                                },
+                            );
+                        }
+                    }
                 }
+            }
+            let reads_this = |ty: &Type| matches!(extract_callable(ty), Some((Some(this), ..)) if !matches!(this, Type::ArrowThis));
+            let single = matches!(self.zonk_head(&source), Type::Row(_) | Type::Named(..));
+            if !adds || !single || into.props.values().any(|f| reads_this(&f.ty)) {
+                return Ok(target);
             }
             Ok(Type::Row(RowType::closed_entries(props)))
         })())
+    }
+
+    /// The records that `Object.assign` may store the fields of, given a
+    /// `source`: its own, a class instance's or a recursive type's, each
+    /// member's of a union, or one with every field of the target (`into`)
+    /// at a `Dict`'s values' type. None for a source not known yet.
+    fn assigned_records(
+        &mut self,
+        source: &Type,
+        into: &crate::types::RowType,
+    ) -> Vec<crate::types::RowType> {
+        match self.zonk(source) {
+            Type::Row(row) => vec![row],
+            Type::Named(id, args) => match self.unroll_named(id, &args) {
+                Some(unrolled) => self.assigned_records(&unrolled, into),
+                None => vec![],
+            },
+            Type::Union(members) => members
+                .iter()
+                .flat_map(|m| self.assigned_records(m, into))
+                .collect(),
+            // `null` and `undefined` have no fields.
+            Type::Maybe(_, value) => self.assigned_records(&value, into),
+            Type::Map(value) => {
+                let mut row = into.clone();
+                row.props.edit(|props| {
+                    props.retain(|name, _| !crate::types::is_callable_key(name));
+                    for field in props.values_mut() {
+                        field.ty = value.as_ref().clone();
+                        field.own = crate::types::Presence::Pre;
+                    }
+                });
+                vec![row]
+            }
+            _ => vec![],
+        }
     }
 
     /// A call of the standard library's `Array.from`, whose result
@@ -3733,6 +3755,50 @@ impl InferState {
         Ok(Some((self.generalize(env, &ann_ty), annotation_span)))
     }
 
+    /// Run `check` with the type parameters of the annotation at `ann_span`
+    /// (whose `scheme` was skolemized to `skolems`) in scope: inside the
+    /// function's body, an annotation may name them (`/** const ys: T[] */`).
+    /// Each is an alias of its skolem there.
+    pub(in crate::infer) fn with_type_params<R>(
+        &mut self,
+        ann_span: Span,
+        scheme: &TypeScheme,
+        skolems: &[TVarName],
+        check: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let mut shadowed = Vec::new();
+        let names = self.annotation_type_params.get(&ann_span).cloned();
+        for (name, var) in names.unwrap_or_default() {
+            let Some(skolem) = scheme
+                .vars
+                .iter()
+                .position(|v| *v == var)
+                .and_then(|i| skolems.get(i))
+            else {
+                continue;
+            };
+            let alias = crate::infer::state::AliasDef {
+                params: vec![],
+                body: Type::Var(skolem.clone()),
+                nominal_id: None,
+                rec_id: None,
+                open_arity: false,
+                class: false,
+                param_places: vec![],
+                ambiguous: None,
+            };
+            shadowed.push((name.clone(), self.type_aliases.insert(name, alias)));
+        }
+        let checked = check(self);
+        for (name, previous) in shadowed.into_iter().rev() {
+            match previous {
+                Some(previous) => self.type_aliases.insert(name, previous),
+                None => self.type_aliases.remove(&name),
+            };
+        }
+        checked
+    }
+
     /// Check a function declaration's body against its polymorphic
     /// annotation's `scheme` with the type variables rigid (skolems), as a
     /// `const`'s initialiser is, and with no skolem escaping. The body sees
@@ -3761,39 +3827,9 @@ impl InferState {
             arrow: false,
             span,
         };
-        // Inside the body, an annotation may name the type parameters
-        // (`/** const ys: T[] */`): each is an alias of its skolem there.
-        let mut shadowed = Vec::new();
-        if let Some(names) = self.annotation_type_params.get(&ann_span).cloned() {
-            for (name, var) in names {
-                let Some(skolem) = scheme
-                    .vars
-                    .iter()
-                    .position(|v| *v == var)
-                    .and_then(|i| skolems.get(i))
-                else {
-                    continue;
-                };
-                let alias = crate::infer::state::AliasDef {
-                    params: vec![],
-                    body: Type::Var(skolem.clone()),
-                    nominal_id: None,
-                    rec_id: None,
-                    open_arity: false,
-                    class: false,
-                    param_places: vec![],
-                    ambiguous: None,
-                };
-                shadowed.push((name.clone(), self.type_aliases.insert(name, alias)));
-            }
-        }
-        let checked = self.check_expr(env, &func, &rigid_ty);
-        for (name, previous) in shadowed.into_iter().rev() {
-            match previous {
-                Some(previous) => self.type_aliases.insert(name, previous),
-                None => self.type_aliases.remove(&name),
-            };
-        }
+        let checked = self.with_type_params(ann_span, scheme, &skolems, |this| {
+            this.check_expr(env, &func, &rigid_ty)
+        });
         checked?;
         self.simplify_has_props()?;
         self.reject_escaped_skolems(&env_free_before, skolems.clone(), ann_span)?;
