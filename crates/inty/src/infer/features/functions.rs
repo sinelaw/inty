@@ -184,9 +184,10 @@ pub(in crate::infer) fn hoisted_key_span(stmt: &Stmt) -> Option<Span> {
     }
 }
 
-/// `function f` can be reassigned; a function-valued `const` cannot.
+/// `function f` can be reassigned; a function-valued `const` cannot, nor a
+/// class-valued one.
 fn hoisted_mutability(stmt: &Stmt) -> super::super::env::Mutability {
-    if const_function_decl(stmt).is_some() {
+    if const_function_decl(stmt).is_some() || stmt.is_constant_class() {
         super::super::env::Mutability::Immutable
     } else {
         super::super::env::Mutability::Mutable

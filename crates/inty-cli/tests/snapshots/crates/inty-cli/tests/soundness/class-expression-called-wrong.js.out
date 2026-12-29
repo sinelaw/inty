@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/class-expression-called-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Type mismatch: expected '{() => a | c}, a function that uses no `this`', found 'a function that reads `this` (a method says its `this` in its type: `m: (this: T, …) => R`)'
+   ╭─[ crates/inty-cli/tests/soundness/class-expression-called-wrong.js:4:7 ]
+   │
+ 4 │ apply(class { m() { return 1; } });
+   │       ─────────────┬─────────────  
+   │                    ╰─────────────── Type mismatch: expected '{() => a | c}, a function that uses no `this`', found 'a function that reads `this` (a method says its `this` in its type: `m: (this: T, …) => R`)'
+───╯

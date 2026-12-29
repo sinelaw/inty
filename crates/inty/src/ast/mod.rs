@@ -1029,6 +1029,28 @@ impl Stmt {
         }
     }
 
+    /// Whether this declares a class written `const NAME = class { … }`:
+    /// its name is before the class, and can't be assigned to.
+    pub fn is_constant_class(&self) -> bool {
+        match self {
+            Stmt::FunctionDecl {
+                name_span: Some(name),
+                span,
+                ..
+            }
+            | Stmt::Export {
+                declaration:
+                    ExportDecl::Function {
+                        name_span: Some(name),
+                        span,
+                        ..
+                    },
+                ..
+            } => name.start < span.start,
+            _ => false,
+        }
+    }
+
     /// Get the source span for this statement
     pub fn span(&self) -> Source {
         match self {

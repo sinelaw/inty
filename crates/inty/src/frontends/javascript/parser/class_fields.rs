@@ -10,9 +10,17 @@
 //! which the lowering keeps in a local. An initialiser that is a whole
 //! arrow function (`f = () => this.n`) runs later, on the finished
 //! instance, so it is lowered to a method whose `this` is the instance.
+//! Any other arrow function may run at once (`xs.map(i => this.n * i)`) or
+//! after the instance is complete, when the field may have been stored to.
+//! So it too may only read a field, and one that no later line sets (to
+//! another type, maybe): it reads a property of an object the lowering
+//! makes of the field's value, whose type is the instance's own field's
+//! (see [`Scope`]).
 //! So do the constructor's statements after its last `this.f = …` line:
 //! every field is set by then, so there `this` is any object
 //! ([`on_instance`]).
+
+use std::cell::RefCell;
 
 use crate::fxhash::HashMap;
 
@@ -23,6 +31,23 @@ use crate::span::Span;
 /// The key, in the fields set so far, that says the class extends a base
 /// whose instance holds the fields it hasn't set (see [`rewrite`]).
 pub(super) const BASE_FIELDS: &str = "\x04base\x04";
+
+/// What `this` may be read for where a field initialiser or a statement of
+/// the constructor stands.
+#[derive(Default)]
+pub(super) struct Scope {
+    /// The fields set so far (and a derived class's members).
+    pub set: HashMap<String, SetField>,
+    /// The number of field settings that ran before.
+    pub at: usize,
+    /// The last setting of each field.
+    pub last_set: HashMap<String, usize>,
+    /// Whether an arrow function here may read a field (see
+    /// [`crate::types::SHARED_FIELD`]).
+    pub closures: bool,
+    /// The fields arrow functions read, to be shared (in order).
+    pub shared: RefCell<Vec<String>>,
+}
 
 /// A field already set while a class's fields are set.
 pub(super) enum SetField {
@@ -50,6 +75,24 @@ fn unsupported(class: &str, what: &str, span: Span) -> crate::error::IntyError {
     .into()
 }
 
+/// The local holding field `field` for the arrow functions that read it.
+pub(super) fn shared_local(field: &str) -> String {
+    format!("{}{field}", crate::types::SHARED_FIELD)
+}
+
+/// A read of `field` as the arrow functions read it.
+pub(super) fn shared_field(field: &str, span: Span) -> Expr {
+    Expr::Member {
+        object: Box::new(Expr::Ident {
+            name: shared_local(field),
+            // Zero-width: no position in the source is it.
+            span: Span::new(span.end, span.end),
+        }),
+        property: field.to_string(),
+        span,
+    }
+}
+
 fn is_this(e: &Expr) -> bool {
     matches!(e, Expr::This { .. })
 }
@@ -65,17 +108,36 @@ fn is_this_place(e: &Expr) -> bool {
 
 /// Rewrite every `this.f` in `expr` to the local holding `f`'s value,
 /// rejecting any other use of `this`.
-pub(super) fn rewrite(
-    expr: &mut Expr,
-    fields: &HashMap<String, SetField>,
-    class: &str,
-) -> Result<()> {
+pub(super) fn rewrite(expr: &mut Expr, fields: &Scope, class: &str) -> Result<()> {
+    rewrite_in(expr, fields, class, false)
+}
+
+/// [`rewrite`], `closure`: inside an arrow function.
+fn rewrite_in(expr: &mut Expr, fields: &Scope, class: &str, closure: bool) -> Result<()> {
     let span = expr.span();
+    let rewrite = |e: &mut Expr, fields: &Scope, class: &str| rewrite_in(e, fields, class, closure);
     match expr {
         Expr::This { span } => Err(unsupported(class, "`this` other than `this.field`", *span)),
         Expr::Member {
             object, property, ..
-        } if is_this(object) => match fields.get(property.as_str()) {
+        } if is_this(object) => match fields.set.get(property.as_str()) {
+            Some(SetField::Value(_)) if closure => {
+                if fields.last_set.get(property.as_str()) >= Some(&fields.at) {
+                    return Err(unsupported(
+                        class,
+                        &format!(
+                            "a function reading `this.{property}`, which a later line sets again,"
+                        ),
+                        span,
+                    ));
+                }
+                let mut shared = fields.shared.borrow_mut();
+                if !shared.contains(property) {
+                    shared.push(property.clone());
+                }
+                *expr = shared_field(property, span);
+                Ok(())
+            }
             Some(SetField::Value(local)) => {
                 *expr = Expr::Ident {
                     name: local.clone(),
@@ -100,7 +162,7 @@ pub(super) fn rewrite(
             // it hasn't set is read off the base's instance, which `super(…)`
             // made (the same object at run time). One the base hasn't is
             // reported by inference.
-            None if fields.contains_key(BASE_FIELDS) => {
+            None if fields.set.contains_key(BASE_FIELDS) => {
                 let property = property.clone();
                 *expr = Expr::Member {
                     object: Box::new(Expr::Ident {
@@ -156,16 +218,20 @@ pub(super) fn rewrite(
             }
             Ok(())
         }
-        Expr::Function { .. } => {
-            // An arrow function's `this` is the instance, and it may run
-            // after the instance is complete: inty doesn't tell arrows
-            // from `function`s here, so neither may mention `this`.
-            if crate::ast::free_idents::mentions_this(expr) {
-                Err(unsupported(class, "`this` inside a function", span))
-            } else {
-                Ok(())
+        Expr::Function { .. } if !crate::ast::free_idents::mentions_this(expr) => Ok(()),
+        // An arrow function's `this` is the instance.
+        Expr::Function {
+            arrow: true,
+            params,
+            body,
+            ..
+        } if fields.closures => {
+            for d in params.iter_mut().filter_map(|p| p.default.as_mut()) {
+                rewrite_in(d, fields, class, true)?;
             }
+            rewrite_stmt_in(body, fields, class, true)
         }
+        Expr::Function { .. } => Err(unsupported(class, "`this` inside a function", span)),
         Expr::Member { object, .. } => rewrite(object, fields, class),
         Expr::ComputedMember {
             object, property, ..
@@ -272,11 +338,16 @@ pub(super) fn rewrite(
 /// and those set after: it may read the first (as `this.f`) but not set a
 /// field itself (only a `this.f = …` line of its own does), and it may
 /// not `return`, which would leave the instance unbuilt.
-pub(super) fn rewrite_stmt(
-    stmt: &mut Stmt,
-    fields: &HashMap<String, SetField>,
-    class: &str,
-) -> Result<()> {
+pub(super) fn rewrite_stmt(stmt: &mut Stmt, fields: &Scope, class: &str) -> Result<()> {
+    rewrite_stmt_in(stmt, fields, class, false)
+}
+
+/// [`rewrite_stmt`], `closure`: inside an arrow function, which may
+/// `return`.
+fn rewrite_stmt_in(stmt: &mut Stmt, fields: &Scope, class: &str, closure: bool) -> Result<()> {
+    let rewrite = |e: &mut Expr, fields: &Scope, class: &str| rewrite_in(e, fields, class, closure);
+    let rewrite_stmt =
+        |s: &mut Stmt, fields: &Scope, class: &str| rewrite_stmt_in(s, fields, class, closure);
     let each = |stmts: &mut [Stmt]| -> Result<()> {
         for s in stmts {
             rewrite_stmt(s, fields, class)?;
@@ -391,6 +462,10 @@ pub(super) fn rewrite_stmt(
                 Ok(())
             }
         }
+        Stmt::Return { argument, .. } if closure => match argument {
+            Some(e) => rewrite(e, fields, class),
+            None => Ok(()),
+        },
         Stmt::Return { span, .. } => Err(returns(class, *span)),
         Stmt::Import { span, .. } | Stmt::Export { span, .. } => {
             Err(unsupported(class, "an import or export", *span))

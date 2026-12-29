@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/class-expression-constant-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Cannot assign to constant 'A'
+   ╭─[ crates/inty-cli/tests/soundness/class-expression-constant-wrong.js:4:1 ]
+   │
+ 4 │ A = class { m() { return 1; } };
+   │ ───────────────┬───────────────  
+   │                ╰───────────────── Cannot assign to constant 'A'
+   │ 
+   │ Help: This binding is immutable and cannot be reassigned
+───╯

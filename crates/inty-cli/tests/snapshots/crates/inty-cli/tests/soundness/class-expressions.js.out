@@ -1,0 +1,41 @@
+$ inty crates/inty-cli/tests/soundness/class-expressions.js
+exit: 0
+--- stdout
+/** const api: {} */
+const api = {};
+class Rain { constructor(n) { this.n = n; } /** function twice() => Number */ twice() { return this.n * 2; } }
+class Snow extends Error { constructor(m) { super(m); this.deep = 3; } /** function depth() => Number */ depth() { return this.deep; } }
+/** const lib: {Rain: new (Number) => Rain, Snow: new (String) => Snow} */
+const lib = {Rain: Rain, Snow: Snow};
+class Point { constructor(x) { this.x = x; } add(o) { return new Point(this.x + o.x); } }
+class Node2 { constructor() { this.k = 1; } same() { return new Node2(); } }
+/** const five: Number */
+const five = 5;
+const made = (k) => {
+  class $class$8 { constructor() { this.k = k; } }
+  return $class$8;
+};
+function pick() {
+  class $class$11 { name() { return "a"; } }
+  return $class$11;
+}
+function make(name, C) {
+  return new C(name);
+}
+class $class$13 { /** function m() => Number */ m() { return 1; } }
+let Last = $class$13;
+class $class$15 { constructor() { this.v = 1; } }
+class Outer {
+  Inner = class { constructor() { this.v = 1; } };
+  /** function make() => Number */
+  make() { return new this.Inner().v; }
+}
+if (five > 4) lib.Rain = lib.Rain;
+class $class$20 { constructor(s) { this.s = s; } get() { return this.s; } }
+/** const text: String */
+const text = new (pick())().name() + make("b", $class$20).get();
+/** const sum: Number */
+const sum = ((((((new lib.Rain(3).twice() + new lib.Snow("m").depth()) + new Point(1).add(new Point(2)).x) + new Node2().same().k) + new (made(4))().k) + new Last().m()) + new Outer().make()) + five;
+text.length + sum.toFixed(1).length;
+All checks passed: crates/inty-cli/tests/soundness/class-expressions.js (17 symbols) in <time>
+--- stderr

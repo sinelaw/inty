@@ -235,3 +235,42 @@ fn a_constructor_s_use_of_its_instance_runs() {
         assert_eq!(result, 423);
     });
 }
+
+/// Nor a constructor's function that reads a field before the instance is
+/// complete: lowered, it would read the field as it was then.
+#[test]
+fn rejects_a_function_reading_an_incomplete_instance() {
+    let dir = make_tempdir("shared-field");
+    let entry = write(
+        &dir,
+        "app.js",
+        "class C { constructor() { this.n = 1; this.g = [() => this.n]; } }\nnew C();\n",
+    );
+    let err = inty_bundle::bundle(&entry).expect_err("not bundled");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(err.to_string().contains("before its last field"), "{err}");
+}
+
+/// A class expression is bundled as a class declaration is.
+#[test]
+fn bundles_a_class_expression() {
+    let dir = make_tempdir("class-expression");
+    let entry = write(
+        &dir,
+        "app.js",
+        "const api = { Up: class { constructor() { this.v = 41; } inc() { this.v += 1; return this.v; } } };\n\
+         const Q = class { constructor() { this.up = new api.Up(); } };\n\
+         globalThis.__test = new Q().up.inc();\n",
+    );
+    let out = inty_bundle::bundle(&entry);
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = out.expect("bundle ok");
+    use rquickjs::{Context, Runtime};
+    let runtime = Runtime::new().expect("rquickjs runtime");
+    let ctx = Context::full(&runtime).expect("context");
+    ctx.with(|ctx| {
+        ctx.eval::<(), _>(out.code.as_bytes()).expect("eval bundle");
+        let result: i32 = ctx.eval(b"globalThis.__test".as_slice()).expect("read");
+        assert_eq!(result, 42);
+    });
+}

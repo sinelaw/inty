@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/class-expression-name-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Unsupported construct: a class expression named `B`, a name used outside the class too (where it isn't this class): leave its name out, or declare the class
+   ╭─[ crates/inty-cli/tests/soundness/class-expression-name-wrong.js:3:16 ]
+   │
+ 3 │ const o = { A: class B { m() { return 1; } } };
+   │                ──────────────┬──────────────  
+   │                              ╰──────────────── Unsupported construct: a class expression named `B`, a name used outside the class too (where it isn't this class): leave its name out, or declare the class
+───╯

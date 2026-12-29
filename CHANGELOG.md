@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Class expressions, and functions in constructors
+
+- **Added.** Class expressions: `api.Sound = class { … }`, `const P = class {
+  … }`, `return class { … }`. (Not in a parameter's default, the head of a
+  `for` or a `case`.)
+- **Added.** An arrow function in a constructor may read `this.f` before the
+  last field is set (`this.b = xs.map(i => this.n * i)`), where `f` is set
+  before it and by no later line. (Not in a class that extends a base; `inty
+  bundle` and `inty-go` don't take a class with one.)
+
 ### Classes, generators and swaps as programs write them
 
 - **Added.** `static` methods and getters: members of the class itself, which

@@ -128,6 +128,17 @@ pub fn emit_bundle(
             });
         }
 
+        // And a function reading a field before the instance is complete
+        // (see `inty::types::SHARED_FIELD`): it would miss later stores.
+        if inty::ast::visit::shares_field(&module.program.statements).is_some() {
+            return Err(EmitError::Unsupported {
+                message: "a class whose constructor makes a function using `this` before its \
+                          last field is set can't be bundled yet"
+                    .to_string(),
+                path: path.clone(),
+            });
+        }
+
         let is_entry = path == entry;
         if is_entry {
             // The entry module's body runs in the outer IIFE so its

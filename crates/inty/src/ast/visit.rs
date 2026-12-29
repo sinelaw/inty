@@ -204,6 +204,21 @@ fn expr<'a>(e: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
     }
 }
 
+/// Whether a class in `stmts` has a constructor whose arrow functions read
+/// a field before the instance is complete (see
+/// [`crate::types::SHARED_FIELD`]).
+pub fn shares_field(stmts: &[Stmt]) -> Option<crate::span::Span> {
+    let mut found = None;
+    each_expr(stmts, &mut |e| {
+        if let Expr::Ident { name, span } = e {
+            if name.starts_with(crate::types::SHARED_FIELD) {
+                found.get_or_insert(*span);
+            }
+        }
+    });
+    found
+}
+
 /// Call `f` on every `this` in `stmt` that is the enclosing function's:
 /// those of nested arrow functions too, not of another function, a method
 /// or a class, which have their own.

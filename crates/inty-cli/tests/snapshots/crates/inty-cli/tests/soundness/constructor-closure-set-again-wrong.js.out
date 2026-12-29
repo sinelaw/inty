@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/constructor-closure-set-again-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Unsupported construct: a function reading `this.f`, which a later line sets again, in a field initialiser or constructor of class `C` (there `this` may only read a field set before, as `this.field`; JavaScript would run it on an instance whose later fields aren't set yet)
+   ╭─[ crates/inty-cli/tests/soundness/constructor-closure-set-again-wrong.js:4:49 ]
+   │
+ 4 │   constructor() { this.f = "s"; const g = () => this.f.length.toFixed(); this.f = null; this.g = [g]; }
+   │                                                 ───┬──  
+   │                                                    ╰──── Unsupported construct: a function reading `this.f`, which a later line sets again, in a field initialiser or constructor of class `C` (there `this` may only read a field set before, as `this.field`; JavaScript would run it on an instance whose later fields aren't set yet)
+───╯
