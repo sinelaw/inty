@@ -1,20 +1,20 @@
 
-Error: Type mismatch: expected '{id: Number}', found '{id: String, … and 135 more}'
+Error: Type mismatch: expected '{id: Number}', found '{id: String, … and 145 more}'
    ╭─[ main.js:3:11 ]
    │
  3 │ const n = el;
    │           ─┬  
-   │            ╰── Type mismatch: expected '{id: Number}', found '{id: String, … and 135 more}'
+   │            ╰── Type mismatch: expected '{id: Number}', found '{id: String, … and 145 more}'
    │ 
-   │ Help: unexpected fields 'addEventListener', 'after', 'append', 'appendChild', 'async', … and 130 more (the expected record type is closed)
+   │ Help: unexpected fields 'addEventListener', 'after', 'alt', 'append', 'appendChild', … and 140 more (the expected record type is closed)
    │ 
-   │ Note: Cannot unify expected '{id: Number}' with found '{id: String, … and 135 more}'
+   │ Note: Cannot unify expected '{id: Number}' with found '{id: String, … and 145 more}'
 ───╯
 
-Error: Property 'clientXYZ' not found in type {addEventListener: (String, (DomEvent<a>) => Undefined, Boolean | ListenerOptions?) => Undefined, after: (a?, a?, a?, a?, a?, a?, a?, a?) => Undefined, append: (a?, a?, a?, a?, a?, a?, a?, a?) => Undefined, appendChild: (a) => a, async: Boolean, autofocus: Boolean, … and 130 more}
+Error: Property 'clientXYZ' not found in type {addEventListener: (String, (DomEvent<a>) => Undefined, Boolean | ListenerOptions?) => Undefined, after: (a?, a?, a?, a?, a?, a?, a?, a?) => Undefined, alt: String, append: (a?, a?, a?, a?, a?, a?, a?, a?) => Undefined, appendChild: (a) => a, async: Boolean, … and 140 more}
    ╭─[ main.js:4:11 ]
    │
  4 │ const x = el.clientXYZ;
    │           ──────┬─────  
-   │                 ╰─────── Property 'clientXYZ' not found in type {addEventListener: (String, (DomEvent<a>) => Undefined, Boolean | ListenerOptions?) => Undefined, after: (a?, a?, a?, a?, a?, a?, a?, a?) => Undefined, append: (a?, a?, a?, a?, a?, a?, a?, a?) => Undefined, appendChild: (a) => a, async: Boolean, autofocus: Boolean, … and 130 more}
+   │                 ╰─────── Property 'clientXYZ' not found in type {addEventListener: (String, (DomEvent<a>) => Undefined, Boolean | ListenerOptions?) => Undefined, after: (a?, a?, a?, a?, a?, a?, a?, a?) => Undefined, alt: String, append: (a?, a?, a?, a?, a?, a?, a?, a?) => Undefined, appendChild: (a) => a, async: Boolean, … and 140 more}
 ───╯

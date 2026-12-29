@@ -1,0 +1,84 @@
+$ inty crates/inty-cli/tests/soundness/browser-names.js
+exit: 0
+--- stdout
+/** const coarse: Boolean */
+const coarse = matchMedia("(pointer: coarse)").matches || ((navigator.hardwareConcurrency || 8) <= 4);
+const wide = matchMedia("(min-width: 700px)");
+wide.addEventListener("change", (e) => {
+  if (e.matches && e.target.matches) scrollTo(0, 0);
+});
+wide.onchange = null;
+const load = (url) => {
+  return new Promise((ok, no) => {
+  const i = new Image();
+  i.onload = () => {
+  return ok(i);
+};
+  i.onerror = () => {
+  i.onerror = null;
+  no(new Error(url));
+};
+  i.src = url;
+});
+};
+const picture = document.createElement("canvas");
+const pen = picture.getContext("2d", {willReadFrequently: true});
+if (pen) {
+  /** const dots: {readonly data: Uint8Array, readonly height: Number, readonly width: Number} */
+  const dots = pen.createImageData(8, 8);
+  dots.data[0] = coarse ? 1 : 255;
+  pen.putImageData(dots, 0, 0);
+}
+load("a.webp").then((i) => {
+  if (pen) pen.drawImage(i, 0, 0, i.naturalWidth, 8);
+});
+/** const size: () => Undefined */
+const size = () => {
+  picture.width = innerWidth * devicePixelRatio;
+  picture.height = innerHeight * devicePixelRatio;
+};
+addEventListener("resize", size);
+addEventListener("keydown", (e) => {
+  if ((e.code === "KeyR") && (!e.repeat)) removeEventListener("resize", size);
+}, {passive: true});
+document.body.insertAdjacentHTML("beforeend", "<p>hello</p>");
+document.fonts.load("500 20px Jost").then((faces) => {
+  return size();
+});
+addEventListener("gamepadconnected", (e) => {
+  console.log(e.gamepad.id);
+});
+/** const pad: Undefined | Null | {readonly axes: Number[], readonly buttons: {readonly pressed: Boolean, readonly touched: Boolean, readonly value: Number}[], readonly connected: Boolean, readonly id: String, readonly index: Number, readonly mapping: String, readonly timestamp: Number} */
+const pad = navigator.getGamepads().find((p) => {
+  return (p !== null) && p.connected;
+});
+/** const steer: Number */
+const steer = pad ? pad.axes[0] : 0;
+navigator.wakeLock?.request("screen").then((lock) => {
+  lock.onrelease = null;
+});
+/** function voice<a, b, d, e, g, h, j, k, m, n, o, p, q, r, t, u, v, x, y, a1, b1, c1, d1, f1, g1, h1, i1, k1, l1, n1, o1, q1, r1, t1, u1, w1, x1, z1, a2, b2, d2> where FieldWrite b "type" String, FieldWrite n "value" Number, FieldWrite o "value" Number, FieldWrite p "value" Number, FieldWrite q "value" Number, FieldWrite k "curve" Float32Array, FieldWrite r "normalize" Boolean, FieldWrite r "buffer" v, FieldWrite b1 "value" Number, FieldWrite c1 "value" Number, FieldWrite d1 "onaudioprocess" ((g1) => Undefined), Indexable i1 0 Number, IndexWrite i1, FieldWrite d1 "onaudioprocess" Null, a has {createBiquadFilter: {() => b | d}, createDelay: {(Number) => e | g}, createStereoPanner: {() => h | j}, createWaveShaper: {() => k | m}, createConvolver: {() => r | t}, createBuffer: {(Number, Number, u) => v | x}, sampleRate: u, createDynamicsCompressor: {() => y | a1}, createScriptProcessor: {(Number, Number, Number) => d1 | f1}, destination: a2}, b has {frequency: n, Q: o, connect: {(e) => l1 | n1}}, e has {delayTime: p}, h has {pan: q}, y has {threshold: b1, ratio: c1}, g1 has {outputBuffer: h1}, h1 has {getChannelData: {(Number) => i1 | k1}}, l1 has {connect: {(h) => o1 | q1}}, o1 has {connect: {(k) => r1 | t1}}, r1 has {connect: {(r) => u1 | w1}}, u1 has {connect: {(y) => x1 | z1}}, x1 has {connect: {(a2) => b2 | d2}} => (a) => Undefined */
+function voice(A) {
+  const filter = A.createBiquadFilter(), late = A.createDelay(1), side = A.createStereoPanner(), shape = A.createWaveShaper();
+  filter.type = "lowpass";
+  filter.frequency.value = 900;
+  filter.Q.value = 0.7;
+  late.delayTime.value = 0.02;
+  side.pan.value = -0.5;
+  shape.curve = new Float32Array(9);
+  const room = A.createConvolver();
+  room.normalize = false;
+  room.buffer = A.createBuffer(1, 128, A.sampleRate);
+  const lid = A.createDynamicsCompressor();
+  lid.threshold.value = -9;
+  lid.ratio.value = 4;
+  const old = A.createScriptProcessor(2048, 1, 2);
+  old.onaudioprocess = (e) => {
+  e.outputBuffer.getChannelData(0)[0] = 0;
+};
+  old.onaudioprocess = null;
+  filter.connect(late).connect(side).connect(shape).connect(room).connect(lid).connect(A.destination);
+}
+voice(new AudioContext());
+All checks passed: crates/inty-cli/tests/soundness/browser-names.js (9 symbols) in <time>
+--- stderr

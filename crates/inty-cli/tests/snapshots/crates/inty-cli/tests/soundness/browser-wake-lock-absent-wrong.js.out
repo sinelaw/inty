@@ -1,0 +1,13 @@
+$ inty crates/inty-cli/tests/soundness/browser-wake-lock-absent-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'request' not found in type Undefined | {request: (String?) => Promise<WakeLockSentinel>}: the value may be undefined
+   ╭─[ crates/inty-cli/tests/soundness/browser-wake-lock-absent-wrong.js:3:1 ]
+   │
+ 3 │ navigator.wakeLock.request("screen");
+   │ ─────────────┬────────────  
+   │              ╰────────────── Property 'request' not found in type Undefined | {request: (String?) => Promise<WakeLockSentinel>}: the value may be undefined
+   │ 
+   │ Help: test it first (`if (x !== undefined) x.request`) or give a default (`(x ?? fallback).request`); to test a property, copy it into a `const` and test that
+───╯

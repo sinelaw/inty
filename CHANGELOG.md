@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### More of the browser
+
+- **Added.** The window's members by their bare names: `innerWidth`,
+  `innerHeight`, `devicePixelRatio`, `scrollX`, `scrollY`, `scrollTo`,
+  `scrollBy`, `matchMedia`, `addEventListener` and `removeEventListener`. And
+  `new Image()`, `new ImageData(w, h)`, `insertAdjacentHTML`, `createImageData`, `getContext`'s
+  options, `document.fonts.load`, `navigator.hardwareConcurrency`,
+  `getGamepads()` and `wakeLock`.
+- **Added.** Web Audio's filter, delay, stereo panner, compressor, wave
+  shaper, convolver, constant source and script processor nodes.
+- **Added.** An event's `matches` and `media` (a media query's `change`) and
+  `gamepad`, and a media query's `media` and `onchange`.
+
 ### Class expressions, and functions in constructors
 
 - **Added.** Class expressions: `api.Sound = class { … }`, `const P = class {
