@@ -300,7 +300,7 @@ impl Server {
         let def_name = def.name.clone();
         // A binding the parser made (a derived class's base instance,
         // named with a character source can't hold) isn't renamed.
-        if def_name.contains('\x04') {
+        if def_name.contains('\x04') || def_name == inty::types::INSTANCE_LOCAL {
             return None;
         }
 

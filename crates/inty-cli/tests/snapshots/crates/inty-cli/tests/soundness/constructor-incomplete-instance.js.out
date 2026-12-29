@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/constructor-incomplete-instance.js
+exit: 1
+--- stdout
+--- stderr
+Error: Unsupported construct: calling a method of `this` in a field initialiser or constructor of class `C` (there `this` may only read a field set before, as `this.field`; JavaScript would run it on an instance whose later fields aren't set yet)
+   ╭─[ crates/inty-cli/tests/soundness/constructor-incomplete-instance.js:4:31 ]
+   │
+ 4 │   constructor() { this.a = 1; this.m(); this.s = "s"; }
+   │                               ────┬───  
+   │                                   ╰───── Unsupported construct: calling a method of `this` in a field initialiser or constructor of class `C` (there `this` may only read a field set before, as `this.field`; JavaScript would run it on an instance whose later fields aren't set yet)
+───╯

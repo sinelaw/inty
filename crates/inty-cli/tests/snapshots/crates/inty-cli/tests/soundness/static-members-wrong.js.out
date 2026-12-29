@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/static-members-wrong.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'toUpperCase' not found in type Number
+   ╭─[ crates/inty-cli/tests/soundness/static-members-wrong.js:5:26 ]
+   │
+ 5 │   static half() { return C.make().toUpperCase(); }
+   │                          ──────────┬─────────  
+   │                                    ╰─────────── Property 'toUpperCase' not found in type Number
+───╯

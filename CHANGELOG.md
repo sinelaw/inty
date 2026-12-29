@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Classes, generators and swaps as programs write them
+
+- **Added.** `static` methods and getters: members of the class itself, which
+  its own methods use by its name. (Static fields and blocks, and `this` in a
+  static method, are still refused, and `inty bundle` and `inty-go` don't
+  take a class with static members.)
+- **Added.** A constructor's statements after its last field is set may use
+  the whole instance (`this.reset()`, `this.n += 1`), and `this.a = this.b =
+  e` and `const n = this.n = e` set fields.
+- **Added.** An assignment's pattern stores to places: `[a[0], a[1]] = [a[1],
+  a[0]]`, `({ p: o.x } = v)`.
+- **Added.** `return e` in a generator, which then gives a `Generator<T, R>`:
+  its last `next()` gives the `R`, as does `yield*` of it.
+- **Fixed.** `.012 / x` was read as the start of a regex.
+
 ### Checks wait for the files, and the types, that decide them
 
 - **Fixed (soundness).** `inty a.js b.js …` missed errors when a module was

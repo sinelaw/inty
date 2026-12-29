@@ -10,6 +10,9 @@
 //! which the lowering keeps in a local. An initialiser that is a whole
 //! arrow function (`f = () => this.n`) runs later, on the finished
 //! instance, so it is lowered to a method whose `this` is the instance.
+//! So do the constructor's statements after its last `this.f = …` line:
+//! every field is set by then, so there `this` is any object
+//! ([`on_instance`]).
 
 use crate::fxhash::HashMap;
 
@@ -385,19 +388,153 @@ pub(super) fn rewrite_stmt(
                 Ok(())
             }
         }
-        Stmt::Return { span, .. } => Err(ParseError::Unsupported {
-            feature: format!(
-                "`return` in the constructor of class `{}` (the instance is built from \
-                 the fields its constructor sets, so it has to run to its end)",
-                class
-            ),
-            span: *span,
-        }
-        .into()),
+        Stmt::Return { span, .. } => Err(returns(class, *span)),
         Stmt::Import { span, .. } | Stmt::Export { span, .. } => {
             Err(unsupported(class, "an import or export", *span))
         }
     }
+}
+
+/// Take a constructor's statement that sets fields inside an expression
+/// apart, into `this.f = …;` lines of their own: `this.a = this.b = e;` is
+/// `this.b = e; this.a = this.b;`, and `const x = this.a = e, y = f;` is
+/// `this.a = e; const x = this.a; const y = f;`. Any other statement is
+/// given back as it is.
+pub(super) fn split_this_sets(stmt: Stmt) -> Vec<Stmt> {
+    match stmt {
+        Stmt::Expr {
+            expression:
+                Expr::Assign {
+                    op: AssignOp::Assign,
+                    left,
+                    right,
+                    span: at,
+                },
+            span,
+        } if is_this_field(&left) && is_this_set(&right) => {
+            let mut out = Vec::new();
+            let right = split_value(*right, &mut out);
+            out.push(Stmt::Expr {
+                expression: Expr::Assign {
+                    op: AssignOp::Assign,
+                    left,
+                    right: Box::new(right),
+                    span: at,
+                },
+                span,
+            });
+            out
+        }
+        Stmt::Var {
+            kind, declarations, ..
+        } if declarations
+            .iter()
+            .any(|d| d.init.as_ref().is_some_and(is_this_set)) =>
+        {
+            let mut out = Vec::new();
+            for mut d in declarations {
+                d.init = d.init.map(|init| split_value(init, &mut out));
+                let span = d.span;
+                out.push(Stmt::Var {
+                    kind,
+                    declarations: vec![d],
+                    span,
+                });
+            }
+            out
+        }
+        other => vec![other],
+    }
+}
+
+fn is_this_field(e: &Expr) -> bool {
+    matches!(e, Expr::Member { object, .. } if is_this(object))
+}
+
+fn is_this_set(e: &Expr) -> bool {
+    matches!(e, Expr::Assign { op: AssignOp::Assign, left, .. } if is_this_field(left))
+}
+
+/// `this.f = e` as a value: its line is added to `out`, and the value is a
+/// read of the field. Any other expression is itself.
+fn split_value(e: Expr, out: &mut Vec<Stmt>) -> Expr {
+    if !is_this_set(&e) {
+        return e;
+    }
+    let Expr::Assign {
+        op,
+        left,
+        right,
+        span,
+    } = e
+    else {
+        unreachable!("an assignment");
+    };
+    let right = Box::new(split_value(*right, out));
+    let read = (*left).clone();
+    out.push(Stmt::Expr {
+        expression: Expr::Assign {
+            op,
+            left,
+            right,
+            span,
+        },
+        span,
+    });
+    read
+}
+
+/// A constructor statement that runs once every field is set: its `this`
+/// is the instance, complete, in [`crate::types::INSTANCE_LOCAL`]. It may
+/// not `return`, as [`rewrite_stmt`] says.
+pub(super) fn on_instance(stmt: &mut Stmt, class: &str) -> Result<()> {
+    if let Some(ret) = crate::ast::visit::own_return(stmt) {
+        return Err(returns(class, ret.span()));
+    }
+    crate::ast::visit::own_this(stmt, &mut |e| {
+        *e = Expr::Ident {
+            name: crate::types::INSTANCE_LOCAL.to_string(),
+            span: e.span(),
+        };
+    });
+    Ok(())
+}
+
+/// The first store in `stmts` ([`on_instance`]'s) to a field of the
+/// instance that it doesn't have, by `has`.
+pub(super) fn instance_store<'a>(
+    stmts: &'a [Stmt],
+    has: &impl Fn(&str) -> bool,
+) -> Option<(&'a str, Span)> {
+    let mut found = None;
+    crate::ast::visit::each_expr(stmts, &mut |e| {
+        let Expr::Assign { left, span, .. } = e else {
+            return;
+        };
+        let Expr::Member {
+            object, property, ..
+        } = left.as_ref()
+        else {
+            return;
+        };
+        let on_instance = matches!(object.as_ref(), Expr::Ident { name, .. } if name == crate::types::INSTANCE_LOCAL);
+        if on_instance && !has(property) && found.is_none() {
+            found = Some((property.as_str(), *span));
+        }
+    });
+    found
+}
+
+fn returns(class: &str, span: Span) -> crate::error::IntyError {
+    ParseError::Unsupported {
+        feature: format!(
+            "`return` in the constructor of class `{}` (the instance is built from \
+             the fields its constructor sets, so it has to run to its end)",
+            class
+        ),
+        span,
+    }
+    .into()
 }
 
 /// The names a constructor statement declares in the constructor's own

@@ -247,7 +247,8 @@ annotation grammar, are documented separately:
 
 ## Future Work
 
-`static` class members are deliberately out of scope — see
+`static` class fields are deliberately out of scope (static methods and
+getters are taken) — see
 [examples/spa/gaps.md § "By design"](examples/spa/gaps.md). The only
 structurally useful thing they unlock is library-specific instance-shape
 derivation (Stimulus-style `static targets` ↦ `this.fooTarget`), which is

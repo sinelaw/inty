@@ -2,10 +2,12 @@ $ inty crates/inty-cli/tests/soundness/generator-return-value.js
 exit: 1
 --- stdout
 --- stderr
-Error: Unsupported construct: a value returned from a generator (`return e;`; end it with `return;`, or yield the value first)
-   ╭─[ crates/inty-cli/tests/soundness/generator-return-value.js:4:26 ]
+Error: Property 'toFixed' not found in type Number | String | Undefined: the value may be undefined
+   ╭─[ crates/inty-cli/tests/soundness/generator-return-value.js:7:1 ]
    │
- 4 │ function* g() { yield 1; return "s"; }
-   │                          ─────┬────  
-   │                               ╰────── Unsupported construct: a value returned from a generator (`return e;`; end it with `return;`, or yield the value first)
+ 7 │ it.next().value.toFixed(1);
+   │ ───────────┬───────────  
+   │            ╰───────────── Property 'toFixed' not found in type Number | String | Undefined: the value may be undefined
+   │ 
+   │ Help: test it first (`if (x !== undefined) x.toFixed`) or give a default (`(x ?? fallback).toFixed`); to test a property, copy it into a `const` and test that
 ───╯

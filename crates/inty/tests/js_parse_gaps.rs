@@ -1,8 +1,9 @@
 //! JavaScript the parser and stdlib take: `export class`, the
 //! contextual keywords `from` / `of` / `as` as names, array-pattern
 //! holes, default and destructuring parameters on class methods and
-//! constructors, constructor statements other than `this.f = …`, and the
-//! builtins `new Promise(executor)`, `EventSource`, the full
+//! constructors, constructor statements other than `this.f = …`, static
+//! members, assignment patterns that store to places, generators that
+//! return a value, `.5 / x`, and the builtins `new Promise(executor)`, `EventSource`, the full
 //! `XMLHttpRequest.open` and a regex's writable `lastIndex`.
 
 use inty::frontends::javascript::parse;
@@ -96,6 +97,10 @@ fn constructor_statements_run_between_fields() {
 fn constructor_keeps_its_limits() {
     fails(
         "class B { constructor(n) { if (n) { this.x = n; } } }",
+        "a field of class `B` first set inside another statement",
+    );
+    fails(
+        "class B { constructor(n) { if (n) { this.x = n; } this.y = 1; } }",
         "storing to a field of `this` inside an expression",
     );
     fails(
@@ -149,4 +154,99 @@ fn keyword_and_async_named_members() {
     ok("class A { delete(k) { return k + 1; } default() { return \"d\"; } async() { return 1; } }\n\
         const a = new A();\nconst n = a.delete(1) + a.async() + a.default().length;\n\
         const o = { delete(k) { return k; }, async: 1 };\nconst m = o.delete(1) + o.async;\n");
+}
+
+#[test]
+fn a_number_that_starts_with_its_point_is_divided() {
+    ok("const x = 3;\nconst y = .012 / x, z = 1 / y;\nconst n = y + z;\n");
+}
+
+#[test]
+fn an_assignment_s_pattern_stores_to_places() {
+    ok("const a = [1, 2];\n[a[0], a[1]] = [a[1], a[0]];\n");
+    ok("const o = { x: 1, y: [\"a\"] };\n[o.x] = [2];\n\
+        ({ p: o.x, q: o.y[0] } = { p: 3, q: \"c\" });\n");
+    fails(
+        "const o = { x: 1 };\n({ p: o.x } = { p: \"s\" });\n",
+        "Number",
+    );
+    // A declaration's binds names.
+    assert!(parse("const o = { x: 1 };\nconst [o.x] = [2];\n").is_err());
+}
+
+#[test]
+fn a_constructor_uses_its_complete_instance() {
+    ok("class Car {\n\
+          constructor(xs) {\n\
+            this.xs = xs;\n\
+            const n = this.n = xs.length;\n\
+            this.a = this.b = n * 2;\n\
+            for (const x of xs) this.a += x;\n\
+            this.reset();\n\
+          }\n\
+          reset() { this.b = 0; }\n\
+        }\n\
+        const k = new Car([1, 2]).a + new Car([]).b;\n");
+    // Not before the last field is set.
+    fails(
+        "class C { constructor() { this.a = 1; this.m(); this.b = 2; } m() { return this.b; } }",
+        "calling a method of `this`",
+    );
+    fails(
+        "class C { constructor() { this.a = 1; this.a = this.m(); } m() { return 1; } }",
+        "calling a method of `this`",
+    );
+    fails(
+        "class C { constructor() { this.a = 1; this.m(\"s\"); } m(k) { this.a = k * 2; } }",
+        "Number",
+    );
+}
+
+#[test]
+fn static_members_are_the_class_s_own() {
+    ok("class Hull {\n\
+          constructor(w) { this.w = w; }\n\
+          static area(h) { return h.w * 2; }\n\
+          static twice(h) { return Hull.area(h) * 2; }\n\
+          static of(w) { return new Hull(w); }\n\
+          static get unit() { return 1; }\n\
+          size() { return Hull.area(this); }\n\
+        }\n\
+        const n = Hull.twice(Hull.of(3)) + Hull.unit + new Hull(1).size();\n");
+    // Two classes that use each other's.
+    ok(
+        "class P { static zero() { return 0; } static q() { return Q.one(); } }\n\
+        class Q { static one() { return P.zero() + 1; } }\nconst n = P.q() + 1;\n",
+    );
+    fails(
+        "class C { static f(n) { return n * 2; } static g() { return C.f(\"s\"); } }",
+        "Number",
+    );
+    fails(
+        "class C { static f() { return 1; } }\nnew C().f();\n",
+        "PropertyNotFound { prop: \"f\"",
+    );
+    fails(
+        "class C { static f() { return 1; } }\nC.g();\n",
+        "PropertyNotFound { prop: \"g\"",
+    );
+    fails("class C { static n = 1; }", "a static field");
+    fails(
+        "class C { static f() { return this.g(); } static g() { return 1; } }",
+        "`this` in the static member",
+    );
+    fails("class C { static { f(); } }", "block in class");
+}
+
+#[test]
+fn a_generator_s_return_value_is_its_last_next_s() {
+    ok("function* g() { yield 1; return \"end\"; }\n\
+        const v = g().next().value;\n\
+        const s = typeof v === \"string\" ? v.length : 0;\n\
+        let sum = 0;\nfor (const x of g()) sum += x;\n\
+        function* h() { const r = yield* g(); yield r.length; }\n");
+    fails(
+        "function* g() { yield 1; return \"end\"; }\ng().next().value.toFixed(1);\n",
+        "toFixed",
+    );
 }

@@ -122,15 +122,27 @@ pub fn rest_param_of(param: &str) -> Option<(usize, &str)> {
 
 /// A generator function's body, as the parser lowers it: `function* g()
 /// { … }` is `function g() { return GENERATOR(() => { … }); }`, typed as
-/// an `Iterator<T>` of what its `yield`s give (see `infer_generator`).
+/// an `Iterator<T>` of what its `yield`s give, or, where it returns a
+/// value, a `Generator<T, R>` (see `infer_generator_marker`).
 pub const GENERATOR: &str = "\x04generator\x04";
 
 /// `yield e` (or `yield`) in a generator's body: `YIELD(e)` (`YIELD()`).
 pub const YIELD: &str = "\x04yield\x04";
 
 /// `yield* it` in a generator's body: `YIELD_STAR(it)`, each of `it`'s
-/// elements yielded.
+/// elements yielded. Its value is what a `Generator` returned.
 pub const YIELD_STAR: &str = "\x04yield_star\x04";
+
+/// A class's static members, in the factory it is lowered to: its first
+/// statement is `STATICS({m(…) { … }, …})`, checked there and added to the
+/// class's own type (a constructor with statics, as `String` is). It is
+/// for checking only: a back end doesn't run it.
+pub const STATICS: &str = "\x04statics\x04";
+
+/// The local holding a class's instance once its constructor has set every
+/// field, for the statements that then use it as `this`. (A name JavaScript
+/// takes, as `$field$0` is: `inty bundle` emits it.)
+pub const INSTANCE_LOCAL: &str = "$instance$";
 
 /// Prefix for private-field sentinel keys produced by the class-body
 /// lowering of `#name`. Starts with `\x02` so JS source can't tokenise

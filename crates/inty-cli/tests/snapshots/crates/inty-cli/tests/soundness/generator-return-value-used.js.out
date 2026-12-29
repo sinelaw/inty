@@ -1,0 +1,23 @@
+$ inty crates/inty-cli/tests/soundness/generator-return-value-used.js
+exit: 0
+--- stdout
+/** function g() => Generator<Number, String> */
+function* g() {
+  yield 1;
+  return "end";
+}
+/** function h() => {[Symbol.iterator]: Number, next: () => {done: Boolean, value: Number | Undefined}} */
+function* h() {
+  /** const s: String */
+  const s = yield* g();
+  yield s.length;
+}
+/** let sum: Number */
+let sum = 0;
+/** const x: Number */
+for (const x of h()) sum += x;
+/** const v: Number | String | Undefined */
+const v = g().next().value;
+(((typeof v) === "number") ? v + sum : 0).toFixed(1);
+All checks passed: crates/inty-cli/tests/soundness/generator-return-value-used.js (4 symbols) in <time>
+--- stderr

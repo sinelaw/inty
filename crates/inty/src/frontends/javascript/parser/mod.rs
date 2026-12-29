@@ -27,6 +27,9 @@ enum Pattern {
     Default(Box<Pattern>, Box<Expr>, Span),
     /// An array pattern's hole (`[a, , c]`): that element binds nothing.
     Hole,
+    /// A place in an object or an array (`o.x`, `xs[i]`), which only a
+    /// destructuring assignment stores to, not a declaration.
+    Place(Box<Expr>),
 }
 
 /// `source === undefined ? default : source`: what a destructuring
@@ -49,6 +52,21 @@ fn with_default(source: Expr, default: &Expr, span: Span) -> Expr {
         consequent: Box::new(default.clone()),
         alternate: Box::new(source),
         span,
+    }
+}
+
+/// The name of a member [`Parser::parse_static_member`] gave.
+fn static_name(member: &PropDef) -> &str {
+    match member {
+        PropDef::Method {
+            key: PropKey::Ident(name),
+            ..
+        }
+        | PropDef::Getter {
+            key: PropKey::Ident(name),
+            ..
+        } => name,
+        _ => unreachable!("a static method or getter, named"),
     }
 }
 
@@ -479,6 +497,7 @@ impl Parser {
     ) {
         match pattern {
             Pattern::Hole => {}
+            Pattern::Place(_) => unreachable!("a declaration's pattern binds names only"),
             Pattern::Default(inner, default, span) => {
                 self.desugar_pattern(inner, with_default(source, default, *span), kind, decls)
             }
@@ -593,12 +612,16 @@ impl Parser {
 
     /// Reinterpret an array/object *literal* on the LHS of `=` as a
     /// destructuring [`Pattern`]. Returns `None` for shapes that can't be
-    /// a destructuring target (computed/numeric keys,
-    /// non-identifier rest/leaf targets) — those keep the original
+    /// a destructuring target (computed/numeric keys, non-identifier
+    /// rest targets, a leaf that is no place to store to) — those keep the original
     /// "invalid assignment target" error.
     fn expr_to_pattern(expr: &Expr) -> Option<Pattern> {
         match expr {
             Expr::Ident { name, span } => Some(Pattern::Ident(name.clone(), *span)),
+            // `[o.x, xs[i]] = e`: a place in an object or an array.
+            Expr::Member { .. } | Expr::ComputedMember { .. } => {
+                Some(Pattern::Place(Box::new(expr.clone())))
+            }
             // `[a = 1] = xs`: a target with a default.
             Expr::Assign {
                 op: AssignOp::Assign,
@@ -669,6 +692,20 @@ impl Parser {
             Pattern::Hole => {}
             Pattern::Default(inner, default, span) => {
                 self.desugar_pattern_assign(inner, with_default(source, default, *span), stmts)
+            }
+            // Each place is evaluated and stored to in turn, once the source
+            // has been evaluated, as in JavaScript.
+            Pattern::Place(place) => {
+                let span = place.span();
+                stmts.push(Stmt::Expr {
+                    expression: Expr::Assign {
+                        op: AssignOp::Assign,
+                        left: place.clone(),
+                        right: Box::new(source),
+                        span,
+                    },
+                    span,
+                });
             }
             Pattern::Ident(name, span) => {
                 stmts.push(Stmt::Expr {
@@ -1179,11 +1216,11 @@ impl Parser {
     /// becomes
     /// `function Counter(n) { return { value: n, inc: function() {...} }; }`.
     ///
-    /// Extends/super, static methods and private fields are not supported.
-    /// The constructor body must consist of `this.X = EXPR;` statements
-    /// only — those become the initial field values of the returned object
-    /// literal. Any other kind of constructor statement errors out; users
-    /// who need more should write the factory function directly.
+    /// The constructor's `this.X = EXPR;` statements (`this.X = this.Y =
+    /// EXPR;` and `const x = this.X = EXPR;` are taken apart into them)
+    /// become the initial field values of the returned object literal. Its
+    /// other statements run where they stand; those after the last field is
+    /// set may use the whole instance.
     fn parse_class_declaration(&mut self) -> Result<Stmt> {
         self.parse_class_declaration_named(None)
     }
@@ -1285,6 +1322,8 @@ impl Parser {
         // field settings that run before it.
         let mut ctor_stmts: Vec<(usize, Stmt)> = Vec::new();
         let mut method_props: Vec<PropDef> = Vec::new();
+        // The class's static methods and getters (see `crate::types::STATICS`).
+        let mut statics: Vec<PropDef> = Vec::new();
 
         // The annotations of class-body fields (`x: T`, `/** x: T */ x`),
         // checked against the value the field ends up with.
@@ -1476,24 +1515,35 @@ impl Parser {
                 }
             }
 
-            // Explicitly unsupported prefixes. `static` would need function-
-            // with-properties to model `Foo.bar()`; we have no inheritance
-            // or prototype chain either, so reject at parse time.
-            // (A member named `static` is followed by `(`, `=`, `:`, `;`
-            // or the end of the body; anything else, a name, `async`, `*`
-            // or `get`, makes it a modifier.)
+            // `static m(…) { … }`: a member of the class itself. (A member
+            // named `static` is followed by `(`, `=`, `:`, `;` or the end
+            // of the body; anything else, a name, `async`, `*` or `get`,
+            // makes it a modifier.)
             if key_name == "static"
                 && !matches!(
                     self.current(),
                     Token::LParen | Token::Eq | Token::Colon | Token::Semicolon | Token::RBrace
                 )
             {
-                return Err(ParseError::UnexpectedToken {
-                    found: "static".to_string(),
-                    expected: "instance method (static class members are not supported; see examples/spa/gaps.md)".to_string(),
-                    span: key_span,
+                if is_async || is_generator {
+                    return Err(ParseError::UnexpectedToken {
+                        found: "static".to_string(),
+                        expected: "a method name (`static` comes first)".to_string(),
+                        span: key_span,
+                    }
+                    .into());
                 }
-                .into());
+                let member = self.parse_static_member(&name, member_start)?;
+                let key = static_name(&member);
+                if statics.iter().any(|m| static_name(m) == key) {
+                    return Err(ParseError::Unsupported {
+                        feature: format!("a second static member `{}` of class `{}`", key, name),
+                        span: Span::new(member_start, self.prev_span().end),
+                    }
+                    .into());
+                }
+                statics.push(member);
+                continue;
             }
 
             // Field declaration vs method/constructor: methods always
@@ -1740,22 +1790,24 @@ impl Parser {
                 // a `/** this.NAME: T */` annotation directly above it
                 // (after the statement before it).
                 let mut after = body_stmt.span().start;
-                for s in stmts {
-                    let field = match &s {
-                        Stmt::Expr { expression, .. } => {
-                            Parser::extract_this_assignment(expression)
+                for stmt in stmts {
+                    let end = stmt.span().end;
+                    for s in class_fields::split_this_sets(stmt) {
+                        let field = match &s {
+                            Stmt::Expr { expression, .. } => {
+                                Parser::extract_this_assignment(expression)
+                            }
+                            _ => None,
+                        };
+                        match field {
+                            Some((field, value, at)) => {
+                                let ann = self.this_field_annotation(&field, after, s.span().start);
+                                field_sets.push((field, value, at, ann));
+                            }
+                            None => ctor_stmts.push((field_sets.len(), s)),
                         }
-                        _ => None,
-                    };
-                    let stmt_span = s.span();
-                    match field {
-                        Some((field, value, at)) => {
-                            let ann = self.this_field_annotation(&field, after, stmt_span.start);
-                            field_sets.push((field, value, at, ann));
-                        }
-                        None => ctor_stmts.push((field_sets.len(), s)),
                     }
-                    after = after.max(stmt_span.end);
+                    after = after.max(end);
                 }
             } else {
                 method_props.push(PropDef::Method {
@@ -1786,7 +1838,7 @@ impl Parser {
         // class is rejected.
         outer_names.extend(crate::ast::free_idents::free_identifiers_in_expr(
             &Expr::Object {
-                properties: method_props.clone(),
+                properties: method_props.iter().chain(&statics).cloned().collect(),
                 span,
             },
         ));
@@ -1898,6 +1950,25 @@ impl Parser {
         // can't use `this`, run before it), then the fields are set (see
         // `crate::types::EXTEND_BASE`).
         let mut body_stmts: Vec<Stmt> = Vec::new();
+        if !statics.is_empty() {
+            // Zero-width: the source has no such expression.
+            let at = Span::new(end, end);
+            body_stmts.push(Stmt::Expr {
+                expression: Expr::Call {
+                    callee: Box::new(Expr::Ident {
+                        name: crate::types::STATICS.to_string(),
+                        span: at,
+                    }),
+                    arguments: vec![Expr::Object {
+                        properties: statics,
+                        span: at,
+                    }],
+                    keywords: vec![],
+                    span: at,
+                },
+                span: at,
+            });
+        }
         let mut ctor_stmts = ctor_stmts;
         if let Some((base, base_span)) = &base {
             let is_super = |st: &Stmt| -> Option<Vec<Expr>> {
@@ -2089,9 +2160,28 @@ impl Parser {
             set.insert(field, class_fields::SetField::Value(local));
         }
 
+        // The statements after the last field is set: they run on the
+        // complete instance. One that only reads fields (`this.x`) reads
+        // their locals, as those before it do; from the first that uses
+        // `this` otherwise (`this.m()`, `f(this)`, `this.x++`, a closure),
+        // `this` is the instance, in a local of its own.
+        let mut on_instance: Vec<Stmt> = Vec::new();
         for (_, mut st) in ctor_stmts {
-            class_fields::rewrite_stmt(&mut st, &set, &name)?;
-            body_stmts.push(st);
+            if on_instance.is_empty() {
+                let mut read = st.clone();
+                match class_fields::rewrite_stmt(&mut read, &set, &name) {
+                    Ok(()) => {
+                        body_stmts.push(read);
+                        continue;
+                    }
+                    Err(e) if !crate::ast::free_idents::mentions_this_in_stmt(&st) => {
+                        return Err(e)
+                    }
+                    Err(_) => {}
+                }
+            }
+            class_fields::on_instance(&mut st, &name)?;
+            on_instance.push(st);
         }
 
         // The object literal: fields first, then methods.
@@ -2159,13 +2249,64 @@ impl Parser {
                 .into());
             }
         }
-        body_stmts.push(Stmt::Return {
-            argument: Some(Expr::Object {
-                properties: all_props,
-                span,
-            }),
+        // The type's fields are those set in lines of their own. (A derived
+        // class's may be its base's, which only its type says.)
+        if base.is_none() {
+            let has = |field: &str| {
+                all_props.iter().any(|p| match p {
+                    PropDef::Property { key, .. }
+                    | PropDef::Method { key, .. }
+                    | PropDef::Getter { key, .. } => {
+                        matches!(key, PropKey::Ident(k) if k == field)
+                    }
+                    _ => false,
+                })
+            };
+            if let Some((field, at)) = class_fields::instance_store(&on_instance, &has) {
+                return Err(ParseError::Unsupported {
+                    feature: format!(
+                        "a field of class `{name}` first set inside another statement: set it in \
+                         a line of the constructor before (`this.{field} = …;`, with `null` or \
+                         another first value)"
+                    ),
+                    span: at,
+                }
+                .into());
+            }
+        }
+        let instance = Expr::Object {
+            properties: all_props,
             span,
-        });
+        };
+        if on_instance.is_empty() {
+            body_stmts.push(Stmt::Return {
+                argument: Some(instance),
+                span,
+            });
+        } else {
+            // Zero-width: no position in the source is this local.
+            let at = Span::new(end, end);
+            body_stmts.push(Stmt::Var {
+                kind: VarKind::Const,
+                declarations: vec![VarDeclarator {
+                    name: crate::types::INSTANCE_LOCAL.to_string(),
+                    init: Some(instance),
+                    type_annotation: None,
+                    type_ast: None,
+                    kind: VarKind::Const,
+                    span: at,
+                }],
+                span: at,
+            });
+            body_stmts.extend(on_instance);
+            body_stmts.push(Stmt::Return {
+                argument: Some(Expr::Ident {
+                    name: crate::types::INSTANCE_LOCAL.to_string(),
+                    span: at,
+                }),
+                span: at,
+            });
+        }
         let body_block = Stmt::Block {
             body: body_stmts,
             span,
@@ -2181,6 +2322,157 @@ impl Parser {
             name_span,
             span,
         })
+    }
+
+    /// A static member of class `class`, after `static`: a method (`async`
+    /// and generator ones too) or a getter, as an object literal's member.
+    /// Its `this` is the class it is called on, which inty has no type for
+    /// there, so it may not use it (the class's name says the same).
+    fn parse_static_member(&mut self, class: &str, start: usize) -> Result<PropDef> {
+        let unsupported = |feature: String, span: Span| -> crate::error::IntyError {
+            ParseError::Unsupported { feature, span }.into()
+        };
+        let next = |p: &Self| p.tokens.get(p.pos + 1).map(|t| t.value.clone());
+        if self.check(&Token::LBrace) {
+            return Err(unsupported(
+                format!("a `static {{ … }}` block in class `{class}`"),
+                self.current_span(),
+            ));
+        }
+        let is_async = self.check(&Token::Async)
+            && !matches!(
+                next(self),
+                Some(Token::LParen | Token::Eq | Token::Semicolon | Token::Colon | Token::RBrace)
+            );
+        if is_async {
+            self.advance();
+        }
+        let is_generator = self.consume_if(&Token::Star);
+        let accessor = match self.current() {
+            Token::Ident(kw)
+                if (kw == "get" || kw == "set")
+                    && !matches!(
+                        next(self),
+                        Some(
+                            Token::LParen
+                                | Token::Eq
+                                | Token::Semicolon
+                                | Token::Colon
+                                | Token::RBrace
+                        )
+                    ) =>
+            {
+                Some(kw.clone())
+            }
+            _ => None,
+        };
+        if accessor.is_some() {
+            self.advance();
+        }
+        if self.check_private() {
+            return Err(unsupported(
+                format!("a private static member of class `{class}`"),
+                self.current_span(),
+            ));
+        }
+        let name = self.expect_ident_or_keyword()?;
+        let name_span = self.prev_span();
+        if is_generator && (is_async || accessor.is_some()) || is_async && accessor.is_some() {
+            return Err(unsupported(
+                "an async generator, or an async or generator accessor".to_string(),
+                name_span,
+            ));
+        }
+        if accessor.as_deref() == Some("set") {
+            return Err(unsupported(
+                format!(
+                    "a setter (`static set {name}(…)`): inty doesn't model accessors that run \
+                     on a store"
+                ),
+                name_span,
+            ));
+        }
+        if !self.check(&Token::LParen) {
+            return Err(unsupported(
+                format!(
+                    "a static field (`static {name}`) of class `{class}`: declare a `const` or \
+                     `let` beside the class"
+                ),
+                name_span,
+            ));
+        }
+        // JavaScript throws where the class is defined.
+        if name == "prototype" {
+            return Err(unsupported(
+                "a static member named `prototype` (a TypeError in JavaScript)".to_string(),
+                name_span,
+            ));
+        }
+        let annotation = self.try_get_type_annotation(self.current_span(), &name);
+        if let Some(ann) = &annotation {
+            check_method_annotation(ann, &name)?;
+        }
+        self.expect(&Token::LParen)?;
+        let (params, prefix) = self.parse_parameters_with_prefix()?;
+        self.expect(&Token::RParen)?;
+        if accessor.is_some() && !params.is_empty() {
+            return Err(ParseError::UnexpectedToken {
+                found: "parameter".to_string(),
+                expected: "() (getters take no arguments)".to_string(),
+                span: name_span,
+            }
+            .into());
+        }
+        self.next_fn_is_async = is_async;
+        self.next_fn_is_generator = is_generator;
+        let mut body = Self::prepend_param_destructuring(self.parse_function_body_block()?, prefix);
+        let span = Span::new(start, self.prev_span().end);
+        let mut this = None;
+        let mut find = |e: &mut Expr| {
+            this.get_or_insert(e.span());
+        };
+        let mut params = params;
+        for d in params.iter_mut().filter_map(|p| p.default.as_mut()) {
+            crate::ast::visit::own_this_in_expr(d, &mut find);
+        }
+        crate::ast::visit::own_this(&mut body, &mut find);
+        if let Some(at) = this {
+            return Err(unsupported(
+                format!("`this` in the static member `{name}` of class `{class}`: write `{class}`"),
+                at,
+            ));
+        }
+        let key = PropKey::Ident(name);
+        // Not enumerable, as a method of the prototype isn't: a spread of
+        // the class doesn't copy it.
+        if accessor.is_some() {
+            return Ok(PropDef::Getter {
+                key,
+                body: Box::new(body),
+                proto: true,
+                span,
+            });
+        }
+        let body = if is_async {
+            Self::wrap_body_in_promise_resolve(Box::new(body), span)
+        } else if is_generator {
+            Self::wrap_generator_body(Box::new(body), span)
+        } else {
+            Box::new(body)
+        };
+        Ok(PropDef::Method {
+            key,
+            params,
+            body,
+            return_type_ast: None,
+            type_annotation: annotation,
+            proto: true,
+            span,
+        })
+    }
+
+    fn check_private(&self) -> bool {
+        matches!(self.current(), Token::PrivateIdent(_))
     }
 
     /// The `/** this.FIELD: T */` annotation written between `after` and
@@ -3119,18 +3411,6 @@ impl Parser {
         } else {
             Some(self.parse_expression()?)
         };
-        // What a generator returns is the last `next()`'s `value`, which
-        // its type doesn't say: only a bare `return` ends one.
-        if self.in_generator && argument.is_some() {
-            return Err(ParseError::Unsupported {
-                feature: "a value returned from a generator (`return e;`; end it with \
-                          `return;`, or yield the value first)"
-                    .to_string(),
-                span: Span::new(start, self.prev_span().end),
-            }
-            .into());
-        }
-
         self.consume_semicolon();
 
         Ok(Stmt::Return {

@@ -1,0 +1,19 @@
+$ inty crates/inty-cli/tests/soundness/constructor-complete-instance.js
+exit: 0
+--- stdout
+class Car {
+  constructor(xs) {
+    this.xs = xs;
+    const n = this.n = xs.length;
+    this.a = this.b = n * 2;
+    for (const x of xs) this.a += x;
+    [this.a, this.b] = [this.b, this.a];
+    this.reset();
+  }
+  reset() { this.b = 0; }
+}
+/** const c: Car<Number[]> */
+const c = new Car([1, 2]);
+((c.a + c.b) + c.n).toFixed(1);
+All checks passed: crates/inty-cli/tests/soundness/constructor-complete-instance.js (2 symbols) in <time>
+--- stderr

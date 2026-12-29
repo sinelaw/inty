@@ -73,6 +73,14 @@ pub fn emit_program(program: &Program, state: &mut InferState) -> Result<String>
             stmt.span(),
         ));
     }
+    // Nor are a class's static members (`inty::types::STATICS`).
+    if let Some(stmt) = program
+        .statements
+        .iter()
+        .find(|s| free_identifiers_in_stmt(s).contains(inty::types::STATICS))
+    {
+        return Err(unsupported("a class with static members", stmt.span()));
+    }
     let types = state
         .expr_types
         .take()

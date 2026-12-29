@@ -315,7 +315,15 @@ value that field was set to. Reading a later field, calling a method
 uses `this` is rejected. The exception is an initialiser that is a whole
 arrow function, `f = () => this.n`: it runs later, on the finished
 instance, and is typed as a method of the instance (its own property).
-The constructor's body is still limited to `this.f = …;` lines.
+
+The constructor's other statements run where they stand: before the last
+`this.f = …` line they may read a field set above, and after it every field
+is set, so there `this` is the whole instance (`this.reset()`,
+`register(this)`, `this.n += 1`, a closure). `this.a = this.b = e;` and
+`const n = this.n = e;` count as the lines they stand for. The fields are
+those set in lines of the constructor's own: one first set inside an `if`
+or a loop, or in a method (`reset() { this.v = 0; }`), is rejected, as is a
+`return`.
 
 ```javascript
 class P {
@@ -326,6 +334,30 @@ class P {
 }
 class Q { a = this.b; b = 1; }        // rejected: b isn't set yet
 class R { a = this.m(); m() { return 1; } } // rejected: a method call
+class S {
+  constructor(n) { this.n = n; this.reset(); } // ok: every field is set
+  reset() { this.n = 0; }
+}
+```
+
+**Static members.** A `static` method (an `async` or generator one too) or
+getter is a member of the class itself, not of its instances: the class is
+a [callable row](#callable-rows-functions-with-statics) with it. The
+class's own methods and its other statics may use it by the class's name.
+It is generic only as a method is: inside the class it has one type.
+`this` in one (the class it is called on), static fields (declare a `const`
+beside the class), `static { … }` blocks, setters and private ones are
+rejected, and a store to one is too. `inty bundle` and `inty-go` don't take
+a class with static members yet.
+
+```javascript
+class Hull {
+  constructor(w) { this.w = w; }
+  static area(h) { return h.w * 2; }
+  static of(w) { return new Hull(w); }
+  size() { return Hull.area(this); }
+}
+Hull.area(Hull.of(3));
 ```
 
 **Methods and getters are on the prototype.** A class's methods and
@@ -422,7 +454,7 @@ function labelled(name, start) {
 
 (Spreading the base's object in, `{ ...count, name }`, copies its fields:
 `add` would then change the copy's `n`, not the new object's.)
-`super.method()` and `static` members are rejected too, and `inty bundle`
+`super.method()` is rejected too, and `inty bundle`
 doesn't bundle a class that extends (its lowering, for checking only,
 would lose the base's prototype).
 
@@ -795,7 +827,7 @@ Not a `Dict<V>` or another plain object (`for … of` throws on one): iterate `O
 
 ### Generators
 
-A generator, `function* g(…) { … }` (a declaration, an expression, an `export`, or a `*m() { … }` method of a class or an object literal), gives an `Iterator<T>`: `{next: () => {done: Boolean, value: T | Undefined}, [Symbol.iterator]: T}`, where `T` is what it yields. `next().value` is `undefined` once the generator is done; `done` is a plain `Boolean`, which doesn't narrow it, so test the value (`const v = it.next().value; if (v !== undefined) …`). Each `yield e` gives a `T` (one generator yields one type, or the union its annotation says), `yield* it` gives each element of the iterable `it`, a bare `yield` gives `undefined` (as does `yield` followed by a line break), and a bare `return` ends it; `return e` with a value is refused, since the type doesn't say what the last `next()` gives then. A generator that never yields gives nothing (its `T` is `never`). A `yield` expression's own value is `undefined` (`next()` takes no argument). Static members, `static *g()` among them, aren't taken. An annotation names the result: `/** function rows(n: Number) => Iterator<Row> */`; each `yield` is then checked against `Row`, as a `return` is against a declared result. `async function*` isn't taken.
+A generator, `function* g(…) { … }` (a declaration, an expression, an `export`, or a `*m() { … }` method of a class or an object literal), gives an `Iterator<T>`: `{next: () => {done: Boolean, value: T | Undefined}, [Symbol.iterator]: T}`, where `T` is what it yields. `next().value` is `undefined` once the generator is done; `done` is a plain `Boolean`, which doesn't narrow it, so test the value (`const v = it.next().value; if (v !== undefined) …`). Each `yield e` gives a `T` (one generator yields one type, or the union its annotation says), `yield* it` gives each element of the iterable `it`, a bare `yield` gives `undefined` (as does `yield` followed by a line break), and a bare `return` ends it. One that returns a value, `return e`, gives a `Generator<T, R>`, `{next: () => {done: Boolean, value: T | R | Undefined}, [Symbol.iterator]: T}`: the last `next()` gives the `R`, an iteration doesn't see it, and it is what `yield* g()` gives (a `yield*` of anything else gives `undefined`). A generator that never yields gives nothing (its `T` is `never`). A `yield` expression's own value is `undefined` (`next()` takes no argument). An annotation names the result: `/** function rows(n: Number) => Iterator<Row> */`; each `yield` is then checked against `Row`, as a `return` is against a declared result (`Generator<Row, String>` declares what it returns too). `async function*` isn't taken.
 
 ### Function types
 
@@ -963,15 +995,15 @@ Quick reference for the JavaScript surface inty accepts:
 | Literals       | template literals, regex literals, object property shorthand (`{a, b}`)                                   |
 | Variables      | `var` (function-scoped), `const`, `let` (block-scoped; a `for (const x of …)` binding is the loop body's)  |
 | Functions      | declarations, expressions, arrow functions, method shorthand, default params (`x = 1`, which a caller may leave out), destructuring defaults (`{a = null}`), spread in calls (`f(...arr)`, one argument: the array's element); a function is always truthy, so testing one (`if (isReady)`, `!isReady`, `isReady && …`, `isReady ? … : …`) is an error (`Testable`) |
-| Destructuring  | object and array, with defaults; rest patterns (`{a, ...rest}`, `[head, ...tail]`)                        |
+| Destructuring  | object and array, with defaults; rest patterns (`{a, ...rest}`, `[head, ...tail]`); an assignment's may store to places (`[a[0], a[1]] = [a[1], a[0]]`)                       |
 | Rest parameters | `function f(a, ...xs)`: `xs` is an array of the arguments after `a`, all of one type `T`, up to eight of them (lowered to eight optional parameters, so a call passing more is an arity error); a function whose arguments differ in type can't take them as a rest parameter, and a function with a rest parameter can't be passed where fewer than eight arguments are expected (the slot may pass more than its type says, at other types): call it directly. An annotation writes one last, as an array: `(key: String, ...args: String[]) => String`, and a type with one prints so |
 | Iteration      | `for`, `while`, `do-while`, `for-in`, `for-of` — see [Iteration](#iteration)                              |
-| Classes        | declarations + `export default class`, instance methods, fields, getters (no setters), private fields (`#x`) (see [Class Bodies](#class-bodies-fields-private-fields-accessors)), external classes declared without a body (`/** class X extends B { … } */ class X;`); no `extends` in a class with a body, no `static` members |
+| Classes        | declarations + `export default class`, instance methods, fields, getters (no setters), private fields (`#x`) (see [Class Bodies](#class-bodies-fields-private-fields-accessors)), external classes declared without a body (`/** class X extends B { … } */ class X;`); `static` methods and getters; no `extends` of a class with a body |
 | Async          | `async`/`await`, `export async function`, desugared via `Promise.resolve`; declared `=> Promise<T>`, each `return` is checked against `T` (a union's arms included), and `new Promise(executor)` where a `Promise<T>` is expected resolves a `T`; a promise is always truthy, so testing one (`if (p)`, `!p`, `p && …`, `p ? … : …`) is an error (`Testable`): `await` it. Awaiting is one rule, the constraint `Await τ σ` (`σ` is what awaiting a `τ` gives, as `Strip` is what a sum holds, and TypeScript's `Awaited<T>`): a promise gives what awaiting its value gives; so does a thenable, a record whose `then` takes a callback of a `T` (`{then: <U>(f: (r: T) => U) => Promise<U>, kill: …}`, as TypeScript's `PromiseLike<T>`); a sum or a union, its nothing or each arm awaited; any other value itself (`await 5` is `5`); a variable waits. A class's instance with a `then` method is a thenable; an object whose `then` may be left out or isn't known is an error (whether awaiting it calls `then` can't be told). `await` of an annotation's type parameter's value is an error: the parameter may stand for a promise (a promise made of one, `return x` or `Promise.resolve(x)`, is a `Promise<R>`, which holds the same either way). `then`'s callback is passed the promise's value awaited, and `Promise.all` awaits each element. `await e`, an `async` function's `return`, a `then` or `catch` callback's result, `resolve(x)` in an executor and `Promise.resolve(x)` all pose it, and a function generic in what it awaits carries it (`async function g(p) { return await p; }` is `<a, b> where Await a b => (a) => Promise<b>`), so each call decides it. What awaiting gives is never a promise, since JavaScript resolves a promise with a promise by waiting for it: a written `Promise<Promise<T>>` is `Promise<T>`, an awaited value that turns out to be a promise is an error, and a type variable a `Promise<R>` holds can't be made a promise at a call (`Await R R`: `wrap(p)`, with `wrap<R>(x: R) => Promise<R>` and `p` a promise, is an error; declare `<A, R> where Await A R => (x: A) => Promise<R>`) |
 | Errors         | `try` / `catch (e)` / `catch {}` (binding optional) / `finally`; `e` may be any thrown value, so its type is opaque: it can be passed on, tested and rethrown, but not used as a number, string or object; `e instanceof Error` (or `TypeError`, …) narrows it to the library's `Error` (`{name, message, stack}`). Every caught value, a promise's `.catch((e) => …)` callback's included, has the one opaque type |
 | Primitive methods | the `String.prototype` and `Array.prototype` methods (`replace`/`replaceAll` take a string or a function of the match, `(String) => String`: the capture groups and offset JavaScript also passes have pattern-dependent types and aren't modelled — read them from `match`/`exec` instead); on numbers `toFixed`, `toPrecision`, `toExponential`, `toString(radix?)`, `toLocaleString`, `valueOf`; on booleans `toString`, `valueOf` |
 | ASI            | inserted before `return` / `break` / `continue` / `throw` / postfix `++` / `--` when a line terminator separates the next token |
-| Rejected       | `delete` (soft type-time diagnostic pointing at workaround — accepted by the parser, the expression's result is `Type::Error` so the rest of the file still checks); `super.member`, `static` members |
+| Rejected       | `delete` (soft type-time diagnostic pointing at workaround — accepted by the parser, the expression's result is `Type::Error` so the rest of the file still checks); `super.member`, `static` fields and blocks |
 | Modules        | ES `import`/`export` with `inty.json` paths/baseUrl — see [Modules](#modules-es-import--export) above; `import("x")` of a string literal is a `Promise` of `x`'s namespace record, resolved as `import * as ns from "x"` would be (a computed specifier is rejected); the bundler leaves it a dynamic import |
 | Annotations    | inline `var x /*: T */`, doc-comment `/** var x: T */`, postfix `T?` for `T \| Undefined` — see [../declare.md](../declare.md) |
 

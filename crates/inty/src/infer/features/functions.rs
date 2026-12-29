@@ -3,9 +3,15 @@
 use crate::fxhash::HashMap;
 
 use crate::ast::free_idents::free_identifiers_in_function_body;
-use crate::ast::{ExportDecl, Expr, Literal, Param, Stmt, TypeAnnotation, VarDeclarator, VarKind};
+use crate::ast::{
+    ExportDecl, Expr, Literal, Param, PropDef, PropKey, Stmt, TypeAnnotation, VarDeclarator,
+    VarKind,
+};
 use crate::span::Span;
-use crate::types::{ClassName, LiteralFn, TVarName, Type, TypePred, TypeScheme};
+use crate::types::{
+    ClassName, FieldEntry, LiteralFn, PropName, RowType, TVarName, Type, TypePred, TypeScheme,
+    CALLABLE_KEY,
+};
 
 use super::super::env::{Mutability, TypeEnv};
 use super::super::state::InferState;
@@ -13,6 +19,28 @@ use super::super::type_parser::{
     parse_type_annotation_with_preds, parse_type_annotation_with_pvars,
 };
 use super::super::InferResult;
+
+/// The static members of the class whose factory's body `body` is, if it
+/// has some (see [`crate::types::STATICS`]).
+fn static_members(body: &Stmt) -> Option<&[PropDef]> {
+    let Stmt::Block { body, .. } = body else {
+        return None;
+    };
+    match body.first()? {
+        Stmt::Expr {
+            expression: Expr::Call {
+                callee, arguments, ..
+            },
+            ..
+        } if matches!(callee.as_ref(), Expr::Ident { name, .. } if name == crate::types::STATICS) => {
+            match arguments.as_slice() {
+                [Expr::Object { properties, .. }] => Some(properties),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
 
 /// Borrow-able view of a function declaration that abstracts over
 /// `Stmt::FunctionDecl`, `Stmt::Export { declaration:
@@ -701,11 +729,16 @@ impl InferState {
             } else {
                 Mutability::Mutable
             };
+            // A class's has its static members, which its body infers.
+            let statics = static_members(body)
+                .and_then(|_| self.class_statics.last().cloned())
+                .flatten();
+            let own_type = self.with_statics(func_type.clone(), statics);
             body_env = self.bind(
                 &body_env,
                 span,
                 fn_name,
-                TypeScheme::mono(func_type.clone()),
+                TypeScheme::mono(own_type),
                 mutability,
             )?;
         }
@@ -863,6 +896,9 @@ impl InferState {
             return result;
         }
         if let Some(result) = self.infer_wasm_instantiate(env, callee, arguments, keywords, span) {
+            return result;
+        }
+        if let Some(result) = self.infer_statics_marker(env, callee, arguments) {
             return result;
         }
         if let Some(result) = self.infer_generator_marker(env, callee, arguments, None, span) {
@@ -1459,6 +1495,98 @@ impl InferState {
         }
     }
 
+    /// The library's `Generator<element, returns>`: what a generator that
+    /// returns a value gives. `None` without the library.
+    fn generator_type(&mut self, element: Type, returns: Type) -> Option<Type> {
+        let def = self.stdlib_aliases.get("Generator")?;
+        match (def.nominal_id, def.params.len()) {
+            (Some(id), 2) => Some(Type::Named(id, vec![element, returns])),
+            _ => None,
+        }
+    }
+
+    /// What `yield* it` gives: what `it`, if a `Generator`, returned; else
+    /// `undefined`. Where `it`'s type isn't known yet (it may be a
+    /// generator returning anything), a type nothing is known of, which no
+    /// use can take for another.
+    fn yield_star_value(&mut self, it: &Type) -> Type {
+        let id = self
+            .stdlib_aliases
+            .get("Generator")
+            .and_then(|def| def.nominal_id);
+        match self.zonk_head(it) {
+            Type::Named(n, args) if Some(n) == id && args.len() == 2 => self.zonk_head(&args[1]),
+            Type::Var(_) if id.is_some() => Type::Var(self.fresh_skolem()),
+            _ => Type::Undefined,
+        }
+    }
+
+    /// `STATICS({…})`, a class's static members (see
+    /// [`crate::types::STATICS`]): the record they make is kept for the
+    /// class whose factory this is in (`infer_group_bodies`). `None` for
+    /// any other call.
+    pub(in crate::infer) fn infer_statics_marker(
+        &mut self,
+        env: &TypeEnv,
+        callee: &Expr,
+        arguments: &[Expr],
+    ) -> Option<InferResult<Type>> {
+        match (callee, arguments) {
+            (Expr::Ident { name, .. }, [members]) if name == crate::types::STATICS => {
+                Some(self.infer_expr(env, members).and_then(|record| {
+                    if let Some(known) = self.class_statics.last().cloned().flatten() {
+                        self.unify(members.span(), &known, &record)?;
+                    }
+                    if let Some(class) = self.class_statics.last_mut() {
+                        *class = Some(record);
+                    }
+                    Ok(Type::Undefined)
+                }))
+            }
+            _ => None,
+        }
+    }
+
+    /// The record of the static members `members`, of types to be
+    /// inferred.
+    fn unknown_statics(&mut self, members: &[PropDef]) -> Type {
+        let mut entries = std::collections::BTreeMap::new();
+        for member in members {
+            if let PropDef::Method {
+                key: PropKey::Ident(name),
+                ..
+            }
+            | PropDef::Getter {
+                key: PropKey::Ident(name),
+                ..
+            } = member
+            {
+                let ty = self.fresh_type_var();
+                entries.insert(PropName(name.clone()), FieldEntry::proto(ty));
+            }
+        }
+        Type::Row(RowType::closed_entries(entries))
+    }
+
+    /// The class's type `ty`, a constructor, with its static members'
+    /// (`statics`, the record they make).
+    fn with_statics(&mut self, ty: Type, statics: Option<Type>) -> Type {
+        let Some(statics) = statics else {
+            return ty;
+        };
+        let (Type::Row(mut row), Type::Row(statics)) =
+            (self.zonk_head(&ty), self.zonk_head(&statics))
+        else {
+            return ty;
+        };
+        row.props.edit(|props| {
+            for (name, entry) in statics.props.iter() {
+                props.insert(name.clone(), entry.clone());
+            }
+        });
+        Type::Row(row)
+    }
+
     /// The calls a generator is lowered to (see
     /// [`crate::types::GENERATOR`]): `GENERATOR(() => body)`, an
     /// `Iterator<T>` of what `body`'s `yield`s give (`expected`, when
@@ -1466,7 +1594,8 @@ impl InferState {
     /// `yield`'s value is checked against it); `YIELD(e)`, `e` one of the
     /// innermost generator's elements; `YIELD_STAR(it)`, each element of
     /// the iterable `it` one. A `yield` gives `undefined` (what `next()`
-    /// is called with). `None` for any other call.
+    /// is called with), a `yield*` what `it` returned. `None` for any other
+    /// call.
     pub(in crate::infer) fn infer_generator_marker(
         &mut self,
         env: &TypeEnv,
@@ -1491,9 +1620,20 @@ impl InferState {
         Some((|| {
             if name == crate::types::GENERATOR {
                 let element = self.fresh_type_var();
-                let iterator = self.iterator_type(element.clone());
+                let returns = self.fresh_type_var();
+                // An annotation that says `Generator<T, R>` says what is
+                // returned too, and any other that nothing is.
+                let generator = self.generator_type(element.clone(), returns.clone());
+                let declared = match (expected.map(|e| self.zonk_head(e)), &generator) {
+                    (Some(Type::Named(id, _)), Some(Type::Named(g, _))) => id == *g,
+                    _ => false,
+                };
                 if let Some(expected) = expected {
-                    self.unify(span, &iterator, expected)?;
+                    let given = match &generator {
+                        Some(g) if declared => g.clone(),
+                        _ => self.iterator_type(element.clone()),
+                    };
+                    self.unify(span, &given, expected)?;
                 }
                 self.generator_elements.push((element.clone(), false));
                 let body = arguments
@@ -1501,7 +1641,7 @@ impl InferState {
                     .map(|f| self.infer_expr(env, f))
                     .transpose();
                 let yielded = self.generator_elements.pop().is_some_and(|(_, y)| y);
-                body?;
+                let body = body?;
                 // One that never yields gives nothing: its elements are of
                 // no type (`never`), not of any type a use picks.
                 // (An annotation that says what it would yield stands.)
@@ -1509,7 +1649,40 @@ impl InferState {
                 if !yielded && undecided {
                     self.unify(span, &element, &Type::Union(Vec::new()))?;
                 }
-                return Ok(self.zonk_head_into(iterator));
+                let returned = arguments.first().and_then(|f| match f {
+                    Expr::Function { body, .. } => crate::ast::visit::own_return_value(body),
+                    _ => None,
+                });
+                let result = match (&body, returned) {
+                    (Some(f), Some(_)) => {
+                        let f = self.zonk_head_into(f.clone());
+                        match extract_callable(&f) {
+                            Some((_, _, ret)) => self.zonk_head(&ret),
+                            None => Type::Undefined,
+                        }
+                    }
+                    _ => Type::Undefined,
+                };
+                let at = returned.map_or(span, |e| e.span());
+                if declared {
+                    self.subsume(at, &result, &returns)?;
+                    return Ok(self.zonk_head_into(generator.expect("declared as one")));
+                }
+                if matches!(result, Type::Undefined) {
+                    let iterator = self.iterator_type(element);
+                    return Ok(self.zonk_head_into(iterator));
+                }
+                // Checked against `Iterator<T>`, or without the library's
+                // `Generator`: there is no `R` for the value.
+                let returns_nothing = expected
+                    .is_some_and(|e| !matches!(self.zonk_head(e), Type::Var(TVarName::Flex(_))));
+                let (Some(generator), false) = (generator, returns_nothing) else {
+                    self.subsume(at, &result, &Type::Undefined)?;
+                    let iterator = self.iterator_type(element);
+                    return Ok(self.zonk_head_into(iterator));
+                };
+                self.unify(at, &returns, &result)?;
+                return Ok(self.zonk_head_into(generator));
             }
             let element = match self.generator_elements.last_mut() {
                 Some((element, yielded)) => {
@@ -1531,6 +1704,7 @@ impl InferState {
                     self.require_iterable(&it, &each, iterable.span())?;
                     let each = self.zonk_head(&each);
                     self.subsume(iterable.span(), &each, &element)?;
+                    return Ok(self.yield_star_value(&it));
                 }
                 _ => {
                     for a in arguments {
@@ -2893,6 +3067,30 @@ impl InferState {
             }
         }
         let hoisted = self.hoist_function_names(env, group)?;
+        // A class with static members has them from the start too, their
+        // types unknown yet: a use of one in the group (`C.m()` in `C`'s
+        // own methods) would otherwise meet a constructor without them.
+        for stmt in group {
+            let Some((name, _, body, _, _, span)) = function_decl_parts(stmt) else {
+                continue;
+            };
+            let Some(members) = static_members(body) else {
+                continue;
+            };
+            let key = self.key_of(hoisted_key_span(stmt).expect("a hoisted function"), name);
+            let hoisted_scheme = &hoisted
+                .lookup_key(&key)
+                .expect("hoisted name must be in env")
+                .scheme;
+            let class = hoisted_scheme.ty().clone();
+            let call = std::collections::BTreeMap::from([(
+                PropName(CALLABLE_KEY.to_string()),
+                FieldEntry::pre(self.fresh_type_var()),
+            )]);
+            let statics = self.unknown_statics(members);
+            let known = self.with_statics(Type::Row(RowType::closed_entries(call)), Some(statics));
+            self.unify(span, &class, &known)?;
+        }
 
         // Pass 1: infer every body with the full hoisted env in scope, then
         // unify each function's type with its hoisted variable. Bindings
@@ -2928,7 +3126,9 @@ impl InferState {
                     continue;
                 }
                 let func_var = hoisted_scheme.ty().clone();
-                let func_type = self.infer_function(
+                let statics = static_members(body).map(|m| self.unknown_statics(m));
+                self.class_statics.push(statics);
+                let inferred = self.infer_function(
                     &hoisted,
                     Some(name),
                     params,
@@ -2937,7 +3137,9 @@ impl InferState {
                     return_type_ast,
                     hoisted_is_arrow(stmt),
                     span,
-                )?;
+                );
+                let statics = self.class_statics.pop().flatten();
+                let func_type = self.with_statics(inferred?, statics);
                 self.unify(span, &func_var, &func_type)?;
                 // Key the recorded type by the *name* offset so the LSP
                 // resolver (which returns the name span for go-to-def)
