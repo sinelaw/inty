@@ -399,7 +399,75 @@ pub fn typed_array_member_type(
     let this = Type::TypedArray(kind);
     Some(match member {
         "length" | "byteLength" | "byteOffset" => Type::Number,
-        "fill" => Type::simple_func(vec![kind.element()], this),
+        // `fill(value, start?, end?)`.
+        "fill" => {
+            let (p1, p2) = (state.fresh_pvar(), state.fresh_pvar());
+            Type::simple_func_with_params(
+                vec![
+                    FuncParam::required(kind.element()),
+                    FuncParam::optional(p1, Type::Number),
+                    FuncParam::optional(p2, Type::Number),
+                ],
+                this,
+            )
+        }
+        // `copyWithin(target, start, end?)`.
+        "copyWithin" => {
+            let p = state.fresh_pvar();
+            Type::simple_func_with_params(
+                vec![
+                    FuncParam::required(Type::Number),
+                    FuncParam::required(Type::Number),
+                    FuncParam::optional(p, Type::Number),
+                ],
+                this,
+            )
+        }
+        // The iteration methods, as an array's. `map` and `filter` give
+        // an array of the same kind, so `map`'s function gives numbers.
+        "map" | "filter" | "forEach" | "some" | "every" | "find" | "findIndex" => {
+            let ret = match member {
+                "map" => kind.element(),
+                "forEach" => Type::Undefined,
+                _ => Type::Boolean,
+            };
+            let cb = callback_on(state, kind.element(), this.clone(), ret);
+            let result = match member {
+                "map" | "filter" => this,
+                "forEach" => Type::Undefined,
+                "find" => Type::union(vec![kind.element(), Type::Undefined]),
+                "findIndex" => Type::Number,
+                _ => Type::Boolean,
+            };
+            Type::simple_func(vec![cb], result)
+        }
+        "reduce" => {
+            let acc = state.fresh_type_var();
+            let (p1, p2) = (state.fresh_pvar(), state.fresh_pvar());
+            let cb = state.callable_row_open_with_params(
+                vec![
+                    FuncParam::required(acc.clone()),
+                    FuncParam::required(kind.element()),
+                    FuncParam::optional(p1, Type::Number),
+                    FuncParam::optional(p2, this),
+                ],
+                acc.clone(),
+            );
+            Type::simple_func(vec![cb, acc.clone()], acc)
+        }
+        "indexOf" | "includes" => {
+            let p = state.fresh_pvar();
+            Type::simple_func_with_params(
+                vec![
+                    FuncParam::required(kind.element()),
+                    FuncParam::optional(p, Type::Number),
+                ],
+                match member {
+                    "indexOf" => Type::Number,
+                    _ => Type::Boolean,
+                },
+            )
+        }
         // `subarray(start?, end?)` views the same buffer; `slice` copies.
         "subarray" | "slice" => {
             let (p1, p2) = (state.fresh_pvar(), state.fresh_pvar());
@@ -467,13 +535,18 @@ pub fn array_method_type(state: &mut InferState, elem: &Type, method: &str) -> O
 /// An iteration callback `(elem, index?, array?) => ret`: what `map`,
 /// `filter`, `forEach`, … pass it.
 fn element_callback(state: &mut InferState, elem: &Type, ret: Type) -> Type {
+    callback_on(state, elem.clone(), Type::array(elem.clone()), ret)
+}
+
+/// An iteration callback over the elements `elem` of `of`.
+fn callback_on(state: &mut InferState, elem: Type, of: Type, ret: Type) -> Type {
     use crate::types::FuncParam;
     let (p1, p2) = (state.fresh_pvar(), state.fresh_pvar());
     state.callable_row_open_with_params(
         vec![
-            FuncParam::required(elem.clone()),
+            FuncParam::required(elem),
             FuncParam::optional(p1, Type::Number),
-            FuncParam::optional(p2, Type::array(elem.clone())),
+            FuncParam::optional(p2, of),
         ],
         ret,
     )
@@ -631,6 +704,12 @@ fn js_array_method_type(state: &mut InferState, elem: &Type, method: &str) -> Op
             Type::simple_func(vec![cb, u_var.clone()], u_var)
         }
         "toString" => Type::simple_func(vec![], s.clone()),
+        // Iterators: `for (const [i, x] of xs.entries())`.
+        "entries" => {
+            let pair = Type::tuple(vec![n.clone(), elem.clone()]);
+            Type::simple_func(vec![], state.iterator_type(pair))
+        }
+        "keys" => Type::simple_func(vec![], state.iterator_type(n.clone())),
         _ => {
             let _ = (n, s, b, u, arr);
             return None;

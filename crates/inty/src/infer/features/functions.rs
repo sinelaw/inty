@@ -900,6 +900,24 @@ impl InferState {
         })())
     }
 
+    /// Whether `arg` is an ordinary array, as far as is known here.
+    /// Leaves nothing inferred: the call checks the argument itself.
+    fn is_plain_array(&mut self, env: &TypeEnv, arg: Option<&Expr>) -> bool {
+        match arg {
+            None | Some(Expr::Spread { .. }) => false,
+            Some(Expr::Array { .. }) => true,
+            Some(arg) => {
+                let snap = self.snapshot_inference();
+                let plain = match self.quietly(|s| s.infer_expr(env, arg)) {
+                    Ok(ty) => self.head_is(&ty, |t| matches!(t, Type::Array(_))),
+                    Err(_) => false,
+                };
+                self.restore_snapshot(snap);
+                plain
+            }
+        }
+    }
+
     /// Infer the type of a function call.
     pub(in crate::infer) fn infer_call(
         &mut self,
@@ -912,6 +930,9 @@ impl InferState {
         // Only this call's: not one in its callee or its arguments.
         let expected_result = self.call_expected.take();
         if let Some(result) = self.infer_array_from(env, callee, arguments, keywords) {
+            return result;
+        }
+        if let Some(result) = self.infer_object_assign(env, callee, arguments, keywords) {
             return result;
         }
         if let Some(result) = self.infer_wasm_instantiate(env, callee, arguments, keywords, span) {
@@ -1009,6 +1030,21 @@ impl InferState {
                     self.record_get(&obj_type_applied, property, arguments, keywords)
                 {
                     (method_type?, Some(obj_type_applied))
+                } else if matches!(obj_type_applied, Type::TypedArray(_))
+                    && property == "set"
+                    && self.is_plain_array(env, arguments.first())
+                {
+                    // `ta.set(xs, offset?)` with an ordinary `Number[]`,
+                    // rather than another typed array.
+                    let offset = self.fresh_pvar();
+                    let method_type = Type::simple_func_with_params(
+                        vec![
+                            crate::types::FuncParam::required(Type::array(Type::Number)),
+                            crate::types::FuncParam::optional(offset, Type::Number),
+                        ],
+                        Type::Undefined,
+                    );
+                    (method_type, Some(obj_type_applied))
                 } else {
                     // Get method type from the object without re-inferring
                     let method_type =
@@ -1361,6 +1397,85 @@ impl InferState {
         Ok(self.zonk_head_into(ret_type))
     }
 
+    /// `Object.assign(target, source)` with a `target` whose fields are all
+    /// known (a record, not a class's instance): the target, with the fields
+    /// of `source` too. A field that both have is stored over the target's,
+    /// so it must fit that one.
+    ///
+    /// With any other target the result has the target's own type, as the
+    /// library declares. `None` for any other call (or an `Object` the
+    /// program binds itself).
+    fn infer_object_assign(
+        &mut self,
+        env: &TypeEnv,
+        callee: &Expr,
+        arguments: &[Expr],
+        keywords: &[(String, Expr)],
+    ) -> Option<InferResult<Type>> {
+        use crate::types::{FieldEntry, Presence, RowTail, RowType};
+        let Expr::Member {
+            object, property, ..
+        } = callee
+        else {
+            return None;
+        };
+        let Expr::Ident { name, span } = object.as_ref() else {
+            return None;
+        };
+        if name != "Object"
+            || property != "assign"
+            || !keywords.is_empty()
+            || arguments.len() != 2
+            || arguments.iter().any(|a| matches!(a, Expr::Spread { .. }))
+            || !self.ambient.contains(&self.key_of(*span, name))
+        {
+            return None;
+        }
+        Some((|| {
+            let target = self.infer_expr(env, &arguments[0])?;
+            let source = self.infer_expr(env, &arguments[1])?;
+            let span = arguments[1].span();
+            let (Type::Row(into), Type::Row(from)) = (self.zonk(&target), self.zonk(&source))
+            else {
+                return Ok(target);
+            };
+            if !matches!(into.tail, RowTail::Closed) {
+                return Ok(target);
+            }
+            let mut props = into.props.clone().into_map().as_ref().clone();
+            for (name, field) in from.props.iter() {
+                if name.0 == crate::types::CALLABLE_KEY
+                    || self.main_subst.resolve_presence(&field.own) == Presence::Abs
+                {
+                    continue;
+                }
+                let there = self.main_subst.resolve_presence(&field.presence);
+                match props.get(name).cloned() {
+                    _ if there == Presence::Abs => {}
+                    Some(old)
+                        if self.main_subst.resolve_presence(&old.presence) != Presence::Abs =>
+                    {
+                        self.unify_presence(span, &old.writable, &Presence::Pre)?;
+                        self.subsume(span, &field.ty, &old.ty)?;
+                    }
+                    _ if there == Presence::Pre => {
+                        props.insert(
+                            name.clone(),
+                            FieldEntry {
+                                presence: Presence::Pre,
+                                ty: field.ty.clone(),
+                                writable: Presence::Pre,
+                                own: Presence::Pre,
+                            },
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Type::Row(RowType::closed_entries(props)))
+        })())
+    }
+
     /// A call of the standard library's `Array.from`, whose result
     /// depends on whether it is given a map function, which no one
     /// function type says:
@@ -1371,6 +1486,9 @@ impl InferState {
     ///   index (it may take only the element), giving an array of its
     ///   results; an array-like `it` (`{length: n}`, with no
     ///   `[Symbol.iterator]`) has `undefined` elements.
+    ///
+    /// `Float32Array.from(it, f)` (any typed array) is typed the same way,
+    /// `f` giving numbers; without `f` it has the type the library declares.
     ///
     /// `None` for any other call (or an `Array` the program binds itself).
     fn infer_array_from(
@@ -1395,7 +1513,8 @@ impl InferState {
         else {
             return None;
         };
-        if name != "Array"
+        let typed = crate::types::TypedArrayKind::from_name(name);
+        if (name != "Array" && (typed.is_none() || arguments.len() != 2))
             || property != "from"
             || !keywords.is_empty()
             || !(1..=2).contains(&arguments.len())
@@ -1432,7 +1551,10 @@ impl InferState {
             let Some(map_fn) = arguments.get(1) else {
                 return Ok(Type::array(self.zonk_head(&element)));
             };
-            let result = self.fresh_type_var();
+            let result = match typed {
+                Some(_) => Type::Number,
+                None => self.fresh_type_var(),
+            };
             let index = self.fresh_pvar();
             let element = self.zonk_head(&element);
             let callback = self.callable_row_open_with_params(
@@ -1443,7 +1565,10 @@ impl InferState {
                 result.clone(),
             );
             self.check_expr(env, map_fn, &callback)?;
-            Ok(Type::array(self.zonk_head(&result)))
+            Ok(match typed {
+                Some(kind) => Type::TypedArray(kind),
+                None => Type::array(self.zonk_head(&result)),
+            })
         })())
     }
 
@@ -1496,7 +1621,7 @@ impl InferState {
 
     /// What a generator's iterator is, `Iterator<T>` (the stdlib's), for
     /// elements `element`; without the stdlib, a record iterating them.
-    pub(in crate::infer) fn iterator_type(&mut self, element: Type) -> Type {
+    pub(crate) fn iterator_type(&mut self, element: Type) -> Type {
         use crate::types::{FieldEntry, PropName, RowType, ITER_KEY};
         match self.stdlib_aliases.get("Iterator").cloned() {
             Some(def) if def.params.len() == 1 => match def.rec_id.or(def.nominal_id) {

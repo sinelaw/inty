@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/typed-array-from-string.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'Number', found 'String'
+   ╭─[ crates/inty-cli/tests/soundness/typed-array-from-string.js:3:32 ]
+   │
+ 3 │ Float32Array.from([1, 2], x => `${x}`);
+   │                                ───┬──  
+   │                                   ╰──── Type mismatch: expected 'Number', found 'String'
+   │ 
+   │ Note: Cannot unify expected 'Number' with found 'String'
+───╯
+

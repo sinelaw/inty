@@ -1395,6 +1395,19 @@ impl InferState {
                         Type::Row(RowType::open_entries(extra, rest)),
                     );
                 }
+                // The fields, just unified, may have bound the tails so
+                // that the two rows now end in the same one (each holds a
+                // record both were spread from): one row each, as at
+                // `unify_rows`. Extended by a fresh tail each, the shared
+                // one would come to end in itself.
+                if root1 != root2 {
+                    let end = self.row_end_root(r1);
+                    if end.is_some() && end == self.row_end_root(r2) {
+                        let flat1 = self.flat_row(r1.clone());
+                        let flat2 = self.flat_row(r2.clone());
+                        return self.unify_flat_rows(span, &flat1, &flat2);
+                    }
+                }
                 self.unify_open_tails(span, r1, r2, root1, root2)
             }
 

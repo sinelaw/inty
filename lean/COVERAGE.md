@@ -78,6 +78,7 @@ Beside the rules: `Expr.assignsMutable` is `check_assignment_target`;
 | `check_identity_call` | a call of a function giving back its argument, `<a>(a) => a`, checked against what is expected through its argument (calls are synthesised in the model) |
 | `infer_generator_marker` | a generator (`function*`, `yield`, `yield*`), lowered to calls the model doesn't have (generators: not in the model) |
 | `infer_statics_marker` | a class's static members, lowered to a call the model doesn't have (they are added to the class's callable row; classes' statics: not in the model) |
+| `infer_object_assign` | `Object.assign(o, …)`, checked as writes of the sources' fields into `o` (the standard library: remaining) |
 | `infer_wasm_instantiate` | `WebAssembly.instantiate`, whose result its first argument's type picks (the standard library: remaining) |
 | `check_alias_refs` | an unknown name in a Python / Starlark type alias's body, reported (aliases: not in the model) |
 | `infer_keyword_call` | Python's keyword arguments |

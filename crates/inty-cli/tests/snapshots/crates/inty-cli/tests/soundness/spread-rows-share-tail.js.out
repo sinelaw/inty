@@ -1,0 +1,14 @@
+$ inty crates/inty-cli/tests/soundness/spread-rows-share-tail.js
+exit: 0
+--- stdout
+/** function mk<U>(o: { u: U, s: String }) => {u: U} */
+function mk(o) {
+  return {u: o.u};
+}
+const kit = (U, C) => {
+  const F = {near: 1, ...U};
+  return [mk({u: F, ...C, s: "a"}), mk({u: {...F, near: 2}, ...C, s: "b"})];
+};
+console.log(typeof kit, mk({u: 1, s: ""}).u);
+All checks passed: crates/inty-cli/tests/soundness/spread-rows-share-tail.js (2 symbols) in <time>
+--- stderr

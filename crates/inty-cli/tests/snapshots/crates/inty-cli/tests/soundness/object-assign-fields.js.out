@@ -1,0 +1,14 @@
+$ inty crates/inty-cli/tests/soundness/object-assign-fields.js
+exit: 0
+--- stdout
+/** type Opt = { size: Number, name?: String } */
+/** const both: {a: Number, b: String, c: Boolean} */
+const both = Object.assign({a: 1, b: "x"}, {b: "y", c: true});
+console.log(both.a.toFixed(1), both.b.toUpperCase(), both.c ? 1 : 2);
+/** const o: Opt */
+const o = {size: 1};
+Object.assign(o, {size: 2});
+class P { constructor() { this.n = 1; } }
+console.log(Object.assign(new P(), {n: 2}).n, o.size);
+All checks passed: crates/inty-cli/tests/soundness/object-assign-fields.js (3 symbols) in <time>
+--- stderr

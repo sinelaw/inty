@@ -882,7 +882,23 @@ impl Parser {
             Pattern::Hole => {}
             Pattern::Place(_) => unreachable!("a declaration's pattern binds names only"),
             Pattern::Default(inner, default, span) => {
-                self.desugar_pattern(inner, with_default(source, default, *span), kind, decls)
+                // Read once, into a name the test narrows, so that an
+                // optional property (`{a = 1}` of an `{a?: Number}`) is
+                // bound without its `Undefined`.
+                let temp = self.fresh_temp_name();
+                decls.push(VarDeclarator {
+                    name: temp.clone(),
+                    init: Some(source),
+                    type_annotation: None,
+                    type_ast: None,
+                    kind,
+                    span: *span,
+                });
+                let read = Expr::Ident {
+                    name: temp,
+                    span: *span,
+                };
+                self.desugar_pattern(inner, with_default(read, default, *span), kind, decls)
             }
             Pattern::Ident(name, span) => {
                 decls.push(VarDeclarator {
@@ -1074,7 +1090,13 @@ impl Parser {
         match pattern {
             Pattern::Hole => {}
             Pattern::Default(inner, default, span) => {
-                self.desugar_pattern_assign(inner, with_default(source, default, *span), stmts)
+                let temp = self.fresh_temp_name();
+                stmts.push(Self::temp_var(&temp, source, *span));
+                let read = Expr::Ident {
+                    name: temp,
+                    span: *span,
+                };
+                self.desugar_pattern_assign(inner, with_default(read, default, *span), stmts)
             }
             // Each place is evaluated and stored to in turn, once the source
             // has been evaluated, as in JavaScript.
@@ -3225,6 +3247,7 @@ impl Parser {
                     let pattern = self.parse_pattern()?;
                     let pattern_end = self.prev_span().end;
                     let pattern_span = Span::new(pattern_start, pattern_end);
+                    let annotated = self.param_annotation();
                     let temp = self.fresh_temp_name();
                     // `{a = 1} = {}`: a default for the whole argument,
                     // typed as a plain parameter's default is (below).
@@ -3256,6 +3279,7 @@ impl Parser {
                     } else {
                         Param::new(temp, pattern_span)
                     });
+                    params.last_mut().expect("just pushed").type_ast = annotated;
                 } else if self.check(&Token::DotDotDot) {
                     // `...args` rest parameter, the last: lowered to
                     // `REST_PARAMS` optional parameters, collected into
@@ -3315,6 +3339,7 @@ impl Parser {
                     let name_span = self.current_span();
                     let name = self.expect_ident()?;
                     let actual_span = Span::new(name_span.start, name_span.start + name.len());
+                    let annotated = self.param_annotation();
                     // `param = expr` — default value. The parameter is
                     // optional (`Param::optional`): a call may leave it
                     // out. The default constrains the parameter's type
@@ -3339,6 +3364,7 @@ impl Parser {
                     } else {
                         Param::new(name, actual_span)
                     });
+                    params.last_mut().expect("just pushed").type_ast = annotated;
                 }
 
                 if !self.consume_if(&Token::Comma) {
@@ -3348,6 +3374,22 @@ impl Parser {
         }
 
         Ok((params, prefix))
+    }
+
+    /// A parameter's own annotation, `(x /*: T */) => …`: the inline one
+    /// between what was just consumed and the token that comes next.
+    fn param_annotation(&self) -> Option<crate::types::TypeAst> {
+        let (from, to) = (self.prev_span().end, self.current_span().start);
+        let first = self
+            .type_annotations
+            .partition_point(|a| a.span.start < from);
+        let ann = self.type_annotations.get(first)?;
+        (ann.kind == AnnotationKind::Inline && ann.span.end <= to).then(|| {
+            crate::types::TypeAst::Annotation {
+                text: ann.content.clone(),
+                start: ann.content_start,
+            }
+        })
     }
 
     /// The dead `if (false) { param = default; }` a parameter's default
@@ -4961,9 +5003,14 @@ impl Parser {
         }
 
         // Check for getter/setter
-        // Must be: get/set followed by property key (not : or ()
-        if let Token::Ident(name) = self.current().clone() {
-            if name == "get" && !self.peek_is(&Token::Colon) && !self.peek_is(&Token::LParen) {
+        // Must be: get/set followed by property key. Before `:`, `(`, `,` or
+        // `}` it is a property that is itself named `get` or `set`.
+        let plain = matches!(
+            self.tokens.get(self.pos + 1).map(|s| &s.value),
+            Some(Token::LParen | Token::Colon | Token::Comma | Token::RBrace)
+        );
+        if let (false, Token::Ident(name)) = (plain, self.current().clone()) {
+            if name == "get" {
                 self.advance();
                 let key = self.parse_property_key()?;
                 self.expect(&Token::LParen)?;
@@ -4978,7 +5025,7 @@ impl Parser {
                 });
             }
 
-            if name == "set" && !self.peek_is(&Token::Colon) && !self.peek_is(&Token::LParen) {
+            if name == "set" {
                 self.advance();
                 let key = self.parse_property_key()?;
                 self.expect(&Token::LParen)?;
@@ -5318,7 +5365,9 @@ impl Parser {
             let name_span = self.current_span();
             let name = self.expect_ident()?;
             let span = Span::new(name_span.start, name_span.start + name.len());
-            (vec![Param::new(name, span)], vec![])
+            let mut param = Param::new(name, span);
+            param.type_ast = self.param_annotation();
+            (vec![param], vec![])
         } else {
             self.expect(&Token::LParen)?;
             let result = self.parse_parameters_with_prefix()?;

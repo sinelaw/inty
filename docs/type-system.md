@@ -831,8 +831,9 @@ Typed arrays are `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `
 - It has a fixed length: `.length`, `.fill(v)`, `.subarray(start?, end?)`, `.slice(start?, end?)`, `.set(other, offset?)`, `.buffer` and `.byteLength`, but no `push`.
 - Indexing `a[i]` takes a number index, and reads a `Number`.
 - A store into an integer array takes any number and wraps it to the element's bits, as JavaScript's `ToInt32` / `ToUint8` / … do (`a[0] = 1.5` stores 1); a `Uint8ClampedArray` clamps it to 0..255 instead.
-- They are made with `new Int32Array(n)` (or `new Int32Array()`, empty), as a view of an `ArrayBuffer`, `new Int32Array(buffer, byteOffset?, length?)`, as a copy, `new Int32Array(xs)` of a `Number[]` or of another typed array, or with `Int32Array.from(xs)`. What `new` takes is decided by its first argument's type (and any call with more than one argument is a view); an argument whose type isn't known yet is taken to be a length.
+- They are made with `new Int32Array(n)` (or `new Int32Array()`, empty), as a view of an `ArrayBuffer`, `new Int32Array(buffer, byteOffset?, length?)`, as a copy, `new Int32Array(xs)` of a `Number[]` or of another typed array, with `Int32Array.from(xs)`, or with `Int32Array.from(it, f)`, whose `f` gives numbers. What `new` takes is decided by its first argument's type (and any call with more than one argument is a view); an argument whose type isn't known yet is taken to be a length.
 - `T.BYTES_PER_ELEMENT` and `a.BYTES_PER_ELEMENT` are its element's size.
+- `a.set(xs, offset?)` takes a typed array of the same kind or a `Number[]`. `map` and `filter` give a typed array of the same kind, so `map`'s function gives numbers.
 
 ### Iteration
 
@@ -847,6 +848,10 @@ Typed arrays are `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `
 Not a `Dict<V>` or another plain object (`for … of` throws on one): iterate `Object.keys(o)`, `Object.values(o)` or `Object.entries(o)`. A function that iterates its parameter takes any iterable: its scheme says `where Iterable a b` (a `where` clause in an annotation may say it too).
 
 `new Set(items?)` and `new Map(entries?)` take any iterable of items or of `[K, V]` pairs (an array literal of pairs is checked as one). `Array.from(it)` gives an array of `it`'s elements; `Array.from(it, (x, i) => …)` an array of the map function's results, and also takes an array-like object, `Array.from({length: n}, (_, i) => i)` (whose elements are `undefined`).
+
+### `Object.assign`
+
+`Object.assign(target, source)` gives the target. Where the target's fields are all known (a record, not a class's instance), a field that both have must fit the target's, and the result has the source's other fields too. The target's own type doesn't change: read the new fields from the result.
 
 ### Generators
 

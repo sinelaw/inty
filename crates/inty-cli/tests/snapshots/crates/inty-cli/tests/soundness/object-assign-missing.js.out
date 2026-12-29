@@ -1,0 +1,11 @@
+$ inty crates/inty-cli/tests/soundness/object-assign-missing.js
+exit: 1
+--- stdout
+--- stderr
+Error: Property 'b' not found in type {a: Number}
+   ╭─[ crates/inty-cli/tests/soundness/object-assign-missing.js:5:1 ]
+   │
+ 5 │ t.b.toUpperCase();
+   │ ─┬─  
+   │  ╰─── Property 'b' not found in type {a: Number}
+───╯

@@ -1,0 +1,26 @@
+$ inty crates/inty-cli/tests/soundness/destructuring-default-optional.js
+exit: 0
+--- stdout
+/** const f: ({a?: Number, s?: String}) => String */
+const f = (o) => {
+  /** const $destr$0: {a?: Number, s?: String} */
+  /** const $destr$1: Number */
+  /** const a: Number */
+  /** const $destr$2: String */
+  /** const s: String */
+  const $destr$0 = o, $destr$1 = $destr$0.a, a = ($destr$1 === undefined) ? 1 : $destr$1, $destr$2 = $destr$0.s, s = ($destr$2 === undefined) ? "x" : $destr$2;
+  return a.toFixed(1) + s.toUpperCase();
+};
+/** let b: Number */
+let b = 0;
+const g = (xs) => {
+  {
+    var $destr$3 = xs;
+    var $destr$4 = $destr$3[0];
+    b = ($destr$4 === undefined) ? 2 : $destr$4;
+  }
+  return b + 1;
+};
+console.log(f({a: 2}), f({}), g([]));
+All checks passed: crates/inty-cli/tests/soundness/destructuring-default-optional.js (3 symbols) in <time>
+--- stderr

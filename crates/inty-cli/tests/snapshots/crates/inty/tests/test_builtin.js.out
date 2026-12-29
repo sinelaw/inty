@@ -513,17 +513,6 @@ Error: Type mismatch: expected 'Uint8Array', found 'Float32Array'
 ─────╯
 
 
-Error: Type mismatch: expected 'Uint8Array', found 'Number[]'
-     ╭─[ crates/inty/tests/test_builtin.js:532:15 ]
-     │
- 532 │         a.set([10, 11], 2);
-     │               ────┬───  
-     │                   ╰───── Type mismatch: expected 'Uint8Array', found 'Number[]'
-     │ 
-     │ Note: Cannot unify expected 'Uint8Array' with found 'Number[]'
-─────╯
-
-
 Error: Type mismatch: expected 'String', found 'Number'
      ╭─[ crates/inty/tests/test_builtin.js:599:20 ]
      │

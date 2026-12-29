@@ -1,0 +1,15 @@
+$ inty crates/inty-cli/tests/soundness/inline-param-annotation-wrong.js
+exit: 1
+--- stdout
+--- stderr
+
+Error: Type mismatch: expected 'Number', found '"2"'
+   ╭─[ crates/inty-cli/tests/soundness/inline-param-annotation-wrong.js:4:11 ]
+   │
+ 4 │ area({ w: "2" });
+   │           ─┬─  
+   │            ╰─── Type mismatch: expected 'Number', found '"2"'
+   │ 
+   │ Note: Cannot unify expected 'Number' with found '"2"'
+───╯
+
